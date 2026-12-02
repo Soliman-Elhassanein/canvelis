@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+
+exec node "$(git rev-parse --show-toplevel)/scripts/commit-msg-check.mjs" "$1"

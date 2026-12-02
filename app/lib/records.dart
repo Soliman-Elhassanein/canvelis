@@ -1,0 +1,289 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+
+import 'ink_layer.dart';
+import 'records_web.dart' if (dart.library.io) 'records_io.dart' as platform;
+
+class RunRecords {
+  RunRecords({int Function()? clock,
+      void Function(void Function(int))? webHandoff})
+      : nowUs = clock ?? platform.nowUs,
+        _webHandoff = webHandoff ?? platform.frameHandoff;
+
+  final int Function() nowUs;
+  final void Function(void Function(int))? _webHandoff;
+  final List<Map<String, Object?>> lines = [];
+  final Map<int, Map<String, Object?>> _inputs = {};
+  final Map<int, List<Map<String, Object?>>> _frames = {};
+  int _nextFrame = 0;
+  Map<String, Object?>? _liveStart;
+  final Map<int, Map<String, Object?>> _frameStrokes = {};
+  final Map<int, List<Map<String, Object?>>> _strokeInputs = {};
+  final Map<int, List<Map<String, Object?>>> _pointerInputs = {};
+  final Map<String, Map<String, Object?>> _nativeInputs = {};
+  final Map<String, Map<Object?, Object?>> _nativeTimings = {};
+
+  String _nativeKey(int timeUs, String phase) => '$timeUs:$phase';
+
+  void nativeSamples(List<Map<Object?, Object?>> samples) {
+    for (final sample in samples) {
+      final key = _nativeKey(sample['time_us'] as int, sample['phase'] as String);
+      final input = _nativeInputs.remove(key);
+      if (input == null) {
+        _nativeTimings[key] = sample;
+      } else {
+        _applyNative(input, sample);
+      }
+    }
+  }
+
+  void _applyNative(Map<String, Object?> input, Map<Object?, Object?> sample) {
+    final oldArrival = input['arrival_us'] as int;
+    final arrival = sample['arrival_us'] as int;
+    input['arrival_us'] = arrival;
+    input['handoff_us'] = sample['commit_us'];
+    if (input['wait_us'] case final int wait) {
+      input['wait_us'] = wait + oldArrival - arrival;
+    }
+  }
+
+  Map<String, Object?> metadata({required double refreshHz,
+      required bool prediction, bool inkLayer = false}) => {
+    'device': const String.fromEnvironment('DEVICE').isEmpty
+        ? null : const String.fromEnvironment('DEVICE'),
+    'os': const String.fromEnvironment('OS').isEmpty
+        ? platform.operatingSystem() : const String.fromEnvironment('OS'),
+    'refresh_hz': refreshHz > 0 ? refreshHz : null,
+    'approach': 'vertices',
+    'prediction': prediction,
+    'predictor': prediction ? (inkLayer && InkLayer.supported
+        ? (defaultTargetPlatform == TargetPlatform.iOS ? 'apple' : 'android')
+        : 'core') : null,
+    'seed': 42,
+    'ink_layer': InkLayer.supported ? (inkLayer
+        ? (defaultTargetPlatform == TargetPlatform.iOS ? 'metal' : 'front_buffer')
+        : 'off') : 'unsupported',
+    'browser': kIsWeb && const String.fromEnvironment('BROWSER').isNotEmpty
+        ? const String.fromEnvironment('BROWSER') : null,
+    'build': kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug'),
+  };
+
+  void input({required Map<String, Object?> common, required int id,
+      required String inputType, required int arrivalUs, required int osEventUs,
+      int? commitUs, String? phase, int pointer = 0, double? x, double? y}) {
+    final line = <String, Object?>{
+      ...common, 'kind': 'input', 'input_id': id, 'frame_id': null,
+      'input_type': inputType, 'gesture': null, 'arrival_us': arrivalUs,
+      'os_event_us': osEventUs, 'handoff_us': commitUs, 'wait_us': null,
+      'pointer': pointer, 'phase': phase, 'x': x, 'y': y,
+    };
+    _inputs[id] = line;
+    lines.add(line);
+    if (phase == 'down') _pointerInputs[pointer] = _strokeInputs[id] = [];
+    _pointerInputs[pointer]?.add(line);
+    if (const ['front_buffer', 'metal'].contains(common['ink_layer']) && phase != null) {
+      final key = _nativeKey(osEventUs, phase);
+      final native = _nativeTimings.remove(key);
+      if (native == null) {
+        _nativeInputs[key] = line;
+      } else {
+        _applyNative(line, native);
+      }
+    }
+  }
+
+  int frame({required Map<String, Object?> common, required int vsyncUs,
+      required int cutoffUs, required Map<int, String> inputs,
+      required int inputUs, required int coreUs, required int drawUs,
+      required int? memoryBytes, String? firstUse,
+      List<double>? activeTip, List<double>? activeLast}) {
+    final id = _nextFrame++;
+    final joined = <Map<String, Object?>>[];
+    for (final entry in inputs.entries) {
+      final input = _inputs.remove(entry.key);
+      if (input == null) continue;
+      input.addAll({'frame_id': id, 'gesture': entry.value,
+        'wait_us': cutoffUs - (input['arrival_us'] as int)});
+      if (entry.value == 'draw' && input['phase'] == 'down') {
+        _liveStart = input;
+      } else if ((_liveStart?['pointer'] == input['pointer'] &&
+          const ['up', 'cancel'].contains(input['phase'])) ||
+          (entry.value == 'zoom' && _liveStart?['input_type'] == 'finger')) {
+        _liveStart = null;
+      }
+      joined.add(input);
+    }
+    final line = <String, Object?>{
+      ...common, 'kind': 'frame', 'frame_id': id, 'first_use': firstUse,
+      'samples': inputs.length, 'vsync_us': vsyncUs, 'cutoff_us': cutoffUs,
+      'build_start_us': null, 'build_finish_us': null,
+      'raster_start_us': null, 'raster_finish_us': null,
+      'build_us': null, 'input_us': inputUs, 'core_us': coreUs,
+      'draw_us': drawUs, 'shell_us': null, 'queue_us': null,
+      'raster_us': null, 'gpu_us': null, 'total_us': null,
+      'memory_bytes': memoryBytes,
+      'tip_x': activeTip?[0], 'tip_y': activeTip?[1],
+      'last_x': activeLast?[0], 'last_y': activeLast?[1],
+      'tip_lag_px': null, 'overshoot_px': null,
+    };
+    lines.add(line);
+    _frames[id] = [line, ...joined];
+    if (_liveStart != null && activeTip != null) {
+      _frameStrokes[id] = _liveStart!;
+    }
+    _webHandoff?.call((handoffUs) {
+      final completed = _frames.remove(id)!;
+      _tipLag(completed.first, handoffUs);
+      for (final input in completed.skip(1)) {
+        input['handoff_us'] = handoffUs;
+      }
+    });
+    return id;
+  }
+
+  void timings(List<FrameTiming> timings) {
+    if (_webHandoff != null) return;
+    for (final timing in timings) {
+      final buildStart = timing.timestampInMicroseconds(FramePhase.buildStart);
+      final buildFinish = timing.timestampInMicroseconds(FramePhase.buildFinish);
+      final rasterStart = timing.timestampInMicroseconds(FramePhase.rasterStart);
+      final rasterFinish = timing.timestampInMicroseconds(FramePhase.rasterFinish);
+      final build = buildFinish - buildStart;
+      final raster = rasterFinish - rasterStart;
+      final matches = _frames.entries.where((entry) {
+        final cutoff = entry.value.first['cutoff_us'] as int;
+        return buildStart <= cutoff && cutoff <= buildFinish;
+      }).toList();
+      for (final match in matches) {
+        final joined = _frames.remove(match.key)!;
+        final frame = joined.first;
+        frame.addAll({
+          'build_start_us': buildStart, 'build_finish_us': buildFinish,
+          'raster_start_us': rasterStart, 'raster_finish_us': rasterFinish,
+          'build_us': build, 'shell_us': build - (frame['input_us'] as int) -
+            (frame['core_us'] as int) - (frame['draw_us'] as int),
+          'queue_us': rasterStart - buildFinish, 'raster_us': raster,
+          'total_us': build + raster,
+        });
+        _tipLag(frame, rasterFinish);
+        for (final input in joined.skip(1)) {
+          if (!const ['front_buffer', 'metal'].contains(input['ink_layer'])) {
+            input['handoff_us'] = rasterFinish;
+          }
+        }
+      }
+    }
+  }
+
+  void _tipLag(Map<String, Object?> frame, int handoffUs) {
+    final start = _frameStrokes.remove(frame['frame_id']);
+    if (start == null || frame['tip_x'] == null || frame['tip_y'] == null ||
+        const ['front_buffer', 'metal'].contains(frame['ink_layer'])) {
+      return;
+    }
+    Map<String, Object?>? newest;
+    Map<String, Object?>? previous;
+    final inputs = _strokeInputs[start['input_id']] ?? const <Map<String, Object?>>[];
+    for (final input in inputs.reversed) {
+      if ((input['input_id'] as int) < (start['input_id'] as int)) break;
+      if ((input['arrival_us'] as int) > handoffUs || input['phase'] == 'cancel' ||
+          (input['gesture'] != null && input['gesture'] != 'draw') ||
+          input['x'] == null || input['y'] == null) {
+        continue;
+      }
+      if (newest == null) {
+        newest = input;
+      } else if (newest['x'] != input['x'] || newest['y'] != input['y']) {
+        previous = input;
+        break;
+      }
+    }
+    if (newest == null) return;
+    final dx = (frame['tip_x'] as double) - (newest['x'] as double);
+    final dy = (frame['tip_y'] as double) - (newest['y'] as double);
+    frame['tip_lag_px'] = math.sqrt(dx * dx + dy * dy);
+    var overshoot = 0.0;
+    if (previous != null) {
+      final vx = (newest['x'] as double) - (previous['x'] as double);
+      final vy = (newest['y'] as double) - (previous['y'] as double);
+      final length = math.sqrt(vx * vx + vy * vy);
+      if (length > 0) overshoot = math.max(0.0, (dx * vx + dy * vy) / length);
+    }
+    frame['overshoot_px'] = overshoot;
+  }
+
+  void check({required Map<String, Object?> common, required String name,
+      required String depth, double? errorPx, double? predictionErrorPx}) {
+    lines.add({...common, 'kind': 'check', 'name': name, 'depth': depth,
+      'error_px': errorPx != null && errorPx.isFinite ? errorPx : null,
+      'prediction_error_px': predictionErrorPx,
+      if (errorPx != null) 'result': errorPx.isFinite && errorPx <= 0.5 ? 'pass' : 'fail'});
+  }
+
+  String jsonLines() => _jsonLines(lines);
+
+  String _jsonLines(List<Map<String, Object?>> records) =>
+      records.map(_jsonLine).join('\n') + (records.isEmpty ? '' : '\n');
+
+  Future<String> _jsonLinesYielding(List<Map<String, Object?>> records) async {
+    final out = StringBuffer();
+    for (var i = 0; i < records.length; i++) {
+      out..write(_jsonLine(records[i]))..write('\n');
+      if (i % 2000 == 1999) await Future<void>.delayed(Duration.zero);
+    }
+    return out.toString();
+  }
+
+  String _jsonLine(Map<String, Object?> line) {
+    final reasons = <String, String>{};
+    for (final entry in line.entries) {
+      if (entry.value != null) continue;
+      reasons[entry.key] = switch (entry.key) {
+        'tip_x' || 'tip_y' || 'last_x' || 'last_y' => 'no live stroke',
+        'tip_lag_px' || 'overshoot_px' =>
+          const ['front_buffer', 'metal'].contains(line['ink_layer'])
+            ? 'native ink tip not measured' : 'no live stroke or matching draw input at handoff',
+        'gpu_us' => 'not reported',
+        'memory_bytes' => 'not reported on web',
+        'first_use' => 'not first use',
+        'predictor' => 'prediction off',
+        'browser' => kIsWeb ? 'BROWSER not supplied' : 'not web',
+        'device' => 'DEVICE not supplied',
+        'os' => 'OS not supplied',
+        'refresh_hz' => 'not reported',
+        'handoff_us' when const ['front_buffer', 'metal'].contains(line['ink_layer']) =>
+          'native commit not reported',
+        'error_px' when line['result'] == 'fail' => 'non-finite error',
+        'error_px' || 'prediction_error_px' => 'not measured',
+        _ => line['frame_id'] == null ? 'no rendered cutoff' :
+          _webHandoff != null ? 'not reported on web' :
+            'no FrameTiming contains the cutoff',
+      };
+    }
+    return jsonEncode({...line, if (reasons.isNotEmpty) 'null_reason': reasons});
+  }
+
+  Future<String?> export({Duration timeout = const Duration(seconds: 3),
+      Future<void> Function(Duration)? pump}) async {
+    final runLines = List<Map<String, Object?>>.of(lines);
+    final pending = _frames.keys.toSet();
+    final watch = Stopwatch()..start();
+    while (pending.any(_frames.containsKey) && watch.elapsed < timeout) {
+      final remaining = timeout - watch.elapsed;
+      if (remaining <= Duration.zero) break;
+      const step = Duration(milliseconds: 50);
+      final delay = remaining < step ? remaining : step;
+      if (pump == null) {
+        await Future<void>.delayed(delay);
+      } else {
+        await pump(delay);
+      }
+    }
+    return platform.writeRecords(await _jsonLinesYielding(runLines));
+  }
+}
+
+int? residentBytes() => platform.residentBytes();

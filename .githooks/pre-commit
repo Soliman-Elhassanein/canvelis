@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+case "$branch" in
+  production|staging)
+    echo "Refusing commit on branch '$branch'." >&2
+    echo "Rule: production and staging change only through pull requests." >&2
+    echo "Fix: git switch -c <work-branch> staging, commit there, then open a pull request into staging." >&2
+    exit 1
+    ;;
+esac

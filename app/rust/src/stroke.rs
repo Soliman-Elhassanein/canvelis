@@ -1,0 +1,273 @@
+use crate::coords::CanvasPos;
+use crate::predictor::Predictor;
+
+pub const PEN_WIDTH_PX: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<f32>,
+    pub indices: Vec<u32>,
+}
+
+impl Mesh {
+    pub fn clear(&mut self) {
+        self.vertices.clear();
+        self.indices.clear();
+    }
+
+    fn vertex(&mut self, x: f32, y: f32) -> u32 {
+        let index = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
+        self.vertices.extend_from_slice(&[x, y]);
+        index
+    }
+
+    fn edges(&mut self, p: Point, normal: [f32; 2], offset: [f32; 2]) -> u32 {
+        let start = self.vertex(p.x + offset[0] - normal[0], p.y + offset[1] - normal[1]);
+        self.vertex(p.x + offset[0] + normal[0], p.y + offset[1] + normal[1]);
+        start
+    }
+
+    fn fan(&mut self, p: Point, offset: [f32; 2], start: f32, angle: f32) {
+        let steps = (angle.abs() / (std::f32::consts::PI / 9.0)).ceil().max(2.0) as u32;
+        let center = self.vertex(p.x + offset[0], p.y + offset[1]);
+        for i in 0..=steps {
+            let theta = start + angle * i as f32 / steps as f32;
+            self.vertex(p.x + offset[0] + theta.cos() * p.width / 2.0,
+                p.y + offset[1] + theta.sin() * p.width / 2.0);
+            if i > 0 { self.indices.extend_from_slice(&[center, center + i, center + i + 1]); }
+        }
+    }
+
+    pub fn append_points(&mut self, points: &[Point], offset: [f32; 2]) {
+        let mut unique = Vec::<Point>::with_capacity(points.len());
+        for &p in points {
+            if unique.last().is_some_and(|last| last.x == p.x && last.y == p.y) {
+                *unique.last_mut().unwrap() = p;
+            } else { unique.push(p); }
+        }
+        let points = unique.as_slice();
+        let Some(&first) = points.first() else { return; };
+        if points.len() == 1 {
+            self.fan(first, offset, 0.0, std::f32::consts::TAU);
+            return;
+        }
+        let normals: Vec<_> = points.windows(2).map(|pair| {
+            let dx = pair[1].x - pair[0].x;
+            let dy = pair[1].y - pair[0].y;
+            let length = dx.hypot(dy);
+            [-dy / length, dx / length]
+        }).collect();
+        let mut previous = self.edges(first,
+            normals[0].map(|n| n * first.width / 2.0), offset);
+        for i in 1..points.len() {
+            let p = points[i];
+            let incoming = normals[i - 1];
+            let mut outgoing = None;
+            let normal = if i < normals.len() {
+                let next = normals[i];
+                let sum = [incoming[0] + next[0], incoming[1] + next[1]];
+                let length = sum[0].hypot(sum[1]);
+                let cosine = length / 2.0;
+                if cosine >= 0.5 {
+                    sum.map(|n| n / length * p.width / 2.0 / cosine)
+                } else {
+                    outgoing = Some(next);
+                    incoming.map(|n| n * p.width / 2.0)
+                }
+            } else { incoming.map(|n| n * p.width / 2.0) };
+            let current = self.edges(p, normal, offset);
+            self.indices.extend_from_slice(&[previous, previous + 1, current,
+                previous + 1, current + 1, current]);
+            previous = current;
+            if let Some(next) = outgoing {
+                let turn = (incoming[0] * next[1] - incoming[1] * next[0])
+                    .atan2(incoming[0] * next[0] + incoming[1] * next[1]);
+                let side = if turn >= 0.0 { -1.0 } else { 1.0 };
+                self.fan(p, offset, (incoming[1] * side).atan2(incoming[0] * side), turn);
+                previous = self.edges(p, next.map(|n| n * p.width / 2.0), offset);
+            }
+        }
+        self.fan(first, offset, normals[0][1].atan2(normals[0][0]), std::f32::consts::PI);
+        let last = *points.last().unwrap();
+        let normal = *normals.last().unwrap();
+        self.fan(last, offset, (-normal[1]).atan2(-normal[0]), std::f32::consts::PI);
+    }
+
+}
+
+#[derive(Debug)]
+pub struct Stroke {
+    pub anchor: CanvasPos,
+    points: Vec<Point>,
+    pub bounds: [f32; 4],
+    base_width: f32,
+    finished: bool,
+    predictor: Predictor,
+}
+
+impl Stroke {
+    pub fn new(anchor: CanvasPos, base_width: f32) -> Self {
+        assert!(base_width.is_finite() && base_width > 0.0);
+        Self {
+            anchor, points: Vec::with_capacity(128),
+            bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+            base_width, finished: false, predictor: Predictor::default(),
+        }
+    }
+
+    pub fn points(&self) -> &[Point] { &self.points }
+    pub fn is_finished(&self) -> bool { self.finished }
+    pub fn finish(&mut self) { self.finished = true; }
+
+    pub fn push(&mut self, x: f32, y: f32, pressure: Option<f32>, t_us: u64) {
+        if self.finished || !x.is_finite() || !y.is_finite() { return; }
+        let pressure = pressure.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0));
+        let width = self.base_width * pressure.unwrap_or(1.0);
+        let point = Point { x, y, width };
+        self.points.push(point);
+        let px = f64::from(PEN_WIDTH_PX / self.base_width);
+        self.predictor.update([f64::from(x) * px, f64::from(y) * px], t_us);
+        self.bounds[0] = self.bounds[0].min(x - width / 2.0);
+        self.bounds[1] = self.bounds[1].min(y - width / 2.0);
+        self.bounds[2] = self.bounds[2].max(x + width / 2.0);
+        self.bounds[3] = self.bounds[3].max(y + width / 2.0);
+    }
+
+    pub fn prediction(&self, frame_interval_us: u64) -> Option<Point> {
+        if frame_interval_us == 0 || self.finished { return None; }
+        let last = *self.points.last()?;
+        let px = f64::from(PEN_WIDTH_PX / self.base_width);
+        let [x, y] = self.predictor.predict(frame_interval_us)?.map(|v| (v / px) as f32);
+        Some(Point { x, y, width: last.width })
+    }
+
+    pub fn mesh(&self, target: &mut Mesh, prediction_us: Option<u64>) {
+        target.clear();
+        if let Some(predicted) = prediction_us.and_then(|us| self.prediction(us)) {
+            let mut points = self.points.clone();
+            points.push(predicted);
+            target.append_points(&points, [0.0; 2]);
+        } else {
+            target.append_points(&self.points, [0.0; 2]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn covers(mesh: &Mesh, p: [f32; 2]) -> bool {
+        mesh.indices.as_chunks::<3>().0.iter().any(|triangle| {
+            let v: Vec<_> = triangle.iter().map(|&i| {
+                [mesh.vertices[i as usize * 2], mesh.vertices[i as usize * 2 + 1]]
+            }).collect();
+            let cross = |a: [f32; 2], b: [f32; 2]| {
+                (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+            };
+            let sides = [cross(v[0], v[1]), cross(v[1], v[2]), cross(v[2], v[0])];
+            sides.iter().all(|&x| x >= -1e-5) || sides.iter().all(|&x| x <= 1e-5)
+        })
+    }
+
+    #[test]
+    fn right_and_sharp_turns_cover_the_polyline_near_the_join() {
+        for degrees in [90.0_f32, 170.0] {
+            let angle = degrees.to_radians();
+            let mut stroke = Stroke::new(CanvasPos::default(), 1.0);
+            stroke.push(-10.0, 0.0, None, 0);
+            stroke.push(0.0, 0.0, None, 10);
+            stroke.push(10.0 * angle.cos(), 10.0 * angle.sin(), None, 20);
+            let mut mesh = Mesh::default();
+            stroke.mesh(&mut mesh, None);
+            assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len() / 2));
+            for step in 0..=100 {
+                let t = step as f32 / 100.0;
+                for side in [-1.0, 1.0] {
+                    for radius in [0.0, 0.25, 0.49] {
+                        assert!(covers(&mesh, [-t, side * radius]), "incoming {degrees}: {t}");
+                        assert!(covers(&mesh, [t * angle.cos() - side * radius * angle.sin(),
+                            t * angle.sin() + side * radius * angle.cos()]), "outgoing {degrees}: {t}");
+                    }
+                }
+            }
+            for step in 0..360 {
+                let theta = (step as f32).to_radians();
+                assert!(covers(&mesh, [0.49 * theta.cos(), 0.49 * theta.sin()]));
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_points_make_a_disc_or_a_finite_strip() {
+        let mut stroke = Stroke::new(CanvasPos::default(), 2.0);
+        stroke.push(0.0, 0.0, None, 0);
+        stroke.push(0.0, 0.0, None, 1);
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, None);
+        assert!(!mesh.indices.is_empty());
+        stroke.push(10.0, 0.0, None, 2);
+        stroke.mesh(&mut mesh, None);
+        assert!(mesh.vertices.iter().all(|v| v.is_finite()));
+        assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len() / 2));
+    }
+
+    #[test]
+    fn pressure_and_constant_width_mesh_and_bounds() {
+        let mut stroke = Stroke::new(CanvasPos::default(), 4.0);
+        stroke.push(0.0, 0.0, Some(0.5), 0);
+        stroke.push(10.0, 0.0, None, 10);
+        assert_eq!(stroke.points()[0].width, 2.0);
+        assert_eq!(stroke.points()[1].width, 4.0);
+        assert_eq!(stroke.bounds, [-1.0, -2.0, 12.0, 2.0]);
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, None);
+        assert_eq!(&mesh.vertices[..8], &[0.0, -1.0, 0.0, 1.0, 10.0, -2.0, 10.0, 2.0]);
+        assert_eq!(mesh.indices.len(), 60);
+        stroke.push(20.0, 0.0, None, 20);
+        assert_eq!(stroke.points()[2].width, 4.0);
+    }
+
+    #[test]
+    fn long_stroke_grows_and_finished_ink_is_immutable() {
+        let mut stroke = Stroke::new(CanvasPos::default(), 2.0);
+        for i in 0..10_000 { stroke.push(i as f32, 0.0, None, i); }
+        assert_eq!(stroke.points().len(), 10_000);
+        stroke.finish();
+        let bounds = stroke.bounds;
+        stroke.push(20_000.0, 0.0, None, 20_000);
+        assert_eq!(stroke.points().len(), 10_000);
+        assert_eq!(stroke.bounds, bounds);
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, None);
+        assert_eq!(mesh.indices.len(), 9999 * 6 + 54);
+        assert!(mesh.indices.iter().all(|i| (*i as usize) < mesh.vertices.len() / 2));
+        let ptr = mesh.vertices.as_ptr();
+        stroke.mesh(&mut mesh, None);
+        assert_eq!(ptr, mesh.vertices.as_ptr());
+    }
+
+    #[test]
+    fn prediction_runs_ahead_in_pixels_is_temporary_and_ends_with_the_stroke() {
+        let mut stroke = Stroke::new(CanvasPos::default(), 0.03);
+        for i in 0..30u64 { stroke.push(i as f32 * 0.04, 0.0, None, i * 4000); }
+        let last = stroke.points().last().unwrap().x;
+        let predicted = stroke.prediction(16_000).unwrap();
+        assert!((predicted.x - (last + 0.16)).abs() < 0.005, "{predicted:?}");
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, Some(16_000));
+        assert_eq!(stroke.points().len(), 30);
+        assert!(covers(&mesh, [last + 0.15, 0.0]));
+        stroke.mesh(&mut mesh, None);
+        assert!(!covers(&mesh, [last + 0.15, 0.0]));
+        stroke.finish();
+        assert!(stroke.prediction(16_000).is_none());
+    }
+}

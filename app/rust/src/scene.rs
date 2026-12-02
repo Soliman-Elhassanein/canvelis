@@ -1,0 +1,333 @@
+use std::collections::HashMap;
+use num_bigint::BigInt;
+use crate::coords::{cell_scale, Camera, CanvasPos};
+use crate::exact::ExactView;
+#[cfg(test)]
+use crate::exact::{covered, drawn};
+use crate::stroke::{Mesh, Stroke};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub scale: f32,
+    pub translate_x: f32,
+    pub translate_y: f32,
+}
+
+impl Transform {
+    pub(crate) fn new(scale: f64, offset: [f64; 2]) -> Option<Self> {
+        if [scale, offset[0], offset[1]].iter().any(|value| !value.is_finite() || value.abs() > f32::MAX as f64) {
+            return None;
+        }
+        Some(Self { scale: scale as f32, translate_x: offset[0] as f32, translate_y: offset[1] as f32 })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VisibleTile {
+    pub id: u64,
+    pub transform: Transform,
+    pub changed_mesh: Option<Mesh>,
+}
+
+struct Tile {
+    origin: CanvasPos,
+    strokes: Vec<(Stroke, [f32; 2])>,
+    bounds: [f32; 4],
+    visible: Vec<usize>,
+    mesh: Mesh,
+    cached: bool,
+}
+
+#[derive(Default)]
+pub struct Scene {
+    tiles: Vec<Tile>,
+    cells: HashMap<(i64, [BigInt; 2]), usize>,
+}
+
+const MAGNIFIED: f64 = 1024.0;
+
+pub(crate) fn large_enough(bounds: [f32; 4], scale: f64) -> bool {
+    ((bounds[2] as f64 - bounds[0] as f64).max(bounds[3] as f64 - bounds[1] as f64)) * scale >= 1.0
+}
+
+pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f64, height: f64) -> bool {
+    bounds[2] as f64 * scale + offset[0] >= 0.0
+        && bounds[3] as f64 * scale + offset[1] >= 0.0
+        && bounds[0] as f64 * scale + offset[0] <= width
+        && bounds[1] as f64 * scale + offset[1] <= height
+}
+
+impl Scene {
+    pub fn add(&mut self, mut stroke: Stroke) {
+        if stroke.points().is_empty() { return; }
+        stroke.finish();
+        let key = (stroke.anchor.level, std::array::from_fn(|axis| &stroke.anchor.cell[axis] >> 8usize));
+        let next = self.tiles.len();
+        let index = *self.cells.entry(key).or_insert(next);
+        if index == next {
+            let mut origin = stroke.anchor.clone();
+            origin.offset = [0.0; 2];
+            self.tiles.push(Tile {
+                origin, strokes: Vec::new(),
+                bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+                visible: Vec::new(), mesh: Mesh::default(), cached: false,
+            });
+        }
+        let tile = &mut self.tiles[index];
+        let offset = stroke.anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
+        for axis in 0..2 {
+            tile.bounds[axis] = tile.bounds[axis].min(stroke.bounds[axis] + offset[axis]);
+            tile.bounds[axis + 2] = tile.bounds[axis + 2].max(stroke.bounds[axis + 2] + offset[axis]);
+        }
+        tile.strokes.push((stroke, offset));
+    }
+
+    pub fn load_scene(&mut self, seed: u64, count: u32) {
+        *self = Self::default();
+        let mut state = seed;
+        let mut random = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 32) as u32 as f64 / u32::MAX as f64
+        };
+        for _ in 0..count {
+            let anchor = CanvasPos::default().shifted([random() * 900.0 - 450.0, random() * 700.0 - 350.0]);
+            let mut stroke = Stroke::new(anchor, 2.0);
+            stroke.push(0.0, 0.0, None, 0);
+            stroke.push((random() * 12.0 + 2.0) as f32, (random() * 12.0 - 6.0) as f32, None, 10_000);
+            self.add(stroke);
+        }
+    }
+
+    pub fn invalidate_tiles(&mut self) {
+        for tile in &mut self.tiles { tile.cached = false; }
+    }
+
+    pub fn frame(&mut self, camera: &Camera, width: f64, height: f64, output: &mut Vec<VisibleTile>) {
+        output.clear();
+        for (id, tile) in self.tiles.iter_mut().enumerate() {
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            if scale > MAGNIFIED {
+                tile.cached = false;
+                let view = ExactView::new(camera, &tile.origin, width, height);
+                if !view.overlaps(tile.bounds) { continue; }
+                let mut mesh = Mesh::default();
+                let mut stroke_mesh = Mesh::default();
+                for (stroke, offset) in &tile.strokes {
+                    let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + offset[axis % 2]);
+                    if !view.overlaps(bounds) { continue; }
+                    stroke_mesh.clear();
+                    stroke_mesh.append_points(stroke.points(), *offset);
+                    view.append_clipped(&stroke_mesh, &mut mesh);
+                }
+                if mesh.indices.is_empty() { continue; }
+                output.push(VisibleTile {
+                    id: id as u64,
+                    transform: Transform { scale: 1.0, translate_x: 0.0, translate_y: 0.0 },
+                    changed_mesh: Some(mesh),
+                });
+                continue;
+            }
+            if !large_enough(tile.bounds, scale) {
+                tile.cached = false;
+                continue;
+            }
+            let offset = camera.canvas_to_screen(&tile.origin, width, height);
+            if !on_screen(tile.bounds, offset, scale, width, height) {
+                tile.cached = false;
+                continue;
+            }
+            let Some(transform) = Transform::new(scale, offset) else {
+                tile.cached = false;
+                continue;
+            };
+            let visible: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, (stroke, stroke_offset))| {
+                let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + stroke_offset[axis % 2]);
+                (large_enough(bounds, scale) && on_screen(bounds, offset, scale, width, height)).then_some(i)
+            }).collect();
+            if visible.is_empty() {
+                tile.cached = false;
+                continue;
+            }
+            let changed = !tile.cached || tile.visible != visible;
+            if changed {
+                tile.mesh.clear();
+                for &i in &visible {
+                    let (stroke, offset) = &tile.strokes[i];
+                    tile.mesh.append_points(stroke.points(), *offset);
+                }
+                tile.visible = visible;
+                tile.cached = true;
+            }
+            output.push(VisibleTile {
+                id: id as u64,
+                transform,
+                changed_mesh: changed.then(|| tile.mesh.clone()),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(anchor: CanvasPos, length: f32, width: f32) -> Stroke {
+        let mut stroke = Stroke::new(anchor, width);
+        stroke.push(0.0, 0.0, None, 0);
+        stroke.push(length, 0.0, None, 10);
+        stroke
+    }
+
+    #[test]
+    fn unchanged_tile_reuses_buffers_and_pan_only_changes_transform() {
+        let mut scene = Scene::default();
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+        let mut camera = Camera::default();
+        let mut output = Vec::new();
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_some());
+        let pointer = scene.tiles[0].mesh.vertices.as_ptr();
+        camera.pan(10.0, 20.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_none());
+        assert_eq!(scene.tiles[0].mesh.vertices.as_ptr(), pointer);
+        assert_eq!(output[0].transform.translate_x, 510.0);
+        scene.add(line(CanvasPos::default(), 40.0, 2.0));
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output[0].changed_mesh.as_ref().unwrap().indices.len(), 120);
+    }
+
+    #[test]
+    fn offscreen_and_subpixel_strokes_produce_no_meshes() {
+        let mut scene = Scene::default();
+        scene.add(line(CanvasPos::default().shifted([10_000.0, 0.0]), 20.0, 2.0));
+        scene.add(line(CanvasPos::default(), 0.1, 0.1));
+        let mut output = Vec::new();
+        scene.frame(&Camera::default(), 1000.0, 800.0, &mut output);
+        assert!(output.is_empty());
+        assert!(scene.tiles.iter().all(|t| t.mesh.indices.is_empty()));
+    }
+
+    #[test]
+    fn growing_hidden_deep_scene_does_zero_drawing_work() {
+        let mut anchor = CanvasPos::default();
+        anchor.refine(21);
+        let mut scene = Scene::default();
+        let mut output = Vec::new();
+        for count in [1, 100, 10_000] {
+            for _ in 0..count { scene.add(line(anchor.clone(), 20.0, 2.0)); }
+            scene.frame(&Camera::default(), 1000.0, 800.0, &mut output);
+            assert!(output.is_empty());
+            assert!(scene.tiles.iter().all(|t| t.mesh.vertices.is_empty()));
+        }
+    }
+
+    #[test]
+    fn mixed_tile_rebuilds_when_small_stroke_disappears_and_when_revisited() {
+        let mut scene = Scene::default();
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+        scene.add(line(CanvasPos::default(), 0.1, 0.1));
+        let mut camera = Camera::default();
+        camera.zoom_at(0.0, 0.0, 20.0, 0.0, 0.0);
+        let mut output = Vec::new();
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output[0].changed_mesh.as_ref().unwrap().indices.len(), 120);
+        camera.zoom_at(0.0, 0.0, 0.05, 0.0, 0.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output[0].changed_mesh.as_ref().unwrap().indices.len(), 60);
+        camera.pan(10_000.0, 0.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output.is_empty());
+        camera.pan(-10_000.0, 0.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_some());
+    }
+
+    #[test]
+    fn fixed_seed_generates_ten_thousand_repeatable_strokes() {
+        let mut a = Scene::default();
+        let mut b = Scene::default();
+        a.load_scene(42, 10_000);
+        b.load_scene(42, 10_000);
+        assert_eq!(a.tiles.iter().map(|t| t.strokes.len()).sum::<usize>(), 10_000);
+        assert_eq!(a.tiles.len(), b.tiles.len());
+        for (a, b) in a.tiles.iter().zip(&b.tiles) {
+            assert_eq!(a.origin, b.origin);
+            assert_eq!(a.bounds, b.bounds);
+            for ((a, offset_a), (b, offset_b)) in a.strokes.iter().zip(&b.strokes) {
+                assert_eq!(a.points(), b.points());
+                assert_eq!(offset_a, offset_b);
+            }
+        }
+    }
+
+    #[test]
+    fn ten_thousand_strokes_use_at_most_sixty_four_cached_tiles() {
+        let mut scene = Scene::default();
+        scene.load_scene(42, 10_000);
+        let camera = Camera::default();
+        let mut output = Vec::new();
+        scene.frame(&camera, 1280.0, 720.0, &mut output);
+        assert!(!output.is_empty() && output.len() <= 64, "{} visible tiles", output.len());
+        assert_eq!(output.iter().map(|tile| tile.changed_mesh.as_ref().unwrap().indices.len()).sum::<usize>(), 600_000);
+        let tile_count = output.len();
+        scene.frame(&camera, 1280.0, 720.0, &mut output);
+        assert_eq!(output.len(), tile_count);
+        assert!(output.iter().all(|tile| tile.changed_mesh.is_none()));
+    }
+
+    #[test]
+    fn distant_strokes_in_one_block_keep_their_screen_positions() {
+        for block in [BigInt::from(0), BigInt::from(-256), BigInt::from(1) << 256usize] {
+            let origin = CanvasPos { cell: [block.clone(), block], ..CanvasPos::default() };
+            let camera = Camera { pos: origin.clone(), ..Camera::default() };
+            let anchors = [[240.75, 250.125], [1.25, 2.5]].map(|delta| origin.shifted(delta));
+            let mut scene = Scene::default();
+            for anchor in &anchors { scene.add(line(anchor.clone(), 10.0, 2.0)); }
+            let mut output = Vec::new();
+            scene.frame(&camera, 1280.0, 720.0, &mut output);
+            assert_eq!(output.len(), 1);
+            let tile = &output[0];
+            let mesh = tile.changed_mesh.as_ref().unwrap();
+            assert_eq!(mesh.indices.len(), 120);
+            for (vertices, anchor) in mesh.vertices.as_chunks::<52>().0.iter().zip(&anchors) {
+                for (endpoint, delta) in [[0.0, 0.0], [10.0, 0.0]].into_iter().enumerate() {
+                    let expected = camera.canvas_to_screen(&anchor.shifted(delta), 1280.0, 720.0);
+                    let start = endpoint * 4;
+                    let actual = [
+                        (vertices[start] + vertices[start + 2]) / 2.0 * tile.transform.scale + tile.transform.translate_x,
+                        (vertices[start + 1] + vertices[start + 3]) / 2.0 * tile.transform.scale + tile.transform.translate_y,
+                    ];
+                    let error = (actual[0] as f64 - expected[0]).hypot(actual[1] as f64 - expected[1]);
+                    assert!(error <= 0.5, "{actual:?} != {expected:?}: {error} px");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edge_of_an_old_stroke_stays_put_down_to_extreme_depth() {
+        let mut scene = Scene::default();
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+        let edge = CanvasPos::default().shifted([10.0, -1.0]);
+        let mut camera = Camera::default();
+        let mut output = Vec::new();
+        let mut cache = std::collections::HashMap::new();
+        for step in 0..=60 {
+            let [_, y] = camera.canvas_to_screen(&edge, 1000.0, 800.0);
+            if step > 0 { camera.zoom_at(510.0, y, 1e5, 1000.0, 800.0); }
+            let [_, y] = camera.canvas_to_screen(&edge, 1000.0, 800.0);
+            assert!((y - 399.0).abs() < 50.0, "edge left the screen at 1e{}: {y}", step * 5);
+            scene.frame(&camera, 1000.0, 800.0, &mut output);
+            let triangles = drawn(&output, &mut cache);
+            let x = if step == 0 { 505.0 } else { 100.0 };
+            for x in [x, 510.0] {
+                assert!(covered(&triangles, [x, y + 0.5]), "ink missing below the edge at 1e{}", step * 5);
+                assert!(!covered(&triangles, [x, y - 0.5]), "ink above the edge at 1e{}", step * 5);
+            }
+            if step > 2 {
+                assert!(triangles.iter().flatten().all(|p| p[0].abs() < 1100.0 && p[1].abs() < 1100.0));
+            }
+        }
+    }
+}

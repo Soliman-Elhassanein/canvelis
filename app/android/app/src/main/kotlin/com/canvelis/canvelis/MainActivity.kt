@@ -1,0 +1,253 @@
+package com.canvelis.canvelis
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.ViewGroup
+import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
+import androidx.graphics.surface.SurfaceControlCompat
+import androidx.input.motionprediction.MotionEventPredictor
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executor
+
+class MainActivity : FlutterActivity() {
+    private data class Point(val x: Float, val y: Float, val pressure: Float)
+    private data class Batch(
+        val points: List<Point>,
+        val predicted: List<Point>,
+        val samples: List<Map<String, Any?>>,
+    )
+
+    private lateinit var channel: MethodChannel
+    private lateinit var surface: SurfaceView
+    private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
+    private var predictor: MotionEventPredictor? = null
+    private var enabled = false
+    private var prediction = false
+    private var activePointer: Int? = null
+    private var gesture = false
+    private var penMode = false
+    private val points = mutableListOf<Point>()
+    private val renderedSamples = mutableListOf<Map<String, Any?>>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ink_layer")
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setEnabled" -> {
+                    enabled = call.arguments as Boolean
+                    clearInk(force = true)
+                    result.success(null)
+                }
+                "setPrediction" -> {
+                    prediction = call.arguments as Boolean
+                    predictor = if (prediction) MotionEventPredictor.newInstance(surface) else null
+                    if (enabled && points.isNotEmpty()) render(emptyList(), emptyList())
+                    result.success(null)
+                }
+                "clear" -> {
+                    clearInk(force = false)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        surface = SurfaceView(this).apply {
+            setZOrderOnTop(true)
+            holder.setFormat(PixelFormat.TRANSLUCENT)
+            isClickable = false
+            isFocusable = false
+        }
+        addContentView(surface, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        renderer = CanvasFrontBufferedRenderer(surface,
+            object : CanvasFrontBufferedRenderer.Callback<Batch> {
+                override fun onDrawFrontBufferedLayer(
+                    canvas: Canvas, width: Int, height: Int, param: Batch,
+                ) {
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                    drawLine(canvas, param.points)
+                    drawLine(canvas, param.predicted)
+                    renderedSamples.addAll(param.samples)
+                }
+
+                override fun onDrawMultiBufferedLayer(
+                    canvas: Canvas, width: Int, height: Int, params: Collection<Batch>,
+                ) {
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                }
+
+                override fun onFrontBufferedLayerRenderComplete(
+                    frontBufferedLayerSurfaceControl: SurfaceControlCompat,
+                    transaction: SurfaceControlCompat.Transaction,
+                ) {
+                    val samples = renderedSamples.toList()
+                    renderedSamples.clear()
+                    if (samples.isEmpty()) return
+                    transaction.addTransactionCommittedListener(Executor { it.run() },
+                        object : SurfaceControlCompat.TransactionCommittedListener {
+                            override fun onTransactionCommitted() {
+                                val commitUs = System.nanoTime() / 1000
+                                val committed = samples.map { it + ("commit_us" to commitUs) }
+                                runOnUiThread { channel.invokeMethod("samples", committed) }
+                            }
+                        })
+                }
+            })
+    }
+
+    private fun drawLine(canvas: Canvas, line: List<Point>) {
+        for (index in line.indices) {
+            val point = line[index]
+            paint.strokeWidth = resources.displayMetrics.density *
+                3f * point.pressure.coerceIn(0f, 1f)
+            if (index == 0) {
+                canvas.drawPoint(point.x, point.y, paint)
+            } else {
+                val previous = line[index - 1]
+                canvas.drawLine(previous.x, previous.y, point.x, point.y, paint)
+            }
+        }
+    }
+
+    private fun render(samples: List<Map<String, Any?>>, predicted: List<Point>) {
+        renderer?.renderFrontBufferedLayer(Batch(points.toList(), predicted, samples))
+    }
+
+    private fun clearInk(force: Boolean) {
+        if (!force && activePointer != null) return
+        points.clear()
+        activePointer = null
+        gesture = false
+        renderer?.clear()
+        predictor = if (prediction && ::surface.isInitialized)
+            MotionEventPredictor.newInstance(surface) else null
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val arrivalUs = System.nanoTime() / 1000
+        if ((0 until event.pointerCount).any { event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS }) {
+            if (!penMode && activePointer != null) clearInk(force = true)
+            penMode = true
+        }
+        if (enabled && ::surface.isInitialized) readSamples(event, arrivalUs)
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun readSamples(event: MotionEvent, arrivalUs: Long) {
+        val action = event.actionMasked
+        val index = event.actionIndex
+        val location = IntArray(2)
+        surface.getLocationOnScreen(location)
+        val offsetX = event.rawX - event.x - location[0]
+        val offsetY = event.rawY - event.y - location[1]
+        val density = resources.displayMetrics.density
+        if (action == MotionEvent.ACTION_DOWN ||
+            (action == MotionEvent.ACTION_POINTER_DOWN &&
+                event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS)) {
+            gesture = false
+            points.clear()
+            val topInset = surface.rootWindowInsets?.systemWindowInsetTop ?: 0
+            val inCanvas = event.y + offsetY >= topInset + 48 * density &&
+                event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
+            activePointer = if (inCanvas &&
+                (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))
+                event.getPointerId(index) else null
+            predictor = if (prediction) MotionEventPredictor.newInstance(surface) else null
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN &&
+            activePointer?.let { event.findPointerIndex(it) }?.let {
+                it >= 0 && event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER
+            } == true) {
+            gesture = true
+            clearInk(force = true)
+            gesture = true
+        }
+        if (prediction) predictor?.record(event)
+        val inkSamples = mutableListOf<Map<String, Any?>>()
+        val otherSamples = mutableListOf<Map<String, Any?>>()
+        fun sample(pointerIndex: Int, history: Int?, phase: String) {
+            val pointer = event.getPointerId(pointerIndex)
+            val x = (if (history == null) event.getX(pointerIndex)
+                else event.getHistoricalX(pointerIndex, history)) + offsetX
+            val y = (if (history == null) event.getY(pointerIndex)
+                else event.getHistoricalY(pointerIndex, history)) + offsetY
+            val pressure = if (history == null) event.getPressure(pointerIndex)
+                else event.getHistoricalPressure(pointerIndex, history)
+            val time = if (history == null) event.eventTime else event.getHistoricalEventTime(history)
+            val record = mapOf<String, Any?>(
+                "pointer" to pointer, "phase" to phase,
+                "x" to x / density, "y" to y / density, "pressure" to pressure,
+                "time_us" to time * 1000, "arrival_us" to arrivalUs, "commit_us" to null)
+            if (!gesture && pointer == activePointer) {
+                if (phase != "cancel") points.add(Point(x, y, pressure))
+                inkSamples.add(record)
+            } else {
+                otherSamples.add(record)
+            }
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            for (history in 0 until event.historySize) {
+                for (pointer in 0 until event.pointerCount) sample(pointer, history, "move")
+            }
+            for (pointer in 0 until event.pointerCount) sample(pointer, null, "move")
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            for (pointer in 0 until event.pointerCount) sample(pointer, null, "cancel")
+        } else if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            sample(index, null, "down")
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            sample(index, null, "up")
+        }
+        val predicted = mutableListOf<Point>()
+        if (prediction && activePointer != null && action == MotionEvent.ACTION_MOVE) {
+            val future = predictor?.predict()
+            if (future != null) {
+                val pointer = future.findPointerIndex(activePointer!!)
+                if (pointer >= 0) {
+                    points.lastOrNull()?.let { predicted.add(it) }
+                    for (history in 0 until future.historySize) {
+                        predicted.add(Point(future.getHistoricalX(pointer, history) + offsetX,
+                            future.getHistoricalY(pointer, history) + offsetY,
+                            future.getHistoricalPressure(pointer, history)))
+                    }
+                    predicted.add(Point(future.getX(pointer) + offsetX,
+                        future.getY(pointer) + offsetY, future.getPressure(pointer)))
+                }
+                future.recycle()
+            }
+        }
+        if (inkSamples.isNotEmpty()) render(inkSamples, predicted)
+        if (otherSamples.isNotEmpty()) channel.invokeMethod("samples", otherSamples)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+            (action == MotionEvent.ACTION_POINTER_UP && event.getPointerId(index) == activePointer)) {
+            activePointer = null
+        }
+    }
+
+    override fun onPause() {
+        clearInk(force = true)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        renderer?.release(cancelPending = true)
+        renderer = null
+        channel.setMethodCallHandler(null)
+        super.onDestroy()
+    }
+}
