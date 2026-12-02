@@ -15,6 +15,12 @@
 
 For changes you can see, add screenshots on a phone (375px), a tablet and a desktop.
 
+## Releases
+
+A developer runs **Actions > Release > Run workflow** on `production` with the new version. It builds
+the Windows, Linux and Android downloads and attaches them to a draft release, which the developer
+reviews, writes notes for and publishes.
+
 ## Commit messages
 
 Describe the change in plain words, in the imperative ("Fix stroke gaps at deep zoom").

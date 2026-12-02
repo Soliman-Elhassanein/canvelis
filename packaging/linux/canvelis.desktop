@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Canvelis
+Comment=Handwriting and drawing on a canvas you can zoom into forever
+Exec=canvelis
+Icon=canvelis
+Categories=Graphics;Office;
+StartupWMClass=com.canvelis.canvelis
+Terminal=false

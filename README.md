@@ -1,20 +1,31 @@
 # Canvelis
 
-Canvelis is an open-source handwriting and drawing app with an infinite canvas you can zoom into
-without limit, with strokes that stay exact at any zoom level.
+**Handwriting and drawing on a canvas with no edges, that you can zoom into forever.**
 
-> **Status: early development.** What is here today is a test build that measures drawing speed and
-> deep zoom. It is not ready for notes yet, and there are no releases yet.
+[Download](https://github.com/Soliman-Elhassanein/canvelis/releases/latest) ·
+[Report a problem](https://github.com/Soliman-Elhassanein/canvelis/issues) ·
+[Contribute](CONTRIBUTING.md)
 
-## Check a change
+> **Early preview.** Canvelis is in early development. Today you can draw with a pen, finger or mouse,
+> move around and zoom in as far as you like. It is not ready for everyday notes yet.
 
-```sh
-node scripts/install-hooks.mjs   # once per clone
-node scripts/gates.mjs           # every check a change must pass
-```
+## Download
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes reach `staging` and `production`.
+Get the latest version from [Releases](https://github.com/Soliman-Elhassanein/canvelis/releases/latest).
+
+| Device | File |
+|---|---|
+| Windows 10 and 11 | `canvelis-…-windows-x64-setup.exe` (installer) or `.zip` |
+| Linux (Ubuntu, Debian) | `canvelis-…-linux-amd64.deb` |
+| Linux (others) | `canvelis-…-linux-x64.tar.gz`: unpack it and run `canvelis` |
+| Android | `canvelis-…-android.apk` |
+
+macOS, iPhone, iPad and a web version are planned.
+
+**Windows** may warn that the installer is from an unknown publisher, because it is not code-signed
+yet. Choose **More info**, then **Run anyway**.
+**Android** asks you to allow installs from your browser or file manager the first time.
 
 ## License
 
-[MIT](LICENSE)
+Canvelis is free and open source under the [MIT license](LICENSE).
