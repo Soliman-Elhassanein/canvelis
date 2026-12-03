@@ -56,6 +56,14 @@ impl Core {
 
     pub fn invalidate_tiles(&mut self) { self.scene.invalidate_tiles(); }
 
+    pub fn defer_meshes(&mut self, tiles: Vec<u64>) { self.scene.deferred = tiles.into_iter().collect(); }
+
+    pub fn visible_tiles(&mut self) -> Vec<VisibleTile> {
+        let mut tiles = Vec::new();
+        self.scene.frame(&self.camera, self.viewport[0], self.viewport[1], &mut tiles);
+        tiles
+    }
+
     pub fn pointer_down(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
         if !x.is_finite() || !y.is_finite() || self.active.is_some() { return; }
         let anchor = self.camera.screen_to_canvas(x, y, self.viewport[0], self.viewport[1])
@@ -142,6 +150,12 @@ fn core() -> &'static Mutex<Core> {
 pub fn load_scene(seed: u64, strokes: u32) { core().lock().unwrap().load_scene(seed, strokes); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn invalidate_tiles() { core().lock().unwrap().invalidate_tiles(); }
+/// Committed meshes for these tiles are not built until they leave the set.
+#[flutter_rust_bridge::frb(sync)]
+pub fn defer_meshes(tiles: Vec<u64>) { core().lock().unwrap().defer_meshes(tiles); }
+/// The visible tiles at the last frame's camera and viewport, with any meshes not yet sent.
+#[flutter_rust_bridge::frb(sync)]
+pub fn visible_tiles() -> Vec<VisibleTile> { core().lock().unwrap().visible_tiles() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn pointer_down(id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
     core().lock().unwrap().pointer_down(id, x, y, pressure, t_us);
@@ -255,6 +269,53 @@ pub fn deep_zoom_checks() -> Vec<CheckResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverse_navigation_preserves_crossing_strokes_at_all_checkpoints() {
+        let mut core = Core::default();
+        let [width, height] = [1000.0, 800.0];
+        let [x, y] = [573.25, 331.75];
+        let endpoints = [[430.0, 380.0], [570.0, 420.0],
+            [460.0, 450.0], [540.0, 350.0]];
+        core.frame(width, height, 16_667);
+        for (index, pair) in endpoints.as_chunks::<2>().0.iter().enumerate() {
+            let id = index as u64;
+            core.pointer_down(id, pair[0][0], pair[0][1], None, 0);
+            core.pointer_move(id, pair[1][0], pair[1][1], None, 10_000);
+            core.pointer_up(id, 20_000);
+        }
+        let mut cache = HashMap::new();
+        let reference = drawn(&core.frame(width, height, 16_667).tiles, &mut cache);
+        assert!(!reference.is_empty());
+        let mut max_error: f64 = 0.0;
+        for (step, count) in [(0.1_f64, 1), (1e-5, 10), (1e5, 10), (1e5, 20)] {
+            for _ in 0..10 {
+                let anchor = core.camera.screen_to_canvas(x, y, width, height);
+                for _ in 0..count { core.zoom_at(x, y, step); }
+                let at_depth = core.camera.canvas_to_screen(&anchor, width, height);
+                assert!((at_depth[0] - x).hypot(at_depth[1] - y) <= 0.5);
+                core.pan(64.25, -32.5);
+                core.frame(width, height, 16_667);
+                core.pan(-64.25, 32.5);
+                for _ in 0..count { core.zoom_at(x, y, 1.0 / step); }
+                let returned = drawn(&core.frame(width, height, 16_667).tiles, &mut cache);
+                assert_eq!(reference.len(), returned.len());
+                for (before, after) in reference.iter().flatten().zip(returned.iter().flatten()) {
+                    let error = (before[0] - after[0]).hypot(before[1] - after[1]);
+                    assert!(error.is_finite());
+                    max_error = max_error.max(error);
+                }
+            }
+        }
+        eprintln!("maximum return error: {max_error} px");
+        assert!(max_error <= 0.5);
+        for step in [1e-5_f64, 1e5] {
+            let mut camera = Camera::default();
+            for _ in 0..21 { camera.zoom_at(x, y, step, width, height); }
+            assert!((camera.view_level as f64 * 16.0 + camera.zoom.log2()
+                - 21.0 * step.log2()).abs() <= 1e-9);
+        }
+    }
 
     #[test]
     fn cancel_drops_live_ink_without_committing_it() {

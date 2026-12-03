@@ -200,6 +200,19 @@ void main() {
     expect(frames.map((row) => row['build_start_us']), [100, 200]);
   });
 
+  test('a timing shared by two cutoffs cannot score either frame', () {
+    final records = RunRecords();
+    frame(records, 90, cutoffUs: 105);
+    frame(records, 90, cutoffUs: 110);
+    records.timings([timing(90)]);
+    expect(records.lines.map((row) => row['timing_status']), [
+      'ambiguous', 'ambiguous',
+    ]);
+    expect(records.lines.map((row) => row['cutoff_to_handoff_us']), [
+      null, null,
+    ]);
+  });
+
   test('cutoffs at either build boundary match independently of vsync', () {
     for (final cutoff in [100, 115, 130]) {
       final records = RunRecords();
@@ -291,6 +304,22 @@ void main() {
       expect(row['error_px'], isNull);
       expect(row['null_reason']['error_px'], 'non-finite error');
     }
+  });
+
+  test('an aborted window drains its last recorded cutoff before raw export', () async {
+    final records = RunRecords();
+    frame(records, 90);
+    final rawLineCount = records.lines.length;
+    await records.drainTimings(pump: (_) async {
+      frame(records, 190, cutoffUs: 200);
+      records.timings([timing(90)]);
+    });
+    final rows = records.jsonLines(lineCount: rawLineCount).trim().split('\n')
+      .map((line) => jsonDecode(line) as Map<String, Object?>).toList();
+    expect(rows, hasLength(1));
+    expect(rows.single['timing_status'], 'matched');
+    expect(rows.single['cutoff_to_handoff_us'], 80);
+    expect(records.lines.last['timing_status'], 'unmatched');
   });
 
   test('export waits for pending timings and excludes frames pumped while waiting', () async {

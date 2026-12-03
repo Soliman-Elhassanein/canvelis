@@ -123,6 +123,7 @@ impl Stroke {
     }
 
     pub fn points(&self) -> &[Point] { &self.points }
+    pub(crate) fn into_points(self) -> Box<[Point]> { self.points.into_boxed_slice() }
     pub fn is_finished(&self) -> bool { self.finished }
     pub fn finish(&mut self) { self.finished = true; }
 
