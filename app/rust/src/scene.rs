@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 use num_bigint::BigInt;
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
 #[cfg(test)]
 use crate::exact::{covered, drawn};
-use crate::stroke::{Mesh, Stroke};
+use crate::stroke::{Mesh, Point, Stroke};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
@@ -27,11 +27,19 @@ pub struct VisibleTile {
     pub id: u64,
     pub transform: Transform,
     pub changed_mesh: Option<Mesh>,
+    /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
+    pub bounds: Vec<f32>,
+}
+
+struct TileStroke {
+    points: Box<[Point]>,
+    offset: [f32; 2],
+    bounds: [f32; 4],
 }
 
 struct Tile {
     origin: CanvasPos,
-    strokes: Vec<(Stroke, [f32; 2])>,
+    strokes: Vec<TileStroke>,
     bounds: [f32; 4],
     visible: Vec<usize>,
     mesh: Mesh,
@@ -41,10 +49,14 @@ struct Tile {
 #[derive(Default)]
 pub struct Scene {
     tiles: Vec<Tile>,
-    cells: HashMap<(i64, [BigInt; 2]), usize>,
+    last_block: Option<(i64, [BigInt; 2])>,
+    /// Tiles whose meshes are not built while another source draws them; they stay
+    /// uncached, so the first frame after leaving this set sends their mesh.
+    pub deferred: HashSet<u64>,
 }
 
 const MAGNIFIED: f64 = 1024.0;
+const STROKES_PER_TILE: usize = 512;
 
 pub(crate) fn large_enough(bounds: [f32; 4], scale: f64) -> bool {
     ((bounds[2] as f64 - bounds[0] as f64).max(bounds[3] as f64 - bounds[1] as f64)) * scale >= 1.0
@@ -58,13 +70,12 @@ pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f
 }
 
 impl Scene {
-    pub fn add(&mut self, mut stroke: Stroke) {
+    pub fn add(&mut self, stroke: Stroke) {
         if stroke.points().is_empty() { return; }
-        stroke.finish();
         let key = (stroke.anchor.level, std::array::from_fn(|axis| &stroke.anchor.cell[axis] >> 8usize));
-        let next = self.tiles.len();
-        let index = *self.cells.entry(key).or_insert(next);
-        if index == next {
+        if self.last_block.as_ref() != Some(&key)
+            || self.tiles.last().is_some_and(|tile| tile.strokes.len() == STROKES_PER_TILE) {
+            self.last_block = Some(key);
             let mut origin = stroke.anchor.clone();
             origin.offset = [0.0; 2];
             self.tiles.push(Tile {
@@ -73,13 +84,15 @@ impl Scene {
                 visible: Vec::new(), mesh: Mesh::default(), cached: false,
             });
         }
-        let tile = &mut self.tiles[index];
+        self.deferred.remove(&(self.tiles.len() as u64 - 1));
+        let tile = self.tiles.last_mut().unwrap();
         let offset = stroke.anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
+        let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + offset[axis % 2]);
         for axis in 0..2 {
-            tile.bounds[axis] = tile.bounds[axis].min(stroke.bounds[axis] + offset[axis]);
-            tile.bounds[axis + 2] = tile.bounds[axis + 2].max(stroke.bounds[axis + 2] + offset[axis]);
+            tile.bounds[axis] = tile.bounds[axis].min(bounds[axis]);
+            tile.bounds[axis + 2] = tile.bounds[axis + 2].max(bounds[axis + 2]);
         }
-        tile.strokes.push((stroke, offset));
+        tile.strokes.push(TileStroke { points: stroke.into_points(), offset, bounds });
     }
 
     pub fn load_scene(&mut self, seed: u64, count: u32) {
@@ -89,11 +102,18 @@ impl Scene {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (state >> 32) as u32 as f64 / u32::MAX as f64
         };
+        let mut blocks: [Vec<[f64; 4]>; 16] = std::array::from_fn(|_| Vec::new());
         for _ in 0..count {
-            let anchor = CanvasPos::default().shifted([random() * 900.0 - 450.0, random() * 700.0 - 350.0]);
-            let mut stroke = Stroke::new(anchor, 2.0);
+            let x = random() * 900.0 - 450.0;
+            let y = random() * 700.0 - 350.0;
+            let column = (x / 256.0).floor() as i32 + 2;
+            let row = (y / 256.0).floor() as i32 + 2;
+            blocks[(row * 4 + column) as usize].push([x, y, random() * 12.0 + 2.0, random() * 12.0 - 6.0]);
+        }
+        for [x, y, dx, dy] in blocks.into_iter().flatten() {
+            let mut stroke = Stroke::new(CanvasPos::default().shifted([x, y]), 2.0);
             stroke.push(0.0, 0.0, None, 0);
-            stroke.push((random() * 12.0 + 2.0) as f32, (random() * 12.0 - 6.0) as f32, None, 10_000);
+            stroke.push(dx as f32, dy as f32, None, 10_000);
             self.add(stroke);
         }
     }
@@ -112,11 +132,10 @@ impl Scene {
                 if !view.overlaps(tile.bounds) { continue; }
                 let mut mesh = Mesh::default();
                 let mut stroke_mesh = Mesh::default();
-                for (stroke, offset) in &tile.strokes {
-                    let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + offset[axis % 2]);
-                    if !view.overlaps(bounds) { continue; }
+                for stroke in &tile.strokes {
+                    if !view.overlaps(stroke.bounds) { continue; }
                     stroke_mesh.clear();
-                    stroke_mesh.append_points(stroke.points(), *offset);
+                    stroke_mesh.append_points(&stroke.points, stroke.offset);
                     view.append_clipped(&stroke_mesh, &mut mesh);
                 }
                 if mesh.indices.is_empty() { continue; }
@@ -124,6 +143,7 @@ impl Scene {
                     id: id as u64,
                     transform: Transform { scale: 1.0, translate_x: 0.0, translate_y: 0.0 },
                     changed_mesh: Some(mesh),
+                    bounds: vec![0.0, 0.0, width as f32, height as f32],
                 });
                 continue;
             }
@@ -140,20 +160,26 @@ impl Scene {
                 tile.cached = false;
                 continue;
             };
-            let visible: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, (stroke, stroke_offset))| {
-                let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + stroke_offset[axis % 2]);
-                (large_enough(bounds, scale) && on_screen(bounds, offset, scale, width, height)).then_some(i)
+            let visible: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, stroke)| {
+                (large_enough(stroke.bounds, scale) &&
+                    on_screen(stroke.bounds, offset, scale, width, height)).then_some(i)
             }).collect();
             if visible.is_empty() {
                 tile.cached = false;
                 continue;
             }
+            let bounds: Vec<f32> = (0..4).map(|i| (tile.bounds[i] as f64 * scale + offset[i % 2]) as f32).collect();
             let changed = !tile.cached || tile.visible != visible;
+            if changed && self.deferred.contains(&(id as u64)) {
+                tile.cached = false;
+                output.push(VisibleTile { id: id as u64, transform, changed_mesh: None, bounds });
+                continue;
+            }
             if changed {
                 tile.mesh.clear();
                 for &i in &visible {
-                    let (stroke, offset) = &tile.strokes[i];
-                    tile.mesh.append_points(stroke.points(), *offset);
+                    let stroke = &tile.strokes[i];
+                    tile.mesh.append_points(&stroke.points, stroke.offset);
                 }
                 tile.visible = visible;
                 tile.cached = true;
@@ -162,6 +188,7 @@ impl Scene {
                 id: id as u64,
                 transform,
                 changed_mesh: changed.then(|| tile.mesh.clone()),
+                bounds,
             });
         }
     }
@@ -195,6 +222,33 @@ mod tests {
         scene.add(line(CanvasPos::default(), 40.0, 2.0));
         scene.frame(&camera, 1000.0, 800.0, &mut output);
         assert_eq!(output[0].changed_mesh.as_ref().unwrap().indices.len(), 120);
+    }
+
+    #[test]
+    fn returning_to_an_older_block_keeps_global_stroke_order() {
+        let mut scene = Scene::default();
+        let first = CanvasPos::default().shifted([250.0, 0.0]);
+        let second = CanvasPos::default().shifted([260.0, 0.0]);
+        scene.add(line(first.clone(), 40.0, 2.0));
+        scene.add(line(second, 30.0, 4.0));
+        let mut camera = Camera::default();
+        let mut output = Vec::new();
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output.len(), 2);
+        scene.add(line(first, 20.0, 6.0));
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output.iter().map(|tile| tile.id).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(output[..2].iter().all(|tile| tile.changed_mesh.is_none()));
+        let newest = output[2].changed_mesh.as_ref().unwrap();
+        assert_eq!(newest.indices.len(), 60);
+        assert_eq!(newest.vertices[1].abs(), 3.0);
+        camera.pan(2000.0, 0.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output.is_empty());
+        camera.pan(-2000.0, 0.0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert_eq!(output.iter().map(|tile| tile.id).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(output.iter().all(|tile| tile.changed_mesh.is_some()));
     }
 
     #[test]
@@ -254,9 +308,9 @@ mod tests {
         for (a, b) in a.tiles.iter().zip(&b.tiles) {
             assert_eq!(a.origin, b.origin);
             assert_eq!(a.bounds, b.bounds);
-            for ((a, offset_a), (b, offset_b)) in a.strokes.iter().zip(&b.strokes) {
-                assert_eq!(a.points(), b.points());
-                assert_eq!(offset_a, offset_b);
+            for (a, b) in a.strokes.iter().zip(&b.strokes) {
+                assert_eq!(a.points, b.points);
+                assert_eq!(a.offset, b.offset);
             }
         }
     }
@@ -329,5 +383,27 @@ mod tests {
                 assert!(triangles.iter().flatten().all(|p| p[0].abs() < 1100.0 && p[1].abs() < 1100.0));
             }
         }
+    }
+
+    #[test]
+    fn deferred_tile_sends_no_mesh_until_released_or_edited() {
+        let mut scene = Scene::default();
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+        let camera = Camera::default();
+        let mut output = Vec::new();
+        scene.deferred.insert(0);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_none());
+        assert!(output[0].bounds[0] < output[0].bounds[2]);
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_none());
+        scene.deferred.clear();
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_some());
+
+        scene.deferred.insert(0);
+        scene.add(line(CanvasPos::default().shifted([5.0, 5.0]), 20.0, 2.0));
+        scene.frame(&camera, 1000.0, 800.0, &mut output);
+        assert!(output[0].changed_mesh.is_some(), "an edited tile must not stay deferred");
     }
 }

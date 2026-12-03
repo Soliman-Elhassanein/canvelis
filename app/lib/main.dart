@@ -15,7 +15,11 @@ import 'src/rust/frb_generated.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  core.loadScene(seed: BigInt.from(42), strokes: 10000);
+  startCanvasSession();
+}
+
+void startCanvasSession() {
+  core.loadScene(seed: BigInt.zero, strokes: 0);
   runApp(const SpikeApp());
 }
 
@@ -27,10 +31,11 @@ class SpikeApp extends StatelessWidget {
 }
 
 class CanvasScreen extends StatefulWidget {
-  const CanvasScreen({super.key, this.records, this.inkLayer = true});
+  const CanvasScreen({super.key, this.records, this.inkLayer = true, this.pictures});
 
   final RunRecords? records;
   final bool inkLayer;
+  final TilePictures? pictures;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -40,7 +45,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _queue = InputQueue();
   late final CanvasInput _input;
-  final _pictures = TilePictures();
+  late final _pictures = widget.pictures ?? TilePictures();
   late final RunRecords _records;
   late final InkLayer _ink;
   final _finishedCutoffs = <int>[];

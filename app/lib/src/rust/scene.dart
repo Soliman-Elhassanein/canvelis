@@ -37,14 +37,19 @@ class VisibleTile {
   final Transform transform;
   final Mesh? changedMesh;
 
+  /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
+  final Float32List bounds;
+
   const VisibleTile({
     required this.id,
     required this.transform,
     this.changedMesh,
+    required this.bounds,
   });
 
   @override
-  int get hashCode => id.hashCode ^ transform.hashCode ^ changedMesh.hashCode;
+  int get hashCode =>
+      id.hashCode ^ transform.hashCode ^ changedMesh.hashCode ^ bounds.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -53,5 +58,6 @@ class VisibleTile {
           runtimeType == other.runtimeType &&
           id == other.id &&
           transform == other.transform &&
-          changedMesh == other.changedMesh;
+          changedMesh == other.changedMesh &&
+          bounds == other.bounds;
 }

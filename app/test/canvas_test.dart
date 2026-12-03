@@ -15,7 +15,7 @@ Mesh triangles(List<double> positions) => Mesh(
 FrameOut tileFrame(Mesh? mesh, {double scale = 1, double x = 0}) => FrameOut(
   tiles: [VisibleTile(id: BigInt.one,
     transform: Transform(scale: scale, translateX: x, translateY: 0),
-    changedMesh: mesh)],
+    changedMesh: mesh, bounds: Float32List(4))],
   activeMesh: triangles([]),
 );
 

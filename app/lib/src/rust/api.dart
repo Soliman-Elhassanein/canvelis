@@ -11,12 +11,19 @@ import 'stroke.dart';
 // These functions are ignored because they are not marked as `pub`: `core`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `cancel_stroke`, `default`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `set_prediction`, `zoom_at`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `set_prediction`, `visible_tiles`, `zoom_at`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
 
 void invalidateTiles() => RustLib.instance.api.crateApiInvalidateTiles();
+
+/// Committed meshes for these tiles are not built until they leave the set.
+void deferMeshes({required Uint64List tiles}) =>
+    RustLib.instance.api.crateApiDeferMeshes(tiles: tiles);
+
+/// The visible tiles at the last frame's camera and viewport, with any meshes not yet sent.
+List<VisibleTile> visibleTiles() => RustLib.instance.api.crateApiVisibleTiles();
 
 void pointerDown({
   required BigInt id,
