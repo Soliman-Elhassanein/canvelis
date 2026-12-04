@@ -1,8 +1,12 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use crate::canvas_file::{self, CanvasHandle, CreateError, OpenError, RenameError, SaveOutcome};
 use crate::coords::{cell_scale, Camera};
-use crate::document::{self, DocumentTile};
+use crate::document::{self, DocumentClass, DocumentTile};
 use crate::exact::{covered, drawn};
+use crate::preview::{self, PreviewOut};
+use crate::readout;
 use crate::scene::{large_enough, on_screen, Change, EraseMode, Scene, Transform, VisibleTile};
 use crate::stroke::{Mesh, Stroke, MAX_SMOOTHING, PEN_WIDTH_PX};
 
@@ -197,6 +201,22 @@ impl Core {
         self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]);
     }
 
+    pub fn home(&mut self) {
+        self.camera = Camera::default();
+    }
+
+    pub fn new_canvas(&mut self) {
+        self.load_scene(0, 0);
+    }
+
+    pub fn magnification_log10(&self) -> f64 {
+        readout::magnification_log10(&self.camera)
+    }
+
+    pub fn zoom_readout(&self) -> String {
+        readout::zoom_readout(&self.camera)
+    }
+
     pub fn set_prediction(&mut self, on: bool) { self.prediction = on; }
 
     /// The committed tiles as of the last completed edit, for saving without copying any
@@ -303,6 +323,12 @@ pub fn pan(dx: f64, dy: f64) { core().lock().unwrap().pan(dx, dy); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_at(x: f64, y: f64, factor: f64) { core().lock().unwrap().zoom_at(x, y, factor); }
 #[flutter_rust_bridge::frb(sync)]
+pub fn home() { core().lock().unwrap().home(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn new_canvas() { core().lock().unwrap().new_canvas(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn zoom_readout() -> String { core().lock().unwrap().zoom_readout() }
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_tool(tool: Tool) { core().lock().unwrap().set_tool(tool); }
@@ -337,6 +363,196 @@ pub fn open_document(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let (canvas_id, camera, tiles) = document::parse(&bytes)?;
     core().lock().unwrap().open_decoded(camera, tiles);
     Ok(canvas_id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenStatus {
+    Ok,
+    NotFound,
+    Denied,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpenFileOut {
+    pub status: OpenStatus,
+    pub bytes: Vec<u8>,
+    pub handle: Option<CanvasHandle>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateStatus {
+    Ok,
+    Exists,
+    Unsupported,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct CreateFileOut {
+    pub status: CreateStatus,
+    pub handle: Option<CanvasHandle>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    Saved,
+    Gone,
+    Replaced,
+    Modified,
+    ReadOnly,
+    Conflict,
+    Unsupported,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct SaveFileOut {
+    pub status: SaveStatus,
+    pub handle: Option<CanvasHandle>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameStatus {
+    Ok,
+    Taken,
+    Invalid,
+    Unsupported,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct RenameFileOut {
+    pub status: RenameStatus,
+    pub handle: Option<CanvasHandle>,
+    pub message: Option<String>,
+}
+
+pub fn canvas_file_open(path: String) -> OpenFileOut {
+    match canvas_file::open(Path::new(&path)) {
+        Ok(opened) => OpenFileOut {
+            status: OpenStatus::Ok,
+            bytes: opened.bytes,
+            handle: Some(opened.handle),
+            message: None,
+        },
+        Err(OpenError::NotFound) => OpenFileOut {
+            status: OpenStatus::NotFound,
+            bytes: Vec::new(),
+            handle: None,
+            message: None,
+        },
+        Err(OpenError::Denied) => OpenFileOut {
+            status: OpenStatus::Denied,
+            bytes: Vec::new(),
+            handle: None,
+            message: Some("permission denied".into()),
+        },
+        Err(OpenError::Other(msg)) => OpenFileOut {
+            status: OpenStatus::Other,
+            bytes: Vec::new(),
+            handle: None,
+            message: Some(msg),
+        },
+    }
+}
+
+pub fn canvas_file_create(path: String, bytes: Vec<u8>, journal_dir: String) -> CreateFileOut {
+    match canvas_file::create(Path::new(&path), &bytes, Path::new(&journal_dir)) {
+        Ok(handle) => CreateFileOut {
+            status: CreateStatus::Ok,
+            handle: Some(handle),
+            message: None,
+        },
+        Err(CreateError::Exists) => CreateFileOut {
+            status: CreateStatus::Exists,
+            handle: None,
+            message: None,
+        },
+        Err(CreateError::Unsupported) => CreateFileOut {
+            status: CreateStatus::Unsupported,
+            handle: None,
+            message: None,
+        },
+        Err(CreateError::Failed(msg)) => CreateFileOut {
+            status: CreateStatus::Failed,
+            handle: None,
+            message: Some(msg),
+        },
+    }
+}
+
+pub fn canvas_file_save(handle: CanvasHandle, bytes: Vec<u8>, journal_dir: String) -> SaveFileOut {
+    match canvas_file::save(&handle, &bytes, Path::new(&journal_dir)) {
+        SaveOutcome::Saved(updated) => SaveFileOut {
+            status: SaveStatus::Saved,
+            handle: Some(updated),
+            message: None,
+        },
+        SaveOutcome::Gone => SaveFileOut { status: SaveStatus::Gone, handle: None, message: None },
+        SaveOutcome::Replaced => SaveFileOut { status: SaveStatus::Replaced, handle: None, message: None },
+        SaveOutcome::Modified => SaveFileOut { status: SaveStatus::Modified, handle: None, message: None },
+        SaveOutcome::ReadOnly => SaveFileOut { status: SaveStatus::ReadOnly, handle: None, message: None },
+        SaveOutcome::Conflict => SaveFileOut { status: SaveStatus::Conflict, handle: None, message: None },
+        SaveOutcome::Unsupported => SaveFileOut { status: SaveStatus::Unsupported, handle: None, message: None },
+        SaveOutcome::Failed(msg) => SaveFileOut {
+            status: SaveStatus::Failed,
+            handle: None,
+            message: Some(msg),
+        },
+    }
+}
+
+fn rename_out(res: Result<CanvasHandle, RenameError>) -> RenameFileOut {
+    match res {
+        Ok(updated) => RenameFileOut {
+            status: RenameStatus::Ok,
+            handle: Some(updated),
+            message: None,
+        },
+        Err(RenameError::Taken) => RenameFileOut { status: RenameStatus::Taken, handle: None, message: None },
+        Err(RenameError::Invalid) => RenameFileOut { status: RenameStatus::Invalid, handle: None, message: None },
+        Err(RenameError::Unsupported) => RenameFileOut { status: RenameStatus::Unsupported, handle: None, message: None },
+        Err(RenameError::Failed(msg)) => RenameFileOut {
+            status: RenameStatus::Failed,
+            handle: None,
+            message: Some(msg),
+        },
+    }
+}
+
+pub fn canvas_file_rename(handle: CanvasHandle, new_name: String) -> RenameFileOut {
+    rename_out(canvas_file::rename(&handle, &new_name))
+}
+
+pub fn canvas_file_recover(journal_dir: String) -> Vec<String> {
+    canvas_file::recover(Path::new(&journal_dir))
+}
+
+pub fn canvas_file_rename_path(path: String, new_name: String) -> RenameFileOut {
+    rename_out(canvas_file::rename_path(Path::new(&path), &new_name))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileClass {
+    Readable,
+    Corrupt,
+    NewerVersion,
+}
+
+pub fn inspect_canvas_bytes(bytes: Vec<u8>) -> FileClass {
+    match document::classify(&bytes) {
+        DocumentClass::Readable => FileClass::Readable,
+        DocumentClass::Corrupt => FileClass::Corrupt,
+        DocumentClass::NewerVersion => FileClass::NewerVersion,
+    }
+}
+
+pub fn preview_strokes(bytes: Vec<u8>, max_points: u32) -> PreviewOut {
+    preview::preview_strokes(&bytes, max_points)
 }
 
 
@@ -1089,5 +1305,50 @@ mod tests {
         assert_eq!(committed(&core), before);
         assert_eq!(core.camera, camera);
         assert!(core.can_undo());
+    }
+
+    #[test]
+    fn home_returns_from_ten_views_without_touching_history() {
+        let mut core = Core::default();
+        let [w, h] = [1000.0, 800.0];
+        core.frame(w, h, 16_667);
+        core.pointer_down(1, 450.0, 400.0, None, 0);
+        core.pointer_move(1, 550.0, 400.0, None, 1000);
+        core.pointer_up(1, 2000);
+        core.pointer_down(2, 500.0, 350.0, None, 3000);
+        core.pointer_move(2, 500.0, 450.0, None, 4000);
+        core.pointer_up(2, 5000);
+        core.undo();
+        assert!(core.can_undo() && core.can_redo());
+        let before_ink = committed(&core);
+        let origin = crate::coords::CanvasPos::default();
+
+        let views: [(f64, f64, f64); 10] = [
+            (0.0, 0.0, 1.0),
+            (1e9, -5e8, 1.0),
+            (-1e9, 1e9, 1e-10),
+            (250.0, -400.0, 1e10),
+            (-1e6 * w, 1e6 * h, 1e100),
+            (1e6 * w, -1e6 * h, 1e-10),
+            (123.5, 456.25, 999.96),
+            (-88.0, 77.0, 1.0 / 1200.0),
+            (0.0, 1e8, 1e50),
+            (5e8, -5e8, 1e100),
+        ];
+        for (idx, (dx, dy, zoom)) in views.into_iter().enumerate() {
+            core.pan(dx, dy);
+            core.zoom_at(w / 2.0, h / 2.0, zoom);
+            core.home();
+            assert_eq!(core.camera, Camera::default(), "view {idx}");
+            assert_eq!(core.zoom_readout(), "1×");
+            let center = core.camera.canvas_to_screen(&origin, w, h);
+            assert!((center[0] - w / 2.0).hypot(center[1] - h / 2.0) == 0.0, "view {idx}");
+            assert!(core.can_undo() && core.can_redo());
+            assert_eq!(committed(&core), before_ink);
+        }
+
+        core.new_canvas();
+        assert!(committed(&core).is_empty());
+        assert!(!core.can_undo() && !core.can_redo());
     }
 }

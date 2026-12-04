@@ -1,0 +1,635 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:canvelis/local_store.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/previews.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/first_run.dart';
+import 'package:canvelis/screens/settings_sheet.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Future<void> _chmod(String path, String mode) async {
+  final result = await Process.run('chmod', [mode, path]);
+  expect(result.exitCode, 0);
+}
+
+Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 60 && finder.evaluate().isNotEmpty; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _onLinux(Future<void> Function() body) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+  try {
+    await body();
+  } finally {
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
+Future<void> _pumpRealIo(WidgetTester tester, [int steps = 4]) async {
+  for (var i = 0; i < steps; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _writeStrokeCanvas(String path, {double xEnd = 600}) async {
+  core.loadScene(seed: BigInt.zero, strokes: 0);
+  core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
+  core.pointerDown(id: BigInt.one, x: 180, y: 240, tUs: BigInt.zero);
+  core.pointerMove(id: BigInt.one, x: xEnd, y: 520, tUs: BigInt.from(1000));
+  core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+  final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
+  await File(path).writeAsBytes(bytes, flush: true);
+}
+
+Future<void> _drawOnScreen(
+  WidgetTester tester, {
+  PointerDeviceKind kind = PointerDeviceKind.mouse,
+  Offset from = const Offset(200, 300),
+  Offset to = const Offset(300, 340),
+  int pointer = 1,
+}) async {
+  final gesture = await tester.startGesture(from, kind: kind, pointer: pointer);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.moveTo(to);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.up();
+  await tester.pump(const Duration(milliseconds: 16));
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late Directory root;
+  late Directory folder;
+  late Directory backupFolder;
+  late Directory outsideFolder;
+  late Directory settingsDir;
+  late Directory cacheDir;
+  late Directory journalDir;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('canvelis-shell-ui-');
+    folder = Directory('${root.path}/canvases')..createSync();
+    backupFolder = Directory('${root.path}/backup')..createSync();
+    outsideFolder = Directory('${root.path}/outside')..createSync();
+    settingsDir = Directory('${root.path}/settings')..createSync();
+    cacheDir = Directory('${root.path}/cache')..createSync();
+    journalDir = Directory('${root.path}/journal')..createSync();
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+  });
+
+  tearDown(() async {
+    if (folder.existsSync()) {
+      await _chmod(folder.path, '700');
+      for (final entity in folder.listSync(recursive: true, followLinks: false)) {
+        if (entity is Directory) {
+          await _chmod(entity.path, '700');
+        } else if (entity is File) {
+          await _chmod(entity.path, '600');
+        }
+      }
+    }
+    if (root.existsSync()) await root.delete(recursive: true);
+  });
+
+  CanvelisApp buildApp(
+    DeviceSettings initialSettings,
+    SettingsStore store, {
+    Future<String?> Function()? pickDirectory,
+    Future<String?> Function()? pickCanvasFile,
+  }) => CanvelisApp(
+    initialSettings: initialSettings,
+    settingsStore: store,
+    previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+    journalDirectory: journalDir.path,
+    inkLayer: false,
+    pickDirectory: pickDirectory,
+    pickCanvasFile: pickCanvasFile,
+  );
+
+  testWidgets('first run prompts until picked and shows unavailable folder screen on missing root', (tester) => _onLinux(() async {
+    final store = SettingsStore(directory: settingsDir.path);
+    String? nextFolder;
+
+    await tester.pumpWidget(buildApp(
+      const DeviceSettings(),
+      store,
+      pickDirectory: () async => nextFolder,
+    ));
+    await tester.pump();
+    expect(find.byType(FirstRunScreen), findsOneWidget);
+
+    await tester.tap(find.text('Choose canvas folder'));
+    await _pumpRealIo(tester);
+    expect(find.byType(FirstRunScreen), findsOneWidget);
+
+    // Simulated restart still prompts because no folder was chosen.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final reloaded = await tester.runAsync(store.load);
+    await tester.pumpWidget(buildApp(
+      reloaded!,
+      store,
+      pickDirectory: () async => folder.path,
+    ));
+    await tester.pump();
+    expect(find.byType(FirstRunScreen), findsOneWidget);
+
+    await tester.tap(find.text('Choose canvas folder'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    expect(find.byType(CanvasesScreen), findsOneWidget);
+    final saved = await tester.runAsync(store.load);
+    expect(saved!.canvasFolder, folder.path);
+
+    // Deleting the saved folder switches to FolderUnavailableScreen on next start.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => folder.delete(recursive: true));
+    await tester.pumpWidget(buildApp(
+      saved,
+      store,
+      pickDirectory: () async => backupFolder.path,
+    ));
+    await tester.pump();
+    expect(find.byType(FolderUnavailableScreen), findsOneWidget);
+    expect(find.text(folder.path), findsOneWidget);
+
+    await tester.tap(find.text('Choose another folder'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    expect(find.byType(CanvasesScreen), findsOneWidget);
+    expect((await tester.runAsync(store.load))!.canvasFolder, backupFolder.path);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('folders first, previews, error states, New folder, New canvas, Rename, Open file', (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(820, 1180);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.runAsync(() async {
+      Directory('${folder.path}/Physics').createSync();
+      await _writeStrokeCanvas('${folder.path}/Physics/Waves.cnvl');
+      await _writeStrokeCanvas('${folder.path}/Notes.cnvl');
+      File('${folder.path}/Broken.cnvl').writeAsBytesSync(utf8.encode('corrupt'), flush: true);
+
+      final newerBytes = File('${folder.path}/Notes.cnvl').readAsBytesSync();
+      newerBytes[4] = 2;
+      newerBytes[5] = 0;
+      File('${folder.path}/Future.cnvl').writeAsBytesSync(newerBytes, flush: true);
+
+      File('${folder.path}/Secret.cnvl').writeAsBytesSync([1, 2, 3], flush: true);
+      await _chmod('${folder.path}/Secret.cnvl', '000');
+
+      await _writeStrokeCanvas('${outsideFolder.path}/External.cnvl', xEnd: 420);
+    });
+
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(settings));
+
+    await tester.pumpWidget(buildApp(
+      settings,
+      store,
+      pickCanvasFile: () async => '${outsideFolder.path}/External.cnvl',
+    ));
+    await _pumpUntilFound(tester, find.text('Physics'));
+    await _pumpRealIo(tester, 8);
+
+    // Folder row comes before canvas rows; statuses appear on unreadable files.
+    expect(
+      tester.getTopLeft(find.text('Physics')).dy,
+      lessThan(tester.getTopLeft(find.text('Notes')).dy),
+    );
+    expect(find.text('Corrupt'), findsOneWidget);
+    expect(find.text("Can't access"), findsOneWidget);
+    expect(find.text('Newer version'), findsOneWidget);
+
+    // Tapping a corrupt canvas reports why and leaves its bytes untouched.
+    final brokenBefore = File('${folder.path}/Broken.cnvl').readAsBytesSync();
+    await tester.tap(find.text('Broken'));
+    await _pumpRealIo(tester);
+    expect(find.text('Corrupt canvas'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await _pumpRealIo(tester);
+    expect(File('${folder.path}/Broken.cnvl').readAsBytesSync(), brokenBefore);
+
+    // New folder creates inside viewed folder cleanly.
+    await tester.tap(find.byTooltip('New folder'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byType(TextField), 'Chemistry');
+    await tester.tap(find.text('Create'));
+    await _pumpUntilGone(tester, find.byType(AlertDialog));
+    await _pumpUntilFound(tester, find.text('Chemistry'));
+    expect(Directory('${folder.path}/Chemistry').existsSync(), isTrue);
+
+    // Back is not shown at root.
+    expect(find.byTooltip('Back'), findsNothing);
+
+    // Enter subfolder Physics.
+    await tester.tap(find.text('Physics'));
+    await _pumpUntilFound(tester, find.text('Waves'));
+    expect(find.byTooltip('Back'), findsOneWidget);
+
+    // 1-tap New canvas creates numbered canvas inside Physics.
+    await tester.tap(find.text('New canvas'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
+
+    await _drawOnScreen(tester);
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+
+    await tester.tap(find.text('New canvas'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(File('${folder.path}/Physics/Untitled canvas 2.cnvl').existsSync(), isTrue);
+
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await _pumpUntilFound(tester, find.text('Untitled canvas 2'));
+
+    // Rename canvas via row menu.
+    await tester.tap(find.byTooltip('More actions for Untitled canvas 2'));
+    await _pumpUntilFound(tester, find.text('Rename canvas'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Rename canvas'));
+    await _pumpUntilFound(tester, find.byType(TextField));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Optics');
+    await tester.tap(find.text('Rename'));
+    await _pumpUntilGone(tester, find.byType(AlertDialog));
+    await _pumpUntilFound(tester, find.text('Optics'));
+    expect(File('${folder.path}/Physics/Optics.cnvl').existsSync(), isTrue);
+
+    // Back at root, Open file opens external canvas and saves edits back in place.
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.text('Notes'));
+    final extPath = '${outsideFolder.path}/External.cnvl';
+    final extBefore = File(extPath).readAsBytesSync();
+    await tester.tap(find.byTooltip('Open file'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(find.text('External'), findsOneWidget);
+    await _drawOnScreen(tester);
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    expect(File(extPath).readAsBytesSync(), isNot(equals(extBefore)));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('Settings and per-canvas tool position persist across restarts', (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.runAsync(() async {
+      await _writeStrokeCanvas('${folder.path}/CanvasA.cnvl');
+      await _writeStrokeCanvas('${folder.path}/CanvasB.cnvl');
+    });
+
+    final store = SettingsStore(directory: settingsDir.path);
+    final initial = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(initial));
+
+    await tester.pumpWidget(buildApp(initial, store));
+    await _pumpUntilFound(tester, find.text('CanvasA'));
+
+    await tester.tap(find.byTooltip('Settings'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Right'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Palm rejection'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Finger to pan'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _pumpRealIo(tester);
+
+    // Restart with saved settings and confirm Settings retained.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final reloaded = await tester.runAsync(store.load);
+    expect(reloaded!.defaultToolPosition, ToolPosition.right);
+    expect(reloaded.palmRejection, isFalse);
+    expect(reloaded.fingerToPan, isFalse);
+
+    await tester.pumpWidget(buildApp(reloaded, store));
+    await _pumpUntilFound(tester, find.text('CanvasA'));
+
+    // Open CanvasA, set per-canvas dock to Bottom in More.
+    await tester.tap(find.text('CanvasA'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
+
+    await tester.tap(find.byTooltip('More'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Bottom'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _pumpRealIo(tester);
+    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+
+    // CanvasA keeps Bottom override across reopen; CanvasB still uses Right default.
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.text('CanvasB'));
+    await tester.tap(find.text('CanvasB'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
+    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, lessThan(450));
+
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.text('CanvasA'));
+    await tester.tap(find.text('CanvasA'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('zoom readout shows during zoom and on Home then hides after 1s', (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
+    await tester.pump();
+
+    ZoomReadoutOverlay overlay() => tester.widget<ZoomReadoutOverlay>(
+      find.byType(ZoomReadoutOverlay),
+    );
+    expect(overlay().visible, isFalse);
+
+    // Wheel zoom in updates readout and shows it.
+    final center = tester.getCenter(find.byType(CanvasScreen));
+    tester.binding.handlePointerEvent(PointerScrollEvent(
+      position: center,
+      scrollDelta: const Offset(0, -120),
+    ));
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(overlay().visible, isTrue);
+    expect(overlay().text, core.zoomReadout());
+    expect(overlay().text, isNot('1×'));
+
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(overlay().visible, isTrue);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(overlay().visible, isFalse);
+
+    // Home resets view to 1× and shows readout for 1 second.
+    await tester.tap(find.byTooltip('Home'));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(overlay().visible, isTrue);
+    expect(overlay().text, '1×');
+    expect(core.zoomReadout(), '1×');
+
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(overlay().visible, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('ZoomReadoutOverlay splits superscripts into uniform ASCII exponent digits', (tester) async {
+    expect(ZoomReadoutOverlay.splitSuperscript('7.5×10¹⁰'), ('7.5×10', '10'));
+    expect(ZoomReadoutOverlay.splitSuperscript('1×10⁴⁰'), ('1×10', '40'));
+    expect(ZoomReadoutOverlay.splitSuperscript('-3.2×10⁵⁰'), ('-3.2×10', '50'));
+    expect(ZoomReadoutOverlay.splitSuperscript('1×'), ('1×', null));
+
+    final superscriptPattern = RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹]');
+    for (final (raw, base, exp) in const [
+      ('7.5×10¹⁰', '7.5×10', '10'),
+      ('1×10⁴⁰', '1×10', '40'),
+      ('-3.2×10⁵⁰', '-3.2×10', '50'),
+    ]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Center(child: ZoomReadoutOverlay(text: raw, visible: true)),
+      ));
+      await tester.pump();
+      expect(find.text(base), findsOneWidget);
+      expect(find.text(exp), findsOneWidget);
+      for (final element in find.byType(Text).evaluate()) {
+        final data = (element.widget as Text).data ?? '';
+        expect(superscriptPattern.hasMatch(data), isFalse);
+      }
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pen popup appears once after first pen stroke lifts, never on finger-only', (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1024, 768);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.runAsync(() => _writeStrokeCanvas('${folder.path}/Notes.cnvl'));
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path);
+    await tester.runAsync(() => store.save(settings));
+
+    await tester.pumpWidget(buildApp(settings, store));
+    await _pumpUntilFound(tester, find.text('Notes'));
+    await tester.tap(find.text('Notes'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+
+    // Finger stroke does not open the pen popup.
+    await _drawOnScreen(tester, kind: PointerDeviceKind.touch, pointer: 10);
+    await tester.pump();
+    expect(find.text('Pen detected'), findsNothing);
+
+    // First pen stroke draws on the canvas AND opens the one-time popup.
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 11);
+    await _pumpRealIo(tester);
+    expect(core.canUndo(), isTrue);
+    expect(find.text('Pen detected'), findsOneWidget);
+
+    await tester.tap(find.text('Finger to pan'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Done'));
+    await _pumpUntilGone(tester, find.text('Pen detected'));
+    expect(find.text('Pen detected'), findsNothing);
+
+    final updated = await tester.runAsync(store.load);
+    expect(updated!.penPopupShown, isTrue);
+    expect(updated.fingerToPan, isFalse);
+
+    // Second pen stroke does not reopen the popup.
+    await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 12);
+    await _pumpRealIo(tester);
+    expect(find.text('Pen detected'), findsNothing);
+
+    // Restarted session with saved settings does not show popup again.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(buildApp(updated, store));
+    await _pumpUntilFound(tester, find.text('Notes'));
+    await tester.tap(find.text('Notes'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 13);
+    await _pumpRealIo(tester);
+    expect(find.text('Pen detected'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('responsive geometry, >= 48px targets, semantics, non-overlap across 4 sizes', (tester) => _onLinux(() async {
+    final semantics = tester.ensureSemantics();
+    try {
+
+    const viewports = [
+      (size: Size(375, 740), minCanvasFraction: 0.70),
+      (size: Size(820, 1180), minCanvasFraction: 0.80),
+      (size: Size(1180, 820), minCanvasFraction: 0.80),
+      (size: Size(1440, 900), minCanvasFraction: 0.80),
+    ];
+
+    void checkMinTargets(Finder finder) {
+      for (final element in finder.evaluate()) {
+        final box = element.renderObject as RenderBox;
+        expect(box.size.width, greaterThanOrEqualTo(48));
+        expect(box.size.height, greaterThanOrEqualTo(48));
+      }
+    }
+
+    for (final vp in viewports) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = vp.size;
+
+      // Check shell entry screens at each viewport size.
+      await tester.pumpWidget(MaterialApp(
+        home: FirstRunScreen(onChooseFolder: () async {}),
+      ));
+      await tester.pump();
+      expect(tester.getSize(find.byType(FilledButton)).height, greaterThanOrEqualTo(48));
+
+      await tester.pumpWidget(MaterialApp(
+        home: FolderUnavailableScreen(
+          folderPath: '/very/long/path/to/canvas/folder/on/removable/drive',
+          onChooseFolder: () async {},
+          onRetry: () async {},
+        ),
+      ));
+      await tester.pump();
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SettingsSheetContent(
+            initialSettings: DeviceSettings(canvasFolder: folder.path),
+            viewportWidth: vp.size.width,
+            onSettingsChanged: (s) async => s,
+            onPickFolder: () async => null,
+            onClose: () {},
+          ),
+        ),
+      ));
+      await tester.pump();
+      checkMinTargets(find.byType(IconButton));
+
+      await tester.pumpWidget(MaterialApp(
+        home: CanvasesScreen(
+          rootPath: folder.path,
+          settings: DeviceSettings(canvasFolder: folder.path),
+          previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+          onOpenCanvas: (_) async {},
+          onNewCanvas: (_) async {},
+          onOpenFile: () async {},
+          onSettingsChanged: (s) async => s,
+          onPickFolder: () async => null,
+          onRootMissing: () {},
+        ),
+      ));
+      await _pumpRealIo(tester);
+      checkMinTargets(find.byType(IconButton));
+
+      // Check all 4 toolbar positions on CanvasScreen at each viewport size.
+      for (final position in ToolPosition.values) {
+        final canvasSettings = DeviceSettings(
+          canvasFolder: folder.path,
+          defaultToolPosition: position,
+          penPopupShown: true,
+        );
+        await tester.pumpWidget(MaterialApp(
+          home: CanvasScreen(
+            inkLayer: false,
+            title: 'My Drawing Canvas',
+            settings: canvasSettings,
+            onBack: () {},
+          ),
+        ));
+        await tester.pump();
+
+        final topCard = tester.getRect(
+          find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
+        );
+        final dockRect = tester.getRect(find.byType(CanvasToolDock));
+
+        expect(topCard.left, greaterThanOrEqualTo(0));
+        expect(topCard.top, greaterThanOrEqualTo(0));
+        expect(topCard.right, lessThanOrEqualTo(vp.size.width));
+        expect(topCard.bottom, lessThanOrEqualTo(vp.size.height));
+        expect(dockRect.left, greaterThanOrEqualTo(0));
+        expect(dockRect.top, greaterThanOrEqualTo(0));
+        expect(dockRect.right, lessThanOrEqualTo(vp.size.width));
+        expect(dockRect.bottom, lessThanOrEqualTo(vp.size.height));
+        expect(
+          topCard.overlaps(dockRect),
+          isFalse,
+          reason: '${vp.size} ${position.name} topCard $topCard must not overlap dock $dockRect',
+        );
+
+        if (vp.size.width >= 1200) {
+          expect(topCard.width, lessThanOrEqualTo(720));
+          expect((topCard.center.dx - vp.size.width / 2).abs(), lessThanOrEqualTo(1.5));
+        }
+
+        final viewportArea = vp.size.width * vp.size.height;
+        final chromeArea = topCard.width * topCard.height + dockRect.width * dockRect.height;
+        final freeFraction = (viewportArea - chromeArea) / viewportArea;
+        expect(freeFraction, greaterThanOrEqualTo(vp.minCanvasFraction));
+
+        checkMinTargets(find.byType(IconButton));
+        for (final element in find.byType(IconButton).evaluate()) {
+          final button = element.widget as IconButton;
+          expect(button.tooltip, isNotNull);
+          expect(button.tooltip!.isNotEmpty, isTrue);
+          expect(tester.getSemantics(find.byWidget(button)).label, isNotEmpty);
+        }
+      }
+
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      semantics.dispose();
+    }
+  }));
+}

@@ -14,6 +14,8 @@ void main() {
     await tester.pumpWidget(const SpikeApp());
     await tester.pump();
     expect(find.byType(CanvasScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Prediction'), findsOneWidget);
   });
 }

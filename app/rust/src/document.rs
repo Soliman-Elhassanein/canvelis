@@ -15,6 +15,27 @@ pub(crate) struct DocumentTile {
 
 const MAGIC: [u8; 4] = *b"CNVL";
 pub(crate) const FORMAT_VERSION: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocumentClass {
+    Readable,
+    Corrupt,
+    NewerVersion,
+}
+
+pub(crate) fn classify(bytes: &[u8]) -> DocumentClass {
+    if bytes.len() < 6 || bytes[..4] != MAGIC {
+        return DocumentClass::Corrupt;
+    }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version > FORMAT_VERSION {
+        return DocumentClass::NewerVersion;
+    }
+    match parse(bytes) {
+        Ok(_) => DocumentClass::Readable,
+        Err(_) => DocumentClass::Corrupt,
+    }
+}
 const ID_BYTES: usize = 16;
 const MAX_CELL_BYTES: usize = 1 << 20;
 const MAX_LEVEL: i64 = 4096;

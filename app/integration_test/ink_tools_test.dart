@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
@@ -54,7 +55,11 @@ void main() {
 
     expect(button('Pen').isSelected, isTrue);
     expect(button('Undo').onPressed, isNull);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(tester.widget<Slider>(find.byType(Slider)).value, 0.5);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 250));
 
     await stroke(tester, Offset(canvas.center.dx - 100, y), Offset(canvas.center.dx + 100, y));
     expect(strokes(), 1);
@@ -94,8 +99,7 @@ void main() {
       final canvas = tester.getRect(find.byType(CanvasScreen));
       await stroke(tester, canvas.center - const Offset(80, -60), canvas.center + const Offset(80, 100));
       await tester.pump();
-      final toolbar = tester.getRect(find.ancestor(of: find.byTooltip('Pen'),
-        matching: find.byType(Wrap)));
+      final toolbar = tester.getRect(find.byType(CanvasToolDock));
       expect(toolbar.left, greaterThanOrEqualTo(0));
       expect(toolbar.right, lessThanOrEqualTo(size.width));
       for (final tip in ['Pen', 'Erase part', 'Erase stroke', 'Undo', 'Redo']) {

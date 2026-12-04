@@ -131,6 +131,7 @@ name = "canvelis_core"
 version = "0.1.0"
 dependencies = [
  "flutter_rust_bridge",
+ "libc",
  "num-bigint",
  "num-traits",
 ]
