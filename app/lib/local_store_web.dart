@@ -1,6 +1,12 @@
 import 'dart:typed_data';
 
+bool get isLinuxCanvasFileSupported => false;
+
+Future<void> ensureParentDirectory(String path) async {}
+
 String? dataDirectory() => null;
+
+String? cacheDirectory() => null;
 
 Future<Uint8List?> readFile(String path) async => null;
 

@@ -4,11 +4,13 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'canvas_file.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
+import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
@@ -27,6 +29,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
@@ -39,7 +44,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Transform dco_decode_box_autoadd_transform(dynamic raw);
 
   @protected
+  CanvasHandle dco_decode_canvas_handle(dynamic raw);
+
+  @protected
   CheckResult dco_decode_check_result(dynamic raw);
+
+  @protected
+  CreateFileOut dco_decode_create_file_out(dynamic raw);
+
+  @protected
+  CreateStatus dco_decode_create_status(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -48,13 +62,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FileClass dco_decode_file_class(dynamic raw);
+
+  @protected
+  FileStamp dco_decode_file_stamp(dynamic raw);
+
+  @protected
   FrameOut dco_decode_frame_out(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
+
+  @protected
+  List<PreviewStroke> dco_decode_list_preview_stroke(dynamic raw);
 
   @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
@@ -78,6 +107,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh dco_decode_mesh(dynamic raw);
 
   @protected
+  OpenFileOut dco_decode_open_file_out(dynamic raw);
+
+  @protected
+  OpenStatus dco_decode_open_status(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
 
   @protected
@@ -88,6 +129,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
+
+  @protected
+  PreviewOut dco_decode_preview_out(dynamic raw);
+
+  @protected
+  PreviewStroke dco_decode_preview_stroke(dynamic raw);
+
+  @protected
+  RenameFileOut dco_decode_rename_file_out(dynamic raw);
+
+  @protected
+  RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  SaveFileOut dco_decode_save_file_out(dynamic raw);
+
+  @protected
+  SaveStatus dco_decode_save_status(dynamic raw);
 
   @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
@@ -120,6 +179,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  CanvasHandle sse_decode_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
@@ -132,7 +196,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
 
   @protected
+  CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
+
+  @protected
   CheckResult sse_decode_check_result(SseDeserializer deserializer);
+
+  @protected
+  CreateFileOut sse_decode_create_file_out(SseDeserializer deserializer);
+
+  @protected
+  CreateStatus sse_decode_create_status(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -141,13 +214,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FileClass sse_decode_file_class(SseDeserializer deserializer);
+
+  @protected
+  FileStamp sse_decode_file_stamp(SseDeserializer deserializer);
+
+  @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
+
+  @protected
+  List<PreviewStroke> sse_decode_list_preview_stroke(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
@@ -171,6 +261,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh sse_decode_mesh(SseDeserializer deserializer);
 
   @protected
+  OpenFileOut sse_decode_open_file_out(SseDeserializer deserializer);
+
+  @protected
+  OpenStatus sse_decode_open_status(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
@@ -183,6 +287,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
+
+  @protected
+  PreviewOut sse_decode_preview_out(SseDeserializer deserializer);
+
+  @protected
+  PreviewStroke sse_decode_preview_stroke(SseDeserializer deserializer);
+
+  @protected
+  RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
+
+  @protected
+  RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
+
+  @protected
+  SaveFileOut sse_decode_save_file_out(SseDeserializer deserializer);
+
+  @protected
+  SaveStatus sse_decode_save_status(SseDeserializer deserializer);
 
   @protected
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
@@ -215,6 +337,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_canvas_handle(
+    CanvasHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -233,7 +361,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_canvas_handle(CanvasHandle self, SseSerializer serializer);
+
+  @protected
   void sse_encode_check_result(CheckResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_create_file_out(CreateFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_create_status(CreateStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -242,14 +379,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_class(FileClass self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_stamp(FileStamp self, SseSerializer serializer);
+
+  @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_check_result(
     List<CheckResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_preview_stroke(
+    List<PreviewStroke> self,
     SseSerializer serializer,
   );
 
@@ -290,6 +445,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
 
   @protected
+  void sse_encode_open_file_out(OpenFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_open_status(OpenStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_canvas_handle(
+    CanvasHandle? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
 
   @protected
@@ -306,6 +476,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Transform? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_preview_out(PreviewOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_stroke(PreviewStroke self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rename_file_out(RenameFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_save_file_out(SaveFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_save_status(SaveStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);

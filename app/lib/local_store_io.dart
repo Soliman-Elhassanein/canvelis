@@ -1,6 +1,15 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+bool get isLinuxCanvasFileSupported => Platform.isLinux;
+
+Future<void> ensureParentDirectory(String path) async {
+  final parent = File(path).parent;
+  if (!await parent.exists()) {
+    await parent.create(recursive: true);
+  }
+}
+
 /// Where the saved canvas lives. Android and iOS stay unsupported this slice;
 /// their app-data directories arrive with the platform pass.
 String? dataDirectory() {
@@ -19,6 +28,16 @@ String? dataDirectory() {
     return appData == null ? null : '$appData\\Canvelis';
   }
   return null;
+}
+
+String? cacheDirectory() {
+  final environment = Platform.environment;
+  if (Platform.isLinux) {
+    final home = environment['HOME'];
+    final cache = environment['XDG_CACHE_HOME'] ?? (home == null ? null : '$home/.cache');
+    return cache == null ? null : '$cache/canvelis';
+  }
+  return dataDirectory();
 }
 
 Future<Uint8List?> readFile(String path) async {

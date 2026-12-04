@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
@@ -174,16 +175,22 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: cold)));
       await tester.pump();
       if (prediction) {
+        await tester.tap(find.byTooltip('More'));
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.tap(find.byType(Switch).first);
         await tester.pump();
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pump(const Duration(milliseconds: 250));
       }
       final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
         widget.painter is CanvasPainter);
       final size = tester.getSize(canvas);
       final origin = tester.getTopLeft(canvas);
-      final toolbar = find.ancestor(of: find.text('Export'),
-        matching: find.byType(Material)).first;
-      final bounds = Rect.fromLTRB(12,
+      final toolbar = find.descendant(
+        of: find.byType(CanvasTopBar),
+        matching: find.byType(Material),
+      ).first;
+      final bounds = Rect.fromLTRB(80,
         tester.getBottomLeft(toolbar).dy - origin.dy + 12,
         size.width - 12, size.height - 12);
       final refresh = tester.view.display.refreshRate > 0 ? tester.view.display.refreshRate
@@ -236,8 +243,12 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: records)));
       await tester.pump();
       if (prediction) {
+        await tester.tap(find.byTooltip('More'));
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.tap(find.byType(Switch).first);
         await tester.pump();
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pump(const Duration(milliseconds: 250));
       }
       final warmed = Stopwatch()..start();
       for (var i = 1; i <= 30; i++) {

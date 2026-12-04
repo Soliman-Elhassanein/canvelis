@@ -1,42 +1,120 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'canvas.dart';
+import 'canvas_folder.dart';
+import 'canvas_session.dart';
 import 'input.dart';
 import 'ink_layer.dart';
 import 'local_store.dart';
+import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'previews.dart';
 import 'records.dart';
+import 'screens/canvas_controls.dart';
+import 'screens/canvases.dart';
+import 'screens/first_run.dart';
+import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
 
-Future<void> main() async {
+String? launchCanvasPath(List<String> args) =>
+    args.isNotEmpty && args.first.isNotEmpty ? args.first : null;
+
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  await openLocalCanvas(LocalStore());
+  final path = launchCanvasPath(args);
+  if (path != null) {
+    await openCanvasAtPath(path);
+    return;
+  }
+  final store = SettingsStore();
+  final settings = await store.load();
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+  runApp(CanvelisApp(
+    initialSettings: settings,
+    settingsStore: store,
+    messenger: messenger,
+  ));
 }
 
 Future<void> openLocalCanvas(LocalStore store) async {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   late final CanvasStartup startup;
   startup = await CanvasStartup.open(store, onSaveFailure: (error) {
-    developer.log('Saving the canvas failed', error: error);
-    messenger.currentState
-      ?..removeCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: const Text("Couldn't save your ink. We'll try again on your next edit."),
-        action: SnackBarAction(label: 'Try again', onPressed: () {
-          unawaited(startup.autosave?.flush());
-        }),
-      ));
+    _showSaveFailure(messenger, error, () => startup.autosave?.flush());
   });
-  runApp(SpikeApp(autosave: startup.autosave, messenger: messenger));
-  if (startup.openFailed) {
+  _runCanvasApp(autosave: startup.autosave, messenger: messenger, openFailed: startup.openFailed);
+}
+
+Future<CanvasSession> openCanvasAtPath(
+  String path, {
+  String? journalDirectory,
+  void Function(core.SaveStatus status)? onSaveOutcome,
+}) async {
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+  late final CanvasSession session;
+  session = CanvasSession(
+    journalDirectory: journalDirectory,
+    onSaveOutcome: onSaveOutcome,
+    onSaveFailure: (error) {
+      _showSaveFailure(messenger, error, () => session.flush());
+    },
+  );
+  final result = await session.openPath(path);
+  final opened = result == CanvasOpenResult.opened;
+  final title = CanvasFolder.stripCanvasExtension(
+    path.split(Platform.pathSeparator).last,
+  );
+  final canvasIdHex = session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
+  _runCanvasApp(
+    autosave: opened ? session.autosave : null,
+    messenger: messenger,
+    openFailed: !opened,
+    title: title,
+    canvasIdHex: canvasIdHex,
+  );
+  return session;
+}
+
+void _showSaveFailure(
+  GlobalKey<ScaffoldMessengerState> messenger,
+  Object error,
+  Future<void>? Function() retry,
+) {
+  developer.log('Saving the canvas failed', error: error);
+  messenger.currentState
+    ?..removeCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: const Text("Couldn't save your ink. We'll try again on your next edit."),
+      action: SnackBarAction(label: 'Try again', onPressed: () {
+        unawaited(retry());
+      }),
+    ));
+}
+
+void _runCanvasApp({
+  required Autosave? autosave,
+  required GlobalKey<ScaffoldMessengerState> messenger,
+  required bool openFailed,
+  String title = 'Canvas',
+  String? canvasIdHex,
+}) {
+  runApp(SpikeApp(
+    autosave: autosave,
+    messenger: messenger,
+    title: title,
+    canvasIdHex: canvasIdHex,
+  ));
+  if (openFailed) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       messenger.currentState?.showSnackBar(const SnackBar(
         content: Text("Couldn't open your saved ink. The file was kept for recovery. "
@@ -61,6 +139,21 @@ class CanvasStartup {
   /// a read or parse failure is logged and becomes a fallback session.
   static Future<CanvasStartup> open(LocalStore store,
       {void Function(Object error)? onSaveFailure}) async {
+    if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
+      final session = CanvasSession(
+        journalDirectory: '${store.directory}/journal',
+        onSaveFailure: onSaveFailure,
+      );
+      switch (await session.openPath(store.path!)) {
+        case CanvasOpenResult.opened:
+          return CanvasStartup._(session.autosave);
+        case CanvasOpenResult.notFound:
+          await session.createAt(store.path!, createParentDirectory: true);
+          return CanvasStartup._(session.autosave);
+        case CanvasOpenResult.unreadable:
+          return const CanvasStartup._(null, openFailed: true);
+      }
+    }
     Uint8List? saved;
     try {
       saved = await store.read();
@@ -88,26 +181,359 @@ void startCanvasSession() {
   runApp(const SpikeApp());
 }
 
+/// Main Canvelis shell routing first-run folder selection, canvases list, and drawing canvas.
+class CanvelisApp extends StatefulWidget {
+  const CanvelisApp({
+    super.key,
+    required this.initialSettings,
+    required this.settingsStore,
+    this.messenger,
+    this.previewCache,
+    this.pickDirectory,
+    this.pickCanvasFile,
+    this.journalDirectory,
+    this.inkLayer = true,
+  });
+
+  final DeviceSettings initialSettings;
+  final SettingsStore settingsStore;
+  final GlobalKey<ScaffoldMessengerState>? messenger;
+  final PreviewCache? previewCache;
+  final Future<String?> Function()? pickDirectory;
+  final Future<String?> Function()? pickCanvasFile;
+  final String? journalDirectory;
+  final bool inkLayer;
+
+  @override
+  State<CanvelisApp> createState() => _CanvelisAppState();
+}
+
+class _CanvelisAppState extends State<CanvelisApp> {
+  late final GlobalKey<ScaffoldMessengerState> _messenger =
+      widget.messenger ?? GlobalKey<ScaffoldMessengerState>();
+  late DeviceSettings _settings = widget.initialSettings;
+  late String? _currentFolder = widget.initialSettings.canvasFolder;
+  String? _folderError;
+  bool _rootMissing = false;
+  bool _openingCanvas = false;
+  CanvasSession? _activeSession;
+  String? _activeTitle;
+  String? _activeCanvasIdHex;
+  int _refreshToken = 0;
+
+  Future<String?> _pickFolder() {
+    if (widget.pickDirectory != null) return widget.pickDirectory!();
+    return getDirectoryPath();
+  }
+
+  Future<String?> _pickFile() async {
+    if (widget.pickCanvasFile != null) return widget.pickCanvasFile!();
+    const typeGroup = XTypeGroup(label: 'Canvelis canvases', extensions: ['cnvl']);
+    final picked = await openFile(acceptedTypeGroups: [typeGroup]);
+    return picked?.path;
+  }
+
+  bool _isFolderReadable(String path) {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) return false;
+      dir.listSync(followLinks: false);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  Future<void> _chooseFolder() async {
+    final picked = await _pickFolder();
+    if (picked == null || picked.isEmpty || !mounted) return;
+    if (!_isFolderReadable(picked)) {
+      setState(() => _folderError = "Can't read that folder. Choose another folder.");
+      return;
+    }
+    final next = _settings.copyWith(canvasFolder: picked);
+    try {
+      await widget.settingsStore.save(next);
+    } catch (error) {
+      if (mounted) setState(() => _folderError = "Couldn't save your folder choice: $error");
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _settings = next;
+      _currentFolder = picked;
+      _folderError = null;
+      _rootMissing = false;
+      _refreshToken++;
+    });
+  }
+
+  Future<void> _retryFolder() async {
+    final folder = _settings.canvasFolder;
+    if (folder == null) return;
+    if (_isFolderReadable(folder)) {
+      setState(() {
+        _rootMissing = false;
+        _folderError = null;
+        _refreshToken++;
+      });
+    } else {
+      setState(() => _folderError = 'Folder is still unavailable.');
+    }
+  }
+
+  Future<DeviceSettings> _updateSettings(DeviceSettings updated) async {
+    if (updated.canvasFolder != _settings.canvasFolder && updated.canvasFolder != null) {
+      if (!_isFolderReadable(updated.canvasFolder!)) {
+        throw const SettingsSaveException("Can't access that folder.");
+      }
+    }
+    await widget.settingsStore.save(updated);
+    if (!mounted) return updated;
+    setState(() {
+      final rootChanged = updated.canvasFolder != _settings.canvasFolder;
+      _settings = updated;
+      if (rootChanged) {
+        _currentFolder = updated.canvasFolder;
+        _rootMissing = false;
+        _refreshToken++;
+      }
+    });
+    return updated;
+  }
+
+  CanvasSession _newSession() {
+    late final CanvasSession session;
+    session = CanvasSession(
+      journalDirectory: widget.journalDirectory,
+      onSaveFailure: (error) => _showSaveFailure(_messenger, error, () => session.flush()),
+    );
+    return session;
+  }
+
+  void _showMessage(String message) {
+    _messenger.currentState
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<String> _describeOpenFailure(String path) async {
+    final file = File(path);
+    if (!file.existsSync()) return "Couldn't find that canvas file.";
+    try {
+      final bytes = await file.readAsBytes();
+      final status = await core.inspectCanvasBytes(bytes: bytes);
+      return switch (status) {
+        core.FileClass.newerVersion =>
+          'This canvas was made with a newer version of Canvelis.',
+        core.FileClass.corrupt =>
+          'This canvas is corrupt and could not be opened. The file was left unchanged.',
+        core.FileClass.readable => "Couldn't open that canvas.",
+      };
+    } on FileSystemException {
+      return "Can't access that canvas file.";
+    }
+  }
+
+  Future<void> _openCanvasPath(String path) async {
+    if (_openingCanvas) return;
+    _openingCanvas = true;
+    try {
+      await _activeSession?.flush();
+      final session = _newSession();
+      final result = await session.openPath(path);
+      if (!mounted) return;
+      if (result != CanvasOpenResult.opened) {
+        _showMessage(await _describeOpenFailure(path));
+        return;
+      }
+      final parentDir = File(path).parent.path;
+      final root = _settings.canvasFolder;
+      setState(() {
+        _activeSession = session;
+        _activeTitle = CanvasFolder.stripCanvasExtension(
+          path.split(Platform.pathSeparator).last,
+        );
+        _activeCanvasIdHex =
+            session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
+        if (root != null &&
+            (parentDir == root || parentDir.startsWith('$root${Platform.pathSeparator}'))) {
+          _currentFolder = parentDir;
+        }
+      });
+    } finally {
+      _openingCanvas = false;
+    }
+  }
+
+  Future<void> _createNewCanvas(String folderPath) async {
+    if (_openingCanvas) return;
+    _openingCanvas = true;
+    try {
+      await _activeSession?.flush();
+      final nextPath = await CanvasFolder.nextCanvasPath(folderPath);
+      final session = _newSession();
+      await session.createAt(nextPath);
+      core.newCanvas();
+      session.autosave?.edited();
+      await session.flush();
+      if (!mounted) return;
+      if (!File(nextPath).existsSync()) {
+        _showMessage("Couldn't create a new canvas.");
+        return;
+      }
+      setState(() {
+        _activeSession = session;
+        _activeTitle = CanvasFolder.stripCanvasExtension(
+          nextPath.split(Platform.pathSeparator).last,
+        );
+        _activeCanvasIdHex =
+            session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
+        _currentFolder = folderPath;
+      });
+    } on Exception catch (error) {
+      if (mounted) _showMessage("Couldn't create a new canvas: $error");
+    } finally {
+      _openingCanvas = false;
+    }
+  }
+
+  Future<void> _openExternalFile() async {
+    final picked = await _pickFile();
+    if (picked == null || picked.isEmpty) return;
+    await _openCanvasPath(picked);
+  }
+
+  void _closeActiveCanvas() {
+    setState(() {
+      _activeSession = null;
+      _activeTitle = null;
+      _activeCanvasIdHex = null;
+      _refreshToken++;
+    });
+  }
+
+  Widget _buildHome() {
+    final folder = _settings.canvasFolder;
+    if (folder == null || folder.isEmpty) {
+      return FirstRunScreen(
+        onChooseFolder: _chooseFolder,
+        errorMessage: _folderError,
+      );
+    }
+    final activeSession = _activeSession;
+    if (activeSession != null) {
+      return CanvasScreen(
+        key: ValueKey(activeSession),
+        autosave: activeSession.autosave,
+        inkLayer: widget.inkLayer,
+        title: _activeTitle ?? 'Canvas',
+        canvasIdHex: _activeCanvasIdHex,
+        settings: _settings,
+        onBack: _closeActiveCanvas,
+        onUpdateSettings: _updateSettings,
+      );
+    }
+    if (_rootMissing || !_isFolderReadable(folder)) {
+      return FolderUnavailableScreen(
+        folderPath: folder,
+        onChooseFolder: _chooseFolder,
+        onRetry: _retryFolder,
+        errorMessage: _folderError,
+      );
+    }
+    return CanvasesScreen(
+      rootPath: folder,
+      initialFolder: _currentFolder ?? folder,
+      settings: _settings,
+      previewCache: widget.previewCache,
+      refreshToken: _refreshToken,
+      onOpenCanvas: _openCanvasPath,
+      onNewCanvas: _createNewCanvas,
+      onOpenFile: _openExternalFile,
+      onSettingsChanged: _updateSettings,
+      onPickFolder: _pickFolder,
+      onRootMissing: () {
+        if (mounted) setState(() => _rootMissing = true);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Canvelis',
+      scaffoldMessengerKey: _messenger,
+      theme: ThemeData(
+        visualDensity: VisualDensity.standard,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF3F51B5),
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: Colors.white,
+        useMaterial3: true,
+      ),
+      home: _buildHome(),
+    );
+  }
+}
+
 class SpikeApp extends StatelessWidget {
-  const SpikeApp({super.key, this.autosave, this.messenger});
+  const SpikeApp({
+    super.key,
+    this.autosave,
+    this.messenger,
+    this.title = 'Canvas',
+    this.canvasIdHex,
+  });
 
   final Autosave? autosave;
   final GlobalKey<ScaffoldMessengerState>? messenger;
+  final String title;
+  final String? canvasIdHex;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     scaffoldMessengerKey: messenger,
-    home: CanvasScreen(autosave: autosave),
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF3F51B5),
+        surface: Colors.white,
+      ),
+      scaffoldBackgroundColor: Colors.white,
+      useMaterial3: true,
+    ),
+    home: CanvasScreen(
+      autosave: autosave,
+      title: title,
+      canvasIdHex: canvasIdHex,
+    ),
   );
 }
 
 class CanvasScreen extends StatefulWidget {
-  const CanvasScreen({super.key, this.records, this.inkLayer = true, this.pictures, this.autosave});
+  const CanvasScreen({
+    super.key,
+    this.records,
+    this.inkLayer = true,
+    this.pictures,
+    this.autosave,
+    this.title = 'Canvas',
+    this.canvasIdHex,
+    this.settings,
+    this.onBack,
+    this.onUpdateSettings,
+  });
 
   final RunRecords? records;
   final bool inkLayer;
   final TilePictures? pictures;
   final Autosave? autosave;
+  final String title;
+  final String? canvasIdHex;
+  final DeviceSettings? settings;
+  final VoidCallback? onBack;
+  final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -124,6 +550,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final RunRecords _records;
   late final InkLayer _ink;
   late final Autosave? _autosave = widget.autosave;
+  late DeviceSettings _settings = widget.settings ?? const DeviceSettings();
   final _finishedCutoffs = <int>[];
   ui.Picture? _recording;
   bool _firstStroke = true;
@@ -139,6 +566,13 @@ class _CanvasScreenState extends State<CanvasScreen>
   Size? _viewport;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
+  Timer? _zoomHideTimer;
+  String _zoomText = '';
+  bool _zoomVisible = false;
+  bool _zoomOccurred = false;
+  bool _penPopupRequested = false;
+  bool _leaving = false;
+  ToolPosition? _localToolPosition;
 
   @override
   void initState() {
@@ -146,7 +580,13 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.invalidateTiles();
     _records = widget.records ?? RunRecords();
     _ink = InkLayer(_records.nativeSamples);
-    _input = CanvasInput(_CanvasInputSink(_ink));
+    _input = CanvasInput(
+      _CanvasInputSink(_ink, onZoom: () => _zoomOccurred = true),
+      palmRejection: _settings.palmRejection,
+      fingerToPan: _settings.fingerToPan,
+      notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
+      onFirstPenLift: _onFirstPenLift,
+    );
     core.setTool(tool: _tool);
     core.setSmoothing(strength: _smoothing);
     if (widget.inkLayer && InkLayer.enabledByDefault) {
@@ -165,6 +605,123 @@ class _CanvasScreenState extends State<CanvasScreen>
       _previousTick = elapsed;
       setState(() {});
     })..start();
+  }
+
+  @override
+  void didUpdateWidget(CanvasScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.settings != null && widget.settings != oldWidget.settings) {
+      _settings = widget.settings!;
+      _input.palmRejection = _settings.palmRejection;
+      _input.fingerToPan = _settings.fingerToPan;
+    }
+  }
+
+  void _onFirstPenLift() {
+    if (_penPopupRequested || !mounted) return;
+    _penPopupRequested = true;
+    final next = _settings.copyWith(penPopupShown: true);
+    _settings = next;
+    unawaited(_persistSettings(next));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(showPenDetectedDialog(
+        context: context,
+        initialPalmRejection: _settings.palmRejection,
+        initialFingerToPan: _settings.fingerToPan,
+        onChanged: ({required bool palmRejection, required bool fingerToPan}) async {
+          _input.palmRejection = palmRejection;
+          _input.fingerToPan = fingerToPan;
+          final updated = _settings.copyWith(
+            palmRejection: palmRejection,
+            fingerToPan: fingerToPan,
+            penPopupShown: true,
+          );
+          _settings = updated;
+          await _persistSettings(updated);
+        },
+      ));
+    });
+  }
+
+  Future<void> _persistSettings(DeviceSettings next) async {
+    final updater = widget.onUpdateSettings;
+    if (updater == null) return;
+    try {
+      await updater(next);
+    } catch (error, stack) {
+      developer.log('Persisting canvas settings failed', error: error, stackTrace: stack);
+    }
+  }
+
+  void _showZoomOverlay() {
+    _zoomText = core.zoomReadout();
+    _zoomVisible = true;
+    _zoomHideTimer?.cancel();
+    _zoomHideTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => _zoomVisible = false);
+    });
+  }
+
+  Future<void> _handleBack() async {
+    final onBack = widget.onBack;
+    if (onBack == null || _leaving) return;
+    _leaving = true;
+    _drainQueue();
+    _ink.clear();
+    try {
+      await _autosave?.flush();
+    } catch (error, stack) {
+      developer.log('Saving before leaving canvas failed', error: error, stackTrace: stack);
+    }
+    if (mounted) onBack();
+  }
+
+  void _handleHome() {
+    _drainQueue();
+    _ink.clear();
+    core.home();
+    _autosave?.edited();
+    setState(_showZoomOverlay);
+  }
+
+  ToolPosition _effectiveToolPosition(double viewportWidth) {
+    if (_localToolPosition != null) return _localToolPosition!;
+    return _settings.effectivePosition(
+      canvasIdHex: widget.canvasIdHex,
+      width: viewportWidth,
+    );
+  }
+
+  bool get _hasPerCanvasOverride {
+    if (widget.canvasIdHex == null) return _localToolPosition != null;
+    return _settings.perCanvasPositions.containsKey(widget.canvasIdHex);
+  }
+
+  Future<void> _setCanvasToolPosition(ToolPosition pos) async {
+    final idHex = widget.canvasIdHex;
+    if (idHex == null) {
+      setState(() => _localToolPosition = pos);
+      return;
+    }
+    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions)
+      ..[idHex] = pos;
+    final next = _settings.copyWith(perCanvasPositions: nextMap);
+    setState(() => _settings = next);
+    await _persistSettings(next);
+  }
+
+  Future<void> _resetCanvasToolPosition() async {
+    final idHex = widget.canvasIdHex;
+    if (idHex == null) {
+      setState(() => _localToolPosition = null);
+      return;
+    }
+    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions)
+      ..remove(idHex);
+    final next = _settings.copyWith(perCanvasPositions: nextMap);
+    setState(() => _settings = next);
+    await _persistSettings(next);
   }
 
   /// The native layer draws live pen ink only, so it is off while an eraser is selected.
@@ -272,6 +829,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   void dispose() {
+    _zoomHideTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_records.timings);
     SchedulerBinding.instance.removeTimingsCallback(_inkTimings);
@@ -286,157 +844,232 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.white,
-    body: LayoutBuilder(builder: (context, constraints) {
-      final cutoffUs = _records.nowUs();
-      final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
-      final samples = _queue.takeCutoff();
-      if (samples.isNotEmpty) _autosave?.edited();
-      if (_ink.enabled && samples.any((sample) =>
-          sample.kind == InputKind.up || sample.kind == InputKind.cancel)) {
-        _finishedCutoffs.add(cutoffUs);
-      }
-      final refreshRate = View.of(context).display.refreshRate;
-      final intervalUs = refreshRate > 0
-          ? (Duration.microsecondsPerSecond / refreshRate).round()
-          : _tickIntervalUs;
-      final viewport = Size(constraints.maxWidth, constraints.maxHeight);
-      final coreWatch = Stopwatch();
-      final drawWatch = Stopwatch();
-      if (_viewport != viewport) {
+  Widget build(BuildContext context) {
+    final screen = Scaffold(
+      backgroundColor: Colors.white,
+      body: LayoutBuilder(builder: (context, constraints) {
+        final cutoffUs = _records.nowUs();
+        final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+        final samples = _queue.takeCutoff();
+        if (samples.isNotEmpty) _autosave?.edited();
+        if (_ink.enabled && samples.any((sample) =>
+            sample.kind == InputKind.up || sample.kind == InputKind.cancel)) {
+          _finishedCutoffs.add(cutoffUs);
+        }
+        final refreshRate = View.of(context).display.refreshRate;
+        final intervalUs = refreshRate > 0
+            ? (Duration.microsecondsPerSecond / refreshRate).round()
+            : _tickIntervalUs;
+        final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+        final coreWatch = Stopwatch();
+        final drawWatch = Stopwatch();
+        if (_viewport != viewport) {
+          coreWatch.start();
+          final initial = core.frame(width: viewport.width, height: viewport.height,
+            frameIntervalUs: BigInt.from(intervalUs));
+          coreWatch.stop();
+          drawWatch.start();
+          _pictures.update(initial);
+          drawWatch.stop();
+          _viewport = viewport;
+        }
+        final inputWatch = Stopwatch()..start();
+        final gestures = <int, String>{};
+        _zoomOccurred = false;
+        for (final sample in samples) {
+          if (sample.kind != InputKind.finish) gestures[sample.id] = _input.gestureFor(sample);
+          _input.consume(sample);
+        }
+        inputWatch.stop();
+        if (_zoomOccurred) {
+          _zoomOccurred = false;
+          _showZoomOverlay();
+        }
         coreWatch.start();
-        final initial = core.frame(width: viewport.width, height: viewport.height,
+        final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
         coreWatch.stop();
         drawWatch.start();
-        _pictures.update(initial);
+        _pictures.update(frame);
+        _recording?.dispose();
+        final recorder = ui.PictureRecorder();
+        _pictures.paint(ui.Canvas(recorder), frame);
+        _recording = recorder.endRecording();
         drawWatch.stop();
-        _viewport = viewport;
-      }
-      final inputWatch = Stopwatch()..start();
-      final gestures = <int, String>{};
-      for (final sample in samples) {
-        if (sample.kind != InputKind.finish) gestures[sample.id] = _input.gestureFor(sample);
-        _input.consume(sample);
-      }
-      inputWatch.stop();
-      coreWatch.start();
-      final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
-        frameIntervalUs: BigInt.from(intervalUs));
-      coreWatch.stop();
-      drawWatch.start();
-      _pictures.update(frame);
-      _recording?.dispose();
-      final recorder = ui.PictureRecorder();
-      _pictures.paint(ui.Canvas(recorder), frame);
-      _recording = recorder.endRecording();
-      drawWatch.stop();
-      for (final sample in samples) {
-        if (_firstStroke && sample.kind == InputKind.down &&
-            gestures[sample.id] == 'draw') {
-          _firstStroke = false;
-          _firstStrokePointer = sample.pointer;
+        for (final sample in samples) {
+          if (_firstStroke && sample.kind == InputKind.down &&
+              gestures[sample.id] == 'draw') {
+            _firstStroke = false;
+            _firstStrokePointer = sample.pointer;
+          }
         }
-      }
-      final firstStroke = _firstStrokePointer != null;
-      if (samples.any((s) => s.pointer == _firstStrokePointer &&
-          (s.kind == InputKind.up || s.kind == InputKind.cancel)) ||
-          samples.any((s) => s.device == InputDevice.touch &&
-            gestures[s.id] == 'zoom')) { _firstStrokePointer = null; }
-      _records.frame(common: _records.metadata(
-        refreshHz: refreshRate, prediction: _prediction, inkLayer: _ink.enabled),
-        vsyncUs: vsyncUs, cutoffUs: cutoffUs, inputs: gestures,
-        inputUs: inputWatch.elapsedMicroseconds, coreUs: coreWatch.elapsedMicroseconds,
-        drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
-        firstUse: firstStroke ? 'first_stroke' : null,
-        activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureToolbar());
-      return Stack(children: [
-        Positioned.fill(child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (event) {
-            final arrival = _records.nowUs();
-            _enqueue(event, InputKind.down, arrival);
+        final firstStroke = _firstStrokePointer != null;
+        if (samples.any((s) => s.pointer == _firstStrokePointer &&
+            (s.kind == InputKind.up || s.kind == InputKind.cancel)) ||
+            samples.any((s) => s.device == InputDevice.touch &&
+              gestures[s.id] == 'zoom')) { _firstStrokePointer = null; }
+        _records.frame(common: _records.metadata(
+          refreshHz: refreshRate, prediction: _prediction, inkLayer: _ink.enabled),
+          vsyncUs: vsyncUs, cutoffUs: cutoffUs, inputs: gestures,
+          inputUs: inputWatch.elapsedMicroseconds, coreUs: coreWatch.elapsedMicroseconds,
+          drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
+          firstUse: firstStroke ? 'first_stroke' : null,
+          activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measureToolbar());
+
+        final pad = MediaQuery.paddingOf(context);
+        final topSafe = pad.top + 8;
+        final leftSafe = pad.left + 8;
+        final rightSafe = pad.right + 8;
+        final bottomSafe = pad.bottom + 8;
+        final topDockTop = topSafe + 62;
+        final toolPosition = _effectiveToolPosition(viewport.width);
+        final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
+
+        final dock = CanvasToolDock(
+          position: toolPosition,
+          selectedTool: _tool,
+          canUndo: core.canUndo(),
+          canRedo: core.canRedo(),
+          onSelectTool: _selectTool,
+          onUndo: () {
+            setState(core.undo);
+            _autosave?.edited();
           },
-          onPointerMove: (event) {
-            final arrival = _records.nowUs();
-            _enqueue(event, InputKind.move, arrival);
+          onRedo: () {
+            setState(core.redo);
+            _autosave?.edited();
           },
-          onPointerUp: (event) {
-            final arrival = _records.nowUs();
-            _enqueue(event, InputKind.up, arrival);
-          },
-          onPointerCancel: (event) {
-            final arrival = _records.nowUs();
-            _enqueue(event, InputKind.cancel, arrival);
-          },
-          onPointerSignal: (event) {
-            final arrival = _records.nowUs();
-            if (event is PointerScrollEvent) {
-              GestureBinding.instance.pointerSignalResolver.register(
-                event, (event) => _enqueue(event, InputKind.wheel, arrival));
-            }
-          },
-          child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
-        )),
-        Positioned(top: 0, left: 0, right: 0, child: SafeArea(
-          child: Align(alignment: Alignment.topCenter, child: Material(
-            key: _toolbar,
-            elevation: 2,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-                for (final (tool, icon, label) in const [
-                  (core.Tool.draw, Icons.edit, 'Pen'),
-                  (core.Tool.erasePart, Icons.auto_fix_normal, 'Erase part'),
-                  (core.Tool.eraseStroke, Icons.delete_sweep, 'Erase stroke'),
-                ])
-                  IconButton(isSelected: _tool == tool, icon: Icon(icon), tooltip: label,
-                    onPressed: () => _selectTool(tool)),
-                IconButton(icon: const Icon(Icons.undo), tooltip: 'Undo',
-                  onPressed: core.canUndo() ? () { setState(core.undo); _autosave?.edited(); } : null),
-                IconButton(icon: const Icon(Icons.redo), tooltip: 'Redo',
-                  onPressed: core.canRedo() ? () { setState(core.redo); _autosave?.edited(); } : null),
-                const Text('Smoothing'),
-                SizedBox(width: 120, child: Slider(value: _smoothing, onChanged: (value) {
+        );
+
+        return Stack(children: [
+          Positioned.fill(child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              final arrival = _records.nowUs();
+              _enqueue(event, InputKind.down, arrival);
+            },
+            onPointerMove: (event) {
+              final arrival = _records.nowUs();
+              _enqueue(event, InputKind.move, arrival);
+            },
+            onPointerUp: (event) {
+              final arrival = _records.nowUs();
+              _enqueue(event, InputKind.up, arrival);
+            },
+            onPointerCancel: (event) {
+              final arrival = _records.nowUs();
+              _enqueue(event, InputKind.cancel, arrival);
+            },
+            onPointerSignal: (event) {
+              final arrival = _records.nowUs();
+              if (event is PointerScrollEvent) {
+                GestureBinding.instance.pointerSignalResolver.register(
+                  event, (event) => _enqueue(event, InputKind.wheel, arrival));
+              }
+            },
+            child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
+          )),
+          Positioned(
+            top: topSafe,
+            left: leftSafe,
+            right: rightSafe,
+            child: CanvasTopBar(
+              cardKey: _toolbar,
+              title: widget.title,
+              onBack: widget.onBack == null ? null : _handleBack,
+              onHome: _handleHome,
+              onMore: () => showCanvasMoreSheet(
+                context: context,
+                viewportWidth: viewport.width,
+                effectivePosition: toolPosition,
+                hasPositionOverride: _hasPerCanvasOverride,
+                smoothing: _smoothing,
+                prediction: _prediction,
+                showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
+                inkWanted: _inkWanted,
+                onSelectToolPosition: _setCanvasToolPosition,
+                onResetToolPosition: _resetCanvasToolPosition,
+                onSmoothingChanged: (value) {
                   core.setSmoothing(strength: value);
                   setState(() => _smoothing = value);
-                })),
-                const Text('Prediction'),
-                Switch(value: _prediction, onChanged: (value) {
+                },
+                onPredictionChanged: (value) {
                   core.setPrediction(on_: value && !_ink.enabled);
                   _ink.setPrediction(value);
                   setState(() => _prediction = value);
-                }),
-                if (InkLayer.supported && !InkLayer.enabledByDefault) ...[
-                  const Text('Ink layer'),
-                  Switch(value: _inkWanted, onChanged: (value) {
-                    _inkWanted = value;
-                    _syncInk();
-                  }),
-                ],
-                TextButton(onPressed: () async {
+                },
+                onInkChanged: (value) {
+                  _inkWanted = value;
+                  _syncInk();
+                },
+                onExport: () async {
                   try {
                     await _records.export();
                   } catch (error, stack) {
                     developer.log('Record export failed', error: error, stackTrace: stack);
                   }
-                }, child: const Text('Export')),
-              ]),
+                },
+              ),
             ),
-          )),
-        )),
-      ]);
-    }),
-  );
+          ),
+          if (toolPosition == ToolPosition.left)
+            Positioned(
+              left: leftSafe,
+              top: topDockTop,
+              bottom: bottomSafe,
+              child: Align(alignment: Alignment.topLeft, child: dock),
+            )
+          else if (toolPosition == ToolPosition.right)
+            Positioned(
+              right: rightSafe,
+              top: topDockTop,
+              bottom: bottomSafe,
+              child: Align(alignment: Alignment.topRight, child: dock),
+            )
+          else if (toolPosition == ToolPosition.top)
+            Positioned(
+              top: topDockTop,
+              left: leftSafe,
+              right: rightSafe,
+              child: Align(alignment: Alignment.topCenter, child: dock),
+            )
+          else
+            Positioned(
+              bottom: bottomSafe,
+              left: leftSafe,
+              right: rightSafe,
+              child: Align(alignment: Alignment.bottomCenter, child: dock),
+            ),
+          Positioned(
+            top: zoomTop,
+            left: leftSafe,
+            right: rightSafe,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
+            ),
+          ),
+        ]);
+      }),
+    );
+
+    if (widget.onBack == null) return screen;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleBack());
+      },
+      child: screen,
+    );
+  }
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._ink);
+  _CanvasInputSink(this._ink, {this.onZoom});
 
   final InkLayer _ink;
+  final VoidCallback? onZoom;
 
   @override
   void cancel() {
@@ -467,6 +1100,7 @@ class _CanvasInputSink implements InputSink {
   @override
   void zoom(double x, double y, double factor) {
     core.zoomAt(x: x, y: y, factor: factor);
+    onZoom?.call();
   }
 }
 

@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
@@ -118,8 +119,10 @@ class _Window with WidgetsBindingObserver {
   ({Rect clip, Offset origin, Size size}) _readGeometry() {
     final size = tester.getSize(canvas);
     final origin = tester.getTopLeft(canvas);
-    final toolbar = find.ancestor(of: find.text('Export'),
-      matching: find.byType(Material)).first;
+    final toolbar = find.descendant(
+      of: find.byType(CanvasTopBar),
+      matching: find.byType(Material),
+    ).first;
     return (clip: Rect.fromLTRB(0, tester.getBottomLeft(toolbar).dy - origin.dy,
       size.width, size.height), origin: origin, size: size);
   }

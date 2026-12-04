@@ -3,15 +3,17 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'canvas_file.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`, `open_decoded`, `scene_document`
+// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`, `open_decoded`, `rename_out`, `scene_document`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Erasing`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -66,6 +68,12 @@ void pan({required double dx, required double dy}) =>
 void zoomAt({required double x, required double y, required double factor}) =>
     RustLib.instance.api.crateApiZoomAt(x: x, y: y, factor: factor);
 
+void home() => RustLib.instance.api.crateApiHome();
+
+void newCanvas() => RustLib.instance.api.crateApiNewCanvas();
+
+String zoomReadout() => RustLib.instance.api.crateApiZoomReadout();
+
 void setPrediction({required bool on_}) =>
     RustLib.instance.api.crateApiSetPrediction(on_: on_);
 
@@ -103,6 +111,59 @@ Future<Uint8List> saveDocument({required List<int> canvasId}) =>
 Future<Uint8List> openDocument({required List<int> bytes}) =>
     RustLib.instance.api.crateApiOpenDocument(bytes: bytes);
 
+Future<OpenFileOut> canvasFileOpen({required String path}) =>
+    RustLib.instance.api.crateApiCanvasFileOpen(path: path);
+
+Future<CreateFileOut> canvasFileCreate({
+  required String path,
+  required List<int> bytes,
+  required String journalDir,
+}) => RustLib.instance.api.crateApiCanvasFileCreate(
+  path: path,
+  bytes: bytes,
+  journalDir: journalDir,
+);
+
+Future<SaveFileOut> canvasFileSave({
+  required CanvasHandle handle,
+  required List<int> bytes,
+  required String journalDir,
+}) => RustLib.instance.api.crateApiCanvasFileSave(
+  handle: handle,
+  bytes: bytes,
+  journalDir: journalDir,
+);
+
+Future<RenameFileOut> canvasFileRename({
+  required CanvasHandle handle,
+  required String newName,
+}) => RustLib.instance.api.crateApiCanvasFileRename(
+  handle: handle,
+  newName: newName,
+);
+
+Future<List<String>> canvasFileRecover({required String journalDir}) =>
+    RustLib.instance.api.crateApiCanvasFileRecover(journalDir: journalDir);
+
+Future<RenameFileOut> canvasFileRenamePath({
+  required String path,
+  required String newName,
+}) => RustLib.instance.api.crateApiCanvasFileRenamePath(
+  path: path,
+  newName: newName,
+);
+
+Future<FileClass> inspectCanvasBytes({required List<int> bytes}) =>
+    RustLib.instance.api.crateApiInspectCanvasBytes(bytes: bytes);
+
+Future<PreviewOut> previewStrokes({
+  required List<int> bytes,
+  required int maxPoints,
+}) => RustLib.instance.api.crateApiPreviewStrokes(
+  bytes: bytes,
+  maxPoints: maxPoints,
+);
+
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
 
@@ -129,6 +190,30 @@ class CheckResult {
           depth == other.depth &&
           errorPx == other.errorPx;
 }
+
+class CreateFileOut {
+  final CreateStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const CreateFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreateFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum CreateStatus { ok, exists, unsupported, failed }
+
+enum FileClass { readable, corrupt, newerVersion }
 
 class FrameOut {
   final List<VisibleTile> tiles;
@@ -163,6 +248,89 @@ class FrameOut {
           activeTransform == other.activeTransform &&
           activeTip == other.activeTip &&
           activeLast == other.activeLast;
+}
+
+class OpenFileOut {
+  final OpenStatus status;
+  final Uint8List bytes;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const OpenFileOut({
+    required this.status,
+    required this.bytes,
+    this.handle,
+    this.message,
+  });
+
+  @override
+  int get hashCode =>
+      status.hashCode ^ bytes.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          bytes == other.bytes &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum OpenStatus { ok, notFound, denied, other }
+
+class RenameFileOut {
+  final RenameStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const RenameFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RenameFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum RenameStatus { ok, taken, invalid, unsupported, failed }
+
+class SaveFileOut {
+  final SaveStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const SaveFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SaveFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum SaveStatus {
+  saved,
+  gone,
+  replaced,
+  modified,
+  readOnly,
+  conflict,
+  unsupported,
+  failed,
 }
 
 class ScreenPoint {

@@ -356,14 +356,13 @@ void main() {
   for (final width in [375.0, 768.0, 1280.0]) {
     testWidgets('save errors fit and can be retried at ${width.toInt()} px', (tester) async {
       final store = LocalStore(directory: root.path);
-      final blocked = Directory('${store.path}.tmp');
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width, 812);
       try {
         await tester.runAsync(() async {
-          await blocked.create();
           await openLocalCanvas(store);
+          await chmod(root.path, '500');
         });
         await tester.pump();
         await drawStroke(tester, waitForAutosave: false);
@@ -375,7 +374,7 @@ void main() {
         expect(retry, findsOneWidget);
         expect(tester.getRect(retry).right, lessThanOrEqualTo(width));
         await tester.runAsync(() async {
-          await blocked.delete();
+          await chmod(root.path, '700');
           await tester.tap(retry);
           for (var attempt = 0; attempt < 40 && await store.read() == null; attempt++) {
             await Future<void>.delayed(const Duration(milliseconds: 25));

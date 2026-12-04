@@ -88,7 +88,7 @@ void main() {
     await tester.pump();
     final canvas = tester.getRect(find.byWidgetPredicate(
       (widget) => widget is CustomPaint && widget.painter is CanvasPainter));
-    return Rect.fromLTRB(canvas.left + 40, canvas.top + 160, canvas.right - 40, canvas.bottom - 40);
+    return Rect.fromLTRB(canvas.left + 80, canvas.top + 160, canvas.right - 40, canvas.bottom - 40);
   }
 
   Future<void> replay(WidgetTester tester, Rect area) async {
