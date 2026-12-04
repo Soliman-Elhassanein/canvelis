@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use num_bigint::BigInt;
 use crate::coords::{cell_scale, Camera, CanvasPos};
+use crate::erase::Eraser;
 use crate::exact::ExactView;
 #[cfg(test)]
 use crate::exact::{covered, drawn};
@@ -31,11 +33,37 @@ pub struct VisibleTile {
     pub bounds: Vec<f32>,
 }
 
-struct TileStroke {
-    points: Box<[Point]>,
+#[derive(Clone, Debug)]
+pub(crate) struct TileStroke {
+    points: Arc<[Point]>,
     offset: [f32; 2],
     bounds: [f32; 4],
 }
+
+impl TileStroke {
+    fn new(points: Arc<[Point]>, offset: [f32; 2]) -> Self {
+        let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for p in points.iter() {
+            bounds[0] = bounds[0].min(p.x - p.width / 2.0 + offset[0]);
+            bounds[1] = bounds[1].min(p.y - p.width / 2.0 + offset[1]);
+            bounds[2] = bounds[2].max(p.x + p.width / 2.0 + offset[0]);
+            bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
+        }
+        Self { points, offset, bounds }
+    }
+}
+
+/// One reversible edit to a tile: `removed` strokes at `index` were replaced by `inserted`.
+#[derive(Clone, Debug)]
+pub(crate) struct Change {
+    tile: usize,
+    index: usize,
+    removed: Vec<TileStroke>,
+    inserted: Vec<TileStroke>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum EraseMode { Part, Stroke }
 
 struct Tile {
     origin: CanvasPos,
@@ -62,6 +90,11 @@ pub(crate) fn large_enough(bounds: [f32; 4], scale: f64) -> bool {
     ((bounds[2] as f64 - bounds[0] as f64).max(bounds[3] as f64 - bounds[1] as f64)) * scale >= 1.0
 }
 
+fn overlaps(bounds: [f32; 4], area: [f64; 4]) -> bool {
+    f64::from(bounds[0]) <= area[2] && f64::from(bounds[2]) >= area[0]
+        && f64::from(bounds[1]) <= area[3] && f64::from(bounds[3]) >= area[1]
+}
+
 pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f64, height: f64) -> bool {
     bounds[2] as f64 * scale + offset[0] >= 0.0
         && bounds[3] as f64 * scale + offset[1] >= 0.0
@@ -70,11 +103,11 @@ pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f
 }
 
 impl Scene {
-    pub fn add(&mut self, stroke: Stroke) {
-        if stroke.points().is_empty() { return; }
+    pub(crate) fn add(&mut self, stroke: Stroke) -> Option<Change> {
+        if stroke.points().is_empty() { return None; }
         let key = (stroke.anchor.level, std::array::from_fn(|axis| &stroke.anchor.cell[axis] >> 8usize));
         if self.last_block.as_ref() != Some(&key)
-            || self.tiles.last().is_some_and(|tile| tile.strokes.len() == STROKES_PER_TILE) {
+            || self.tiles.last().is_some_and(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
             self.last_block = Some(key);
             let mut origin = stroke.anchor.clone();
             origin.offset = [0.0; 2];
@@ -84,15 +117,80 @@ impl Scene {
                 visible: Vec::new(), mesh: Mesh::default(), cached: false,
             });
         }
-        self.deferred.remove(&(self.tiles.len() as u64 - 1));
-        let tile = self.tiles.last_mut().unwrap();
+        let id = self.tiles.len() - 1;
+        let tile = &self.tiles[id];
         let offset = stroke.anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
         let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + offset[axis % 2]);
-        for axis in 0..2 {
-            tile.bounds[axis] = tile.bounds[axis].min(bounds[axis]);
-            tile.bounds[axis + 2] = tile.bounds[axis + 2].max(bounds[axis + 2]);
+        let change = Change {
+            tile: id, index: tile.strokes.len(), removed: Vec::new(),
+            inserted: vec![TileStroke { points: stroke.into_points(), offset, bounds }],
+        };
+        self.apply(&change, true);
+        Some(change)
+    }
+
+    /// Applies a change, or reverts it when `forward` is false. Changes must be reverted in
+    /// the reverse of the order they were applied.
+    pub(crate) fn apply(&mut self, change: &Change, forward: bool) {
+        let (from, to) = if forward { (&change.removed, &change.inserted) } else { (&change.inserted, &change.removed) };
+        self.deferred.remove(&(change.tile as u64));
+        let tile = &mut self.tiles[change.tile];
+        tile.strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
+        tile.bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for stroke in &tile.strokes {
+            for axis in 0..2 {
+                tile.bounds[axis] = tile.bounds[axis].min(stroke.bounds[axis]);
+                tile.bounds[axis + 2] = tile.bounds[axis + 2].max(stroke.bounds[axis + 2]);
+            }
         }
-        tile.strokes.push(TileStroke { points: stroke.into_points(), offset, bounds });
+        tile.cached = false;
+    }
+
+    /// Erases ink drawn at this view under the eraser swept between two screen points,
+    /// applying each change and appending it to `changes`.
+    pub(crate) fn erase(&mut self, camera: &Camera, [width, height]: [f64; 2], sweep: [[f64; 2]; 2],
+        radius_px: f64, mode: EraseMode, changes: &mut Vec<Change>) {
+        let ends = sweep.map(|[x, y]| camera.screen_to_canvas(x, y, width, height));
+        for id in 0..self.tiles.len() {
+            let tile = &self.tiles[id];
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            let [a, b] = ends.each_ref().map(|end| end.relative_to(&tile.origin, tile.origin.level, 1.0));
+            let eraser = Eraser { a, b, radius: radius_px / scale };
+            if !(a.iter().chain(&b).all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
+            if !overlaps(tile.bounds, eraser.bounds()) { continue; }
+            let mut index = 0;
+            while index < self.tiles[id].strokes.len() {
+                let stroke = &self.tiles[id].strokes[index];
+                let local = Eraser {
+                    a: [a[0] - f64::from(stroke.offset[0]), a[1] - f64::from(stroke.offset[1])],
+                    b: [b[0] - f64::from(stroke.offset[0]), b[1] - f64::from(stroke.offset[1])],
+                    radius: eraser.radius,
+                };
+                let pieces = if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) {
+                    None
+                } else if mode == EraseMode::Stroke {
+                    local.hits(&stroke.points).then(Vec::new)
+                } else {
+                    local.cut(&stroke.points)
+                };
+                let Some(pieces) = pieces else { index += 1; continue; };
+                let offset = stroke.offset;
+                let change = Change {
+                    tile: id, index, removed: vec![stroke.clone()],
+                    inserted: pieces.into_iter().map(|piece| TileStroke::new(piece.into(), offset)).collect(),
+                };
+                index += change.inserted.len();
+                self.apply(&change, true);
+                changes.push(change);
+            }
+        }
+    }
+
+    /// Every committed stroke in draw order, as tile, offset and points.
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> Vec<(usize, [f32; 2], Vec<Point>)> {
+        self.tiles.iter().enumerate().flat_map(|(id, tile)| tile.strokes.iter()
+            .map(move |stroke| (id, stroke.offset, stroke.points.to_vec()))).collect()
     }
 
     pub fn load_scene(&mut self, seed: u64, count: u32) {

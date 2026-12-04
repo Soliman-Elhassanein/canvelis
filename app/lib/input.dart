@@ -20,6 +20,10 @@ class InputSample {
   final double scrollDy;
 }
 
+/// Only pens vary stroke width; fingers and mice draw at constant width.
+double? penPressure(InputDevice device, double pressure, double min, double max) =>
+    device == InputDevice.pen && max > min ? pressure : null;
+
 class InputQueue {
   List<InputSample> _pending = [];
 

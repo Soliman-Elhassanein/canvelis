@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var activePointer: Int? = null
     private var gesture = false
     private var penMode = false
+    private var canvasTop: Float? = null
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -55,6 +56,10 @@ class MainActivity : FlutterActivity() {
                     prediction = call.arguments as Boolean
                     predictor = if (prediction) MotionEventPredictor.newInstance(surface) else null
                     if (enabled && points.isNotEmpty()) render(emptyList(), emptyList())
+                    result.success(null)
+                }
+                "setCanvasTop" -> {
+                    canvasTop = (call.arguments as Number).toFloat()
                     result.success(null)
                 }
                 "clear" -> {
@@ -163,8 +168,9 @@ class MainActivity : FlutterActivity() {
                 event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS)) {
             gesture = false
             points.clear()
-            val topInset = surface.rootWindowInsets?.systemWindowInsetTop ?: 0
-            val inCanvas = event.y + offsetY >= topInset + 48 * density &&
+            val top = canvasTop?.let { it * density }
+                ?: ((surface.rootWindowInsets?.systemWindowInsetTop ?: 0) + 48 * density)
+            val inCanvas = event.y + offsetY >= top &&
                 event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
             activePointer = if (inCanvas &&
                 (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))
@@ -187,7 +193,8 @@ class MainActivity : FlutterActivity() {
                 else event.getHistoricalX(pointerIndex, history)) + offsetX
             val y = (if (history == null) event.getY(pointerIndex)
                 else event.getHistoricalY(pointerIndex, history)) + offsetY
-            val pressure = if (history == null) event.getPressure(pointerIndex)
+            val pressure = if (event.getToolType(pointerIndex) != MotionEvent.TOOL_TYPE_STYLUS) 1f
+                else if (history == null) event.getPressure(pointerIndex)
                 else event.getHistoricalPressure(pointerIndex, history)
             val time = if (history == null) event.eventTime else event.getHistoricalEventTime(history)
             val record = mapOf<String, Any?>(
@@ -219,14 +226,14 @@ class MainActivity : FlutterActivity() {
             if (future != null) {
                 val pointer = future.findPointerIndex(activePointer!!)
                 if (pointer >= 0) {
+                    val pressure = points.lastOrNull()?.pressure ?: 1f
                     points.lastOrNull()?.let { predicted.add(it) }
                     for (history in 0 until future.historySize) {
                         predicted.add(Point(future.getHistoricalX(pointer, history) + offsetX,
-                            future.getHistoricalY(pointer, history) + offsetY,
-                            future.getHistoricalPressure(pointer, history)))
+                            future.getHistoricalY(pointer, history) + offsetY, pressure))
                     }
                     predicted.add(Point(future.getX(pointer) + offsetX,
-                        future.getY(pointer) + offsetY, future.getPressure(pointer)))
+                        future.getY(pointer) + offsetY, pressure))
                 }
                 future.recycle()
             }

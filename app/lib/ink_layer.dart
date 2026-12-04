@@ -33,6 +33,13 @@ class InkLayer {
     if (supported && enabled) await channel.invokeMethod<void>('setPrediction', value);
   }
 
+  /// Android starts live ink only below this logical y, so pen presses on the toolbar draw nothing.
+  Future<void> setCanvasTop(double top) async {
+    if (supported && defaultTargetPlatform == TargetPlatform.android) {
+      await channel.invokeMethod<void>('setCanvasTop', top);
+    }
+  }
+
   Future<void> clear() async {
     if (supported && enabled) await channel.invokeMethod<void>('clear');
   }

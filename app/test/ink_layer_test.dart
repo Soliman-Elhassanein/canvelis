@@ -73,6 +73,12 @@ void main() {
         expect(calls.map((call) => call.arguments), [true, true, null, false, false]);
       });
 
+      test('only Android receives the toolbar bottom', () async {
+        await ink.setCanvasTop(96.5);
+        expect(calls.map((call) => [call.method, call.arguments]),
+          platform == TargetPlatform.android ? [['setCanvasTop', 96.5]] : isEmpty);
+      });
+
       test('native pointer zero arriving first joins without a Flutter device ID', () async {
         await ink.setEnabled(true);
         await deliver([sample(pointer: 0)]);

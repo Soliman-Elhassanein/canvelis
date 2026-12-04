@@ -53,6 +53,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrameOut dco_decode_frame_out(dynamic raw);
 
   @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
 
   @protected
@@ -87,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
+
+  @protected
+  Tool dco_decode_tool(dynamic raw);
 
   @protected
   Transform dco_decode_transform(dynamic raw);
@@ -137,6 +143,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrameOut sse_decode_frame_out(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
 
   @protected
@@ -175,6 +184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
 
   @protected
+  Tool sse_decode_tool(SseDeserializer deserializer);
+
+  @protected
   Transform sse_decode_transform(SseDeserializer deserializer);
 
   @protected
@@ -191,9 +203,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
-
-  @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -230,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_check_result(
@@ -292,6 +304,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);
 
   @protected
+  void sse_encode_tool(Tool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_transform(Transform self, SseSerializer serializer);
 
   @protected
@@ -308,9 +323,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class
