@@ -2,8 +2,18 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use crate::coords::{cell_scale, Camera};
 use crate::exact::{covered, drawn};
-use crate::scene::{large_enough, on_screen, Scene, Transform, VisibleTile};
-use crate::stroke::{Mesh, Stroke, PEN_WIDTH_PX};
+use crate::scene::{large_enough, on_screen, Change, EraseMode, Scene, Transform, VisibleTile};
+use crate::stroke::{Mesh, Stroke, MAX_SMOOTHING, PEN_WIDTH_PX};
+
+/// Eraser radius in logical pixels at the current view.
+pub const ERASER_RADIUS_PX: f64 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Draw,
+    ErasePart,
+    EraseStroke,
+}
 
 #[derive(Clone, Debug)]
 pub struct FrameOut {
@@ -32,15 +42,28 @@ pub struct Core {
     pub camera: Camera,
     scene: Scene,
     active: Option<(u64, Stroke)>,
+    erasing: Option<Erasing>,
+    tool: Tool,
+    smoothing: usize,
+    undo: Vec<Vec<Change>>,
+    redo: Vec<Vec<Change>>,
     prediction: bool,
     active_mesh: Mesh,
     viewport: [f64; 2],
 }
 
+struct Erasing {
+    id: u64,
+    last: [f64; 2],
+    mode: EraseMode,
+    changes: Vec<Change>,
+}
+
 impl Default for Core {
     fn default() -> Self {
         Self {
-            camera: Camera::default(), scene: Scene::default(), active: None,
+            camera: Camera::default(), scene: Scene::default(), active: None, erasing: None,
+            tool: Tool::Draw, smoothing: 0, undo: Vec::new(), redo: Vec::new(),
             prediction: false, active_mesh: Mesh::default(), viewport: [0.0; 2],
         }
     }
@@ -50,6 +73,9 @@ impl Core {
     pub fn load_scene(&mut self, seed: u64, strokes: u32) {
         self.camera = Camera::default();
         self.active = None;
+        self.erasing = None;
+        self.undo.clear();
+        self.redo.clear();
         self.active_mesh.clear();
         self.scene.load_scene(seed, strokes);
     }
@@ -65,16 +91,31 @@ impl Core {
     }
 
     pub fn pointer_down(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
-        if !x.is_finite() || !y.is_finite() || self.active.is_some() { return; }
+        if !x.is_finite() || !y.is_finite() || self.active.is_some() || self.erasing.is_some() { return; }
+        let mode = match self.tool {
+            Tool::Draw => None,
+            Tool::ErasePart => Some(EraseMode::Part),
+            Tool::EraseStroke => Some(EraseMode::Stroke),
+        };
+        if let Some(mode) = mode {
+            self.erasing = Some(Erasing { id, last: [x, y], mode, changes: Vec::new() });
+            self.erase_to(x, y);
+            return;
+        }
         let anchor = self.camera.screen_to_canvas(x, y, self.viewport[0], self.viewport[1])
             .at_level(self.camera.view_level);
-        let mut stroke = Stroke::new(anchor, (f64::from(PEN_WIDTH_PX) / self.camera.zoom) as f32);
+        let mut stroke = Stroke::new(anchor, (f64::from(PEN_WIDTH_PX) / self.camera.zoom) as f32)
+            .smoothed(self.smoothing);
         stroke.push(0.0, 0.0, pressure, t_us);
         self.active = Some((id, stroke));
     }
 
     pub fn pointer_move(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
         if !x.is_finite() || !y.is_finite() { return; }
+        if self.erasing.as_ref().is_some_and(|erasing| erasing.id == id) {
+            self.erase_to(x, y);
+            return;
+        }
         if let Some((active_id, stroke)) = &mut self.active {
             if *active_id != id { return; }
             let screen_anchor = self.camera.canvas_to_screen(&stroke.anchor, self.viewport[0], self.viewport[1]);
@@ -84,17 +125,69 @@ impl Core {
     }
 
     pub fn pointer_up(&mut self, id: u64, _t_us: u64) {
-        if self.active.as_ref().is_some_and(|(active_id, _)| *active_id == id) { self.finish_stroke(); }
+        if self.active.as_ref().is_some_and(|(active_id, _)| *active_id == id)
+            || self.erasing.as_ref().is_some_and(|erasing| erasing.id == id) { self.finish_stroke(); }
     }
 
+    fn erase_to(&mut self, x: f64, y: f64) {
+        let Some(erasing) = &mut self.erasing else { return; };
+        self.scene.erase(&self.camera, self.viewport, [erasing.last, [x, y]], ERASER_RADIUS_PX,
+            erasing.mode, &mut erasing.changes);
+        erasing.last = [x, y];
+    }
+
+    /// Ends the current draw or erase gesture and records it as one edit.
     pub fn finish_stroke(&mut self) {
-        if let Some((_, stroke)) = self.active.take() { self.scene.add(stroke); }
+        let changes = match (self.active.take(), self.erasing.take()) {
+            (Some((_, stroke)), _) => self.scene.add(stroke).into_iter().collect(),
+            (None, Some(erasing)) => erasing.changes,
+            (None, None) => Vec::new(),
+        };
+        if !changes.is_empty() {
+            self.undo.push(changes);
+            self.redo.clear();
+        }
         self.active_mesh.clear();
     }
 
+    /// Drops the current gesture: live ink disappears and erased ink comes back.
     pub fn cancel_stroke(&mut self) {
         self.active = None;
+        if let Some(erasing) = self.erasing.take() {
+            for change in erasing.changes.iter().rev() { self.scene.apply(change, false); }
+        }
         self.active_mesh.clear();
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) { self.tool = tool; }
+
+    /// Smoothing strength from 0 (off) to 1; it applies from the next stroke.
+    pub fn set_smoothing(&mut self, strength: f64) {
+        if strength.is_finite() {
+            self.smoothing = (strength.clamp(0.0, 1.0) * MAX_SMOOTHING as f64).round() as usize;
+        }
+    }
+
+    fn idle(&self) -> bool { self.active.is_none() && self.erasing.is_none() }
+    pub fn can_undo(&self) -> bool { self.idle() && !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { self.idle() && !self.redo.is_empty() }
+
+    /// Reverts the last edit. Ignored while a gesture is in progress.
+    pub fn undo(&mut self) {
+        if !self.idle() { return; }
+        if let Some(changes) = self.undo.pop() {
+            for change in changes.iter().rev() { self.scene.apply(change, false); }
+            self.redo.push(changes);
+        }
+    }
+
+    /// Reapplies the last undone edit. Ignored while a gesture is in progress.
+    pub fn redo(&mut self) {
+        if !self.idle() { return; }
+        if let Some(changes) = self.redo.pop() {
+            for change in &changes { self.scene.apply(change, true); }
+            self.undo.push(changes);
+        }
     }
 
     pub fn pan(&mut self, dx: f64, dy: f64) { self.camera.pan(dx, dy); }
@@ -176,6 +269,18 @@ pub fn pan(dx: f64, dy: f64) { core().lock().unwrap().pan(dx, dy); }
 pub fn zoom_at(x: f64, y: f64, factor: f64) { core().lock().unwrap().zoom_at(x, y, factor); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_tool(tool: Tool) { core().lock().unwrap().set_tool(tool); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_smoothing(strength: f64) { core().lock().unwrap().set_smoothing(strength); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn undo() { core().lock().unwrap().undo(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn redo() { core().lock().unwrap().redo(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn can_undo() -> bool { core().lock().unwrap().can_undo() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn can_redo() -> bool { core().lock().unwrap().can_redo() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
     core().lock().unwrap().frame(width, height, frame_interval_us)
@@ -522,5 +627,266 @@ mod tests {
         }
         core.set_prediction(false);
         assert_eq!(core.frame(1000.0, 800.0, 8_333).active_tip.unwrap().x, 520.0);
+    }
+
+    fn draw(core: &mut Core, id: u64, points: &[[f64; 2]], pressure: Option<f32>) {
+        core.pointer_down(id, points[0][0], points[0][1], pressure, 0);
+        for (i, p) in points.iter().enumerate().skip(1) {
+            core.pointer_move(id, p[0], p[1], pressure, i as u64 * 4_000);
+        }
+        core.pointer_up(id, points.len() as u64 * 4_000);
+    }
+
+    fn committed(core: &Core) -> Vec<(usize, [f32; 2], Vec<crate::stroke::Point>)> { core.scene.snapshot() }
+
+    fn noisy_line(seed: u64) -> Vec<[f64; 2]> {
+        let mut state = seed;
+        (0..=100).map(|i| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let noise = ((state >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 3.0;
+            [300.0 + i as f64 * 4.0, 400.0 + noise]
+        }).collect()
+    }
+
+    #[test]
+    fn higher_pressure_plateaus_draw_wider_and_no_pressure_is_constant() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        core.pointer_down(1, 100.0, 400.0, Some(0.2), 0);
+        for (i, pressure) in [0.2_f32, 0.4, 0.6, 0.8, 1.0].into_iter().enumerate() {
+            for step in 0..10 {
+                let x = 100.0 + (i * 10 + step) as f64 * 5.0;
+                core.pointer_move(1, x, 400.0, Some(pressure), (i * 10 + step) as u64 * 4_000);
+            }
+        }
+        core.pointer_up(1, 1_000_000);
+        let widths: Vec<f32> = committed(&core)[0].2.iter().map(|p| p.width).collect();
+        let plateaus: Vec<f32> = (0..5).map(|i| widths[i * 10 + 5]).collect();
+        assert!(plateaus.windows(2).all(|pair| pair[1] > pair[0]), "{plateaus:?}");
+        draw(&mut core, 2, &noisy_line(1), None);
+        assert!(committed(&core)[1].2.iter().all(|p| p.width == PEN_WIDTH_PX));
+    }
+
+    #[test]
+    fn endpoints_stay_within_half_a_pixel_with_and_without_smoothing() {
+        for strength in [0.0, 0.5, 1.0] {
+            let mut core = Core::default();
+            core.frame(1000.0, 800.0, 16_667);
+            core.set_smoothing(strength);
+            let input = noisy_line(7);
+            draw(&mut core, 1, &input, None);
+            let points = &committed(&core)[0].2;
+            let start = core.camera.canvas_to_screen(&core.camera.screen_to_canvas(input[0][0], input[0][1], 1000.0, 800.0), 1000.0, 800.0);
+            for (point, expected) in [(points[0], input[0]), (*points.last().unwrap(), *input.last().unwrap())] {
+                let x = start[0] + f64::from(point.x);
+                let y = start[1] + f64::from(point.y);
+                assert!((x - expected[0]).hypot(y - expected[1]) <= 0.5, "{strength}: {x},{y} vs {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn smoothing_straightens_a_noisy_line_and_prediction_never_changes_committed_ink() {
+        let deviation = |strength: f64| {
+            let mut core = Core::default();
+            core.frame(1000.0, 800.0, 16_667);
+            core.set_smoothing(strength);
+            draw(&mut core, 1, &noisy_line(3), None);
+            let points = &committed(&core)[0].2;
+            let mean = points.iter().map(|p| f64::from(p.y)).sum::<f64>() / points.len() as f64;
+            (points.iter().map(|p| (f64::from(p.y) - mean).powi(2)).sum::<f64>() / points.len() as f64).sqrt()
+        };
+        let [off, half, full] = [0.0, 0.5, 1.0].map(deviation);
+        assert!(half < off * 0.7 && full < half, "off {off}, half {half}, full {full}");
+
+        for strength in [0.0, 0.5] {
+            let ink = |prediction: bool| {
+                let mut core = Core::default();
+                core.frame(1000.0, 800.0, 16_667);
+                core.set_smoothing(strength);
+                core.set_prediction(prediction);
+                let input = noisy_line(9);
+                core.pointer_down(1, input[0][0], input[0][1], Some(0.5), 0);
+                for (i, p) in input.iter().enumerate().skip(1) {
+                    core.pointer_move(1, p[0], p[1], Some(0.5), i as u64 * 4_000);
+                    core.frame(1000.0, 800.0, 16_667);
+                }
+                core.pointer_up(1, 1_000_000);
+                committed(&core)
+            };
+            assert_eq!(ink(true), ink(false));
+        }
+    }
+
+    #[test]
+    fn the_final_live_frame_matches_the_committed_smoothed_stroke() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        core.set_smoothing(0.5);
+        let input = noisy_line(5);
+        core.pointer_down(1, input[0][0], input[0][1], None, 0);
+        for (i, p) in input.iter().enumerate().skip(1) { core.pointer_move(1, p[0], p[1], None, i as u64 * 4_000); }
+        let live = core.active.as_ref().unwrap().1.points().to_vec();
+        core.pointer_up(1, 1_000_000);
+        assert_eq!(committed(&core)[0].2, live);
+    }
+
+    fn crossing(core: &mut Core) {
+        core.frame(1000.0, 800.0, 16_667);
+        draw(core, 1, &[[300.0, 400.0], [500.0, 400.0], [700.0, 400.0]], None);
+        draw(core, 2, &[[500.0, 300.0], [500.0, 500.0]], None);
+        draw(core, 3, &[[300.0, 600.0], [700.0, 600.0]], None);
+    }
+
+    #[test]
+    fn partial_erase_splits_in_place_and_keeps_the_rest_untouched() {
+        let mut core = Core::default();
+        crossing(&mut core);
+        let before = committed(&core);
+        core.set_tool(Tool::ErasePart);
+        draw(&mut core, 4, &[[400.0, 380.0], [400.0, 420.0]], None);
+        let after = committed(&core);
+        assert_eq!(after.len(), 4);
+        assert_eq!(after[0].2[0], before[0].2[0]);
+        assert_eq!(after[1].2.last(), before[0].2.last());
+        assert_eq!(after[1].2[1..], before[0].2[1..]);
+        assert_eq!(after[2..], before[1..], "later strokes keep geometry and order");
+        let gap = after[1].2[0].x - after[0].2.last().unwrap().x;
+        assert!((gap - (2.0 * ERASER_RADIUS_PX as f32 + PEN_WIDTH_PX)).abs() < 1e-3, "{gap}");
+        assert!(core.can_undo());
+        core.undo();
+        assert_eq!(committed(&core), before);
+        core.redo();
+        assert_eq!(committed(&core), after);
+    }
+
+    #[test]
+    fn whole_stroke_erase_removes_only_hit_strokes() {
+        let mut core = Core::default();
+        crossing(&mut core);
+        let before = committed(&core);
+        core.set_tool(Tool::EraseStroke);
+        draw(&mut core, 4, &[[500.0, 350.0], [500.0, 360.0]], None);
+        assert_eq!(committed(&core), vec![before[0].clone(), before[2].clone()]);
+        core.undo();
+        assert_eq!(committed(&core), before);
+    }
+
+    #[test]
+    fn empty_erases_cancels_and_navigation_leave_history_alone() {
+        let mut core = Core::default();
+        crossing(&mut core);
+        core.undo();
+        let before = committed(&core);
+        core.set_tool(Tool::ErasePart);
+        draw(&mut core, 4, &[[100.0, 100.0], [150.0, 120.0]], None);
+        core.pan(30.0, -20.0);
+        core.zoom_at(500.0, 400.0, 1e50);
+        core.zoom_at(500.0, 400.0, 1e-50);
+        core.pan(-30.0, 20.0);
+        core.pointer_down(5, 300.0, 380.0, None, 0);
+        core.pointer_move(5, 700.0, 420.0, None, 10);
+        assert!(committed(&core) != before, "erasing shows while the gesture runs");
+        assert!(!core.can_undo() && !core.can_redo(), "history waits for the gesture to end");
+        core.undo();
+        core.cancel_stroke();
+        assert_eq!(committed(&core), before);
+        assert_eq!((core.undo.len(), core.redo.len()), (2, 1));
+        core.set_tool(Tool::Draw);
+        core.pointer_down(6, 10.0, 10.0, None, 0);
+        core.cancel_stroke();
+        assert_eq!((core.undo.len(), core.redo.len()), (2, 1));
+        core.redo();
+        assert_eq!(committed(&core).len(), 3);
+        core.undo();
+        draw(&mut core, 7, &[[100.0, 700.0], [200.0, 700.0]], None);
+        assert!(core.redo.is_empty(), "a new edit clears redo");
+        assert!(!core.can_redo());
+    }
+
+    #[test]
+    fn thirty_mixed_edits_undo_and_redo_to_every_state() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        core.set_smoothing(0.25);
+        let mut state = 42_u64;
+        let mut random = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let mut states = vec![committed(&core)];
+        for edit in 0..30 {
+            let tool = if edit < 6 || random() < 0.6 { Tool::Draw }
+                else if random() < 0.5 { Tool::ErasePart } else { Tool::EraseStroke };
+            core.set_tool(tool);
+            loop {
+                let start = [200.0 + random() * 600.0, 200.0 + random() * 400.0];
+                let path: Vec<[f64; 2]> = (0..12).map(|i| [start[0] + i as f64 * 12.0, start[1] + (i as f64 * 0.7).sin() * 30.0]).collect();
+                let pressure = (tool == Tool::Draw).then(|| 0.3 + random() as f32 * 0.7);
+                let edits = core.undo.len();
+                draw(&mut core, edit, &path, pressure);
+                if core.undo.len() > edits { break; }
+            }
+            states.push(committed(&core));
+            if edit % 7 == 3 { core.pan(15.0, -9.0); core.zoom_at(400.0, 300.0, 1.5); core.zoom_at(400.0, 300.0, 1.0 / 1.5); core.pan(-15.0, 9.0); }
+        }
+        assert_eq!(core.undo.len(), 30);
+        for expected in states.iter().rev().skip(1) {
+            core.undo();
+            assert_eq!(&committed(&core), expected);
+        }
+        assert!(!core.can_undo());
+        for expected in states.iter().skip(1) {
+            core.redo();
+            assert_eq!(&committed(&core), expected);
+        }
+        assert!(!core.can_redo());
+    }
+
+    #[test]
+    fn erasing_lands_on_the_drawn_ink_at_every_depth() {
+        for zoom in [1.0, 1e50, 1e100] {
+            let mut core = Core::default();
+            core.frame(1000.0, 800.0, 16_667);
+            core.zoom_at(500.0, 400.0, zoom);
+            draw(&mut core, 1, &[[400.0, 400.0], [600.0, 400.0]], None);
+            core.pan(13.0, 7.0);
+            core.set_tool(Tool::ErasePart);
+            draw(&mut core, 2, &[[400.0, 450.0], [450.0, 450.0]], None);
+            assert_eq!(committed(&core).len(), 1, "{zoom}: a miss below the line");
+            draw(&mut core, 3, &[[513.0, 380.0], [513.0, 420.0]], None);
+            let pieces = committed(&core);
+            assert_eq!(pieces.len(), 2, "{zoom}");
+            let frame = core.frame(1000.0, 800.0, 16_667);
+            let mut cache = HashMap::new();
+            let triangles = drawn(&frame.tiles, &mut cache);
+            assert!(!covered(&triangles, [513.0, 407.0]), "{zoom}: ink left under the eraser");
+            assert!(covered(&triangles, [500.0, 407.0]) && covered(&triangles, [526.0, 407.0]), "{zoom}: ink missing beside the eraser");
+            core.undo();
+            let frame = core.frame(1000.0, 800.0, 16_667);
+            assert!(covered(&drawn(&frame.tiles, &mut cache), [513.0, 407.0]), "{zoom}: undo restores the ink");
+        }
+    }
+
+    #[test]
+    fn ink_too_small_to_see_is_not_erased() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        draw(&mut core, 1, &[[500.0, 400.0], [510.0, 400.0]], None);
+        core.zoom_at(500.0, 400.0, 1e-3);
+        core.set_tool(Tool::EraseStroke);
+        draw(&mut core, 2, &[[499.0, 400.0], [501.0, 400.0]], None);
+        assert_eq!(committed(&core).len(), 1);
+        assert!(core.undo.len() == 1);
+    }
+
+    #[test]
+    fn loading_a_scene_starts_a_blank_history() {
+        let mut core = Core::default();
+        crossing(&mut core);
+        core.undo();
+        core.load_scene(0, 0);
+        let frame = core.frame(1000.0, 800.0, 16_667);
+        assert!(frame.tiles.is_empty() && !core.can_undo() && !core.can_redo());
     }
 }

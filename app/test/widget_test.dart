@@ -88,6 +88,13 @@ void main() {
     });
   }
 
+  test('only pens with a pressure range report pressure', () {
+    expect(penPressure(InputDevice.pen, 0.7, 0, 1), 0.7);
+    expect(penPressure(InputDevice.pen, 1, 1, 1), isNull);
+    expect(penPressure(InputDevice.touch, 0.7, 0, 1), isNull);
+    expect(penPressure(InputDevice.mouse, 0.7, 0, 1), isNull);
+  });
+
   test('pressure and timestamps reach the sink unchanged', () {
     final sink = RecordingSink();
     final input = CanvasInput(sink);

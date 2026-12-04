@@ -8,10 +8,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `set_prediction`, `visible_tiles`, `zoom_at`
+// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Erasing`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -68,6 +68,20 @@ void zoomAt({required double x, required double y, required double factor}) =>
 
 void setPrediction({required bool on_}) =>
     RustLib.instance.api.crateApiSetPrediction(on_: on_);
+
+void setTool({required Tool tool}) =>
+    RustLib.instance.api.crateApiSetTool(tool: tool);
+
+void setSmoothing({required double strength}) =>
+    RustLib.instance.api.crateApiSetSmoothing(strength: strength);
+
+void undo() => RustLib.instance.api.crateApiUndo();
+
+void redo() => RustLib.instance.api.crateApiRedo();
+
+bool canUndo() => RustLib.instance.api.crateApiCanUndo();
+
+bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 
 FrameOut frame({
   required double width,
@@ -158,3 +172,5 @@ class ScreenPoint {
           x == other.x &&
           y == other.y;
 }
+
+enum Tool { draw, erasePart, eraseStroke }

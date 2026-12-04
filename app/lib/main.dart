@@ -55,6 +55,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final Ticker _ticker;
   int _nextId = 0;
   bool _prediction = false;
+  bool _inkWanted = false;
+  core.Tool _tool = core.Tool.draw;
+  double _smoothing = 0.5;
+  final _toolbar = GlobalKey();
+  double? _canvasTop;
   Size? _viewport;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
@@ -66,14 +71,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     _records = widget.records ?? RunRecords();
     _ink = InkLayer(_records.nativeSamples);
     _input = CanvasInput(_CanvasInputSink(_ink));
+    core.setTool(tool: _tool);
+    core.setSmoothing(strength: _smoothing);
     if (widget.inkLayer && InkLayer.enabledByDefault) {
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!mounted) return;
-        await _ink.setEnabled(true);
-        await _ink.setPrediction(_prediction);
-        core.setPrediction(on_: _prediction && !_ink.enabled);
-        if (mounted) setState(() {});
-      });
+      _inkWanted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncInk());
     }
     SchedulerBinding.instance.addTimingsCallback(_records.timings);
     SchedulerBinding.instance.addTimingsCallback(_inkTimings);
@@ -87,6 +89,33 @@ class _CanvasScreenState extends State<CanvasScreen>
       _previousTick = elapsed;
       setState(() {});
     })..start();
+  }
+
+  /// The native layer draws live pen ink only, so it is off while an eraser is selected.
+  Future<void> _syncInk() async {
+    if (!mounted) return;
+    final enabled = _inkWanted && _tool == core.Tool.draw;
+    if (enabled != _ink.enabled) {
+      await _ink.setEnabled(enabled);
+      await _ink.setPrediction(_prediction);
+    }
+    core.setPrediction(on_: _prediction && !_ink.enabled);
+    if (mounted) setState(() {});
+  }
+
+  void _selectTool(core.Tool tool) {
+    core.setTool(tool: tool);
+    setState(() => _tool = tool);
+    _syncInk();
+  }
+
+  void _measureToolbar() {
+    final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final top = box.localToGlobal(Offset(0, box.size.height)).dy;
+    if (top == _canvasTop) return;
+    _canvasTop = top;
+    _ink.setCanvasTop(top);
   }
 
   void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) {
@@ -108,7 +137,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _queue.add(InputSample(
       id: id, kind: kind, pointer: event.pointer, device: device,
       x: event.localPosition.dx, y: event.localPosition.dy,
-      pressure: event.pressureMax > event.pressureMin ? event.pressure : null,
+      pressure: penPressure(device, event.pressure, event.pressureMin, event.pressureMax),
       timeUs: event.timeStamp.inMicroseconds,
       middleButton: event.buttons & kMiddleMouseButton != 0,
       scrollDy: event is PointerScrollEvent ? event.scrollDelta.dy : 0,
@@ -222,6 +251,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
         firstUse: firstStroke ? 'first_stroke' : null,
         activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureToolbar());
       return Stack(children: [
         Positioned.fill(child: Listener(
           behavior: HitTestBehavior.opaque,
@@ -252,11 +282,28 @@ class _CanvasScreenState extends State<CanvasScreen>
         )),
         Positioned(top: 0, left: 0, right: 0, child: SafeArea(
           child: Align(alignment: Alignment.topCenter, child: Material(
+            key: _toolbar,
             elevation: 2,
             borderRadius: BorderRadius.circular(8),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                for (final (tool, icon, label) in const [
+                  (core.Tool.draw, Icons.edit, 'Pen'),
+                  (core.Tool.erasePart, Icons.auto_fix_normal, 'Erase part'),
+                  (core.Tool.eraseStroke, Icons.delete_sweep, 'Erase stroke'),
+                ])
+                  IconButton(isSelected: _tool == tool, icon: Icon(icon), tooltip: label,
+                    onPressed: () => _selectTool(tool)),
+                IconButton(icon: const Icon(Icons.undo), tooltip: 'Undo',
+                  onPressed: core.canUndo() ? () => setState(core.undo) : null),
+                IconButton(icon: const Icon(Icons.redo), tooltip: 'Redo',
+                  onPressed: core.canRedo() ? () => setState(core.redo) : null),
+                const Text('Smoothing'),
+                SizedBox(width: 120, child: Slider(value: _smoothing, onChanged: (value) {
+                  core.setSmoothing(strength: value);
+                  setState(() => _smoothing = value);
+                })),
                 const Text('Prediction'),
                 Switch(value: _prediction, onChanged: (value) {
                   core.setPrediction(on_: value && !_ink.enabled);
@@ -265,11 +312,9 @@ class _CanvasScreenState extends State<CanvasScreen>
                 }),
                 if (InkLayer.supported && !InkLayer.enabledByDefault) ...[
                   const Text('Ink layer'),
-                  Switch(value: _ink.enabled, onChanged: (value) async {
-                    await _ink.setEnabled(value);
-                    await _ink.setPrediction(_prediction);
-                    core.setPrediction(on_: _prediction && !value);
-                    if (mounted) setState(() {});
+                  Switch(value: _inkWanted, onChanged: (value) {
+                    _inkWanted = value;
+                    _syncInk();
                   }),
                 ],
                 TextButton(onPressed: () async {
