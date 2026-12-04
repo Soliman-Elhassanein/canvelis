@@ -135,7 +135,7 @@ impl CanvasPos {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     pub pos: CanvasPos,
     pub view_level: i64,

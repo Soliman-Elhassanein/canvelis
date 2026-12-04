@@ -1,5 +1,6 @@
 pub mod api;
 pub mod coords;
+mod document;
 mod erase;
 mod exact;
 mod predictor;

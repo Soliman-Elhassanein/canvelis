@@ -2,7 +2,9 @@
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
+#include <cerrno>
 #include <gdk/gdkx.h>
+#include <unistd.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
@@ -92,6 +94,18 @@ static gboolean my_application_local_command_line(GApplication* application,
     *exit_status = 1;
     return TRUE;
   }
+
+#ifdef GDK_WINDOWING_X11
+  if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) &&
+      g_getenv("FLUTTER_LINUX_RENDERER") == nullptr) {
+    // Flutter can crash at exit on X11. GTK may already own threads.
+    g_auto(GStrv) environment = g_get_environ();
+    environment = g_environ_setenv(environment, "FLUTTER_LINUX_RENDERER",
+                                   "software", FALSE);
+    execve("/proc/self/exe", *arguments, environment);
+    g_warning("Could not select the X11 software renderer: %s", g_strerror(errno));
+  }
+#endif
 
   g_application_activate(application);
   *exit_status = 0;

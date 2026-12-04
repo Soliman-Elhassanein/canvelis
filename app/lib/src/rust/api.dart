@@ -8,10 +8,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`
+// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`, `open_decoded`, `scene_document`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Erasing`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -92,6 +92,16 @@ FrameOut frame({
   height: height,
   frameIntervalUs: frameIntervalUs,
 );
+
+/// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+/// The core is locked only for the shared snapshot, so drawing can continue while it runs.
+Future<Uint8List> saveDocument({required List<int> canvasId}) =>
+    RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
+
+/// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
+/// A rejected file is reported and leaves the current canvas untouched.
+Future<Uint8List> openDocument({required List<int> bytes}) =>
+    RustLib.instance.api.crateApiOpenDocument(bytes: bytes);
 
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
