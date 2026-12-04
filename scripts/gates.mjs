@@ -9,7 +9,7 @@ const STEPS = [
   { name: 'rust core', cmd: 'cargo test --manifest-path app/rust/Cargo.toml' },
   { name: 'rust lint', cmd: 'cargo clippy --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
   { name: 'flutter analyze', cmd: 'cd app && flutter analyze' },
-  { name: 'flutter test', cmd: 'cd app && flutter test' },
+  { name: 'flutter test', cmd: 'cargo build --release --lib --manifest-path app/rust/Cargo.toml && cd app && flutter test' },
 ];
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

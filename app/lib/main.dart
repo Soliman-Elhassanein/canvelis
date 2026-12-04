@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -8,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'canvas.dart';
 import 'input.dart';
 import 'ink_layer.dart';
+import 'local_store.dart';
 import 'records.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -15,7 +18,69 @@ import 'src/rust/frb_generated.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  startCanvasSession();
+  await openLocalCanvas(LocalStore());
+}
+
+Future<void> openLocalCanvas(LocalStore store) async {
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+  late final CanvasStartup startup;
+  startup = await CanvasStartup.open(store, onSaveFailure: (error) {
+    developer.log('Saving the canvas failed', error: error);
+    messenger.currentState
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: const Text("Couldn't save your ink. We'll try again on your next edit."),
+        action: SnackBarAction(label: 'Try again', onPressed: () {
+          unawaited(startup.autosave?.flush());
+        }),
+      ));
+  });
+  runApp(SpikeApp(autosave: startup.autosave, messenger: messenger));
+  if (startup.openFailed) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      messenger.currentState?.showSnackBar(const SnackBar(
+        content: Text("Couldn't open your saved ink. The file was kept for recovery. "
+          "New edits won't be saved in this session."),
+      ));
+    });
+  }
+}
+
+/// What the app starts from: the saved canvas reopened, a fresh canvas that autosaves,
+/// or a safe fallback. The fallback runs in memory only, because the file on disk could
+/// not be read or parsed: that file is kept untouched, so the first edit can never
+/// overwrite it, while the app itself stays usable.
+class CanvasStartup {
+  const CanvasStartup._(this.autosave, {this.openFailed = false});
+
+  /// The autosave that persists edits, or null in the fallback session.
+  final Autosave? autosave;
+  final bool openFailed;
+
+  /// Reads the saved canvas and decides what the app starts from. The app always opens:
+  /// a read or parse failure is logged and becomes a fallback session.
+  static Future<CanvasStartup> open(LocalStore store,
+      {void Function(Object error)? onSaveFailure}) async {
+    Uint8List? saved;
+    try {
+      saved = await store.read();
+    } catch (error, stack) {
+      developer.log('Reading the saved canvas failed; it is kept and this session stays in memory',
+        error: error, stackTrace: stack);
+      return const CanvasStartup._(null, openFailed: true);
+    }
+    if (saved == null) {
+      return CanvasStartup._(Autosave(store, onFailure: onSaveFailure));
+    }
+    try {
+      final canvasId = await core.openDocument(bytes: saved);
+      return CanvasStartup._(Autosave(store, canvasId: canvasId, onFailure: onSaveFailure));
+    } catch (error, stack) {
+      developer.log('Opening the saved canvas failed; it is kept and this session stays in memory',
+        error: error, stackTrace: stack);
+      return const CanvasStartup._(null, openFailed: true);
+    }
+  }
 }
 
 void startCanvasSession() {
@@ -24,18 +89,25 @@ void startCanvasSession() {
 }
 
 class SpikeApp extends StatelessWidget {
-  const SpikeApp({super.key});
+  const SpikeApp({super.key, this.autosave, this.messenger});
+
+  final Autosave? autosave;
+  final GlobalKey<ScaffoldMessengerState>? messenger;
 
   @override
-  Widget build(BuildContext context) => const MaterialApp(home: CanvasScreen());
+  Widget build(BuildContext context) => MaterialApp(
+    scaffoldMessengerKey: messenger,
+    home: CanvasScreen(autosave: autosave),
+  );
 }
 
 class CanvasScreen extends StatefulWidget {
-  const CanvasScreen({super.key, this.records, this.inkLayer = true, this.pictures});
+  const CanvasScreen({super.key, this.records, this.inkLayer = true, this.pictures, this.autosave});
 
   final RunRecords? records;
   final bool inkLayer;
   final TilePictures? pictures;
+  final Autosave? autosave;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -43,11 +115,15 @@ class CanvasScreen extends StatefulWidget {
 
 class _CanvasScreenState extends State<CanvasScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  /// A save on quit gets this long before the app closes without waiting for it.
+  static const _quitSaveTimeout = Duration(seconds: 5);
+
   final _queue = InputQueue();
   late final CanvasInput _input;
   late final _pictures = widget.pictures ?? TilePictures();
   late final RunRecords _records;
   late final InkLayer _ink;
+  late final Autosave? _autosave = widget.autosave;
   final _finishedCutoffs = <int>[];
   ui.Picture? _recording;
   bool _firstStroke = true;
@@ -160,15 +236,38 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
+  /// Ends any live gesture and applies the queued edits now, instead of at the next frame.
+  /// Drained input marks the autosave dirty, so a following flush persists it.
+  void _drainQueue() {
+    _queue.add(InputSample(id: _nextId++, kind: InputKind.finish));
+    final samples = _queue.takeCutoff();
+    _consume(samples);
+    if (samples.any((sample) => sample.kind != InputKind.finish)) _autosave?.edited();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _previousTick = null;
     if (state != AppLifecycleState.resumed) {
       _ink.clear();
       _finishedCutoffs.clear();
-      _queue.add(InputSample(id: _nextId++, kind: InputKind.finish));
       _firstStrokePointer = null;
+      _drainQueue();
+      unawaited(_autosave?.flush());
     }
+  }
+
+  /// The awaitable quit boundary: queued edits are applied and persisted before the app
+  /// closes. A failed or stalled save never blocks closing.
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() async {
+    _drainQueue();
+    try {
+      await _autosave?.flush().timeout(_quitSaveTimeout);
+    } catch (error, stack) {
+      developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
+    }
+    return ui.AppExitResponse.exit;
   }
 
   @override
@@ -179,8 +278,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     _ink.clear();
     _ink.dispose();
     _ticker.dispose();
-    _queue.add(InputSample(id: _nextId++, kind: InputKind.finish));
-    _consume(_queue.takeCutoff());
+    _drainQueue();
+    unawaited(_autosave?.flush());
     _pictures.dispose();
     _recording?.dispose();
     super.dispose();
@@ -193,6 +292,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       final cutoffUs = _records.nowUs();
       final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
       final samples = _queue.takeCutoff();
+      if (samples.isNotEmpty) _autosave?.edited();
       if (_ink.enabled && samples.any((sample) =>
           sample.kind == InputKind.up || sample.kind == InputKind.cancel)) {
         _finishedCutoffs.add(cutoffUs);
@@ -296,9 +396,9 @@ class _CanvasScreenState extends State<CanvasScreen>
                   IconButton(isSelected: _tool == tool, icon: Icon(icon), tooltip: label,
                     onPressed: () => _selectTool(tool)),
                 IconButton(icon: const Icon(Icons.undo), tooltip: 'Undo',
-                  onPressed: core.canUndo() ? () => setState(core.undo) : null),
+                  onPressed: core.canUndo() ? () { setState(core.undo); _autosave?.edited(); } : null),
                 IconButton(icon: const Icon(Icons.redo), tooltip: 'Redo',
-                  onPressed: core.canRedo() ? () => setState(core.redo) : null),
+                  onPressed: core.canRedo() ? () { setState(core.redo); _autosave?.edited(); } : null),
                 const Text('Smoothing'),
                 SizedBox(width: 120, child: Slider(value: _smoothing, onChanged: (value) {
                   core.setSmoothing(strength: value);

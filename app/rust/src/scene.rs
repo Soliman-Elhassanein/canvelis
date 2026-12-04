@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use num_bigint::BigInt;
 use crate::coords::{cell_scale, Camera, CanvasPos};
+use crate::document::DocumentTile;
 use crate::erase::Eraser;
 use crate::exact::ExactView;
 #[cfg(test)]
@@ -191,6 +192,53 @@ impl Scene {
     pub(crate) fn snapshot(&self) -> Vec<(usize, [f32; 2], Vec<Point>)> {
         self.tiles.iter().enumerate().flat_map(|(id, tile)| tile.strokes.iter()
             .map(move |stroke| (id, stroke.offset, stroke.points.to_vec()))).collect()
+    }
+
+    /// The committed tiles, ready to be saved; stroke points are shared, not copied.
+    pub(crate) fn document(&self) -> Vec<DocumentTile> {
+        self.tiles.iter().map(|tile| DocumentTile {
+            origin: tile.origin.clone(),
+            strokes: tile.strokes.iter().map(|stroke| (stroke.offset, stroke.points.clone())).collect(),
+        }).collect()
+    }
+
+    /// The committed tiles as they were before `pending` live erase changes were applied,
+    /// so a save during a held gesture restores the pre-gesture ink. The reverts run only
+    /// here, at save time; nothing is copied per frame and points stay shared.
+    pub(crate) fn document_reverting(&self, pending: &[Change]) -> Vec<DocumentTile> {
+        let mut tiles = self.document();
+        for change in pending.iter().rev() {
+            let strokes = &mut tiles[change.tile].strokes;
+            strokes.splice(change.index..change.index + change.inserted.len(),
+                change.removed.iter().map(|stroke| (stroke.offset, stroke.points.clone())));
+        }
+        tiles
+    }
+
+    /// Replaces the scene with the saved tiles, in their saved order. Bounds are rebuilt the
+    /// same way they were built when the strokes were committed, and `last_block` comes from
+    /// the last tile so the next stroke lands where it would without a restart.
+    pub(crate) fn load_document(&mut self, tiles: Vec<DocumentTile>) {
+        *self = Self::default();
+        for tile in tiles {
+            let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+            let strokes: Vec<TileStroke> = tile.strokes.into_iter()
+                .map(|(offset, points)| TileStroke::new(points, offset))
+                .inspect(|stroke| {
+                    for axis in 0..2 {
+                        bounds[axis] = bounds[axis].min(stroke.bounds[axis]);
+                        bounds[axis + 2] = bounds[axis + 2].max(stroke.bounds[axis + 2]);
+                    }
+                })
+                .collect();
+            let origin = tile.origin;
+            let level = origin.level;
+            let block = std::array::from_fn(|axis| origin.cell[axis].clone() >> 8usize);
+            self.last_block = Some((level, block));
+            self.tiles.push(Tile {
+                origin, strokes, bounds, visible: Vec::new(), mesh: Mesh::default(), cached: false,
+            });
+        }
     }
 
     pub fn load_scene(&mut self, seed: u64, count: u32) {
@@ -504,4 +552,35 @@ mod tests {
         scene.frame(&camera, 1000.0, 800.0, &mut output);
         assert!(output[0].changed_mesh.is_some(), "an edited tile must not stay deferred");
     }
+
+    #[test]
+    fn saved_tiles_rebuild_bounds_and_continue_in_the_same_block() {
+        let ink = |x: f64, y: f64| line(CanvasPos::default().shifted([x, y]), 1.0, 2.0);
+        let mut scene = Scene::default();
+        for index in 0..513 {
+            scene.add(ink(100.0 + index as f64 * 0.1, 300.0));
+        }
+        assert_eq!(scene.tiles.len(), 2);
+        let mut resumed = Scene::default();
+        resumed.load_document(scene.document());
+        assert_eq!(resumed.tiles.len(), scene.tiles.len());
+        assert_eq!(resumed.last_block, scene.last_block);
+        for (original, restored) in scene.tiles.iter().zip(&resumed.tiles) {
+            assert_eq!(restored.origin, original.origin);
+            assert_eq!(restored.bounds, original.bounds);
+            assert_eq!(restored.strokes.len(), original.strokes.len());
+            for (original, restored) in original.strokes.iter().zip(&restored.strokes) {
+                assert_eq!(restored.offset, original.offset);
+                assert_eq!(restored.bounds, original.bounds);
+                assert_eq!(&*restored.points, &*original.points);
+            }
+        }
+        scene.add(ink(110.0, 320.0));
+        resumed.add(ink(110.0, 320.0));
+        assert_eq!(resumed.tiles.len(), scene.tiles.len());
+        assert_eq!(&*resumed.tiles[1].strokes.last().unwrap().points,
+            &*scene.tiles[1].strokes.last().unwrap().points);
+        assert_eq!(resumed.tiles[1].strokes.len(), scene.tiles[1].strokes.len());
+    }
+
 }

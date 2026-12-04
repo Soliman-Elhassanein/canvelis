@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use crate::coords::{cell_scale, Camera};
+use crate::document::{self, DocumentTile};
 use crate::exact::{covered, drawn};
 use crate::scene::{large_enough, on_screen, Change, EraseMode, Scene, Transform, VisibleTile};
 use crate::stroke::{Mesh, Stroke, MAX_SMOOTHING, PEN_WIDTH_PX};
@@ -198,6 +199,40 @@ impl Core {
 
     pub fn set_prediction(&mut self, on: bool) { self.prediction = on; }
 
+    /// The committed tiles as of the last completed edit, for saving without copying any
+    /// points. Live eraser changes are reverted, so a save during a held or cancelled
+    /// erase gesture restores the pre-gesture committed ink.
+    pub(crate) fn scene_document(&self) -> Vec<DocumentTile> {
+        match &self.erasing {
+            Some(erasing) => self.scene.document_reverting(&erasing.changes),
+            None => self.scene.document(),
+        }
+    }
+
+    /// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+    pub fn save_document(&self, canvas_id: &[u8]) -> Result<Vec<u8>, String> {
+        document::serialize(&self.scene_document(), &self.camera, canvas_id)
+    }
+
+    /// Decodes file bytes and replaces the canvas with them: ink, overlap order, view and
+    /// the returned canvas id. History starts blank; a rejected file changes nothing.
+    pub fn open_document(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let (canvas_id, camera, tiles) = document::parse(bytes)?;
+        self.open_decoded(camera, tiles);
+        Ok(canvas_id)
+    }
+
+    pub(crate) fn open_decoded(&mut self, camera: Camera, tiles: Vec<DocumentTile>) {
+        self.camera = camera;
+        self.scene.load_document(tiles);
+        self.active = None;
+        self.erasing = None;
+        self.undo.clear();
+        self.redo.clear();
+        self.active_mesh.clear();
+    }
+
+
     pub fn frame(&mut self, width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
         if width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0 {
             self.viewport = [width, height];
@@ -285,6 +320,25 @@ pub fn can_redo() -> bool { core().lock().unwrap().can_redo() }
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
     core().lock().unwrap().frame(width, height, frame_interval_us)
 }
+
+/// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+/// The core is locked only for the shared snapshot, so drawing can continue while it runs.
+pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
+    let (tiles, camera) = {
+        let core = core().lock().unwrap();
+        (core.scene_document(), core.camera.clone())
+    };
+    document::serialize(&tiles, &camera, &canvas_id)
+}
+
+/// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
+/// A rejected file is reported and leaves the current canvas untouched.
+pub fn open_document(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let (canvas_id, camera, tiles) = document::parse(&bytes)?;
+    core().lock().unwrap().open_decoded(camera, tiles);
+    Ok(canvas_id)
+}
+
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn deep_zoom_checks() -> Vec<CheckResult> {
@@ -888,5 +942,152 @@ mod tests {
         core.load_scene(0, 0);
         let frame = core.frame(1000.0, 800.0, 16_667);
         assert!(frame.tiles.is_empty() && !core.can_undo() && !core.can_redo());
+    }
+
+    #[test]
+    fn a_saved_canvas_reopens_with_the_same_ink_order_and_view() {
+        let id = [7_u8; 16];
+        let mut core = Core::default();
+        crossing(&mut core);
+        core.set_tool(Tool::ErasePart);
+        draw(&mut core, 4, &[[400.0, 380.0], [400.0, 420.0]], None);
+        core.undo();
+        core.redo();
+        core.pan(-123.5, 77.25);
+        core.zoom_at(500.0, 400.0, 1.5);
+        let before = committed(&core);
+        let camera = core.camera.clone();
+        let bytes = core.save_document(&id).unwrap();
+        let mut resumed = Core::default();
+        assert_eq!(resumed.open_document(&bytes).unwrap(), id);
+        resumed.frame(1000.0, 800.0, 16_667);
+        assert_eq!(resumed.camera, camera);
+        assert_eq!(committed(&resumed), before);
+        assert!(!resumed.can_undo() && !resumed.can_redo());
+        core.set_tool(Tool::Draw);
+        draw(&mut core, 9, &[[300.0, 650.0], [310.0, 650.0]], None);
+        draw(&mut resumed, 9, &[[300.0, 650.0], [310.0, 650.0]], None);
+        assert_eq!(committed(&resumed), committed(&core), "the next stroke lands as without a restart");
+    }
+
+    #[test]
+    fn deep_zoom_and_distant_ink_round_trip_exactly() {
+        let id = [1_u8; 16];
+        for factor in [1e50, 1e100] {
+            let mut core = Core::default();
+            core.frame(1000.0, 800.0, 16_667);
+            core.zoom_at(500.0, 400.0, factor);
+            draw(&mut core, 1, &[[620.0, 310.0], [640.0, 330.0]], None);
+            core.pan(20.0, -30.0);
+            draw(&mut core, 2, &[[20_000.0, -40_000.0], [20_020.0, -40_020.0]], None);
+            let before = committed(&core);
+            let bytes = core.save_document(&id).unwrap();
+            let mut resumed = Core::default();
+            assert_eq!(resumed.open_document(&bytes).unwrap(), id);
+            assert_eq!(committed(&resumed), before, "{factor}");
+            let mut cache = HashMap::new();
+            let original = drawn(&core.frame(1000.0, 800.0, 16_667).tiles, &mut cache);
+            let reopened = drawn(&resumed.frame(1000.0, 800.0, 16_667).tiles, &mut cache);
+            assert_eq!(reopened, original, "{factor}");
+        }
+    }
+
+    #[test]
+    fn a_full_tile_round_trips_and_keeps_filling_the_next_tile() {
+        let id = [2_u8; 16];
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        for index in 0..513 {
+            let x = 100.0 + index as f64 * 0.1;
+            draw(&mut core, index + 1, &[[x, 300.0], [x + 1.0, 300.0]], None);
+        }
+        let before = committed(&core);
+        assert_eq!(before.iter().filter(|(tile, _, _)| *tile == 0).count(), 512);
+        assert_eq!(before.last().unwrap().0, 1);
+        let bytes = core.save_document(&id).unwrap();
+        let mut resumed = Core::default();
+        resumed.open_document(&bytes).unwrap();
+        resumed.frame(1000.0, 800.0, 16_667);
+        assert_eq!(committed(&resumed), before);
+        draw(&mut core, 600, &[[110.0, 320.0], [111.0, 320.0]], None);
+        draw(&mut resumed, 600, &[[110.0, 320.0], [111.0, 320.0]], None);
+        assert_eq!(committed(&resumed).last().unwrap().0, 1);
+        assert_eq!(committed(&resumed), committed(&core));
+    }
+
+    #[test]
+    fn a_hundred_thousand_stroke_canvas_round_trips() {
+        let id = [3_u8; 16];
+        let mut core = Core::default();
+        core.load_scene(42, 100_000);
+        core.pan(17.5, -21.25);
+        let camera = core.camera.clone();
+        let bytes = core.save_document(&id).unwrap();
+        assert!(bytes.len() > 1_000_000, "{}", bytes.len());
+        let mut resumed = Core::default();
+        assert_eq!(resumed.open_document(&bytes).unwrap(), id);
+        assert_eq!(resumed.camera, camera);
+        assert_eq!(committed(&resumed), committed(&core));
+    }
+
+    #[test]
+    fn a_save_during_a_held_or_cancelled_erase_restores_the_pre_gesture_ink() {
+        let id = [4_u8; 16];
+        for cancelled in [false, true] {
+            let mut core = Core::default();
+            crossing(&mut core);
+            let before = committed(&core);
+            core.set_tool(Tool::ErasePart);
+            core.pointer_down(4, 400.0, 380.0, None, 0);
+            for i in 0..20 {
+                core.pointer_move(4, 400.0 + i as f64 * 16.0, 420.0, None, i * 100);
+            }
+            let erasing = core.erasing.as_ref().unwrap();
+            assert!(!erasing.changes.is_empty(), "the live gesture has erased ink");
+            let bytes = core.save_document(&id).unwrap();
+            if cancelled {
+                core.cancel_stroke();
+                assert_eq!(committed(&core), before, "the cancel restores the ink");
+            }
+            let mut resumed = Core::default();
+            assert_eq!(resumed.open_document(&bytes).unwrap(), id);
+            resumed.frame(1000.0, 800.0, 16_667);
+            assert_eq!(committed(&resumed), before,
+                "the file saved mid-gesture reopens with the pre-gesture ink");
+        }
+    }
+
+    #[test]
+    fn a_save_after_a_completed_erase_persists_the_erased_ink() {
+        let id = [8_u8; 16];
+        let mut core = Core::default();
+        crossing(&mut core);
+        core.set_tool(Tool::EraseStroke);
+        core.pointer_down(4, 500.0, 350.0, None, 0);
+        core.pointer_move(4, 500.0, 360.0, None, 10_000);
+        core.pointer_up(4, 20_000);
+        assert!(!core.erasing.is_some() && core.can_undo());
+        let erased = committed(&core);
+        let bytes = core.save_document(&id).unwrap();
+        core.cancel_stroke();
+        let mut resumed = Core::default();
+        resumed.open_document(&bytes).unwrap();
+        resumed.frame(1000.0, 800.0, 16_667);
+        assert_eq!(committed(&resumed), erased, "the completed erase is in the reopened canvas");
+        assert!(!resumed.can_undo() && !resumed.can_redo(), "history starts blank after a reopen");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_rejected_and_leaves_the_canvas_untouched() {
+        let mut core = Core::default();
+        crossing(&mut core);
+        let before = committed(&core);
+        let camera = core.camera.clone();
+        for bytes in [&b""[..], b"CNVL", b"XXXX00000000000000000000000"] {
+            assert!(core.open_document(bytes).is_err(), "{bytes:?}");
+        }
+        assert_eq!(committed(&core), before);
+        assert_eq!(core.camera, camera);
+        assert!(core.can_undo());
     }
 }
