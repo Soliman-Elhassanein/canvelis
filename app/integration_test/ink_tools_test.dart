@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
@@ -86,6 +87,99 @@ void main() {
     await tester.pump();
     await stroke(tester, Offset(canvas.center.dx - 50, y + 80), Offset(canvas.center.dx + 50, y + 80));
     expect(button('Redo').onPressed, isNull, reason: 'a new stroke clears redo');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a self-crossing highlight that gets darker stays even, keeps ink dark, and survives erase, '
+    'zoom and reopening', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    addTearDown(() {
+      core.setPenStyle(color: 0xFF202020, widthPx: 3);
+      core.setHighlighterStyle(color: 0xFFF5C518, widthPx: 20);
+    });
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false,
+      settings: DeviceSettings(penPopupShown: true, highlighterOverlap: HighlighterOverlap.darken))));
+    await tester.pump();
+    final origin = tester.getTopLeft(find.byWidgetPredicate((widget) =>
+      widget is CustomPaint && widget.painter is CanvasPainter));
+
+    Future<void> path(List<Offset> points) async {
+      final gesture = await tester.startGesture(origin + points.first, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i < points.length; i++) {
+        for (var step = 1; step <= 10; step++) {
+          await gesture.moveTo(origin + Offset.lerp(points[i - 1], points[i], step / 10)!);
+          await tester.pump();
+        }
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Future<int Function(double, double)> screen() async {
+      await tester.pump();
+      final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+      final image = await layer.toImage(Offset.zero & tester.view.physicalSize);
+      final data = (await image.toByteData())!;
+      final width = image.width;
+      image.dispose();
+      return (x, y) {
+        final i = (((origin.dy + y).round()) * width + (origin.dx + x).round()) * 4;
+        return data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+      };
+    }
+
+    bool dark(int rgb) => [rgb >> 16, rgb >> 8 & 0xff, rgb & 0xff].every((c) => c <= 0x30);
+    final tint = highlighterInk(0xFFF5C518).toARGB32() & 0xffffff;
+
+    core.setSmoothing(strength: 0);
+    core.setPenStyle(color: 0xFF202020, widthPx: 8);
+    await path([const Offset(250, 450), const Offset(550, 450)]);
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await path(const [Offset(300, 300), Offset(500, 500), Offset(500, 300), Offset(300, 500)]);
+
+    var pixel = await screen();
+    expect(pixel(400, 400), tint, reason: 'where the stroke crosses itself');
+    expect(pixel(340, 340), tint, reason: 'a single pass of the same stroke');
+    expect(pixel(360, 360), tint);
+    expect(dark(pixel(330, 450)), isTrue, reason: 'pen ink under the highlight: ${pixel(330, 450).toRadixString(16)}');
+    expect(pixel(200, 200), 0xFFFFFF);
+
+    await tester.tap(find.byTooltip('Erase part'));
+    await tester.pump();
+    expect(pixel(460, 460), tint);
+    await path([const Offset(440, 480), const Offset(480, 440)]);
+    pixel = await screen();
+    expect(pixel(460, 460), 0xFFFFFF, reason: 'erased part of the highlight');
+    expect(pixel(430, 430), tint, reason: 'beyond the eraser');
+    expect(pixel(400, 400), tint, reason: 'the rest keeps its style');
+    await tester.tap(find.byTooltip('Undo'));
+    pixel = await screen();
+    expect(pixel(460, 460), tint, reason: 'undo restores the highlight');
+    await tester.tap(find.byTooltip('Redo'));
+    pixel = await screen();
+    expect(pixel(460, 460), 0xFFFFFF);
+
+    core.zoomAt(x: 400, y: 400, factor: 4000);
+    pixel = await screen();
+    for (final point in const [Offset(400, 400), Offset(100, 100), Offset(900, 700)]) {
+      expect(pixel(point.dx, point.dy), tint, reason: 'deep zoom inside the crossing at $point');
+    }
+
+    core.home();
+    final bytes = await core.saveDocument(canvasId: List.filled(16, 5));
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    pixel = await screen();
+    expect(pixel(400, 400), 0xFFFFFF);
+    await core.openDocument(bytes: bytes);
+    pixel = await screen();
+    expect(pixel(400, 400), tint, reason: 'reopened highlight');
+    expect(pixel(460, 460), 0xFFFFFF, reason: 'reopened erase');
+    expect(dark(pixel(330, 450)), isTrue, reason: 'reopened pen ink under the highlight');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

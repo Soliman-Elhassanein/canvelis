@@ -111,7 +111,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           entry.kind == FolderEntryKind.newerVersion) {
         continue;
       }
-      final result = await _previews.getPreview(entry.path);
+      final result = await _previews.getPreview(entry.path, overlap: widget.settings.highlighterOverlap);
       if (!mounted || gen != _generation) return;
       setState(() => _previewByPath[entry.path] = result);
     }

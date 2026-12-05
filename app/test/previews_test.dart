@@ -1,6 +1,9 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas.dart' show highlighterInk;
 import 'package:canvelis/local_store.dart';
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -67,7 +70,7 @@ void main() {
     // Newer version gives newerVersion status.
     final newerPath = '${root.path}/newer.cnvl';
     final newerBytes = await File(path).readAsBytes();
-    newerBytes[4] = 2;
+    newerBytes[4] = 3;
     newerBytes[5] = 0;
     File(newerPath).writeAsBytesSync(newerBytes, flush: true);
     expect((await cache.getPreview(newerPath)).status, PreviewStatus.newerVersion);
@@ -77,5 +80,87 @@ void main() {
     File(lockedPath).writeAsBytesSync(await File(path).readAsBytes(), flush: true);
     await Process.run('chmod', ['000', lockedPath]);
     expect((await cache.getPreview(lockedPath)).status, PreviewStatus.cantAccess);
+  });
+
+  test('thumbnails show pen colors, widths and see-through highlights', () async {
+    addTearDown(() {
+      core.setTool(tool: core.Tool.draw);
+      core.setPenStyle(color: 0xFF202020, widthPx: 3);
+      core.setHighlighterStyle(color: 0xFFF5C518, widthPx: 20);
+    });
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
+    void line(int id, core.Tool tool, double y) {
+      core.setTool(tool: tool);
+      core.pointerDown(id: BigInt.from(id), x: 100, y: y, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.from(id), x: 900, y: y, tUs: BigInt.from(1000));
+      core.pointerUp(id: BigInt.from(id), tUs: BigInt.from(2000));
+    }
+    core.setPenStyle(color: 0xFFD93025, widthPx: 64);
+    line(1, core.Tool.draw, 300);
+    core.setPenStyle(color: 0xFF202020, widthPx: 64);
+    line(2, core.Tool.draw, 700);
+    core.setHighlighterStyle(color: 0xFF38BDF8, widthPx: 96);
+    line(3, core.Tool.highlight, 700);
+    line(4, core.Tool.highlight, 1000);
+    final path = '${root.path}/colors.cnvl';
+    File(path).writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
+
+    final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path);
+    expect(result.status, PreviewStatus.ready);
+    expect(cacheDir.listSync().single.uri.pathSegments.last, startsWith('v2_'));
+    final codec = await ui.instantiateImageCodec(result.pngBytes!);
+    final image = (await codec.getNextFrame()).image;
+    final data = (await image.toByteData())!;
+    int rgb(double x, double y) {
+      final i = ((y / 1292 * PreviewCache.heightPx).round() * PreviewCache.widthPx
+        + (x / 1000 * PreviewCache.widthPx).round()) * 4;
+      return data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+    }
+    expect(rgb(500, 300), 0xD93025, reason: 'red pen');
+    expect(rgb(500, 1000), highlighterInk(0xFF38BDF8).toARGB32() & 0xffffff, reason: 'highlight on paper');
+    final ink = rgb(500, 700);
+    expect([ink >> 16, ink >> 8 & 0xff, ink & 0xff].every((c) => c <= 0x20), isTrue,
+      reason: 'dark ink under a highlight stays dark: ${ink.toRadixString(16)}');
+    expect(rgb(500, 150), 0xFFFFFF, reason: 'paper between strokes stays white');
+    image.dispose();
+
+    final darker = await PreviewCache(cacheDirectory: cacheDir.path)
+      .getPreview(path, overlap: HighlighterOverlap.darken);
+    expect(cacheDir.listSync().map((file) => file.uri.pathSegments.last.split('_').take(2).join('_')).toSet(),
+      {'v2_blend', 'v2_darken'}, reason: 'each overlap choice has its own thumbnail');
+    expect(darker.pngBytes, isNot(result.pngBytes));
+  });
+
+  test('thumbnails stack overlapping highlights only when set to get darker', () async {
+    addTearDown(() {
+      core.setTool(tool: core.Tool.draw);
+      core.setHighlighterStyle(color: 0xFFF5C518, widthPx: 20);
+    });
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
+    core.setTool(tool: core.Tool.highlight);
+    core.setHighlighterStyle(color: 0xFFF5C518, widthPx: 96);
+    for (final (id, x) in [(1, 470.0), (2, 530.0)]) {
+      core.pointerDown(id: BigInt.from(id), x: x, y: 200, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.from(id), x: x, y: 1100, tUs: BigInt.from(1000));
+      core.pointerUp(id: BigInt.from(id), tUs: BigInt.from(2000));
+    }
+    final path = '${root.path}/overlap.cnvl';
+    File(path).writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
+    final tint = highlighterInk(0xFFF5C518).toARGB32() & 0xffffff;
+    for (final overlap in HighlighterOverlap.values) {
+      final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path, overlap: overlap);
+      final image = (await (await ui.instantiateImageCodec(result.pngBytes!)).getNextFrame()).image;
+      final data = (await image.toByteData())!;
+      final i = (60 * PreviewCache.widthPx + 48) * 4;
+      final crossing = data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+      image.dispose();
+      if (overlap == HighlighterOverlap.blend) {
+        expect(crossing, tint, reason: 'blend: overlap stays even');
+      } else {
+        expect(crossing, isNot(tint), reason: 'darken: overlap is darker');
+      }
+    }
   });
 }

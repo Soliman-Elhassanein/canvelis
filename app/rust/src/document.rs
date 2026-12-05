@@ -3,18 +3,30 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use crate::coords::{Camera, CanvasPos};
-use crate::stroke::Point;
+use crate::stroke::{BrushKind, Point, StrokeStyle};
 
 /// One saved tile: its exact origin and its committed strokes, in overlap order.
-/// The stroke offset is relative to the tile origin; the origin offset is always zero.
+/// The origin offset is always zero.
 #[derive(Debug)]
 pub(crate) struct DocumentTile {
     pub(crate) origin: CanvasPos,
-    pub(crate) strokes: Vec<([f32; 2], Arc<[Point]>)>,
+    pub(crate) strokes: Vec<DocumentStroke>,
+}
+
+/// One saved stroke; its offset is relative to the tile origin. Pieces an erase left of one
+/// drawn stroke share its `group`.
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentStroke {
+    pub(crate) style: StrokeStyle,
+    pub(crate) group: u32,
+    pub(crate) offset: [f32; 2],
+    pub(crate) points: Arc<[Point]>,
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub(crate) const FORMAT_VERSION: u16 = 1;
+/// Version 2 adds each stroke's brush, color and group; version 1 strokes open as the default
+/// pen, each in its own group.
+pub(crate) const FORMAT_VERSION: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocumentClass {
@@ -46,6 +58,10 @@ struct Writer {
 }
 
 impl Writer {
+    fn u8(&mut self, value: u8) {
+        self.bytes.push(value);
+    }
+
     fn u16(&mut self, value: u16) {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -91,6 +107,19 @@ impl Reader<'_> {
         let rest = self.bytes.get(..count).ok_or_else(|| "the file ends early".to_string())?;
         self.bytes = &self.bytes[count..];
         Ok(rest)
+    }
+
+    fn u8(&mut self) -> Result<u8, String> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn style(&mut self) -> Result<StrokeStyle, String> {
+        let kind = match self.u8()? {
+            0 => BrushKind::Pen,
+            1 => BrushKind::Highlight,
+            other => return Err(format!("brush {other} is unknown")),
+        };
+        Ok(StrokeStyle { kind, color: self.u32()? })
     }
 
     fn u16(&mut self) -> Result<u16, String> {
@@ -161,7 +190,7 @@ impl Reader<'_> {
     }
 }
 
-/// Encodes the committed tiles, the camera and the canvas id into format version 1 bytes.
+/// Encodes the committed tiles, the camera and the canvas id into current-format bytes.
 pub(crate) fn serialize(tiles: &[DocumentTile], camera: &Camera, canvas_id: &[u8])
     -> Result<Vec<u8>, String> {
     if canvas_id.len() != ID_BYTES {
@@ -178,10 +207,13 @@ pub(crate) fn serialize(tiles: &[DocumentTile], camera: &Camera, canvas_id: &[u8
     for tile in tiles {
         writer.pos(&tile.origin);
         writer.u32(tile.strokes.len() as u32);
-        for (offset, points) in &tile.strokes {
+        for DocumentStroke { style, group, offset, points } in &tile.strokes {
             if !offset[0].is_finite() || !offset[1].is_finite() {
                 return Err("a stroke offset is not a number".to_string());
             }
+            writer.u8(match style.kind { BrushKind::Pen => 0, BrushKind::Highlight => 1 });
+            writer.u32(style.color);
+            writer.u32(*group);
             writer.f32(offset[0]);
             writer.f32(offset[1]);
             writer.u32(points.len() as u32);
@@ -195,7 +227,7 @@ pub(crate) fn serialize(tiles: &[DocumentTile], camera: &Camera, canvas_id: &[u8
     Ok(writer.bytes)
 }
 
-/// Decodes format version 1 bytes into the canvas id, the camera and the committed tiles.
+/// Decodes format version 1 or 2 bytes into the canvas id, the camera and the committed tiles.
 /// Rejects unknown versions and anything malformed without changing any state.
 pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<u8>, Camera, Vec<DocumentTile>), String> {
     let mut reader = Reader { bytes };
@@ -206,7 +238,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<u8>, Camera, Vec<DocumentTile>)
     if version > FORMAT_VERSION {
         return Err(format!("this canvas uses format {version}, newer than this app's {FORMAT_VERSION}"));
     }
-    if version != FORMAT_VERSION {
+    if version == 0 {
         return Err(format!("this canvas uses unknown format {version}"));
     }
     let canvas_id = reader.take(ID_BYTES)?.to_vec();
@@ -219,16 +251,23 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<u8>, Camera, Vec<DocumentTile>)
     let camera = Camera { pos, view_level, zoom };
     let tile_count = reader.u32()?;
     let mut tiles = Vec::new();
+    let mut next_group = 0_u32;
     for _ in 0..tile_count {
         let origin = reader.pos()?;
         let stroke_count = reader.u32()?;
         let mut strokes = Vec::new();
         for _ in 0..stroke_count {
+            let (style, group) = if version >= 2 {
+                (reader.style()?, reader.u32()?)
+            } else {
+                next_group += 1;
+                (StrokeStyle::DEFAULT_PEN, next_group - 1)
+            };
             let offset = [reader.f32()?, reader.f32()?];
             if !offset[0].is_finite() || !offset[1].is_finite() {
                 return Err("a stroke offset is not a number".to_string());
             }
-            strokes.push((offset, reader.points()?));
+            strokes.push(DocumentStroke { style, group, offset, points: reader.points()? });
         }
         tiles.push(DocumentTile { origin, strokes });
     }
@@ -248,7 +287,11 @@ mod tests {
             Point { x: 0.0, y: 0.0, width: 2.0 },
             Point { x: 10.5, y: -3.25, width: 2.0 },
         ].into();
-        let tiles = vec![DocumentTile { origin, strokes: vec![([0.25, -0.5], points)] }];
+        let highlight = StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
+        let tiles = vec![DocumentTile { origin, strokes: vec![
+            DocumentStroke { style: StrokeStyle::DEFAULT_PEN, group: 7, offset: [0.25, -0.5], points: points.clone() },
+            DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], points },
+        ] }];
         (tiles, Camera::default())
     }
 
@@ -262,9 +305,74 @@ mod tests {
         assert_eq!(parsed_camera, camera);
         assert_eq!(parsed_tiles.len(), tiles.len());
         assert_eq!(parsed_tiles[0].origin, tiles[0].origin);
-        assert_eq!(parsed_tiles[0].strokes.len(), 1);
-        assert_eq!(parsed_tiles[0].strokes[0].0, tiles[0].strokes[0].0);
-        assert_eq!(&*parsed_tiles[0].strokes[0].1, &*tiles[0].strokes[0].1);
+        assert_eq!(parsed_tiles[0].strokes.len(), 2);
+        for (parsed, saved) in parsed_tiles[0].strokes.iter().zip(&tiles[0].strokes) {
+            assert_eq!(parsed.style, saved.style);
+            assert_eq!(parsed.group, saved.group);
+            assert_eq!(parsed.offset, saved.offset);
+            assert_eq!(&*parsed.points, &*saved.points);
+        }
+    }
+
+    /// The same document written in format 1, which had no brush or color per stroke.
+    fn version_one(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
+        let mut writer = Writer { bytes: Vec::new() };
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(1);
+        writer.bytes.extend_from_slice(id);
+        writer.pos(&camera.pos);
+        writer.i64(camera.view_level);
+        writer.f64(camera.zoom);
+        writer.u32(tiles.len() as u32);
+        for tile in tiles {
+            writer.pos(&tile.origin);
+            writer.u32(tile.strokes.len() as u32);
+            for stroke in &tile.strokes {
+                writer.f32(stroke.offset[0]);
+                writer.f32(stroke.offset[1]);
+                writer.u32(stroke.points.len() as u32);
+                for point in stroke.points.iter() {
+                    writer.f32(point.x);
+                    writer.f32(point.y);
+                    writer.f32(point.width);
+                }
+            }
+        }
+        writer.bytes
+    }
+
+    #[test]
+    fn version_one_strokes_open_as_the_default_pen_at_their_widths() {
+        let (tiles, camera) = sample();
+        let bytes = version_one(&tiles, &camera, &[3_u8; 16]);
+        assert_eq!(classify(&bytes), DocumentClass::Readable);
+        let (id, parsed_camera, parsed) = parse(&bytes).unwrap();
+        assert_eq!(id, [3_u8; 16]);
+        assert_eq!(parsed_camera, camera);
+        assert_eq!(parsed[0].strokes.iter().map(|s| s.group).collect::<Vec<_>>(), [0, 1]);
+        for (parsed, saved) in parsed[0].strokes.iter().zip(&tiles[0].strokes) {
+            assert_eq!(parsed.style, StrokeStyle::DEFAULT_PEN);
+            assert_eq!(parsed.offset, saved.offset);
+            assert_eq!(&*parsed.points, &*saved.points);
+        }
+        let resaved = serialize(&parsed, &parsed_camera, &id).unwrap();
+        assert_eq!(u16::from_le_bytes([resaved[4], resaved[5]]), FORMAT_VERSION);
+    }
+
+    #[test]
+    fn unknown_brushes_and_newer_versions_are_refused() {
+        let (tiles, camera) = sample();
+        let bytes = serialize(&tiles, &camera, &[1_u8; 16]).unwrap();
+        let brush = bytes.len() - 2 * (1 + 4 + 4 + 8 + 4 + 2 * 12);
+        assert_eq!(bytes[brush], 0, "the first stroke starts with the pen brush");
+        let mut unknown = bytes.clone();
+        unknown[brush] = 2;
+        assert_eq!(parse(&unknown).unwrap_err(), "brush 2 is unknown");
+        assert_eq!(classify(&unknown), DocumentClass::Corrupt);
+        let mut newer = bytes.clone();
+        newer[4] = 3;
+        assert_eq!(classify(&newer), DocumentClass::NewerVersion);
+        assert!(parse(&newer).unwrap_err().contains("newer"));
     }
 
     #[test]
@@ -287,10 +395,10 @@ mod tests {
         let mut broken = bytes.clone();
         broken[0] = b'X';
         assert_eq!(parse(&broken).unwrap_err(), "this file is not a Canvelis canvas");
-        for version in [0_u8, 2] {
+        for version in [0_u8, 3] {
             let mut broken = bytes.clone();
-            broken[4] = 0;
-            broken[5] = version;
+            broken[4] = version;
+            broken[5] = 0;
             assert!(parse(&broken).is_err(), "version {version}");
         }
         assert_eq!(parse(&broken[..2]).unwrap_err(), "the file ends early");
@@ -324,6 +432,9 @@ mod tests {
         writer.u32(1);
         writer.pos(&CanvasPos::default());
         writer.u32(1);
+        writer.u8(0);
+        writer.u32(StrokeStyle::DEFAULT_PEN.color);
+        writer.u32(0);
         writer.f32(0.0);
         writer.f32(0.0);
         writer.u32(0);

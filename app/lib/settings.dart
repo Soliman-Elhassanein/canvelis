@@ -8,6 +8,95 @@ import 'src/rust/canvas_file.dart';
 
 enum ToolPosition { left, right, top, bottom }
 
+/// What happens where highlighter strokes overlap: they blend into one even tint, or each
+/// stroke adds its own tint, like real markers. One stroke never darkens itself.
+enum HighlighterOverlap {
+  blend('Blend together'),
+  darken('Get darker');
+
+  const HighlighterOverlap(this.label);
+
+  final String label;
+}
+
+/// The colors and sizes offered for one drawing tool.
+class BrushPresets {
+  const BrushPresets({
+    required this.name,
+    required this.isHighlighter,
+    required this.colors,
+    required this.sizes,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.defaultColor,
+    required this.defaultWidth,
+  });
+
+  final String name;
+  final bool isHighlighter;
+  final List<(String, int)> colors;
+  final List<double> sizes;
+  final double minWidth;
+  final double maxWidth;
+  final int defaultColor;
+  final double defaultWidth;
+
+  String colorName(int color) {
+    for (final (name, value) in colors) {
+      if (value == color) return name;
+    }
+    return 'Custom';
+  }
+
+  int readColor(Object? raw) =>
+      raw is int && colors.any((entry) => entry.$2 == raw) ? raw : defaultColor;
+
+  double readWidth(Object? raw) =>
+      raw is num && raw.isFinite ? raw.toDouble().clamp(minWidth, maxWidth) : defaultWidth;
+}
+
+abstract final class DrawingPresets {
+  static const darkInk = 0xFF202020;
+  static const penWidth = 3.0;
+  static const yellow = 0xFFF5C518;
+  static const highlighterWidth = 20.0;
+
+  static const pen = BrushPresets(
+    name: 'Pen',
+    isHighlighter: false,
+    colors: [
+      ('Dark ink', darkInk),
+      ('Blue', 0xFF1E64E8),
+      ('Red', 0xFFD93025),
+      ('Green', 0xFF188038),
+      ('Purple', 0xFF7E3AF2),
+      ('Orange', 0xFFE65100),
+    ],
+    sizes: [1.5, 3.0, 5.0, 8.0],
+    minWidth: 1.0,
+    maxWidth: 16.0,
+    defaultColor: darkInk,
+    defaultWidth: penWidth,
+  );
+
+  static const highlighter = BrushPresets(
+    name: 'Highlighter',
+    isHighlighter: true,
+    colors: [
+      ('Yellow', yellow),
+      ('Green', 0xFF34C759),
+      ('Blue', 0xFF38BDF8),
+      ('Pink', 0xFFF472B6),
+      ('Orange', 0xFFFB923C),
+    ],
+    sizes: [12.0, 20.0, 28.0, 40.0],
+    minWidth: 8.0,
+    maxWidth: 48.0,
+    defaultColor: yellow,
+    defaultWidth: highlighterWidth,
+  );
+}
+
 String canvasIdToHex(List<int> bytes) {
   final out = StringBuffer();
   for (final byte in bytes) {
@@ -24,6 +113,11 @@ class DeviceSettings {
     this.fingerToPan = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
+    this.penColor = DrawingPresets.darkInk,
+    this.penWidth = DrawingPresets.penWidth,
+    this.highlighterColor = DrawingPresets.yellow,
+    this.highlighterWidth = DrawingPresets.highlighterWidth,
+    this.highlighterOverlap = HighlighterOverlap.blend,
   });
 
   final String? canvasFolder;
@@ -32,6 +126,11 @@ class DeviceSettings {
   final bool fingerToPan;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
+  final int penColor;
+  final double penWidth;
+  final int highlighterColor;
+  final double highlighterWidth;
+  final HighlighterOverlap highlighterOverlap;
 
   static ToolPosition defaultPositionForWidth(double width) =>
       width < 600.0 ? ToolPosition.bottom : ToolPosition.left;
@@ -56,6 +155,11 @@ class DeviceSettings {
     bool? fingerToPan,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
+    int? penColor,
+    double? penWidth,
+    int? highlighterColor,
+    double? highlighterWidth,
+    HighlighterOverlap? highlighterOverlap,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -65,6 +169,11 @@ class DeviceSettings {
     fingerToPan: fingerToPan ?? this.fingerToPan,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
+    penColor: penColor ?? this.penColor,
+    penWidth: penWidth ?? this.penWidth,
+    highlighterColor: highlighterColor ?? this.highlighterColor,
+    highlighterWidth: highlighterWidth ?? this.highlighterWidth,
+    highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
   );
 
   Map<String, Object?> toJson() => {
@@ -76,6 +185,11 @@ class DeviceSettings {
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
     },
+    'penColor': penColor,
+    'penWidth': penWidth,
+    'highlighterColor': highlighterColor,
+    'highlighterWidth': highlighterWidth,
+    'highlighterOverlap': highlighterOverlap.name,
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -105,6 +219,12 @@ class DeviceSettings {
       fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
+      penColor: DrawingPresets.pen.readColor(json['penColor']),
+      penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
+      highlighterColor: DrawingPresets.highlighter.readColor(json['highlighterColor']),
+      highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
+      highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
+        HighlighterOverlap.blend,
     );
   }
 }
