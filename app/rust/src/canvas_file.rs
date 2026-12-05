@@ -132,7 +132,8 @@ mod linux {
         TwoStepLink,
     }
 
-    enum MoveResult {
+    #[derive(Debug)]
+    pub(super) enum MoveResult {
         Ok,
         Exists,
         NotFound,
@@ -197,7 +198,7 @@ mod linux {
         )
     }
 
-    fn move_noreplace(a: &Path, b: &Path, caps: Caps) -> (MoveResult, Option<SaveMechanism>) {
+    pub(super) fn move_noreplace(a: &Path, b: &Path, caps: Caps) -> (MoveResult, Option<SaveMechanism>) {
         match renameat2(a, b, RENAME_NOREPLACE, caps) {
             Ok(()) => return (MoveResult::Ok, Some(SaveMechanism::TwoStepNoreplace)),
             Err(libc::EEXIST) => return (MoveResult::Exists, None),
@@ -210,8 +211,8 @@ mod linux {
         }
         match fs::hard_link(a, b) {
             Ok(()) => {
-                // Only our own sidecar path is passed as `a`.
                 if let Err(err) = fs::remove_file(a) {
+                    let _ = fs::remove_file(b);
                     return (MoveResult::Failed(err.to_string()), None);
                 }
                 (MoveResult::Ok, Some(SaveMechanism::TwoStepLink))
@@ -1602,7 +1603,7 @@ mod tests {
     }
 
     pub(crate) mod rename {
-        use super::super::linux::rename_inner;
+        use super::super::linux::{move_noreplace, rename_inner, MoveResult};
         use super::*;
 
         #[test]
@@ -1653,6 +1654,25 @@ mod tests {
             assert!(!file_b.exists());
             assert_eq!(fs::read(sb.folder.join("Gamma.cnvl")).unwrap(), b"BETA-EDITED");
             assert_eq!(h4.stamp, open(&sb.folder.join("Gamma.cnvl")).unwrap().handle.stamp);
+        }
+
+        #[test]
+        fn link_fallback_removes_new_link_when_unlinking_source_fails() {
+            let sb = Sandbox::new("link-rollback");
+            let ro_dir = sb.folder.join("ro_dir");
+            fs::create_dir_all(&ro_dir).unwrap();
+            let a = ro_dir.join("orig.cnvl");
+            fs::write(&a, b"KEEP").unwrap();
+            let b = sb.elsewhere.join("dest.cnvl");
+
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o500)).unwrap();
+            let link_only = Caps { exchange: false, noreplace: false, link: true };
+            let (res, _) = move_noreplace(&a, &b, link_only);
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+            assert!(matches!(res, MoveResult::Failed(_)), "{res:?}");
+            assert_eq!(fs::read(&a).unwrap(), b"KEEP");
+            assert!(!b.exists(), "duplicate link {b:?} must be rolled back");
         }
     }
 }
