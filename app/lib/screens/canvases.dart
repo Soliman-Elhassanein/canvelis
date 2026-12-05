@@ -91,7 +91,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       unawaited(_loadPreviews(entries, gen));
     } on Exception {
       if (!mounted || gen != _generation) return;
-      if (!Directory(widget.rootPath).existsSync()) {
+      if (!CanvasFolder.isReadable(widget.rootPath)) {
         widget.onRootMissing();
       } else {
         setState(() {

@@ -202,6 +202,7 @@ class CanvelisApp extends StatefulWidget {
     this.previewCache,
     this.pickDirectory,
     this.pickCanvasFile,
+    this.isFolderReadable,
     this.journalDirectory,
     this.inkLayer = true,
   });
@@ -212,6 +213,7 @@ class CanvelisApp extends StatefulWidget {
   final PreviewCache? previewCache;
   final Future<String?> Function()? pickDirectory;
   final Future<String?> Function()? pickCanvasFile;
+  final bool Function(String path)? isFolderReadable;
   final String? journalDirectory;
   final bool inkLayer;
 
@@ -234,6 +236,15 @@ class _CanvelisAppState extends State<CanvelisApp> {
   String? _activeCanvasIdHex;
   int _refreshToken = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    final folder = _settings.canvasFolder;
+    if (folder != null && folder.isNotEmpty) {
+      _rootMissing = !_isFolderReadable(folder);
+    }
+  }
+
   Future<String?> _pickFolder() {
     if (widget.pickDirectory != null) return widget.pickDirectory!();
     return getDirectoryPath();
@@ -246,16 +257,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
     return picked?.path;
   }
 
-  bool _isFolderReadable(String path) {
-    try {
-      final dir = Directory(path);
-      if (!dir.existsSync()) return false;
-      dir.listSync(followLinks: false);
-      return true;
-    } on FileSystemException {
-      return false;
-    }
-  }
+  bool _isFolderReadable(String path) =>
+      (widget.isFolderReadable ?? CanvasFolder.isReadable)(path);
 
   Future<void> _chooseFolder() async {
     final picked = await _pickFolder();
@@ -460,7 +463,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         onUpdateSettings: _updateSettings,
       );
     }
-    if (_rootMissing || !_isFolderReadable(folder)) {
+    if (_rootMissing) {
       return FolderUnavailableScreen(
         folderPath: folder,
         onChooseFolder: _chooseFolder,

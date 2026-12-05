@@ -118,6 +118,7 @@ void main() {
     SettingsStore store, {
     Future<String?> Function()? pickDirectory,
     Future<String?> Function()? pickCanvasFile,
+    bool Function(String path)? isFolderReadable,
   }) => CanvelisApp(
     initialSettings: initialSettings,
     settingsStore: store,
@@ -126,6 +127,7 @@ void main() {
     inkLayer: false,
     pickDirectory: pickDirectory,
     pickCanvasFile: pickCanvasFile,
+    isFolderReadable: isFolderReadable,
   );
 
   testWidgets('first run prompts until picked and shows unavailable folder screen on missing root', (tester) => _onLinux(() async {
@@ -791,5 +793,88 @@ void main() {
       expect(find.byTooltip('Back'), findsNothing, reason: 'size=$size');
       await tester.pumpWidget(const SizedBox.shrink());
     }
+  }));
+
+  testWidgets('folder readability is cached across rebuilds and refreshes on retry or chmod 000',
+    (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(settings));
+
+    var checks = 0;
+    var readable = true;
+    await tester.pumpWidget(buildApp(
+      settings,
+      store,
+      isFolderReadable: (path) {
+        checks++;
+        return readable && Directory(path).existsSync();
+      },
+    ));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    expect(checks, 1);
+
+    await tester.tap(find.byTooltip('Settings'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Palm rejection'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Finger to pan'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _pumpRealIo(tester);
+    expect(checks, 1, reason: 'rebuilds from settings toggles must not re-list the canvas root');
+
+    // Unreadable root on startup shows FolderUnavailableScreen, then Retry re-checks.
+    await tester.pumpWidget(const SizedBox.shrink());
+    checks = 0;
+    readable = false;
+    await tester.pumpWidget(buildApp(
+      settings,
+      store,
+      isFolderReadable: (path) {
+        checks++;
+        return readable;
+      },
+    ));
+    await tester.pump();
+    expect(find.byType(FolderUnavailableScreen), findsOneWidget);
+    expect(checks, 1);
+
+    readable = true;
+    await tester.tap(find.text('Try again'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    expect(checks, 2);
+
+    // Making the root folder unreadable at runtime triggers onRootMissing on reload.
+    await tester.runAsync(() => _chmod(folder.path, '000'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    var rootMissingCalls = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: CanvasesScreen(
+        rootPath: folder.path,
+        settings: settings,
+        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        refreshToken: 0,
+        onOpenCanvas: (_) async {},
+        onNewCanvas: (_) async {},
+        onOpenFile: () async {},
+        onSettingsChanged: (s) async => s,
+        onPickFolder: () async => null,
+        onRootMissing: () => rootMissingCalls++,
+      ),
+    ));
+    for (var i = 0; i < 40 && rootMissingCalls == 0; i++) {
+      await _pumpRealIo(tester, 1);
+    }
+    expect(rootMissingCalls, 1);
+    await tester.runAsync(() => _chmod(folder.path, '700'));
+    await tester.pumpWidget(const SizedBox.shrink());
   }));
 }
