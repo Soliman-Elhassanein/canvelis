@@ -234,12 +234,14 @@ class SettingsStore {
 
   final String? directory;
   CanvasHandle? _handle;
+  bool _corruptOnLoad = false;
   Future<void> _saveChain = Future.value();
 
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';
 
   Future<DeviceSettings> load() async {
+    _corruptOnLoad = false;
     final filePath = path;
     if (filePath == null) return const DeviceSettings();
     Uint8List? raw;
@@ -283,10 +285,43 @@ class SettingsStore {
     } catch (error, stack) {
       developer.log('Parsing settings failed; using defaults and keeping file', error: error, stackTrace: stack);
       _handle = null;
+      _corruptOnLoad = true;
       return const DeviceSettings();
     }
     _handle = null;
+    _corruptOnLoad = true;
     return const DeviceSettings();
+  }
+
+  Future<void> _moveCorruptFileAside(String filePath) async {
+    if (!platform.isLinuxCanvasFileSupported) {
+      await platform.moveCorruptAside(filePath);
+      _corruptOnLoad = false;
+      _handle = null;
+      return;
+    }
+    for (var n = 1; ; n++) {
+      final backupName = n == 1 ? 'settings.json.corrupt' : 'settings.json.corrupt.$n';
+      final out = await core.canvasFileRenamePath(path: filePath, newName: backupName);
+      switch (out.status) {
+        case core.RenameStatus.ok:
+          _corruptOnLoad = false;
+          _handle = null;
+          return;
+        case core.RenameStatus.taken:
+          continue;
+        case core.RenameStatus.invalid:
+        case core.RenameStatus.unsupported:
+        case core.RenameStatus.failed:
+          final probe = await core.canvasFileOpen(path: filePath);
+          if (probe.status == core.OpenStatus.notFound) {
+            _corruptOnLoad = false;
+            _handle = null;
+            return;
+          }
+          throw SettingsSaveException(out.message ?? 'could not move corrupt settings file aside');
+      }
+    }
   }
 
   Future<void> save(DeviceSettings settings) {
@@ -298,6 +333,9 @@ class SettingsStore {
   Future<void> _write(DeviceSettings settings) async {
     final filePath = path;
     if (filePath == null) return;
+    if (_corruptOnLoad) {
+      await _moveCorruptFileAside(filePath);
+    }
     final bytes = Uint8List.fromList(utf8.encode('${jsonEncode(settings.toJson())}\n'));
     if (!platform.isLinuxCanvasFileSupported) {
       await platform.writeFile(filePath, bytes);
