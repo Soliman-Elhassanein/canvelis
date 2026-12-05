@@ -85,4 +85,39 @@ void main() {
     final thin = parse(jsonDecode('{"penWidth": 0.2, "highlighterWidth": 2}') as Map<String, Object?>);
     expect((thin.penWidth, thin.highlighterWidth), (1.0, 8.0));
   });
+
+  test('overlapping saves serialize without Modified failures and survive a failed save', () async {
+    final store = SettingsStore(directory: root.path);
+    final base = await store.load();
+    await store.save(base);
+
+    // Fire 5 saves at once without awaiting between them.
+    final updates = [
+      base.copyWith(palmRejection: false),
+      base.copyWith(palmRejection: false, fingerToPan: false),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025,
+        defaultToolPosition: ToolPosition.right),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025,
+        defaultToolPosition: ToolPosition.right, penPopupShown: true),
+    ];
+    await Future.wait(updates.map(store.save));
+
+    final reloaded = await SettingsStore(directory: root.path).load();
+    expect(reloaded.palmRejection, isFalse);
+    expect(reloaded.fingerToPan, isFalse);
+    expect(reloaded.penColor, 0xFFD93025);
+    expect(reloaded.defaultToolPosition, ToolPosition.right);
+    expect(reloaded.penPopupShown, isTrue);
+
+    // A failed save throws to its caller without breaking subsequent saves.
+    await Process.run('chmod', ['444', store.path!]);
+    await expectLater(
+      store.save(reloaded.copyWith(palmRejection: true)),
+      throwsA(isA<SettingsSaveException>()),
+    );
+    await Process.run('chmod', ['600', store.path!]);
+    await store.save(reloaded.copyWith(palmRejection: true));
+    expect((await SettingsStore(directory: root.path).load()).palmRejection, isTrue);
+  });
 }

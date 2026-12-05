@@ -67,22 +67,27 @@ class SettingsSheetContent extends StatefulWidget {
 
 class _SettingsSheetContentState extends State<SettingsSheetContent> {
   late DeviceSettings _settings = widget.initialSettings;
+  late DeviceSettings _lastCommitted = widget.initialSettings;
+  int _saveSeq = 0;
   bool _busy = false;
   String? _error;
 
   Future<void> _save(DeviceSettings next) async {
-    final previous = _settings;
+    final seq = ++_saveSeq;
     setState(() {
       _settings = next;
       _error = null;
     });
     try {
       final committed = await widget.onSettingsChanged(next);
-      if (mounted) setState(() => _settings = committed);
+      _lastCommitted = committed;
+      if (mounted && seq == _saveSeq) {
+        setState(() => _settings = committed);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _settings = previous;
+        if (seq == _saveSeq) _settings = _lastCommitted;
         _error = '$error';
       });
     }

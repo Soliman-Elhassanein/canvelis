@@ -212,6 +212,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
   late final GlobalKey<ScaffoldMessengerState> _messenger =
       widget.messenger ?? GlobalKey<ScaffoldMessengerState>();
   late DeviceSettings _settings = widget.initialSettings;
+  late DeviceSettings _lastSavedSettings = widget.initialSettings;
+  int _settingsSeq = 0;
   late String? _currentFolder = widget.initialSettings.canvasFolder;
   String? _folderError;
   bool _rootMissing = false;
@@ -258,6 +260,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       if (mounted) setState(() => _folderError = "Couldn't save your folder choice: $error");
       return;
     }
+    _lastSavedSettings = next;
     if (!mounted) return;
     setState(() {
       _settings = next;
@@ -288,18 +291,29 @@ class _CanvelisAppState extends State<CanvelisApp> {
         throw const SettingsSaveException("Can't access that folder.");
       }
     }
-    await widget.settingsStore.save(updated);
-    if (!mounted) return updated;
-    setState(() {
-      final rootChanged = updated.canvasFolder != _settings.canvasFolder;
-      _settings = updated;
-      if (rootChanged) {
-        _currentFolder = updated.canvasFolder;
-        _rootMissing = false;
-        _refreshToken++;
+    final seq = ++_settingsSeq;
+    try {
+      await widget.settingsStore.save(updated);
+      _lastSavedSettings = updated;
+      if (!mounted) return updated;
+      if (seq == _settingsSeq) {
+        setState(() {
+          final rootChanged = updated.canvasFolder != _settings.canvasFolder;
+          _settings = updated;
+          if (rootChanged) {
+            _currentFolder = updated.canvasFolder;
+            _rootMissing = false;
+            _refreshToken++;
+          }
+        });
       }
-    });
-    return updated;
+      return updated;
+    } catch (_) {
+      if (mounted && seq == _settingsSeq && _settings != _lastSavedSettings) {
+        setState(() => _settings = _lastSavedSettings);
+      }
+      rethrow;
+    }
   }
 
   CanvasSession _newSession() {
