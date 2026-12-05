@@ -120,4 +120,33 @@ void main() {
     await store.save(reloaded.copyWith(palmRejection: true));
     expect((await SettingsStore(directory: root.path).load()).palmRejection, isTrue);
   });
+
+  test('saving after loading a corrupt settings file moves the corrupt file aside before writing', () async {
+    final store = SettingsStore(directory: root.path);
+    const firstCorrupt = '{not valid json';
+    File(store.path!).writeAsStringSync(firstCorrupt, flush: true);
+
+    final loaded = await store.load();
+    expect(loaded.palmRejection, isTrue);
+    expect(File(store.path!).readAsStringSync(), firstCorrupt);
+
+    await store.save(loaded.copyWith(palmRejection: false));
+    final backup1 = File('${root.path}/settings.json.corrupt');
+    expect(backup1.existsSync(), isTrue);
+    expect(backup1.readAsStringSync(), firstCorrupt);
+    expect((await SettingsStore(directory: root.path).load()).palmRejection, isFalse);
+
+    // A second corrupt file (non-Map JSON) skips the existing .corrupt backup and uses .corrupt.2.
+    const secondCorrupt = '[1, 2, 3]';
+    File(store.path!).writeAsStringSync(secondCorrupt, flush: true);
+    final store2 = SettingsStore(directory: root.path);
+    await store2.load();
+    await store2.save(const DeviceSettings(fingerToPan: false));
+
+    final backup2 = File('${root.path}/settings.json.corrupt.2');
+    expect(backup1.readAsStringSync(), firstCorrupt);
+    expect(backup2.existsSync(), isTrue);
+    expect(backup2.readAsStringSync(), secondCorrupt);
+    expect((await SettingsStore(directory: root.path).load()).fingerToPan, isFalse);
+  });
 }

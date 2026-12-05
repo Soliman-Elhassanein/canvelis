@@ -57,3 +57,15 @@ Future<void> writeFile(String path, Uint8List bytes) async {
   await temporary.writeAsBytes(bytes, flush: true);
   await temporary.rename(path);
 }
+
+Future<void> moveCorruptAside(String path) async {
+  final file = File(path);
+  if (!file.existsSync()) return;
+  for (var n = 1; ; n++) {
+    final dest = n == 1 ? '$path.corrupt' : '$path.corrupt.$n';
+    if (FileSystemEntity.typeSync(dest, followLinks: false) == FileSystemEntityType.notFound) {
+      await file.rename(dest);
+      return;
+    }
+  }
+}
