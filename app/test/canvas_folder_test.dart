@@ -119,4 +119,29 @@ void main() {
     await expectLater(CanvasFolder.createFolder(canvasRoot.path, week3.path, '.dot'), throwsFormatException);
     await expectLater(CanvasFolder.createFolder(canvasRoot.path, week3.path, 'Notes'), throwsA(isA<FileSystemException>()));
   });
+
+  test('breadcrumbs and parentPath work when the canvas root is a symlink', () async {
+    final realRoot = Directory('${root.path}/RealNotes')..createSync();
+    final math = Directory('${realRoot.path}/Math')..createSync();
+    Directory('${math.path}/Algebra').createSync();
+    final linkRoot = Link('${root.path}/NotesLink')..createSync(realRoot.path);
+
+    final rootEntries = await CanvasFolder.list(linkRoot.path, linkRoot.path);
+    final mathEntry = rootEntries.singleWhere((e) => e.name == 'Math');
+    expect(
+      CanvasFolder.breadcrumbs(linkRoot.path, mathEntry.path).map((b) => b.label).toList(),
+      ['Canvases', 'Math'],
+    );
+    expect(CanvasFolder.parentPath(linkRoot.path, mathEntry.path), realRoot.path);
+
+    final mathEntries = await CanvasFolder.list(linkRoot.path, mathEntry.path);
+    final algebraEntry = mathEntries.singleWhere((e) => e.name == 'Algebra');
+    expect(
+      CanvasFolder.breadcrumbs(linkRoot.path, algebraEntry.path).map((b) => b.label).toList(),
+      ['Canvases', 'Math', 'Algebra'],
+    );
+    expect(CanvasFolder.parentPath(linkRoot.path, algebraEntry.path), math.path);
+    expect(CanvasFolder.isInsideRoot(linkRoot.path, mathEntry.path), isTrue);
+    expect(CanvasFolder.isInsideRoot(linkRoot.path, outside.path), isFalse);
+  });
 }

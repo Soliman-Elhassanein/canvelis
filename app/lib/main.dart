@@ -371,8 +371,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         );
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
-        if (root != null &&
-            (parentDir == root || parentDir.startsWith('$root${Platform.pathSeparator}'))) {
+        if (root != null && CanvasFolder.isInsideRoot(root, parentDir)) {
           _currentFolder = parentDir;
         }
       });

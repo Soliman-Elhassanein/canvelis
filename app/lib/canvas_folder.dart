@@ -34,6 +34,17 @@ class CanvasFolder {
     return clean.isEmpty ? '/' : clean;
   }
 
+  static String _resolveDir(String path) {
+    try {
+      return _normalizeDir(Directory(path).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      return _normalizeDir(path);
+    }
+  }
+
+  static bool isInsideRoot(String rootPath, String candidatePath) =>
+      _isInsideOrSame(_resolveDir(rootPath), _resolveDir(candidatePath));
+
   static bool _isInsideOrSame(String root, String candidate) {
     final r = _normalizeDir(root);
     final c = _normalizeDir(candidate);
@@ -170,8 +181,8 @@ class CanvasFolder {
   }
 
   static List<Breadcrumb> breadcrumbs(String rootPath, String currentPath) {
-    final root = _normalizeDir(rootPath);
-    final curr = _normalizeDir(currentPath);
+    final root = _resolveDir(rootPath);
+    final curr = _resolveDir(currentPath);
     final crumbs = [Breadcrumb(label: 'Canvases', path: root)];
     if (!_isInsideOrSame(root, curr) || root == curr) return crumbs;
 
@@ -186,8 +197,8 @@ class CanvasFolder {
   }
 
   static String? parentPath(String rootPath, String currentPath) {
-    final root = _normalizeDir(rootPath);
-    final curr = _normalizeDir(currentPath);
+    final root = _resolveDir(rootPath);
+    final curr = _resolveDir(currentPath);
     if (curr == root || !_isInsideOrSame(root, curr)) return null;
     final idx = curr.lastIndexOf('/');
     if (idx <= 0) return root;
