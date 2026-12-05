@@ -45,6 +45,17 @@ class CanvasFolder {
   static bool isInsideRoot(String rootPath, String candidatePath) =>
       _isInsideOrSame(_resolveDir(rootPath), _resolveDir(candidatePath));
 
+  static bool isReadable(String path) {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) return false;
+      dir.listSync(followLinks: false);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   static bool _isInsideOrSame(String root, String candidate) {
     final r = _normalizeDir(root);
     final c = _normalizeDir(candidate);
