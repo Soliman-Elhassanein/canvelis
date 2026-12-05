@@ -747,4 +747,49 @@ void main() {
     expect(saved.fingerToPan, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
+
+  testWidgets('symlinked canvas root preserves subfolder breadcrumbs, back button, and folder on canvas back',
+    (tester) => _onLinux(() async {
+    final realRoot = Directory('${root.path}/real-notes')..createSync();
+    final mathDir = Directory('${realRoot.path}/Math')..createSync();
+    await tester.runAsync(() => _writeStrokeCanvas('${mathDir.path}/Calculus.cnvl'));
+    final linkRoot = Link('${root.path}/notes-link')..createSync(realRoot.path);
+
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: linkRoot.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(settings));
+
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(buildApp(settings, store));
+      await _pumpUntilFound(tester, find.text('Math'));
+
+      await tester.tap(find.text('Math'));
+      await _pumpUntilFound(tester, find.text('Calculus'));
+      expect(tester.takeException(), isNull, reason: 'size=$size');
+      expect(find.byTooltip('Back'), findsOneWidget, reason: 'size=$size');
+      expect(find.text('Math'), findsWidgets);
+
+      // Opening a canvas inside the subfolder and going back stays in Math.
+      await tester.tap(find.text('Calculus'));
+      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await tester.tap(find.byTooltip('Back'));
+      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await _pumpUntilFound(tester, find.text('Calculus'));
+      expect(find.byTooltip('Back'), findsOneWidget, reason: 'size=$size');
+      expect(find.text('Math'), findsWidgets, reason: 'size=$size');
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      await _pumpUntilFound(tester, find.text('Math'));
+      expect(find.byTooltip('Back'), findsNothing, reason: 'size=$size');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }));
 }
