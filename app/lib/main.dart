@@ -340,6 +340,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     _openingCanvas = true;
     try {
       await _activeSession?.flush();
+      if (_activeSession?.hasUnsavedChanges ?? false) return;
       final session = _newSession();
       final result = await session.openPath(path);
       if (!mounted) return;
@@ -371,6 +372,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     _openingCanvas = true;
     try {
       await _activeSession?.flush();
+      if (_activeSession?.hasUnsavedChanges ?? false) return;
       final nextPath = await CanvasFolder.nextCanvasPath(folderPath);
       final session = _newSession();
       await session.createAt(nextPath);
@@ -538,6 +540,8 @@ class CanvasScreen extends StatefulWidget {
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
+
+enum _UnsavedLeaveAction { retry, leave }
 
 class _CanvasScreenState extends State<CanvasScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
@@ -710,14 +714,63 @@ class _CanvasScreenState extends State<CanvasScreen>
     final onBack = widget.onBack;
     if (onBack == null || _leaving) return;
     _leaving = true;
-    _drainQueue();
-    _ink.clear();
     try {
-      await _autosave?.flush();
-    } catch (error, stack) {
-      developer.log('Saving before leaving canvas failed', error: error, stackTrace: stack);
+      _drainQueue();
+      _ink.clear();
+      try {
+        await _autosave?.flush();
+      } catch (error, stack) {
+        developer.log('Saving before leaving canvas failed', error: error, stackTrace: stack);
+      }
+      if (!mounted) return;
+      if (_autosave?.dirty ?? false) {
+        final leave = await _confirmLeaveUnsaved();
+        if (!mounted || !leave) return;
+      }
+      onBack();
+    } finally {
+      _leaving = false;
     }
-    if (mounted) onBack();
+  }
+
+  Future<bool> _confirmLeaveUnsaved() async {
+    while (mounted && (_autosave?.dirty ?? false)) {
+      if (!mounted) return false;
+      final action = await showDialog<_UnsavedLeaveAction>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          title: const Text('Unsaved ink'),
+          content: const Text(
+            "Your latest changes couldn't be saved. Leaving now will lose them.",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.leave),
+              style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
+              child: const Text('Leave without saving'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.retry),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF3F51B5),
+                minimumSize: const Size(80, 48),
+              ),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+      if (action == null) return false;
+      if (action == _UnsavedLeaveAction.leave) return true;
+      try {
+        await _autosave?.flush();
+      } catch (error, stack) {
+        developer.log('Retrying save before leaving canvas failed', error: error, stackTrace: stack);
+      }
+    }
+    return mounted;
   }
 
   void _handleHome() {
