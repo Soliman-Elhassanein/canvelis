@@ -46,13 +46,23 @@ Future<void> main(List<String> args) async {
   ));
 }
 
+const _openUnreadableMessage =
+    "Couldn't open your saved ink. The file was kept for recovery. "
+    "New edits won't be saved in this session.";
+const _openNotFoundMessage =
+    "Couldn't find that canvas file. New edits won't be saved in this session.";
+
 Future<void> openLocalCanvas(LocalStore store) async {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   late final CanvasStartup startup;
   startup = await CanvasStartup.open(store, onSaveFailure: (error) {
     _showSaveFailure(messenger, error, () => startup.autosave?.flush());
   });
-  _runCanvasApp(autosave: startup.autosave, messenger: messenger, openFailed: startup.openFailed);
+  _runCanvasApp(
+    autosave: startup.autosave,
+    messenger: messenger,
+    openFailureMessage: startup.openFailed ? _openUnreadableMessage : null,
+  );
 }
 
 Future<CanvasSession> openCanvasAtPath(
@@ -78,7 +88,11 @@ Future<CanvasSession> openCanvasAtPath(
   _runCanvasApp(
     autosave: opened ? session.autosave : null,
     messenger: messenger,
-    openFailed: !opened,
+    openFailureMessage: switch (result) {
+      CanvasOpenResult.opened => null,
+      CanvasOpenResult.notFound => _openNotFoundMessage,
+      CanvasOpenResult.unreadable => _openUnreadableMessage,
+    },
     title: title,
     canvasIdHex: canvasIdHex,
   );
@@ -104,7 +118,7 @@ void _showSaveFailure(
 void _runCanvasApp({
   required Autosave? autosave,
   required GlobalKey<ScaffoldMessengerState> messenger,
-  required bool openFailed,
+  String? openFailureMessage,
   String title = 'Canvas',
   String? canvasIdHex,
 }) {
@@ -114,12 +128,9 @@ void _runCanvasApp({
     title: title,
     canvasIdHex: canvasIdHex,
   ));
-  if (openFailed) {
+  if (openFailureMessage != null) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      messenger.currentState?.showSnackBar(const SnackBar(
-        content: Text("Couldn't open your saved ink. The file was kept for recovery. "
-          "New edits won't be saved in this session."),
-      ));
+      messenger.currentState?.showSnackBar(SnackBar(content: Text(openFailureMessage)));
     });
   }
 }
