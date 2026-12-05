@@ -177,9 +177,11 @@ impl Stroke {
             .map(|p| p.clamp(0.0, 1.0)).or(self.pressure);
         self.pressure = pressure;
         let width = self.base_width * pressure.unwrap_or(1.0);
-        self.raw.push(Point { x, y, width });
+        let point = Point { x, y, width };
         let px = self.px_per_unit;
         self.predictor.update([f64::from(x) * px, f64::from(y) * px], t_us);
+        if self.raw.last() == Some(&point) { return; }
+        self.raw.push(point);
         let settled = self.raw.len().saturating_sub(self.smoothing + 1);
         self.points.truncate(settled);
         for i in settled..self.raw.len() {

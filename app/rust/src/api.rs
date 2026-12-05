@@ -1452,4 +1452,29 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn duplicate_endpoint_before_pointer_up_does_not_shift_smoothed_stroke() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        core.set_smoothing(0.5);
+        let input = noisy_line(5);
+        core.pointer_down(1, input[0][0], input[0][1], None, 0);
+        for (i, p) in input.iter().enumerate().skip(1) {
+            core.pointer_move(1, p[0], p[1], None, i as u64 * 4_000);
+        }
+        let live_points = core.active.as_ref().unwrap().1.points().to_vec();
+        let live_indices = core.frame(1000.0, 800.0, 16_667).active_mesh.indices.len();
+
+        let last = *input.last().unwrap();
+        core.pointer_move(1, last[0], last[1], None, input.len() as u64 * 4_000);
+        core.pointer_up(1, input.len() as u64 * 4_000);
+
+        let committed_indices: usize = core.frame(1000.0, 800.0, 16_667).tiles.iter()
+            .filter_map(|tile| tile.changed_mesh.as_ref())
+            .map(|mesh| mesh.indices.len())
+            .sum();
+        assert_eq!(committed(&core)[0].2, live_points);
+        assert_eq!(committed_indices, live_indices);
+    }
 }
