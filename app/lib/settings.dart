@@ -234,6 +234,7 @@ class SettingsStore {
 
   final String? directory;
   CanvasHandle? _handle;
+  Future<void> _saveChain = Future.value();
 
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';
@@ -288,7 +289,13 @@ class SettingsStore {
     return const DeviceSettings();
   }
 
-  Future<void> save(DeviceSettings settings) async {
+  Future<void> save(DeviceSettings settings) {
+    final run = _saveChain.then((_) => _write(settings));
+    _saveChain = run.catchError((Object _, StackTrace _) {});
+    return run;
+  }
+
+  Future<void> _write(DeviceSettings settings) async {
     final filePath = path;
     if (filePath == null) return;
     final bytes = Uint8List.fromList(utf8.encode('${jsonEncode(settings.toJson())}\n'));

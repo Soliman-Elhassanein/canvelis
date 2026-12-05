@@ -693,4 +693,58 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
   }));
+
+  testWidgets('rapid settings saves in pen dialog and settings sheet keep the newest choices',
+    (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.runAsync(() => _writeStrokeCanvas('${folder.path}/Notes.cnvl'));
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path);
+    await tester.runAsync(() => store.save(settings));
+
+    await tester.pumpWidget(buildApp(settings, store));
+    await _pumpUntilFound(tester, find.text('Notes'));
+    await tester.tap(find.text('Notes'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+
+    // Pen lift starts a penPopupShown save; immediately toggle Palm rejection before it settles.
+    await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 21);
+    await tester.pump();
+    expect(find.text('Pen detected'), findsOneWidget);
+    await tester.tap(find.text('Palm rejection'));
+    await _pumpRealIo(tester, 8);
+    await tester.tap(find.text('Done'));
+    await _pumpUntilGone(tester, find.text('Pen detected'));
+
+    var saved = await tester.runAsync(store.load);
+    expect(saved!.penPopupShown, isTrue);
+    expect(saved.palmRejection, isFalse);
+
+    // Go back and toggle two switches rapidly in SettingsSheet without waiting in between.
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await tester.tap(find.byTooltip('Settings'));
+    await _pumpUntilFound(tester, find.byType(SettingsSheetContent));
+
+    await tester.tap(find.text('Palm rejection'));
+    await tester.pump();
+    await tester.tap(find.text('Finger to pan'));
+    await _pumpRealIo(tester, 8);
+
+    expect(find.textContaining('SettingsSaveException'), findsNothing);
+    final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+    expect(switches[0].value, isTrue);
+    expect(switches[1].value, isFalse);
+
+    saved = await tester.runAsync(store.load);
+    expect(saved!.palmRejection, isTrue);
+    expect(saved.fingerToPan, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
 }
