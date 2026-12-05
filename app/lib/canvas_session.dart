@@ -57,8 +57,17 @@ class CanvasSession {
     return core.canvasFileRecover(journalDir: journalDir);
   }
 
+  void _requireSaved() {
+    if (!hasUnsavedChanges) return;
+    throw CanvasSaveException(
+      _lastOutcome ?? core.SaveStatus.failed,
+      'unsaved changes could not be saved',
+    );
+  }
+
   Future<CanvasOpenResult> openPath(String path) async {
     await flush();
+    _requireSaved();
     if (!platform.isLinuxCanvasFileSupported) {
       return _openFallback(path);
     }
@@ -123,6 +132,7 @@ class CanvasSession {
 
   Future<void> createAt(String path, {bool createParentDirectory = false}) async {
     await flush();
+    _requireSaved();
     core.loadScene(seed: BigInt.zero, strokes: 0);
     final id = LocalStore.newCanvasId();
     _handle = null;

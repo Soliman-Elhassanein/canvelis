@@ -632,4 +632,65 @@ void main() {
       semantics.dispose();
     }
   }));
+
+  testWidgets('leaving canvas after failed save warns user, retries cleanly, or discards on request',
+    (tester) => _onLinux(() async {
+    final path = '${folder.path}/Notes.cnvl';
+    await tester.runAsync(() => _writeStrokeCanvas(path));
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(settings));
+
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(buildApp(settings, store));
+      await _pumpUntilFound(tester, find.text('Notes'));
+      await tester.tap(find.text('Notes'));
+      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+
+      await tester.runAsync(() => _chmod(path, '444'));
+      await _drawOnScreen(tester, from: const Offset(200, 300), to: const Offset(280, 320));
+      await tester.tap(find.byTooltip('Back'));
+      await _pumpUntilFound(tester, find.text('Unsaved ink'));
+
+      expect(tester.takeException(), isNull, reason: 'size=$size');
+      expect(find.byType(CanvasScreen), findsOneWidget);
+      final retryButton = find.widgetWithText(FilledButton, 'Try again');
+      final leaveButton = find.widgetWithText(TextButton, 'Leave without saving');
+      expect(retryButton, findsOneWidget);
+      expect(leaveButton, findsOneWidget);
+      expect(tester.getSize(retryButton).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(leaveButton).height, greaterThanOrEqualTo(48));
+
+      // Dismissing stays on the canvas, and tapping Back opens the warning again.
+      await tester.tapAt(const Offset(5, 5));
+      await _pumpUntilGone(tester, find.text('Unsaved ink'));
+      expect(find.byType(CanvasScreen), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Back'));
+      await _pumpUntilFound(tester, find.text('Unsaved ink'));
+
+      if (size == const Size(1440, 900)) {
+        final bytesBeforeRetry = File(path).readAsBytesSync();
+        // Restoring writability and choosing Try again saves ink and navigates back.
+        await tester.runAsync(() => _chmod(path, '600'));
+        await tester.tap(retryButton);
+        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        expect(find.byType(CanvasScreen), findsNothing);
+        expect(File(path).readAsBytesSync(), isNot(equals(bytesBeforeRetry)));
+      } else {
+        await tester.tap(leaveButton);
+        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        expect(find.byType(CanvasScreen), findsNothing);
+        await tester.runAsync(() => _chmod(path, '600'));
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }));
 }

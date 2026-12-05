@@ -308,4 +308,33 @@ void main() {
     expect(await core.openDocument(bytes: savedBytes), originalId);
     expect(_snapshot(), isNot(equals(initialSnap)));
   });
+
+  test('openPath and createAt refuse to discard unsaved ink when flush fails', () async {
+    final pathA = await makeCanvasFile('${folder.path}/a.cnvl', 100);
+    final pathB = await makeCanvasFile('${folder.path}/b.cnvl', 300);
+    final pathC = '${folder.path}/c.cnvl';
+
+    final session = CanvasSession(journalDirectory: journal.path);
+    expect(await session.openPath(pathA), CanvasOpenResult.opened);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(2, 220);
+    final snapWithUnsavedInk = _snapshot();
+    session.autosave!.edited();
+
+    await _chmod(pathA, '444');
+    await expectLater(session.openPath(pathB), throwsA(isA<CanvasSaveException>()));
+    expect(session.path, pathA);
+    expect(session.hasUnsavedChanges, isTrue);
+    expect(_snapshot(), snapWithUnsavedInk);
+
+    await expectLater(session.createAt(pathC), throwsA(isA<CanvasSaveException>()));
+    expect(session.path, pathA);
+    expect(session.hasUnsavedChanges, isTrue);
+    expect(File(pathC).existsSync(), isFalse);
+    expect(_snapshot(), snapWithUnsavedInk);
+
+    await _chmod(pathA, '600');
+    await session.flush();
+    expect(session.hasUnsavedChanges, isFalse);
+  });
 }
