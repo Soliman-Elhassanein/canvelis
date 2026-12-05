@@ -10,10 +10,10 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`, `erase_to`, `idle`, `open_decoded`, `rename_out`, `scene_document`
+// These functions are ignored because they are not marked as `pub`: `brush`, `core`, `erase_to`, `idle`, `open_decoded`, `rename_out`, `scene_document`, `start_erase`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Erasing`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -79,6 +79,15 @@ void setPrediction({required bool on_}) =>
 
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
+
+void setPenStyle({required int color, required double widthPx}) =>
+    RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
+
+void setHighlighterStyle({required int color, required double widthPx}) =>
+    RustLib.instance.api.crateApiSetHighlighterStyle(
+      color: color,
+      widthPx: widthPx,
+    );
 
 void setSmoothing({required double strength}) =>
     RustLib.instance.api.crateApiSetSmoothing(strength: strength);
@@ -218,6 +227,9 @@ enum FileClass { readable, corrupt, newerVersion }
 class FrameOut {
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
+
+  /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
+  final StyleRun? activeStyle;
   final Transform? activeTransform;
   final ScreenPoint? activeTip;
   final ScreenPoint? activeLast;
@@ -225,6 +237,7 @@ class FrameOut {
   const FrameOut({
     required this.tiles,
     required this.activeMesh,
+    this.activeStyle,
     this.activeTransform,
     this.activeTip,
     this.activeLast,
@@ -234,6 +247,7 @@ class FrameOut {
   int get hashCode =>
       tiles.hashCode ^
       activeMesh.hashCode ^
+      activeStyle.hashCode ^
       activeTransform.hashCode ^
       activeTip.hashCode ^
       activeLast.hashCode;
@@ -245,6 +259,7 @@ class FrameOut {
           runtimeType == other.runtimeType &&
           tiles == other.tiles &&
           activeMesh == other.activeMesh &&
+          activeStyle == other.activeStyle &&
           activeTransform == other.activeTransform &&
           activeTip == other.activeTip &&
           activeLast == other.activeLast;
@@ -351,4 +366,4 @@ class ScreenPoint {
           y == other.y;
 }
 
-enum Tool { draw, erasePart, eraseStroke }
+enum Tool { draw, highlight, erasePart, eraseStroke }

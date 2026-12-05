@@ -1,5 +1,6 @@
 use crate::coords::cell_scale;
-use crate::document::{self, DocumentClass};
+use crate::document::{self, DocumentClass, DocumentStroke};
+use crate::stroke::BrushKind;
 
 const REF_WIDTH: f64 = 1000.0;
 const REF_HEIGHT: f64 = 1292.0;
@@ -8,6 +9,27 @@ const REF_HEIGHT: f64 = 1292.0;
 pub struct PreviewStroke {
     /// Flat normalized `(x, y)` pairs in `[0, 1]` space relative to the saved view box.
     pub points: Vec<f32>,
+    pub color: u32,
+    pub is_highlighter: bool,
+    /// Mean stroke width as a fraction of the view box width.
+    pub width_norm: f32,
+    /// Shared by the pieces an erase left of one drawn stroke.
+    pub group: u32,
+}
+
+struct Candidate {
+    points: Vec<[f32; 2]>,
+    color: u32,
+    is_highlighter: bool,
+    width_norm: f32,
+    group: u32,
+}
+
+impl Candidate {
+    fn preview(&self, points: Vec<f32>) -> PreviewStroke {
+        PreviewStroke { points, color: self.color, is_highlighter: self.is_highlighter,
+            width_norm: self.width_norm, group: self.group }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +75,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
     if budget == 0 {
         return PreviewOut { ok: true, newer_version: false, strokes: Vec::new(), message: None };
     }
-    let mut candidates: Vec<Vec<[f32; 2]>> = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     for tile in &tiles {
         let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
         if !scale.is_finite() || scale <= 0.0 {
@@ -63,7 +85,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
         if !origin[0].is_finite() || !origin[1].is_finite() {
             continue;
         }
-        for (offset, pts) in &tile.strokes {
+        for DocumentStroke { style, group, offset, points: pts } in &tile.strokes {
             if pts.is_empty() {
                 continue;
             }
@@ -89,25 +111,26 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             }
             let visible = max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05;
             if visible {
-                candidates.push(mapped);
+                let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
+                candidates.push(Candidate {
+                    points: mapped, color: style.color, is_highlighter: style.kind == BrushKind::Highlight,
+                    width_norm: (mean_width * scale / REF_WIDTH) as f32, group: *group,
+                });
             }
         }
     }
 
-    let total: usize = candidates.iter().map(Vec::len).sum();
+    let total: usize = candidates.iter().map(|c| c.points.len()).sum();
     let mut strokes = Vec::new();
     let mut used = 0usize;
     if total <= budget {
-        for pts in candidates {
-            let mut flat = Vec::with_capacity(pts.len() * 2);
-            for [x, y] in pts {
-                flat.push(x);
-                flat.push(y);
-            }
-            strokes.push(PreviewStroke { points: flat });
+        for candidate in candidates {
+            let flat = candidate.points.iter().flatten().copied().collect();
+            strokes.push(candidate.preview(flat));
         }
     } else {
-        for pts in candidates {
+        for candidate in candidates {
+            let pts = &candidate.points;
             let remaining_budget = budget.saturating_sub(used);
             if remaining_budget == 0 {
                 break;
@@ -129,7 +152,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                 }
             }
             used += flat.len() / 2;
-            strokes.push(PreviewStroke { points: flat });
+            strokes.push(candidate.preview(flat));
         }
     }
 
@@ -139,7 +162,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Core;
+    use crate::api::{Core, Tool};
 
     #[test]
     fn preview_is_deterministic_handles_errors_and_leaves_core_untouched() {
@@ -181,9 +204,29 @@ mod tests {
         assert!(!corrupt.ok && !corrupt.newer_version);
 
         let mut newer = bytes.clone();
-        newer[4] = 2;
+        newer[4] = 3;
         newer[5] = 0;
         let newer_out = preview_strokes(&newer, 100);
         assert!(!newer_out.ok && newer_out.newer_version);
+    }
+
+    #[test]
+    fn previews_keep_each_stroke_color_brush_and_width() {
+        let mut core = Core::default();
+        core.frame(1000.0, 1292.0, 16_667);
+        core.set_pen_style(0xFFD9_3025, 8.0);
+        core.set_highlighter_style(0xFF38_BDF8, 40.0);
+        for (id, tool, y) in [(1, Tool::Draw, 300.0), (2, Tool::Highlight, 500.0)] {
+            core.set_tool(tool);
+            core.pointer_down(id, 200.0, y, Some(1.0), 0);
+            core.pointer_move(id, 600.0, y, Some(1.0), 10_000);
+            core.pointer_up(id, 20_000);
+        }
+        let out = preview_strokes(&core.save_document(&[1u8; 16]).unwrap(), 100);
+        assert!(out.ok);
+        let styles: Vec<_> = out.strokes.iter().map(|s| (s.color, s.is_highlighter)).collect();
+        assert_eq!(styles, [(0xFFD9_3025, false), (0xFF38_BDF8, true)]);
+        assert!((out.strokes[0].width_norm - 0.008).abs() < 1e-4, "{}", out.strokes[0].width_norm);
+        assert!((out.strokes[1].width_norm - 0.04).abs() < 1e-4, "{}", out.strokes[1].width_norm);
     }
 }

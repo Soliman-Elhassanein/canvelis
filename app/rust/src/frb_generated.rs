@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1730342909;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1465711572;
 
 // Section: executor
 
@@ -941,6 +941,72 @@ fn wire__crate__api__save_document_impl(
         },
     )
 }
+fn wire__crate__api__set_highlighter_style_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_highlighter_style",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_color = <u32>::sse_decode(&mut deserializer);
+            let api_width_px = <f32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::set_highlighter_style(api_color, api_width_px);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__set_pen_style_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_pen_style",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_color = <u32>::sse_decode(&mut deserializer);
+            let api_width_px = <f32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::set_pen_style(api_color, api_width_px);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__set_prediction_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1284,12 +1350,14 @@ impl SseDecode for crate::api::FrameOut {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
         let mut var_activeMesh = <crate::stroke::Mesh>::sse_decode(deserializer);
+        let mut var_activeStyle = <Option<crate::scene::StyleRun>>::sse_decode(deserializer);
         let mut var_activeTransform = <Option<crate::scene::Transform>>::sse_decode(deserializer);
         let mut var_activeTip = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
         let mut var_activeLast = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
         return crate::api::FrameOut {
             tiles: var_tiles,
             active_mesh: var_activeMesh,
+            active_style: var_activeStyle,
             active_transform: var_activeTransform,
             active_tip: var_activeTip,
             active_last: var_activeLast,
@@ -1390,6 +1458,18 @@ impl SseDecode for Vec<u8> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<u8>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::scene::StyleRun> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::scene::StyleRun>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -1504,11 +1584,33 @@ impl SseDecode for Option<crate::api::ScreenPoint> {
     }
 }
 
+impl SseDecode for Option<crate::scene::StyleRun> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::scene::StyleRun>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::scene::Transform> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::scene::Transform>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::scene::StyleRun>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::scene::StyleRun>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -1535,7 +1637,17 @@ impl SseDecode for crate::preview::PreviewStroke {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_points = <Vec<f32>>::sse_decode(deserializer);
-        return crate::preview::PreviewStroke { points: var_points };
+        let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_isHighlighter = <bool>::sse_decode(deserializer);
+        let mut var_widthNorm = <f32>::sse_decode(deserializer);
+        let mut var_group = <u32>::sse_decode(deserializer);
+        return crate::preview::PreviewStroke {
+            points: var_points,
+            color: var_color,
+            is_highlighter: var_isHighlighter,
+            width_norm: var_widthNorm,
+            group: var_group,
+        };
     }
 }
 
@@ -1609,14 +1721,33 @@ impl SseDecode for crate::api::ScreenPoint {
     }
 }
 
+impl SseDecode for crate::scene::StyleRun {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_isHighlighter = <bool>::sse_decode(deserializer);
+        let mut var_indexStart = <u32>::sse_decode(deserializer);
+        let mut var_indexCount = <u32>::sse_decode(deserializer);
+        let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
+        return crate::scene::StyleRun {
+            color: var_color,
+            is_highlighter: var_isHighlighter,
+            index_start: var_indexStart,
+            index_count: var_indexCount,
+            bounds: var_bounds,
+        };
+    }
+}
+
 impl SseDecode for crate::api::Tool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::Tool::Draw,
-            1 => crate::api::Tool::ErasePart,
-            2 => crate::api::Tool::EraseStroke,
+            1 => crate::api::Tool::Highlight,
+            2 => crate::api::Tool::ErasePart,
+            3 => crate::api::Tool::EraseStroke,
             _ => unreachable!("Invalid variant for Tool: {}", inner),
         };
     }
@@ -1668,11 +1799,13 @@ impl SseDecode for crate::scene::VisibleTile {
         let mut var_id = <u64>::sse_decode(deserializer);
         let mut var_transform = <crate::scene::Transform>::sse_decode(deserializer);
         let mut var_changedMesh = <Option<crate::stroke::Mesh>>::sse_decode(deserializer);
+        let mut var_changedStyles = <Option<Vec<crate::scene::StyleRun>>>::sse_decode(deserializer);
         let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
         return crate::scene::VisibleTile {
             id: var_id,
             transform: var_transform,
             changed_mesh: var_changedMesh,
+            changed_styles: var_changedStyles,
             bounds: var_bounds,
         };
     }
@@ -1726,13 +1859,15 @@ fn pde_ffi_dispatcher_sync_impl(
         23 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
         24 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
         26 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1857,6 +1992,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
         [
             self.tiles.into_into_dart().into_dart(),
             self.active_mesh.into_into_dart().into_dart(),
+            self.active_style.into_into_dart().into_dart(),
             self.active_transform.into_into_dart().into_dart(),
             self.active_tip.into_into_dart().into_dart(),
             self.active_last.into_into_dart().into_dart(),
@@ -1943,7 +2079,14 @@ impl flutter_rust_bridge::IntoIntoDart<crate::preview::PreviewOut> for crate::pr
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::preview::PreviewStroke {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [self.points.into_into_dart().into_dart()].into_dart()
+        [
+            self.points.into_into_dart().into_dart(),
+            self.color.into_into_dart().into_dart(),
+            self.is_highlighter.into_into_dart().into_dart(),
+            self.width_norm.into_into_dart().into_dart(),
+            self.group.into_into_dart().into_dart(),
+        ]
+        .into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::preview::PreviewStroke {}
@@ -2046,12 +2189,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ScreenPoint> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::scene::StyleRun {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.color.into_into_dart().into_dart(),
+            self.is_highlighter.into_into_dart().into_dart(),
+            self.index_start.into_into_dart().into_dart(),
+            self.index_count.into_into_dart().into_dart(),
+            self.bounds.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::scene::StyleRun {}
+impl flutter_rust_bridge::IntoIntoDart<crate::scene::StyleRun> for crate::scene::StyleRun {
+    fn into_into_dart(self) -> crate::scene::StyleRun {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::Tool {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Draw => 0.into_dart(),
-            Self::ErasePart => 1.into_dart(),
-            Self::EraseStroke => 2.into_dart(),
+            Self::Highlight => 1.into_dart(),
+            Self::ErasePart => 2.into_dart(),
+            Self::EraseStroke => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2086,6 +2249,7 @@ impl flutter_rust_bridge::IntoDart for crate::scene::VisibleTile {
             self.id.into_into_dart().into_dart(),
             self.transform.into_into_dart().into_dart(),
             self.changed_mesh.into_into_dart().into_dart(),
+            self.changed_styles.into_into_dart().into_dart(),
             self.bounds.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2204,6 +2368,7 @@ impl SseEncode for crate::api::FrameOut {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
         <crate::stroke::Mesh>::sse_encode(self.active_mesh, serializer);
+        <Option<crate::scene::StyleRun>>::sse_encode(self.active_style, serializer);
         <Option<crate::scene::Transform>>::sse_encode(self.active_transform, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_tip, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_last, serializer);
@@ -2290,6 +2455,16 @@ impl SseEncode for Vec<u8> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <u8>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::scene::StyleRun> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::scene::StyleRun>::sse_encode(item, serializer);
         }
     }
 }
@@ -2390,12 +2565,32 @@ impl SseEncode for Option<crate::api::ScreenPoint> {
     }
 }
 
+impl SseEncode for Option<crate::scene::StyleRun> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::scene::StyleRun>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::scene::Transform> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::scene::Transform>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<crate::scene::StyleRun>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::scene::StyleRun>>::sse_encode(value, serializer);
         }
     }
 }
@@ -2414,6 +2609,10 @@ impl SseEncode for crate::preview::PreviewStroke {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<f32>>::sse_encode(self.points, serializer);
+        <u32>::sse_encode(self.color, serializer);
+        <bool>::sse_encode(self.is_highlighter, serializer);
+        <f32>::sse_encode(self.width_norm, serializer);
+        <u32>::sse_encode(self.group, serializer);
     }
 }
 
@@ -2484,14 +2683,26 @@ impl SseEncode for crate::api::ScreenPoint {
     }
 }
 
+impl SseEncode for crate::scene::StyleRun {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.color, serializer);
+        <bool>::sse_encode(self.is_highlighter, serializer);
+        <u32>::sse_encode(self.index_start, serializer);
+        <u32>::sse_encode(self.index_count, serializer);
+        <Vec<f32>>::sse_encode(self.bounds, serializer);
+    }
+}
+
 impl SseEncode for crate::api::Tool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(
             match self {
                 crate::api::Tool::Draw => 0,
-                crate::api::Tool::ErasePart => 1,
-                crate::api::Tool::EraseStroke => 2,
+                crate::api::Tool::Highlight => 1,
+                crate::api::Tool::ErasePart => 2,
+                crate::api::Tool::EraseStroke => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -2542,6 +2753,7 @@ impl SseEncode for crate::scene::VisibleTile {
         <u64>::sse_encode(self.id, serializer);
         <crate::scene::Transform>::sse_encode(self.transform, serializer);
         <Option<crate::stroke::Mesh>>::sse_encode(self.changed_mesh, serializer);
+        <Option<Vec<crate::scene::StyleRun>>>::sse_encode(self.changed_styles, serializer);
         <Vec<f32>>::sse_encode(self.bounds, serializer);
     }
 }

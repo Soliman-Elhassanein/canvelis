@@ -7,6 +7,46 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'stroke.dart';
 
+/// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
+/// run; every highlighter stroke gets its own, so it can be blended as one layer.
+class StyleRun {
+  final int color;
+  final bool isHighlighter;
+  final int indexStart;
+  final int indexCount;
+
+  /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
+  /// mesh coordinates, to size its blend layer; empty for a pen.
+  final Float32List bounds;
+
+  const StyleRun({
+    required this.color,
+    required this.isHighlighter,
+    required this.indexStart,
+    required this.indexCount,
+    required this.bounds,
+  });
+
+  @override
+  int get hashCode =>
+      color.hashCode ^
+      isHighlighter.hashCode ^
+      indexStart.hashCode ^
+      indexCount.hashCode ^
+      bounds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StyleRun &&
+          runtimeType == other.runtimeType &&
+          color == other.color &&
+          isHighlighter == other.isHighlighter &&
+          indexStart == other.indexStart &&
+          indexCount == other.indexCount &&
+          bounds == other.bounds;
+}
+
 class Transform {
   final double scale;
   final double translateX;
@@ -37,6 +77,9 @@ class VisibleTile {
   final Transform transform;
   final Mesh? changedMesh;
 
+  /// How to paint `changed_mesh`, in draw order; sent with it.
+  final List<StyleRun>? changedStyles;
+
   /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
   final Float32List bounds;
 
@@ -44,12 +87,17 @@ class VisibleTile {
     required this.id,
     required this.transform,
     this.changedMesh,
+    this.changedStyles,
     required this.bounds,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ transform.hashCode ^ changedMesh.hashCode ^ bounds.hashCode;
+      id.hashCode ^
+      transform.hashCode ^
+      changedMesh.hashCode ^
+      changedStyles.hashCode ^
+      bounds.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -59,5 +107,6 @@ class VisibleTile {
           id == other.id &&
           transform == other.transform &&
           changedMesh == other.changedMesh &&
+          changedStyles == other.changedStyles &&
           bounds == other.bounds;
 }

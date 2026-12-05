@@ -560,6 +560,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _prediction = false;
   bool _inkWanted = false;
   core.Tool _tool = core.Tool.draw;
+  bool _styleOpen = false;
+  Timer? _brushSaveTimer;
+  Future<void> _brushSaves = Future.value();
   double _smoothing = 0.5;
   final _toolbar = GlobalKey();
   double? _canvasTop;
@@ -588,6 +591,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       onFirstPenLift: _onFirstPenLift,
     );
     core.setTool(tool: _tool);
+    _pictures.overlap = _settings.highlighterOverlap;
+    _applyBrushes();
     core.setSmoothing(strength: _smoothing);
     if (widget.inkLayer && InkLayer.enabledByDefault) {
       _inkWanted = true;
@@ -611,10 +616,48 @@ class _CanvasScreenState extends State<CanvasScreen>
   void didUpdateWidget(CanvasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.settings != null && widget.settings != oldWidget.settings) {
-      _settings = widget.settings!;
+      _settings = widget.settings!.copyWith(
+        penColor: _settings.penColor,
+        penWidth: _settings.penWidth,
+        highlighterColor: _settings.highlighterColor,
+        highlighterWidth: _settings.highlighterWidth,
+        highlighterOverlap: _settings.highlighterOverlap,
+      );
       _input.palmRejection = _settings.palmRejection;
       _input.fingerToPan = _settings.fingerToPan;
     }
+  }
+
+  void _applyBrushes() {
+    core.setPenStyle(color: _settings.penColor, widthPx: _settings.penWidth);
+    core.setHighlighterStyle(color: _settings.highlighterColor, widthPx: _settings.highlighterWidth);
+  }
+
+  /// Changes the selected drawing tool's color and width. This screen is the only place they
+  /// change, so settings handed back after a save never replace them. Saving waits for a short
+  /// pause, so dragging the size slider writes the settings file once, and saves run one after
+  /// another, each with the choices current when it starts.
+  void _setBrush(int color, double width) {
+    final next = _tool == core.Tool.highlight
+        ? _settings.copyWith(highlighterColor: color, highlighterWidth: width)
+        : _settings.copyWith(penColor: color, penWidth: width);
+    setState(() => _settings = next);
+    _applyBrushes();
+    _syncInk();
+    _brushSaveTimer?.cancel();
+    _brushSaveTimer = Timer(const Duration(milliseconds: 400), _saveBrushes);
+  }
+
+  void _setOverlap(HighlighterOverlap overlap) {
+    setState(() => _settings = _settings.copyWith(highlighterOverlap: overlap));
+    _pictures.overlap = overlap;
+    core.invalidateTiles();
+    _brushSaveTimer?.cancel();
+    _saveBrushes();
+  }
+
+  void _saveBrushes() {
+    _brushSaves = _brushSaves.then((_) => _persistSettings(_settings));
   }
 
   void _onFirstPenLift() {
@@ -724,10 +767,13 @@ class _CanvasScreenState extends State<CanvasScreen>
     await _persistSettings(next);
   }
 
-  /// The native layer draws live pen ink only, so it is off while an eraser is selected.
+  bool get _nativeInkDrawsBrush => _tool == core.Tool.draw &&
+      _settings.penColor == DrawingPresets.pen.defaultColor &&
+      _settings.penWidth == DrawingPresets.pen.defaultWidth;
+
   Future<void> _syncInk() async {
     if (!mounted) return;
-    final enabled = _inkWanted && _tool == core.Tool.draw;
+    final enabled = _inkWanted && _nativeInkDrawsBrush;
     if (enabled != _ink.enabled) {
       await _ink.setEnabled(enabled);
       await _ink.setPrediction(_prediction);
@@ -736,11 +782,31 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (mounted) setState(() {});
   }
 
+  /// A tap on the drawing tool already in use opens or closes its color and size controls.
   void _selectTool(core.Tool tool) {
+    if (tool == _tool && (tool == core.Tool.draw || tool == core.Tool.highlight)) {
+      setState(() => _styleOpen = !_styleOpen);
+      return;
+    }
     core.setTool(tool: tool);
-    setState(() => _tool = tool);
+    setState(() {
+      _tool = tool;
+      _styleOpen = false;
+    });
     _syncInk();
   }
+
+  void _closeStyle() {
+    if (_styleOpen) setState(() => _styleOpen = false);
+  }
+
+  /// The dock and the open style controls; a press anywhere else closes the controls and still
+  /// reaches whatever was pressed, so a stroke started on the canvas is drawn. Presses inside a
+  /// menu or dialog opened on top, such as the overlap dropdown's list, do not close them.
+  Widget _styleRegion(Widget child) =>
+      TapRegion(groupId: #drawingStyle, onTapOutside: (_) {
+        if (ModalRoute.of(context)?.isCurrent ?? true) _closeStyle();
+      }, child: child);
 
   void _measureToolbar() {
     final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
@@ -830,6 +896,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void dispose() {
     _zoomHideTimer?.cancel();
+    if (_brushSaveTimer?.isActive ?? false) {
+      _brushSaveTimer!.cancel();
+      _saveBrushes();
+    }
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_records.timings);
     SchedulerBinding.instance.removeTimingsCallback(_inkTimings);
@@ -926,20 +996,34 @@ class _CanvasScreenState extends State<CanvasScreen>
         final toolPosition = _effectiveToolPosition(viewport.width);
         final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
-        final dock = CanvasToolDock(
+        final dock = _styleRegion(CanvasToolDock(
           position: toolPosition,
           selectedTool: _tool,
           canUndo: core.canUndo(),
           canRedo: core.canRedo(),
+          pen: (_settings.penColor, _settings.penWidth),
+          highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
           onUndo: () {
             setState(core.undo);
+            _closeStyle();
             _autosave?.edited();
           },
           onRedo: () {
             setState(core.redo);
+            _closeStyle();
             _autosave?.edited();
           },
+        ));
+        const dockReach = 64.0;
+        final highlighting = _tool == core.Tool.highlight;
+        final popover = DrawingStylePopover(
+          presets: highlighting ? DrawingPresets.highlighter : DrawingPresets.pen,
+          color: highlighting ? _settings.highlighterColor : _settings.penColor,
+          width: highlighting ? _settings.highlighterWidth : _settings.penWidth,
+          onChanged: _setBrush,
+          overlap: _settings.highlighterOverlap,
+          onOverlapChanged: _setOverlap,
         );
 
         return Stack(children: [
@@ -1040,6 +1124,22 @@ class _CanvasScreenState extends State<CanvasScreen>
               left: leftSafe,
               right: rightSafe,
               child: Align(alignment: Alignment.bottomCenter, child: dock),
+            ),
+          if (_styleOpen)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+              top: topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0),
+              child: Align(
+                alignment: switch (toolPosition) {
+                  ToolPosition.left => Alignment.topLeft,
+                  ToolPosition.right => Alignment.topRight,
+                  ToolPosition.top => Alignment.topCenter,
+                  ToolPosition.bottom => Alignment.bottomCenter,
+                },
+                child: _styleRegion(popover),
+              ),
             ),
           Positioned(
             top: zoomTop,

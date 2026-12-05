@@ -7,8 +7,9 @@ use crate::document::{self, DocumentClass, DocumentTile};
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{large_enough, on_screen, Change, EraseMode, Scene, Transform, VisibleTile};
-use crate::stroke::{Mesh, Stroke, MAX_SMOOTHING, PEN_WIDTH_PX};
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StyleRun, Transform, VisibleTile};
+use crate::stroke::{BrushKind, Mesh, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
+    HIGHLIGHTER_WIDTH_PX, MAX_SMOOTHING, PEN_WIDTH_PX};
 
 /// Eraser radius in logical pixels at the current view.
 pub const ERASER_RADIUS_PX: f64 = 8.0;
@@ -16,6 +17,7 @@ pub const ERASER_RADIUS_PX: f64 = 8.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Draw,
+    Highlight,
     ErasePart,
     EraseStroke,
 }
@@ -24,6 +26,8 @@ pub enum Tool {
 pub struct FrameOut {
     pub tiles: Vec<VisibleTile>,
     pub active_mesh: Mesh,
+    /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
+    pub active_style: Option<StyleRun>,
     pub active_transform: Option<Transform>,
     pub active_tip: Option<ScreenPoint>,
     pub active_last: Option<ScreenPoint>,
@@ -49,6 +53,9 @@ pub struct Core {
     active: Option<(u64, Stroke)>,
     erasing: Option<Erasing>,
     tool: Tool,
+    /// The pen and the highlighter: color, then width in screen pixels when a stroke starts.
+    pen: (u32, f32),
+    highlighter: (u32, f32),
     smoothing: usize,
     undo: Vec<Vec<Change>>,
     redo: Vec<Vec<Change>>,
@@ -68,10 +75,15 @@ impl Default for Core {
     fn default() -> Self {
         Self {
             camera: Camera::default(), scene: Scene::default(), active: None, erasing: None,
-            tool: Tool::Draw, smoothing: 0, undo: Vec::new(), redo: Vec::new(),
+            tool: Tool::Draw, pen: (StrokeStyle::DEFAULT_PEN.color, PEN_WIDTH_PX),
+            highlighter: (DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX), smoothing: 0, undo: Vec::new(), redo: Vec::new(),
             prediction: false, active_mesh: Mesh::default(), viewport: [0.0; 2],
         }
     }
+}
+
+fn brush(color: u32, width_px: f32, max_px: f32) -> Option<(u32, f32)> {
+    width_px.is_finite().then(|| (color | 0xFF00_0000, width_px.clamp(1.0, max_px)))
 }
 
 impl Core {
@@ -97,19 +109,16 @@ impl Core {
 
     pub fn pointer_down(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
         if !x.is_finite() || !y.is_finite() || self.active.is_some() || self.erasing.is_some() { return; }
-        let mode = match self.tool {
-            Tool::Draw => None,
-            Tool::ErasePart => Some(EraseMode::Part),
-            Tool::EraseStroke => Some(EraseMode::Stroke),
+        let (kind, (color, width_px)) = match self.tool {
+            Tool::Draw => (BrushKind::Pen, self.pen),
+            Tool::Highlight => (BrushKind::Highlight, self.highlighter),
+            Tool::ErasePart => return self.start_erase(id, x, y, EraseMode::Part),
+            Tool::EraseStroke => return self.start_erase(id, x, y, EraseMode::Stroke),
         };
-        if let Some(mode) = mode {
-            self.erasing = Some(Erasing { id, last: [x, y], mode, changes: Vec::new() });
-            self.erase_to(x, y);
-            return;
-        }
         let anchor = self.camera.screen_to_canvas(x, y, self.viewport[0], self.viewport[1])
             .at_level(self.camera.view_level);
-        let mut stroke = Stroke::new(anchor, (f64::from(PEN_WIDTH_PX) / self.camera.zoom) as f32)
+        let mut stroke = Stroke::new(anchor, (f64::from(width_px) / self.camera.zoom) as f32, self.camera.zoom)
+            .styled(StrokeStyle { kind, color })
             .smoothed(self.smoothing);
         stroke.push(0.0, 0.0, pressure, t_us);
         self.active = Some((id, stroke));
@@ -132,6 +141,11 @@ impl Core {
     pub fn pointer_up(&mut self, id: u64, _t_us: u64) {
         if self.active.as_ref().is_some_and(|(active_id, _)| *active_id == id)
             || self.erasing.as_ref().is_some_and(|erasing| erasing.id == id) { self.finish_stroke(); }
+    }
+
+    fn start_erase(&mut self, id: u64, x: f64, y: f64, mode: EraseMode) {
+        self.erasing = Some(Erasing { id, last: [x, y], mode, changes: Vec::new() });
+        self.erase_to(x, y);
     }
 
     fn erase_to(&mut self, x: f64, y: f64) {
@@ -165,6 +179,16 @@ impl Core {
     }
 
     pub fn set_tool(&mut self, tool: Tool) { self.tool = tool; }
+
+    /// Pen color (made opaque) and width in pixels, from the next stroke.
+    pub fn set_pen_style(&mut self, color: u32, width_px: f32) {
+        if let Some(style) = brush(color, width_px, 64.0) { self.pen = style; }
+    }
+
+    /// Highlighter color (made opaque) and width in pixels, from the next stroke.
+    pub fn set_highlighter_style(&mut self, color: u32, width_px: f32) {
+        if let Some(style) = brush(color, width_px, 96.0) { self.highlighter = style; }
+    }
 
     /// Smoothing strength from 0 (off) to 1; it applies from the next stroke.
     pub fn set_smoothing(&mut self, strength: f64) {
@@ -271,6 +295,11 @@ impl Core {
             Some(transform)
         });
         let active_mesh = self.active_mesh.clone();
+        let active_style = self.active.as_ref().filter(|_| active_transform.is_some()).and_then(|(_, stroke)| {
+            let mut runs = Vec::with_capacity(1);
+            add_run(&mut runs, &active_mesh, stroke.style, false, 0, 0);
+            runs.pop()
+        });
         let positions = self.active.as_ref().and_then(|(_, stroke)| {
             let last = *stroke.points().last()?;
             let tip = self.prediction.then(|| stroke.prediction(frame_interval_us)).flatten().unwrap_or(last);
@@ -279,7 +308,7 @@ impl Core {
             let screen = |p: crate::stroke::Point| ScreenPoint { x: p.x as f64 * scale + offset[0], y: p.y as f64 * scale + offset[1] };
             Some((screen(tip), screen(last)))
         });
-        FrameOut { tiles, active_mesh, active_transform,
+        FrameOut { tiles, active_mesh, active_style, active_transform,
             active_tip: positions.map(|p| p.0), active_last: positions.map(|p| p.1) }
     }
 }
@@ -332,6 +361,12 @@ pub fn zoom_readout() -> String { core().lock().unwrap().zoom_readout() }
 pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_tool(tool: Tool) { core().lock().unwrap().set_tool(tool); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pen_style(color: u32, width_px: f32) { core().lock().unwrap().set_pen_style(color, width_px); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_highlighter_style(color: u32, width_px: f32) {
+    core().lock().unwrap().set_highlighter_style(color, width_px);
+}
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_smoothing(strength: f64) { core().lock().unwrap().set_smoothing(strength); }
 #[flutter_rust_bridge::frb(sync)]
@@ -791,7 +826,7 @@ mod tests {
                 for i in 0..count {
                     let anchor = camera.screen_to_canvas(100.0 + (i % 500) as f64, 300.0, 1000.0, 800.0)
                         .at_level(camera.view_level);
-                    let mut stroke = Stroke::new(anchor, (f64::from(PEN_WIDTH_PX) / camera.zoom) as f32);
+                    let mut stroke = Stroke::new(anchor, (f64::from(PEN_WIDTH_PX) / camera.zoom) as f32, camera.zoom);
                     stroke.push(0.0, 0.0, None, 0);
                     stroke.push((20.0 / camera.zoom) as f32, 0.0, None, 10_000);
                     scene.add(stroke);
@@ -907,7 +942,9 @@ mod tests {
         core.pointer_up(id, points.len() as u64 * 4_000);
     }
 
-    fn committed(core: &Core) -> Vec<(usize, [f32; 2], Vec<crate::stroke::Point>)> { core.scene.snapshot() }
+    fn committed(core: &Core) -> Vec<(usize, [f32; 2], Vec<crate::stroke::Point>, StrokeStyle)> {
+        core.scene.snapshot()
+    }
 
     fn noisy_line(seed: u64) -> Vec<[f64; 2]> {
         let mut state = seed;
@@ -1209,6 +1246,48 @@ mod tests {
     }
 
     #[test]
+    fn pen_and_highlighter_styles_reach_live_and_saved_ink() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        core.set_pen_style(0x00D9_3025, 8.0);
+        core.set_highlighter_style(0xFF38_BDF8, 500.0);
+        core.set_tool(Tool::Highlight);
+        core.pointer_down(1, 100.0, 100.0, Some(0.2), 0);
+        core.pointer_move(1, 300.0, 100.0, Some(0.2), 10_000);
+        let live = core.frame(1000.0, 800.0, 16_667).active_style.unwrap();
+        assert_eq!((live.color, live.is_highlighter), (0xFF38_BDF8, true));
+        assert!((live.bounds[3] - live.bounds[1] - 96.0).abs() < 0.01, "{:?}", live.bounds);
+        core.pointer_up(1, 20_000);
+        assert!(core.frame(1000.0, 800.0, 16_667).active_style.is_none());
+        core.set_tool(Tool::Draw);
+        draw(&mut core, 2, &[[100.0, 300.0], [300.0, 300.0]], Some(0.5));
+        let ink = committed(&core);
+        assert_eq!(ink.iter().map(|s| s.3).collect::<Vec<_>>(), [
+            StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 },
+            StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 },
+        ]);
+        assert!(ink[0].2.iter().all(|p| p.width == 96.0), "highlighter ignores pressure");
+        assert!(ink[1].2.iter().all(|p| p.width == 4.0), "pen follows pressure");
+
+        let mut reopened = Core::default();
+        reopened.set_pen_style(0xFF1E_64E8, 3.0);
+        reopened.open_document(&core.save_document(&[4_u8; 16]).unwrap()).unwrap();
+        assert_eq!(committed(&reopened), ink);
+        assert_eq!(reopened.pen, (0xFF1E_64E8, 3.0), "opening a canvas keeps the chosen pen");
+        reopened.undo();
+        assert_eq!(committed(&reopened), ink, "a reopened canvas has no history");
+
+        core.undo();
+        assert_eq!(committed(&core), ink[..1]);
+        core.redo();
+        assert_eq!(committed(&core), ink);
+        core.set_pen_style(0xFF00_0000, f32::NAN);
+        assert_eq!(core.pen, (0xFFD9_3025, 8.0));
+        core.set_pen_style(0xFF00_0000, 0.1);
+        assert_eq!(core.pen, (0xFF00_0000, 1.0));
+    }
+
+    #[test]
     fn a_full_tile_round_trips_and_keeps_filling_the_next_tile() {
         let id = [2_u8; 16];
         let mut core = Core::default();
@@ -1218,7 +1297,7 @@ mod tests {
             draw(&mut core, index + 1, &[[x, 300.0], [x + 1.0, 300.0]], None);
         }
         let before = committed(&core);
-        assert_eq!(before.iter().filter(|(tile, _, _)| *tile == 0).count(), 512);
+        assert_eq!(before.iter().filter(|(tile, ..)| *tile == 0).count(), 512);
         assert_eq!(before.last().unwrap().0, 1);
         let bytes = core.save_document(&id).unwrap();
         let mut resumed = Core::default();

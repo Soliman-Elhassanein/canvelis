@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'settings_sheet.dart';
@@ -116,11 +117,16 @@ class CanvasToolDock extends StatelessWidget {
     required this.onSelectTool,
     required this.onUndo,
     required this.onRedo,
+    required this.pen,
+    required this.highlighter,
     this.dockKey,
   });
 
   final ToolPosition position;
   final core.Tool selectedTool;
+  /// Color and width of the pen and the highlighter, shown on their buttons.
+  final (int, double) pen;
+  final (int, double) highlighter;
   final bool canUndo;
   final bool canRedo;
   final ValueChanged<core.Tool> onSelectTool;
@@ -131,34 +137,56 @@ class CanvasToolDock extends StatelessWidget {
   bool get _isVertical =>
       position == ToolPosition.left || position == ToolPosition.right;
 
+  Widget _toolButton(core.Tool tool, IconData icon, String tooltip, String semanticLabel) => IconButton(
+    isSelected: selectedTool == tool,
+    selectedIcon: Icon(icon, color: const Color(0xFF283593), semanticLabel: semanticLabel),
+    style: IconButton.styleFrom(
+      visualDensity: VisualDensity.standard,
+      minimumSize: const Size(48, 48),
+      backgroundColor: selectedTool == tool ? const Color(0xFFE8EAF6) : null,
+    ),
+    icon: Icon(
+      icon,
+      color: selectedTool == tool ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+      semanticLabel: semanticLabel,
+    ),
+    tooltip: tooltip,
+    onPressed: () => onSelectTool(tool),
+  );
+
   @override
   Widget build(BuildContext context) {
     final items = <Widget>[
-      for (final (tool, icon, label) in const [
-        (core.Tool.draw, Icons.edit, 'Pen'),
-        (core.Tool.erasePart, Icons.auto_fix_normal, 'Erase part'),
-        (core.Tool.eraseStroke, Icons.delete_sweep, 'Erase stroke'),
+      for (final (tool, icon, label, brush) in [
+        (core.Tool.draw, Icons.edit, 'Pen', (DrawingPresets.pen, pen)),
+        (core.Tool.highlight, Icons.border_color, 'Highlighter', (DrawingPresets.highlighter, highlighter)),
+        (core.Tool.erasePart, Icons.auto_fix_normal, 'Erase part', null),
+        (core.Tool.eraseStroke, Icons.delete_sweep, 'Erase stroke', null),
       ])
-        IconButton(
-          isSelected: selectedTool == tool,
-          selectedIcon: Icon(
-            icon,
-            color: const Color(0xFF283593),
-            semanticLabel: label,
-          ),
-          style: IconButton.styleFrom(
-            visualDensity: VisualDensity.standard,
-            minimumSize: const Size(48, 48),
-            backgroundColor: selectedTool == tool ? const Color(0xFFE8EAF6) : null,
-          ),
-          icon: Icon(
-            icon,
-            color: selectedTool == tool ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
-            semanticLabel: label,
-          ),
-          tooltip: label,
-          onPressed: () => onSelectTool(tool),
-        ),
+        if (brush case (final presets, (final color, final width)))
+          Stack(children: [
+            _toolButton(tool, icon, label,
+              '$label, ${presets.colorName(color)}, ${_px(width)} px'
+                '${selectedTool == tool ? ', tap again for color and size' : ''}'),
+            Positioned(
+              right: 7,
+              bottom: 7,
+              child: IgnorePointer(
+                child: Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: Color(color),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.5),
+                    boxShadow: const [BoxShadow(color: Color(0x2E000000), spreadRadius: 0.5)],
+                  ),
+                ),
+              ),
+            ),
+          ])
+        else
+          _toolButton(tool, icon, label, label),
       _isVertical
           ? const SizedBox(width: 28, child: Divider(height: 8, color: Color(0xFFE3E3E6)))
           : const SizedBox(height: 28, child: VerticalDivider(width: 8, color: Color(0xFFE3E3E6))),
@@ -212,6 +240,231 @@ class CanvasToolDock extends StatelessWidget {
       ),
     );
   }
+}
+
+String _px(double width) =>
+    width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
+
+/// Color swatches, preset sizes, a fine size slider and a sample stroke for one drawing tool.
+class DrawingStylePopover extends StatelessWidget {
+  const DrawingStylePopover({
+    super.key,
+    required this.presets,
+    required this.color,
+    required this.width,
+    required this.onChanged,
+    required this.overlap,
+    required this.onOverlapChanged,
+  });
+
+  final BrushPresets presets;
+  final int color;
+  final double width;
+  final void Function(int color, double width) onChanged;
+  final HighlighterOverlap overlap;
+  final ValueChanged<HighlighterOverlap> onOverlapChanged;
+
+  static const _label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F));
+
+  @override
+  Widget build(BuildContext context) {
+    final colorName = presets.colorName(color);
+    final toolName = presets.name;
+    return Material(
+      color: Colors.white,
+      surfaceTintColor: Colors.white,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE3E3E6)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 308),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(child: Text('$toolName color', style: _label)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8EAF6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(colorName,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF283593))),
+                ),
+              ]),
+              Wrap(children: [
+                for (final (name, value) in presets.colors)
+                  Tooltip(
+                    message: name,
+                    child: Semantics(
+                      button: true,
+                      selected: value == color,
+                      label: '$toolName color $name',
+                      excludeSemantics: true,
+                      child: InkResponse(
+                        radius: 24,
+                        onTap: () => onChanged(value, width),
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Center(
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: Color(value),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: const Color(0x24000000), width: 1.5),
+                                boxShadow: value == color
+                                    ? const [
+                                        BoxShadow(color: Colors.white, spreadRadius: 2),
+                                        BoxShadow(color: Color(0xFF283593), spreadRadius: 3.5),
+                                      ]
+                                    : null,
+                              ),
+                              child: value == color
+                                  ? Icon(Icons.check, size: 16,
+                                      color: presets.isHighlighter ? const Color(0xFF1D1D1F) : Colors.white)
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Size', style: _label),
+              const SizedBox(height: 4),
+              Row(children: [
+                for (final (index, size) in presets.sizes.indexed) ...[
+                  if (index > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: Tooltip(
+                      message: '${_px(size)} px',
+                      child: Semantics(
+                        button: true,
+                        selected: size == width,
+                        label: '$toolName size ${_px(size)} px',
+                        excludeSemantics: true,
+                        child: OutlinedButton(
+                          onPressed: () => onChanged(color, size),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding: EdgeInsets.zero,
+                            backgroundColor: size == width ? const Color(0xFFE8EAF6) : const Color(0xFFF9F9FB),
+                            foregroundColor: size == width ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+                            side: BorderSide(
+                              color: size == width ? const Color(0xFF3F51B5) : const Color(0xFFE3E3E6)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Container(
+                              width: (size / presets.sizes.last * 14).clamp(4, 14),
+                              height: (size / presets.sizes.last * 14).clamp(4, 14),
+                              decoration: BoxDecoration(color: Color(color), shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ]),
+              Row(children: [
+                Expanded(
+                  child: Slider(
+                    value: width.clamp(presets.minWidth, presets.maxWidth),
+                    min: presets.minWidth,
+                    max: presets.maxWidth,
+                    activeColor: const Color(0xFF3F51B5),
+                    semanticFormatterCallback: (value) => '${_px(value)} px',
+                    label: '$toolName size',
+                    onChanged: (value) => onChanged(color, (value * 2).roundToDouble() / 2),
+                  ),
+                ),
+                SizedBox(
+                  width: 44,
+                  child: Text('${_px(width)} px', textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF5F6368))),
+                ),
+              ]),
+              if (presets.isHighlighter) ...[
+                const SizedBox(height: 4),
+                const Text('When highlighters overlap', style: _label),
+                DropdownButton<HighlighterOverlap>(
+                  value: overlap,
+                  isExpanded: true,
+                  underline: const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  items: [
+                    for (final option in HighlighterOverlap.values)
+                      DropdownMenuItem(value: option, child: Text(option.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) onOverlapChanged(value);
+                  },
+                ),
+                const SizedBox(height: 6),
+              ],
+              ExcludeSemantics(
+                child: Container(
+                  height: 32,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: const Color(0xFFECECF0)),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(7),
+                    child: CustomPaint(painter: _SampleStroke(color, width, presets.isHighlighter, overlap)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SampleStroke extends CustomPainter {
+  _SampleStroke(this.color, this.width, this.isHighlighter, this.overlap);
+
+  final int color;
+  final double width;
+  final bool isHighlighter;
+  final HighlighterOverlap overlap;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()..moveTo(14, size.height * 0.62);
+    path.cubicTo(size.width * 0.35, size.height * 0.1, size.width * 0.6, size.height * 0.95,
+      size.width - 14, size.height * 0.38);
+    Paint stroke(Color color, double width) => Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round;
+    if (!isHighlighter) {
+      canvas.drawPath(path, stroke(Color(color), width));
+      return;
+    }
+    canvas.drawLine(Offset(14, size.height / 2), Offset(size.width - 14, size.height / 2),
+      stroke(const Color(DrawingPresets.darkInk), 2));
+    paintHighlighter(canvas, null, color, overlap,
+      (paint) => canvas.drawPath(path, stroke(paint.color, width)..blendMode = paint.blendMode));
+  }
+
+  @override
+  bool shouldRepaint(_SampleStroke old) =>
+      old.color != color || old.width != width || old.isHighlighter != isHighlighter || old.overlap != overlap;
 }
 
 /// Fading pill showing the current formatted zoom readout while zooming.

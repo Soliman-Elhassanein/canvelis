@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'canvas.dart' show highlighterInk;
+import 'settings.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 import 'src/rust/api.dart' as core;
 import 'src/rust/preview.dart' as preview_api;
@@ -40,7 +42,8 @@ class PreviewCache {
     return hash.toRadixString(16).padLeft(16, '0');
   }
 
-  Future<PreviewResult> getPreview(String canvasPath, {int maxPoints = 600}) async {
+  Future<PreviewResult> getPreview(String canvasPath,
+      {int maxPoints = 600, HighlighterOverlap overlap = HighlighterOverlap.blend}) async {
     final FileStat stat;
     try {
       stat = await File(canvasPath).stat();
@@ -51,7 +54,7 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final key = '${_fnv64(canvasPath)}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
+    final key = 'v2_${overlap.name}_${_fnv64(canvasPath)}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
     final cacheFile = cacheDir == null ? null : File('$cacheDir/$key.png');
     if (cacheFile != null && await cacheFile.exists()) {
@@ -81,7 +84,7 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.blank);
     }
 
-    final pngBytes = await _renderPng(preview.strokes);
+    final pngBytes = await _renderPng(preview.strokes, overlap);
     if (cacheFile != null) {
       try {
         await Directory(cacheDir!).create(recursive: true);
@@ -93,7 +96,7 @@ class PreviewCache {
     return PreviewResult(status: PreviewStatus.ready, pngBytes: pngBytes);
   }
 
-  Future<Uint8List> _renderPng(List<preview_api.PreviewStroke> strokes) async {
+  Future<Uint8List> _renderPng(List<preview_api.PreviewStroke> strokes, HighlighterOverlap overlap) async {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(
       recorder,
@@ -103,28 +106,41 @@ class PreviewCache {
       ui.Rect.fromLTWH(0, 0, widthPx.toDouble(), heightPx.toDouble()),
       ui.Paint()..color = const ui.Color(0xffffffff),
     );
-    final paint = ui.Paint()
-      ..color = const ui.Color(0xff1d1d1f)
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..strokeCap = ui.StrokeCap.round
-      ..strokeJoin = ui.StrokeJoin.round;
+    int? layerGroup;
+    void closeLayer() {
+      if (layerGroup != null) canvas.restore();
+      layerGroup = null;
+    }
 
     for (final stroke in strokes) {
       final pts = stroke.points;
       if (pts.length < 2) continue;
-      if (pts.length == 2) {
-        final x = pts[0] * widthPx;
-        final y = pts[1] * heightPx;
-        canvas.drawLine(ui.Offset(x, y), ui.Offset(x, y), paint);
-        continue;
-      }
+      final width = (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble());
       final path = ui.Path()..moveTo(pts[0] * widthPx, pts[1] * heightPx);
       for (var i = 2; i + 1 < pts.length; i += 2) {
         path.lineTo(pts[i] * widthPx, pts[i + 1] * heightPx);
       }
-      canvas.drawPath(path, paint);
+      if (pts.length == 2) path.lineTo(pts[0] * widthPx, pts[1] * heightPx);
+      void draw(ui.Paint paint) => canvas.drawPath(path, paint
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = ui.StrokeCap.round
+        ..strokeJoin = ui.StrokeJoin.round);
+      final stacks = stroke.isHighlighter && overlap == HighlighterOverlap.darken;
+      if (!stacks || layerGroup != stroke.group) closeLayer();
+      if (stacks && layerGroup == null) {
+        canvas.saveLayer(null, ui.Paint()..blendMode = ui.BlendMode.multiply);
+        layerGroup = stroke.group;
+      }
+      if (stroke.isHighlighter) {
+        draw(ui.Paint()
+          ..color = highlighterInk(stroke.color)
+          ..blendMode = stacks ? ui.BlendMode.srcOver : ui.BlendMode.darken);
+      } else {
+        draw(ui.Paint()..color = ui.Color(stroke.color));
+      }
     }
+    closeLayer();
 
     final picture = recorder.endRecording();
     final image = await picture.toImage(widthPx, heightPx);

@@ -2,6 +2,26 @@ use crate::coords::CanvasPos;
 use crate::predictor::Predictor;
 
 pub const PEN_WIDTH_PX: f32 = 3.0;
+pub const HIGHLIGHTER_WIDTH_PX: f32 = 20.0;
+pub const DEFAULT_PEN_COLOR: u32 = 0xFF20_2020;
+pub const DEFAULT_HIGHLIGHTER_COLOR: u32 = 0xFFF5_C518;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushKind {
+    Pen,
+    Highlight,
+}
+
+/// How a stroke is painted: its brush and its opaque ARGB color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrokeStyle {
+    pub kind: BrushKind,
+    pub color: u32,
+}
+
+impl StrokeStyle {
+    pub const DEFAULT_PEN: Self = Self { kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -108,10 +128,13 @@ pub const MAX_SMOOTHING: usize = 8;
 #[derive(Debug)]
 pub struct Stroke {
     pub anchor: CanvasPos,
+    pub style: StrokeStyle,
     raw: Vec<Point>,
     points: Vec<Point>,
     pub bounds: [f32; 4],
     base_width: f32,
+    /// Screen pixels per local unit when the stroke started; the predictor works in pixels.
+    px_per_unit: f64,
     smoothing: usize,
     pressure: Option<f32>,
     finished: bool,
@@ -119,13 +142,21 @@ pub struct Stroke {
 }
 
 impl Stroke {
-    pub fn new(anchor: CanvasPos, base_width: f32) -> Self {
+    pub fn new(anchor: CanvasPos, base_width: f32, px_per_unit: f64) -> Self {
         assert!(base_width.is_finite() && base_width > 0.0);
+        assert!(px_per_unit.is_finite() && px_per_unit > 0.0);
         Self {
-            anchor, raw: Vec::with_capacity(128), points: Vec::with_capacity(128),
+            anchor, style: StrokeStyle::DEFAULT_PEN, raw: Vec::with_capacity(128),
+            points: Vec::with_capacity(128),
             bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
-            base_width, smoothing: 0, pressure: None, finished: false, predictor: Predictor::default(),
+            base_width, px_per_unit, smoothing: 0, pressure: None, finished: false,
+            predictor: Predictor::default(),
         }
+    }
+
+    pub fn styled(mut self, style: StrokeStyle) -> Self {
+        self.style = style;
+        self
     }
 
     /// Averages each point with up to `samples` raw neighbors per side. The window shrinks
@@ -142,11 +173,12 @@ impl Stroke {
 
     pub fn push(&mut self, x: f32, y: f32, pressure: Option<f32>, t_us: u64) {
         if self.finished || !x.is_finite() || !y.is_finite() { return; }
-        let pressure = pressure.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0)).or(self.pressure);
+        let pressure = pressure.filter(|p| p.is_finite() && self.style.kind == BrushKind::Pen)
+            .map(|p| p.clamp(0.0, 1.0)).or(self.pressure);
         self.pressure = pressure;
         let width = self.base_width * pressure.unwrap_or(1.0);
         self.raw.push(Point { x, y, width });
-        let px = f64::from(PEN_WIDTH_PX / self.base_width);
+        let px = self.px_per_unit;
         self.predictor.update([f64::from(x) * px, f64::from(y) * px], t_us);
         let settled = self.raw.len().saturating_sub(self.smoothing + 1);
         self.points.truncate(settled);
@@ -163,7 +195,7 @@ impl Stroke {
     pub fn prediction(&self, frame_interval_us: u64) -> Option<Point> {
         if frame_interval_us == 0 || self.finished { return None; }
         let last = *self.points.last()?;
-        let px = f64::from(PEN_WIDTH_PX / self.base_width);
+        let px = self.px_per_unit;
         let [x, y] = self.predictor.predict(frame_interval_us)?.map(|v| (v / px) as f32);
         Some(Point { x, y, width: last.width })
     }
@@ -217,7 +249,7 @@ mod tests {
     fn right_and_sharp_turns_cover_the_polyline_near_the_join() {
         for degrees in [90.0_f32, 170.0] {
             let angle = degrees.to_radians();
-            let mut stroke = Stroke::new(CanvasPos::default(), 1.0);
+            let mut stroke = Stroke::new(CanvasPos::default(), 1.0, 1.0);
             stroke.push(-10.0, 0.0, None, 0);
             stroke.push(0.0, 0.0, None, 10);
             stroke.push(10.0 * angle.cos(), 10.0 * angle.sin(), None, 20);
@@ -243,7 +275,7 @@ mod tests {
 
     #[test]
     fn repeated_points_make_a_disc_or_a_finite_strip() {
-        let mut stroke = Stroke::new(CanvasPos::default(), 2.0);
+        let mut stroke = Stroke::new(CanvasPos::default(), 2.0, 1.0);
         stroke.push(0.0, 0.0, None, 0);
         stroke.push(0.0, 0.0, None, 1);
         let mut mesh = Mesh::default();
@@ -257,7 +289,7 @@ mod tests {
 
     #[test]
     fn pressure_and_constant_width_mesh_and_bounds() {
-        let mut stroke = Stroke::new(CanvasPos::default(), 4.0);
+        let mut stroke = Stroke::new(CanvasPos::default(), 4.0, 1.0);
         stroke.push(0.0, 0.0, Some(0.5), 0);
         stroke.push(10.0, 0.0, Some(1.0), 10);
         assert_eq!(stroke.points()[0].width, 2.0);
@@ -269,11 +301,11 @@ mod tests {
         assert_eq!(mesh.indices.len(), 60);
         stroke.push(20.0, 0.0, None, 20);
         assert_eq!(stroke.points()[2].width, 4.0);
-        let mut light = Stroke::new(CanvasPos::default(), 4.0);
+        let mut light = Stroke::new(CanvasPos::default(), 4.0, 1.0);
         light.push(0.0, 0.0, Some(0.25), 0);
         light.push(10.0, 0.0, None, 10);
         assert_eq!(light.points()[1].width, 1.0, "a sample without pressure keeps the last pressure");
-        let mut mouse = Stroke::new(CanvasPos::default(), 4.0);
+        let mut mouse = Stroke::new(CanvasPos::default(), 4.0, 1.0);
         mouse.push(0.0, 0.0, None, 0);
         mouse.push(10.0, 0.0, None, 10);
         assert!(mouse.points().iter().all(|p| p.width == 4.0));
@@ -281,7 +313,7 @@ mod tests {
 
     #[test]
     fn long_stroke_grows_and_finished_ink_is_immutable() {
-        let mut stroke = Stroke::new(CanvasPos::default(), 2.0);
+        let mut stroke = Stroke::new(CanvasPos::default(), 2.0, 1.0);
         for i in 0..10_000 { stroke.push(i as f32, 0.0, None, i); }
         assert_eq!(stroke.points().len(), 10_000);
         stroke.finish();
@@ -300,7 +332,7 @@ mod tests {
 
     #[test]
     fn prediction_runs_ahead_in_pixels_is_temporary_and_ends_with_the_stroke() {
-        let mut stroke = Stroke::new(CanvasPos::default(), 0.03);
+        let mut stroke = Stroke::new(CanvasPos::default(), 0.03, 100.0);
         for i in 0..30u64 { stroke.push(i as f32 * 0.04, 0.0, None, i * 4000); }
         let last = stroke.points().last().unwrap().x;
         let predicted = stroke.prediction(16_000).unwrap();
@@ -313,5 +345,31 @@ mod tests {
         assert!(!covers(&mesh, [last + 0.15, 0.0]));
         stroke.finish();
         assert!(stroke.prediction(16_000).is_none());
+    }
+
+    #[test]
+    fn highlighter_ignores_pressure_and_keeps_its_full_width() {
+        let style = StrokeStyle { kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
+        let mut stroke = Stroke::new(CanvasPos::default(), 20.0, 1.0).styled(style);
+        stroke.push(0.0, 0.0, Some(0.1), 0);
+        stroke.push(10.0, 0.0, Some(0.5), 10);
+        stroke.push(20.0, 0.0, None, 20);
+        assert!(stroke.points().iter().all(|p| p.width == 20.0), "{:?}", stroke.points());
+        assert_eq!(stroke.bounds, [-10.0, -10.0, 30.0, 10.0]);
+    }
+
+    #[test]
+    fn prediction_is_the_same_on_screen_for_every_width() {
+        let zoom = 2.0;
+        let mut expected = None;
+        for width_px in [1.5_f32, 3.0, 8.0, 20.0, 40.0] {
+            let mut stroke = Stroke::new(CanvasPos::default(), width_px / zoom as f32, zoom);
+            for i in 0..30u64 { stroke.push(i as f32 * 0.5, 0.0, None, i * 4000); }
+            let predicted = stroke.prediction(16_000).unwrap();
+            let ahead_px = f64::from(predicted.x - stroke.points().last().unwrap().x) * zoom;
+            assert!(ahead_px > 1.0, "{width_px}: {ahead_px}");
+            let first = *expected.get_or_insert(ahead_px);
+            assert!((ahead_px - first).abs() < 1e-3, "{width_px}: {ahead_px} != {first}");
+        }
     }
 }

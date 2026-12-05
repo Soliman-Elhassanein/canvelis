@@ -20,6 +20,8 @@ List<Object?> snapshot() {
     'bounds': tile.bounds.toList(),
     'mesh': tile.changedMesh == null ? null
       : [tile.changedMesh!.vertices.toList(), tile.changedMesh!.indices.toList()],
+    'styles': tile.changedStyles?.map((run) =>
+      [run.color, run.isHighlighter, run.indexStart, run.indexCount]).toList(),
   }];
 }
 
@@ -139,6 +141,37 @@ void main() {
     final saved = await store.read();
     expect(await File('${store.path}.tmp').exists(), isFalse);
     expect(await core.openDocument(bytes: saved!), id);
+    expect(snapshot(), before);
+  });
+
+  test('pen colors, sizes and highlights survive erase, undo, redo and reopening', () async {
+    final store = LocalStore(directory: root.path);
+    addTearDown(() {
+      core.setPenStyle(color: 0xFF202020, widthPx: 3);
+      core.setHighlighterStyle(color: 0xFFF5C518, widthPx: 20);
+    });
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    core.setPenStyle(color: 0xFFD93025, widthPx: 8);
+    pen.stroke([[200.0, 300.0], [700.0, 300.0]], pressure: 1);
+    core.setHighlighterStyle(color: 0xFF38BDF8, widthPx: 28);
+    pen.stroke([[200.0, 320.0], [700.0, 320.0]], pressure: 0.1, tool: core.Tool.highlight);
+    core.setPenStyle(color: 0xFF188038, widthPx: 1.5);
+    pen.stroke([[200.0, 500.0], [700.0, 500.0]]);
+    pen.stroke([[450.0, 200.0], [450.0, 600.0]], tool: core.Tool.erasePart);
+    List<Object?> runs() => [for (final tile in snapshot()) ...?((tile as Map)['styles'] as List?)]
+      .map((run) => (run as List).sublist(0, 2)).toList();
+    final cut = [[0xFFD93025, false], [0xFF38BDF8, true], [0xFF188038, false]];
+    expect(runs(), cut, reason: 'each cut piece keeps its style; pieces of one stroke share a run');
+    final before = snapshot();
+    core.undo();
+    expect(runs(), [[0xFFD93025, false], [0xFF38BDF8, true], [0xFF188038, false]]);
+    core.redo();
+    expect(snapshot(), before);
+
+    final id = LocalStore.newCanvasId();
+    await store.write(await core.saveDocument(canvasId: id));
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    expect(await core.openDocument(bytes: (await store.read())!), id);
     expect(snapshot(), before);
   });
 

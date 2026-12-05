@@ -41,6 +41,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
 
   @protected
+  StyleRun dco_decode_box_autoadd_style_run(dynamic raw);
+
+  @protected
   Transform dco_decode_box_autoadd_transform(dynamic raw);
 
   @protected
@@ -101,6 +104,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<StyleRun> dco_decode_list_style_run(dynamic raw);
+
+  @protected
   List<VisibleTile> dco_decode_list_visible_tile(dynamic raw);
 
   @protected
@@ -128,7 +134,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
 
   @protected
+  StyleRun? dco_decode_opt_box_autoadd_style_run(dynamic raw);
+
+  @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
+
+  @protected
+  List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
 
   @protected
   PreviewOut dco_decode_preview_out(dynamic raw);
@@ -150,6 +162,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
+
+  @protected
+  StyleRun dco_decode_style_run(dynamic raw);
 
   @protected
   Tool dco_decode_tool(dynamic raw);
@@ -191,6 +206,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
+
+  @protected
+  StyleRun sse_decode_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
@@ -255,6 +273,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<StyleRun> sse_decode_list_style_run(SseDeserializer deserializer);
+
+  @protected
   List<VisibleTile> sse_decode_list_visible_tile(SseDeserializer deserializer);
 
   @protected
@@ -286,7 +307,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StyleRun? sse_decode_opt_box_autoadd_style_run(SseDeserializer deserializer);
+
+  @protected
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
+
+  @protected
+  List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
 
   @protected
   PreviewOut sse_decode_preview_out(SseDeserializer deserializer);
@@ -308,6 +335,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
+
+  @protected
+  StyleRun sse_decode_style_run(SseDeserializer deserializer);
 
   @protected
   Tool sse_decode_tool(SseDeserializer deserializer);
@@ -351,6 +381,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_screen_point(
     ScreenPoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_style_run(
+    StyleRun self,
     SseSerializer serializer,
   );
 
@@ -436,6 +472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_style_run(List<StyleRun> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_visible_tile(
     List<VisibleTile> self,
     SseSerializer serializer,
@@ -472,8 +511,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_style_run(
+    StyleRun? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_transform(
     Transform? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_style_run(
+    List<StyleRun>? self,
     SseSerializer serializer,
   );
 
@@ -497,6 +548,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_style_run(StyleRun self, SseSerializer serializer);
 
   @protected
   void sse_encode_tool(Tool self, SseSerializer serializer);

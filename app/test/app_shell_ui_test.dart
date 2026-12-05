@@ -195,7 +195,7 @@ void main() {
       File('${folder.path}/Broken.cnvl').writeAsBytesSync(utf8.encode('corrupt'), flush: true);
 
       final newerBytes = File('${folder.path}/Notes.cnvl').readAsBytesSync();
-      newerBytes[4] = 2;
+      newerBytes[4] = 3;
       newerBytes[5] = 0;
       File('${folder.path}/Future.cnvl').writeAsBytesSync(newerBytes, flush: true);
 

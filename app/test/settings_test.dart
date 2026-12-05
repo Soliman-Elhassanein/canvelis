@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:canvelis/settings.dart';
@@ -58,5 +59,30 @@ void main() {
     expect(loaded.palmRejection, isTrue);
     expect(loaded.fingerToPan, isTrue);
     expect(File(store.path!).readAsStringSync(), corrupt);
+  });
+
+  test('pen and highlighter choices survive a restart; bad saved values fall back', () async {
+    final store = SettingsStore(directory: root.path);
+    final initial = await store.load();
+    expect((initial.penColor, initial.penWidth), (0xFF202020, 3.0));
+    expect((initial.highlighterColor, initial.highlighterWidth), (0xFFF5C518, 20.0));
+    expect(initial.highlighterOverlap, HighlighterOverlap.blend);
+    await store.save(initial.copyWith(penColor: 0xFFD93025, penWidth: 1.5, highlighterColor: 0xFF38BDF8,
+      highlighterWidth: 40, highlighterOverlap: HighlighterOverlap.darken));
+    final restarted = await SettingsStore(directory: root.path).load();
+    expect(restarted.highlighterOverlap, HighlighterOverlap.darken);
+    expect((restarted.penColor, restarted.penWidth), (0xFFD93025, 1.5));
+    expect((restarted.highlighterColor, restarted.highlighterWidth), (0xFF38BDF8, 40.0));
+
+    DeviceSettings parse(Map<String, Object?> json) => DeviceSettings.fromJson(json);
+    final bad = parse({
+      'penColor': 0xFF123456, 'penWidth': 'thick',
+      'highlighterColor': 'yellow', 'highlighterWidth': 500, 'highlighterOverlap': 'sometimes',
+    });
+    expect(bad.highlighterOverlap, HighlighterOverlap.blend);
+    expect((bad.penColor, bad.penWidth), (0xFF202020, 3.0));
+    expect((bad.highlighterColor, bad.highlighterWidth), (0xFFF5C518, 48.0));
+    final thin = parse(jsonDecode('{"penWidth": 0.2, "highlighterWidth": 2}') as Map<String, Object?>);
+    expect((thin.penWidth, thin.highlighterWidth), (1.0, 8.0));
   });
 }
