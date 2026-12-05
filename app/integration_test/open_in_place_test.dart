@@ -16,9 +16,13 @@ double _percentile(List<int> values, double fraction) {
   return sorted[((sorted.length - 1) * fraction).round()].toDouble();
 }
 
-double _inkSize() {
+double _inkSize([Size viewport = const Size(1000, 800)]) {
   core.invalidateTiles();
-  final frame = core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+  final frame = core.frame(
+    width: viewport.width,
+    height: viewport.height,
+    frameIntervalUs: BigInt.from(16_667),
+  );
   return frame.tiles.fold<num>(
     0,
     (sum, tile) => sum + (tile.changedMesh == null ? 0 : tile.changedMesh!.vertices.length),
@@ -42,19 +46,22 @@ Future<void> _chmod(String path, String mode) async {
   expect(result.exitCode, 0);
 }
 
-Future<void> _drawStrokes(WidgetTester tester, int count, {double startY = 0}) async {
+Future<Size> _drawStrokes(WidgetTester tester, int count, {double startY = 0}) async {
   final canvas = tester.getRect(find.byWidgetPredicate(
     (widget) => widget is CustomPaint && widget.painter is CanvasPainter,
   ));
   final area = Rect.fromLTRB(canvas.left + 80, canvas.top + 160, canvas.right - 40, canvas.bottom - 40);
+  final startX = (area.center.dx - 100).clamp(area.left + 10, area.right - 210);
+  final baseY = (area.center.dy - 60 + startY).clamp(area.top + 10, area.bottom - 140);
   for (var i = 0; i < count; i++) {
-    final y = area.top + 30.0 + startY + i * 24.0;
-    final gesture = await tester.startGesture(Offset(area.left + 20, y), kind: PointerDeviceKind.stylus);
-    await gesture.moveTo(Offset(area.left + 220, y + 6));
+    final y = baseY + i * 24.0;
+    final gesture = await tester.startGesture(Offset(startX, y), kind: PointerDeviceKind.stylus);
+    await gesture.moveTo(Offset(startX + 200, y + 6));
     await tester.pump();
     await gesture.up();
     await tester.pump();
   }
+  return canvas.size;
 }
 
 void main() {
@@ -103,7 +110,7 @@ void main() {
 
     final session = await openCanvasAtPath(outsidePath, journalDirectory: journalDir.path);
     await tester.pump();
-    await _drawStrokes(tester, 5);
+    final viewport = await _drawStrokes(tester, 5);
     await Future<void>.delayed(const Duration(milliseconds: 1400));
     await session.flush();
     await tester.pump();
@@ -117,7 +124,7 @@ void main() {
     final afterBytes = await File(outsidePath).readAsBytes();
     expect(afterBytes.sublist(6, 22), originalId);
     expect(await core.openDocument(bytes: afterBytes), originalId);
-    expect(_inkSize(), greaterThan(initialInk));
+    expect(_inkSize(viewport), greaterThan(initialInk));
 
     expect(_snapshotFiles(outsideDir).keys, ['sketch.cnvl']);
     expect(_snapshotFiles(dataDir), dataBefore);
