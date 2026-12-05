@@ -57,6 +57,7 @@ pub enum RenameError {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use std::collections::HashSet;
     use std::ffi::CString;
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, Read, Write};
@@ -64,6 +65,40 @@ mod linux {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::os::unix::io::AsRawFd;
     use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+
+    fn active_tokens() -> &'static Mutex<HashSet<String>> {
+        static ACTIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
+    }
+
+    struct ActiveTokenGuard(String);
+
+    impl ActiveTokenGuard {
+        fn enter(token: &str) -> Self {
+            active_tokens()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(token.to_string());
+            Self(token.to_string())
+        }
+    }
+
+    impl Drop for ActiveTokenGuard {
+        fn drop(&mut self) {
+            active_tokens()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.0);
+        }
+    }
+
+    fn is_token_active(token: &str) -> bool {
+        active_tokens()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(token)
+    }
 
     const RENAME_NOREPLACE: u32 = 1;
     const RENAME_EXCHANGE: u32 = 2;
@@ -568,6 +603,7 @@ mod linux {
         }
 
         let token = random_token().map_err(|e| CreateError::Failed(e.to_string()))?;
+        let _active_guard = ActiveTokenGuard::enter(&token);
         let (new_path, old_path) = sidecar_paths(&target, &token)
             .ok_or_else(|| CreateError::Failed("invalid target path".into()))?;
         let new_id = write_exclusive(&new_path, bytes, 0o644, false)
@@ -658,6 +694,7 @@ mod linux {
             Ok(t) => t,
             Err(err) => return (SaveOutcome::Failed(err.to_string()), None),
         };
+        let _active_guard = ActiveTokenGuard::enter(&token);
         let Some((new_path, old_path)) = sidecar_paths(target, &token) else {
             return (SaveOutcome::Failed("invalid handle path".into()), None);
         };
@@ -821,6 +858,12 @@ mod linux {
 
         let mut log = Vec::new();
         for name in names {
+            if let Some(token) = name.strip_suffix(".json") {
+                if is_token_active(token) {
+                    log.push(format!("skipped_active:{token}"));
+                    continue;
+                }
+            }
             let entry_path = journal_dir.join(&name);
             let Ok(raw) = fs::read_to_string(&entry_path) else {
                 log.push(format!("unreadable_entry:{name}"));
@@ -830,6 +873,10 @@ mod linux {
                 log.push(format!("corrupt_entry:{name}"));
                 continue;
             };
+            if is_token_active(&entry.token) {
+                log.push(format!("skipped_active:{}", entry.token));
+                continue;
+            }
             if entry.conflict {
                 log.push(format!("kept_conflict:{}", entry.token));
                 continue;
@@ -1496,6 +1543,61 @@ mod tests {
             assert_eq!(snapshot(&sb.folder).len(), expected_decoys.len() + 1);
             check_decoys(&sb.folder, &expected_decoys);
             assert!(snapshot(&sb.journal).is_empty());
+        }
+
+        #[test]
+        fn recovery_skips_in_flight_save_and_create() {
+            for (mode_name, caps) in MODES {
+                let sb = Sandbox::new(&format!("rec-active-{mode_name}"));
+
+                let stale_target = sb.folder.join("stale.cnvl");
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut hook = |pt: SavePoint| {
+                        if pt == SavePoint::Journaled {
+                            panic!("simulated crash");
+                        }
+                    };
+                    let _ = create_inner(&stale_target, b"STALE", &sb.journal, caps, &mut hook);
+                }));
+                assert_eq!(snapshot(&sb.journal).len(), 1);
+
+                let created_path = sb.folder.join("created.cnvl");
+                let mut create_log = Vec::new();
+                let h_created = create_inner(
+                    &created_path,
+                    b"CREATED",
+                    &sb.journal,
+                    caps,
+                    &mut |pt| {
+                        if pt == SavePoint::Journaled {
+                            create_log = recover_inner(&sb.journal, caps);
+                        }
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{mode_name} create failed during recovery: {e:?}"));
+                assert_eq!(fs::read(&created_path).unwrap(), b"CREATED");
+                assert!(create_log.iter().any(|entry| entry.starts_with("skipped_active:")));
+                assert!(create_log.iter().any(|entry| entry == "drop_unused_create"));
+                assert!(!stale_target.exists());
+                assert!(snapshot(&sb.journal).is_empty());
+
+                let mut save_logs = Vec::new();
+                let (outcome, _) = save_inner(&h_created, b"UPDATED", &sb.journal, caps, &mut |pt| {
+                    if matches!(pt, SavePoint::Journaled | SavePoint::Exchanged | SavePoint::Aside) {
+                        save_logs.push(recover_inner(&sb.journal, caps));
+                    }
+                });
+                assert!(
+                    matches!(outcome, SaveOutcome::Saved(_)),
+                    "{mode_name} save failed during recovery: {outcome:?}"
+                );
+                assert_eq!(fs::read(&created_path).unwrap(), b"UPDATED");
+                assert_eq!(save_logs.len(), 2);
+                for log in &save_logs {
+                    assert!(log.iter().any(|entry| entry.starts_with("skipped_active:")));
+                }
+                assert!(snapshot(&sb.journal).is_empty());
+            }
         }
     }
 
