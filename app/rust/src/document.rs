@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use num_bigint::BigInt;
 
-use crate::coords::{Camera, CanvasPos};
+use crate::coords::{Camera, CanvasPos, LEVEL_SCALE};
 use crate::stroke::{BrushKind, Point, StrokeStyle};
 
 /// One saved tile: its exact origin and its committed strokes, in overlap order.
@@ -152,7 +152,7 @@ impl Reader<'_> {
 
     fn level(&mut self) -> Result<i64, String> {
         let level = self.i64()?;
-        if level.abs() > MAX_LEVEL {
+        if !(-MAX_LEVEL..=MAX_LEVEL).contains(&level) {
             return Err(format!("level {level} is out of range"));
         }
         Ok(level)
@@ -245,7 +245,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<u8>, Camera, Vec<DocumentTile>)
     let pos = reader.pos()?;
     let view_level = reader.level()?;
     let zoom = reader.f64()?;
-    if !zoom.is_finite() || zoom <= 0.0 {
+    if !zoom.is_finite() || !(1.0..LEVEL_SCALE).contains(&zoom) {
         return Err("the saved zoom is not usable".to_string());
     }
     let camera = Camera { pos, view_level, zoom };
@@ -472,5 +472,72 @@ mod tests {
         assert_eq!(
             serialize(&tiles, &camera, &[0_u8; 15]).unwrap_err(),
             "the canvas id is 15 bytes, not 16");
+    }
+
+    #[test]
+    fn rejects_i64_min_levels_and_out_of_range_zoom_without_panicking() {
+        let mut cam_pos_min = Writer { bytes: Vec::new() };
+        cam_pos_min.bytes.extend_from_slice(&MAGIC);
+        cam_pos_min.u16(FORMAT_VERSION);
+        cam_pos_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        cam_pos_min.i64(i64::MIN);
+        cam_pos_min.bigint(&0.into());
+        cam_pos_min.bigint(&0.into());
+        cam_pos_min.f32(0.0);
+        cam_pos_min.f32(0.0);
+        cam_pos_min.i64(0);
+        cam_pos_min.f64(1.0);
+        cam_pos_min.u32(0);
+        assert!(parse(&cam_pos_min.bytes).is_err());
+
+        let mut view_level_min = Writer { bytes: Vec::new() };
+        view_level_min.bytes.extend_from_slice(&MAGIC);
+        view_level_min.u16(FORMAT_VERSION);
+        view_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        view_level_min.pos(&CanvasPos::default());
+        view_level_min.i64(i64::MIN);
+        view_level_min.f64(1.0);
+        view_level_min.u32(0);
+        assert!(parse(&view_level_min.bytes).is_err());
+
+        let mut tile_level_min = Writer { bytes: Vec::new() };
+        tile_level_min.bytes.extend_from_slice(&MAGIC);
+        tile_level_min.u16(FORMAT_VERSION);
+        tile_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        tile_level_min.pos(&CanvasPos::default());
+        tile_level_min.i64(0);
+        tile_level_min.f64(1.0);
+        tile_level_min.u32(1);
+        tile_level_min.i64(i64::MIN);
+        tile_level_min.bigint(&0.into());
+        tile_level_min.bigint(&0.into());
+        tile_level_min.f32(0.0);
+        tile_level_min.f32(0.0);
+        tile_level_min.u32(0);
+        assert!(parse(&tile_level_min.bytes).is_err());
+
+        let (tiles, _) = sample();
+        for bad_zoom in [
+            0.0,
+            -1.0,
+            0.5,
+            f64::MIN_POSITIVE,
+            1e-300,
+            crate::coords::LEVEL_SCALE,
+            1e300,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            let bad_cam = Camera { zoom: bad_zoom, ..Camera::default() };
+            let bytes = serialize(&tiles, &bad_cam, &[1_u8; ID_BYTES]).unwrap();
+            assert!(parse(&bytes).is_err(), "zoom {bad_zoom} should be rejected");
+        }
+
+        for good_zoom in [1.0, crate::coords::LEVEL_SCALE - 1.0] {
+            let good_cam = Camera { zoom: good_zoom, ..Camera::default() };
+            let bytes = serialize(&tiles, &good_cam, &[1_u8; ID_BYTES]).unwrap();
+            assert!(parse(&bytes).is_ok(), "zoom {good_zoom} should be accepted");
+        }
     }
 }
