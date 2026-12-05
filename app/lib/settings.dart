@@ -240,7 +240,13 @@ class SettingsStore {
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';
 
-  Future<DeviceSettings> load() async {
+  Future<DeviceSettings> load() {
+    final run = _saveChain.then((_) => _load());
+    _saveChain = run.then((_) {}, onError: (Object _, StackTrace _) {});
+    return run;
+  }
+
+  Future<DeviceSettings> _load() async {
     _corruptOnLoad = false;
     final filePath = path;
     if (filePath == null) return const DeviceSettings();

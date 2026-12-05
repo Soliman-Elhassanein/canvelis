@@ -149,4 +149,32 @@ void main() {
     expect(backup2.readAsStringSync(), secondCorrupt);
     expect((await SettingsStore(directory: root.path).load()).fingerToPan, isFalse);
   });
+
+  test('load waits for queued saves instead of reading stale settings', () async {
+    final store = SettingsStore(directory: root.path);
+    await store.save(const DeviceSettings(palmRejection: true, fingerToPan: true));
+
+    final first = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: true,
+      fingerToPan: true,
+    ));
+    final second = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: false,
+      fingerToPan: true,
+    ));
+    final third = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: false,
+      fingerToPan: false,
+    ));
+
+    final loaded = await store.load();
+    await Future.wait([first, second, third]);
+
+    expect(loaded.defaultToolPosition, ToolPosition.right);
+    expect(loaded.palmRejection, isFalse);
+    expect(loaded.fingerToPan, isFalse);
+  });
 }
