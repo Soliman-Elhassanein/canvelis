@@ -223,18 +223,50 @@ void main() {
     expect(launchCanvasPath(const ['/tmp/demo.cnvl']), '/tmp/demo.cnvl');
   });
 
-  testWidgets('openCanvasAtPath falls back to memory without creating missing file', (tester) async {
+  testWidgets('openCanvasAtPath reports missing files separately from corrupt files', (tester) async {
     final missingPath = '${folder.path}/does-not-exist.cnvl';
+    final corruptPath = '${folder.path}/corrupt.cnvl';
+    final corruptBytes = Uint8List.fromList([0, 1, 2, 3, 4, 5]);
+    File(corruptPath).writeAsBytesSync(corruptBytes, flush: true);
+
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
+      for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.runAsync(() async {
+          await openCanvasAtPath(missingPath, journalDirectory: journal.path);
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull, reason: 'size=$size');
+        expect(tester.widget<CanvasScreen>(find.byType(CanvasScreen)).autosave, isNull);
+        expect(
+          find.text("Couldn't find that canvas file. New edits won't be saved in this session."),
+          findsOneWidget,
+        );
+        expect(find.textContaining('kept for recovery'), findsNothing);
+        expect(File(missingPath).existsSync(), isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+
       await tester.runAsync(() async {
-        await openCanvasAtPath(missingPath, journalDirectory: journal.path);
+        await openCanvasAtPath(corruptPath, journalDirectory: journal.path);
       });
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.widget<CanvasScreen>(find.byType(CanvasScreen)).autosave, isNull);
-      expect(find.textContaining("Couldn't open your saved ink"), findsOneWidget);
-      expect(File(missingPath).existsSync(), isFalse);
+      expect(
+        find.text("Couldn't open your saved ink. The file was kept for recovery. "
+            "New edits won't be saved in this session."),
+        findsOneWidget,
+      );
+      expect(File(corruptPath).readAsBytesSync(), corruptBytes);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
       debugDefaultTargetPlatformOverride = null;
