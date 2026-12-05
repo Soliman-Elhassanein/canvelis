@@ -1430,4 +1430,26 @@ mod tests {
         assert!(committed(&core).is_empty());
         assert!(!core.can_undo() && !core.can_redo());
     }
+
+    #[test]
+    fn single_byte_corrupted_documents_never_panic_on_open_or_draw() {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 16_667);
+        draw(&mut core, 1, &[[100.0, 100.0], [200.0, 200.0]], None);
+        let bytes = core.save_document(&[7_u8; 16]).unwrap();
+
+        for idx in 0..bytes.len() {
+            for value in [0x00_u8, 0x01, 0x02, 0x7F, 0x80, 0xFF] {
+                let mut mutated = bytes.clone();
+                mutated[idx] = value;
+                let mut reader_core = Core::default();
+                if reader_core.open_document(&mutated).is_ok() {
+                    reader_core.frame(1000.0, 800.0, 16_667);
+                    reader_core.pointer_down(1, 200.0, 200.0, None, 0);
+                    reader_core.pointer_move(1, 260.0, 220.0, None, 1000);
+                    reader_core.pointer_up(1, 2000);
+                }
+            }
+        }
+    }
 }
