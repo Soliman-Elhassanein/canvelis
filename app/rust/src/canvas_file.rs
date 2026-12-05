@@ -739,12 +739,17 @@ mod linux {
                 }
                 hook(SavePoint::BeforeRollback);
                 let _ = renameat2(&new_path, target, RENAME_EXCHANGE, caps);
-                if ident(target).ok().flatten() != Some(new_id)
+                let target_id = ident(target).ok().flatten();
+                if target_id != Some(new_id)
                     && ident(&new_path).ok().flatten() == Some(new_id)
                 {
+                    let same_inode = target_id == Some((handle.stamp.dev, handle.stamp.ino));
                     let _ = fs::remove_file(&new_path);
                     journal_clear(journal_dir, &token);
-                    return (SaveOutcome::Replaced, Some(SaveMechanism::Exchange));
+                    return (
+                        rollback_outcome(same_inode),
+                        Some(SaveMechanism::Exchange),
+                    );
                 }
                 entry.conflict = true;
                 let _ = journal_write(journal_dir, &entry);
@@ -805,11 +810,13 @@ mod linux {
 
         let moved = lstat_stamp(&old_path);
         if !matches!(moved, Ok(Some((ref stamp, _))) if *stamp == handle.stamp) {
+            let same_inode =
+                matches!(moved, Ok(Some((ref stamp, _))) if same_id(stamp, &handle.stamp));
             let (back_res, _) = move_noreplace(&old_path, target, caps);
             if matches!(back_res, MoveResult::Ok) {
                 let _ = fs::remove_file(&new_path);
                 journal_clear(journal_dir, &token);
-                return (SaveOutcome::Replaced, mechanism);
+                return (rollback_outcome(same_inode), mechanism);
             }
             entry.conflict = true;
             let _ = journal_write(journal_dir, &entry);
@@ -828,6 +835,14 @@ mod linux {
         let _ = fsync_dir(parent);
         journal_clear(journal_dir, &token);
         (finish_saved(target, handle.mode), mechanism)
+    }
+
+    fn rollback_outcome(same_inode: bool) -> SaveOutcome {
+        if same_inode {
+            SaveOutcome::Modified
+        } else {
+            SaveOutcome::Replaced
+        }
     }
 
     fn finish_saved(target: &Path, fallback_mode: u32) -> SaveOutcome {
@@ -1388,6 +1403,48 @@ mod tests {
         assert_eq!(log.len(), 1);
         assert!(log[0].starts_with("kept_conflict:"));
         assert_eq!(snapshot(&sb.folder), dir_contents);
+    }
+
+    #[test]
+    fn mid_save_in_place_edit_reports_modified_and_replace_reports_replaced() {
+        for (name, caps) in MODES {
+            let sb = Sandbox::new(&format!("mid-edit-{name}"));
+            let target = sb.folder.join("x.cnvl");
+            let h0 = create_inner(&target, b"ORIG", &sb.journal, caps, &mut |_| {}).unwrap();
+
+            let mut edited = false;
+            let (outcome, _) = save_inner(&h0, b"OURS", &sb.journal, caps, &mut |pt| {
+                if pt == SavePoint::Journaled && !edited {
+                    edited = true;
+                    let mut f = fs::OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(&target)
+                        .unwrap();
+                    std::io::Write::write_all(&mut f, b"IN-PLACE-EDIT").unwrap();
+                }
+            });
+            assert!(edited);
+            assert_eq!(outcome, SaveOutcome::Modified, "{name} should report Modified");
+            assert_eq!(fs::read(&target).unwrap(), b"IN-PLACE-EDIT");
+            assert_eq!(snapshot(&sb.folder), BTreeMap::from([("x.cnvl".into(), b"IN-PLACE-EDIT".to_vec())]));
+            assert!(snapshot(&sb.journal).is_empty());
+
+            let h1 = open(&target).unwrap().handle;
+            let foreign = sb.elsewhere.join("foreign.cnvl");
+            fs::write(&foreign, b"FOREIGN").unwrap();
+            let mut swapped = false;
+            let (rep_outcome, _) = save_inner(&h1, b"OURS-2", &sb.journal, caps, &mut |pt| {
+                if pt == SavePoint::Journaled && !swapped {
+                    swapped = true;
+                    fs::rename(&foreign, &target).unwrap();
+                }
+            });
+            assert!(swapped);
+            assert_eq!(rep_outcome, SaveOutcome::Replaced, "{name} should report Replaced");
+            assert_eq!(fs::read(&target).unwrap(), b"FOREIGN");
+            assert!(snapshot(&sb.journal).is_empty());
+        }
     }
 
     pub(crate) mod recovery {
