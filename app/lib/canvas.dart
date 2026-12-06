@@ -197,60 +197,35 @@ void drawMesh(ui.Canvas canvas, Mesh mesh, {List<core.StyleRun>? styles,
   }
 }
 
+/// Draws triangles in chunks whose vertex range fits 16-bit indices, the only kind `Vertices` takes.
 void _drawIndices(ui.Canvas canvas, Mesh mesh, Uint32List meshIndices, ui.Paint paint) {
-  if (meshIndices.isEmpty) {
-    return;
-  }
-  var low = meshIndices.first;
-  var high = low;
-  for (final index in meshIndices) {
-    if (index < low) low = index;
-    if (index > high) high = index;
-  }
-  if (high - low < 65535) {
-    final indices = Uint16List(meshIndices.length);
+  var start = 0;
+  while (start + 3 <= meshIndices.length) {
+    var low = meshIndices[start];
+    var high = low;
+    var end = start;
+    while (end + 3 <= meshIndices.length) {
+      var l = low, h = high;
+      for (var corner = end; corner < end + 3; corner++) {
+        final index = meshIndices[corner];
+        if (index < l) l = index;
+        if (index > h) h = index;
+      }
+      if (h - l >= 65535 && end > start) break;
+      low = l;
+      high = h;
+      end += 3;
+    }
+    final indices = Uint16List(end - start);
     for (var i = 0; i < indices.length; i++) {
-      indices[i] = meshIndices[i] - low;
+      indices[i] = meshIndices[start + i] - low;
     }
     final vertices = ui.Vertices.raw(ui.VertexMode.triangles,
       Float32List.sublistView(mesh.vertices, low * 2, (high + 1) * 2), indices: indices);
     canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
     vertices.dispose();
-    return;
+    start = end;
   }
-
-  final remap = <int, int>{};
-  final positions = <double>[];
-  final indices = <int>[];
-  void flush() {
-    if (indices.isEmpty) {
-      return;
-    }
-    final vertices = ui.Vertices.raw(ui.VertexMode.triangles,
-      Float32List.fromList(positions), indices: Uint16List.fromList(indices));
-    canvas.drawVertices(vertices, ui.BlendMode.srcOver, paint);
-    vertices.dispose();
-    remap.clear();
-    positions.clear();
-    indices.clear();
-  }
-
-  for (var triangle = 0; triangle < meshIndices.length; triangle += 3) {
-    if (remap.length + 3 > 65535) {
-      flush();
-    }
-    for (var corner = 0; corner < 3; corner++) {
-      final source = meshIndices[triangle + corner];
-      final index = remap.putIfAbsent(source, () {
-        final index = positions.length ~/ 2;
-        positions.add(mesh.vertices[source * 2]);
-        positions.add(mesh.vertices[source * 2 + 1]);
-        return index;
-      });
-      indices.add(index);
-    }
-  }
-  flush();
 }
 
 class CanvasPainter extends CustomPainter {
