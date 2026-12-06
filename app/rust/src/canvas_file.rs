@@ -54,6 +54,14 @@ pub enum RenameError {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MovePathError {
+    Exists,
+    NotFound,
+    Unsupported,
+    Failed(String),
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -1019,11 +1027,13 @@ mod linux {
         new_name: &str,
         caps: Caps,
     ) -> Result<CanvasHandle, RenameError> {
-        if new_name.trim().is_empty()
-            || new_name == "."
-            || new_name == ".."
-            || new_name.starts_with('.')
+        let trimmed = new_name.trim();
+        if trimmed.is_empty()
+            || trimmed == "."
+            || trimmed == ".."
+            || trimmed.starts_with('.')
             || new_name.contains('/')
+            || new_name.contains('\\')
             || new_name.contains('\0')
         {
             return Err(RenameError::Invalid);
@@ -1044,7 +1054,7 @@ mod linux {
             Err(err) => return Err(RenameError::Failed(err.to_string())),
         }
 
-        let dest = parent.join(new_name);
+        let dest = parent.join(trimmed);
         let dest_str = dest
             .to_str()
             .ok_or_else(|| RenameError::Failed("destination path is not valid UTF-8".into()))?
@@ -1116,10 +1126,41 @@ mod linux {
             MoveResult::Failed(msg) => Err(RenameError::Failed(msg)),
         }
     }
+
+    pub fn move_noreplace_path(from: &Path, to: &Path) -> Result<(), MovePathError> {
+        if path_cstring(from).is_err() || path_cstring(to).is_err() {
+            return Err(MovePathError::Failed("path contains an invalid null byte".into()));
+        }
+        match lstat_stamp(from) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(MovePathError::NotFound),
+            Err(err) => return Err(MovePathError::Failed(err.to_string())),
+        }
+        match lstat_stamp(to) {
+            Ok(Some(_)) => return Err(MovePathError::Exists),
+            Ok(None) => {}
+            Err(err) => return Err(MovePathError::Failed(err.to_string())),
+        }
+        match move_noreplace(from, to, Caps::default()).0 {
+            MoveResult::Ok => {
+                if let Some(parent) = from.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    let _ = fsync_dir(parent);
+                }
+                if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    let _ = fsync_dir(parent);
+                }
+                Ok(())
+            }
+            MoveResult::Exists => Err(MovePathError::Exists),
+            MoveResult::NotFound => Err(MovePathError::NotFound),
+            MoveResult::Unsupported => Err(MovePathError::Unsupported),
+            MoveResult::Failed(msg) => Err(MovePathError::Failed(msg)),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{create, open, recover, rename, rename_path, save};
+pub use linux::{create, move_noreplace_path, open, recover, rename, rename_path, save};
 
 #[cfg(not(target_os = "linux"))]
 mod fallback {
@@ -1149,10 +1190,14 @@ mod fallback {
     pub fn rename_path(_path: &Path, _new_name: &str) -> Result<CanvasHandle, RenameError> {
         Err(RenameError::Unsupported)
     }
+
+    pub fn move_noreplace_path(_from: &Path, _to: &Path) -> Result<(), MovePathError> {
+        Err(MovePathError::Unsupported)
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub use fallback::{create, open, recover, rename, rename_path, save};
+pub use fallback::{create, move_noreplace_path, open, recover, rename, rename_path, save};
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
@@ -1730,6 +1775,53 @@ mod tests {
             assert!(matches!(res, MoveResult::Failed(_)), "{res:?}");
             assert_eq!(fs::read(&a).unwrap(), b"KEEP");
             assert!(!b.exists(), "duplicate link {b:?} must be rolled back");
+        }
+
+        #[test]
+        fn move_noreplace_and_directory_rename_preserve_existing_entries() {
+            let sb = Sandbox::new("move-noreplace-path");
+            let sub_a = sb.folder.join("Physics");
+            let sub_b = sb.folder.join("Archive");
+            fs::create_dir_all(&sub_a).unwrap();
+            fs::create_dir_all(&sub_b).unwrap();
+            fs::write(sub_a.join("Waves.cnvl"), b"WAVES").unwrap();
+            fs::write(sub_b.join("Existing.cnvl"), b"KEEP").unwrap();
+
+            for bad in [" .hidden", "bad\\name"] {
+                assert_eq!(rename_path(&sub_a, bad), Err(RenameError::Invalid));
+            }
+
+            rename_path(&sub_a, "Science").unwrap();
+            let science = sb.folder.join("Science");
+            assert!(!sub_a.exists());
+            assert_eq!(fs::read(science.join("Waves.cnvl")).unwrap(), b"WAVES");
+
+            let moved_file = sub_b.join("Waves.cnvl");
+            move_noreplace_path(&science.join("Waves.cnvl"), &moved_file).unwrap();
+            assert!(!science.join("Waves.cnvl").exists());
+            assert_eq!(fs::read(&moved_file).unwrap(), b"WAVES");
+
+            let collision_file = sb.folder.join("Extra.cnvl");
+            fs::write(&collision_file, b"NEW").unwrap();
+            assert_eq!(
+                move_noreplace_path(&collision_file, &sub_b.join("Existing.cnvl")),
+                Err(MovePathError::Exists)
+            );
+            assert_eq!(fs::read(&collision_file).unwrap(), b"NEW");
+            assert_eq!(fs::read(sub_b.join("Existing.cnvl")).unwrap(), b"KEEP");
+
+            let dest_dir = sub_b.join("Science");
+            move_noreplace_path(&science, &dest_dir).unwrap();
+            assert!(!science.exists());
+            assert!(dest_dir.is_dir());
+
+            let extra_dir = sb.folder.join("ScienceDup");
+            fs::create_dir_all(&extra_dir).unwrap();
+            assert_eq!(move_noreplace_path(&extra_dir, &dest_dir), Err(MovePathError::Exists));
+            assert_eq!(
+                move_noreplace_path(&sb.folder.join("Missing.cnvl"), &sub_b.join("Missing.cnvl")),
+                Err(MovePathError::NotFound)
+            );
         }
     }
 }

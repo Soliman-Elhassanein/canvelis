@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../canvas_folder.dart';
 import '../previews.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
+import '../trash_store.dart';
+import 'folder_picker.dart';
 import 'settings_sheet.dart';
+import 'trash.dart';
 
 /// Lists folders and canvases inside the chosen canvas folder.
 class CanvasesScreen extends StatefulWidget {
@@ -22,6 +26,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.onPickFolder,
     required this.onRootMissing,
     this.previewCache,
+    this.trashStore,
     this.initialFolder,
     this.refreshToken = 0,
   });
@@ -35,6 +40,7 @@ class CanvasesScreen extends StatefulWidget {
   final Future<String?> Function() onPickFolder;
   final VoidCallback onRootMissing;
   final PreviewCache? previewCache;
+  final TrashStore? trashStore;
   final String? initialFolder;
   final int refreshToken;
 
@@ -42,19 +48,41 @@ class CanvasesScreen extends StatefulWidget {
   State<CanvasesScreen> createState() => _CanvasesScreenState();
 }
 
+enum _EntryMenuAction { open, rename, move, copy, delete }
+
+enum _PhoneOverflowAction { newFolder, openFile, settings }
+
 class _CanvasesScreenState extends State<CanvasesScreen> {
   late final PreviewCache _previews = widget.previewCache ?? PreviewCache();
+  late final TrashStore _trash = widget.trashStore ?? TrashStore();
   late String _currentPath = widget.initialFolder ?? widget.rootPath;
+
   List<FolderEntry> _entries = const [];
   final Map<String, PreviewResult> _previewByPath = {};
   bool _loading = true;
   bool _busyAction = false;
   int _generation = 0;
+  int _trashCount = 0;
+
+  bool _searching = false;
+  bool _searchAll = false;
+  bool _searchLoading = false;
+  List<SearchMatch> _searchResults = const [];
+  int _searchGeneration = 0;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadCurrentFolder());
+    unawaited(_loadCurrentFolder(showSpinner: true));
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
   }
 
   @override
@@ -62,16 +90,34 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rootPath != widget.rootPath) {
       _currentPath = widget.rootPath;
+      _searching = false;
+      _searchController.clear();
+      _searchResults = const [];
       _previewByPath.clear();
-      unawaited(_loadCurrentFolder());
+      unawaited(_loadCurrentFolder(showSpinner: true));
     } else if (oldWidget.refreshToken != widget.refreshToken) {
       unawaited(_loadCurrentFolder());
     }
   }
 
-  Future<void> _loadCurrentFolder() async {
+  void _evictPreviewsUnder(String targetPath) {
+    final normalized = CanvasFolder.normalizeDir(targetPath);
+    _previewByPath.removeWhere(
+      (key, _) => key == targetPath || CanvasFolder.isInsideOrSameDir(normalized, key),
+    );
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _loadCurrentFolder({bool showSpinner = false}) async {
     final gen = ++_generation;
-    if (mounted) setState(() => _loading = true);
+    if (mounted && (showSpinner || _entries.isEmpty)) {
+      setState(() => _loading = true);
+    }
 
     if (!Directory(widget.rootPath).existsSync()) {
       if (mounted && gen == _generation) widget.onRootMissing();
@@ -88,7 +134,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         _entries = entries;
         _loading = false;
       });
-      unawaited(_loadPreviews(entries, gen));
+      unawaited(_loadPreviews(entries.where((e) => e.kind == FolderEntryKind.canvas).map((e) => e.path), gen));
+      unawaited(_refreshTrashCount(gen));
+      if (_searching) unawaited(_runSearch());
     } on Exception {
       if (!mounted || gen != _generation) return;
       if (!CanvasFolder.isReadable(widget.rootPath)) {
@@ -102,24 +150,31 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
-  Future<void> _loadPreviews(List<FolderEntry> entries, int gen) async {
-    for (final entry in entries) {
-      if (!mounted || gen != _generation) return;
-      if (entry.kind == FolderEntryKind.folder) continue;
-      if (entry.kind == FolderEntryKind.corrupt ||
-          entry.kind == FolderEntryKind.cantAccess ||
-          entry.kind == FolderEntryKind.newerVersion) {
-        continue;
-      }
-      final result = await _previews.getPreview(entry.path, overlap: widget.settings.highlighterOverlap);
-      if (!mounted || gen != _generation) return;
-      setState(() => _previewByPath[entry.path] = result);
+  Future<void> _refreshTrashCount([int? gen]) async {
+    try {
+      final count = await _trash.count(widget.rootPath);
+      if (!mounted || (gen != null && gen != _generation)) return;
+      setState(() => _trashCount = count);
+    } catch (_) {}
+  }
+
+  Future<void> _loadPreviews(Iterable<String> canvasPaths, int gen, {bool searchMode = false}) async {
+    for (final path in canvasPaths) {
+      if (!mounted) return;
+      if (searchMode ? !_searching : gen != _generation) return;
+      final result = await _previews.getPreview(
+        path,
+        overlap: widget.settings.highlighterOverlap,
+      );
+      if (!mounted) return;
+      if (searchMode ? (!_searching || gen != _searchGeneration) : gen != _generation) return;
+      setState(() => _previewByPath[path] = result);
     }
   }
 
   Future<void> _openFolder(String path) async {
     _currentPath = path;
-    await _loadCurrentFolder();
+    await _loadCurrentFolder(showSpinner: true);
   }
 
   Future<void> _createCanvas() async {
@@ -130,6 +185,16 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } finally {
       if (mounted) setState(() => _busyAction = false);
     }
+  }
+
+  Future<void> _openSettings(double width) async {
+    await showSettingsSheet(
+      context: context,
+      initialSettings: widget.settings,
+      viewportWidth: width,
+      onSettingsChanged: widget.onSettingsChanged,
+      onPickFolder: widget.onPickFolder,
+    );
   }
 
   Future<void> _promptNewFolder() async {
@@ -160,16 +225,30 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   }
 
   Future<void> _promptRename(FolderEntry entry) async {
-    final initial = CanvasFolder.stripCanvasExtension(entry.name);
+    final isFolder = entry.kind == FolderEntryKind.folder;
+    final initial = isFolder ? entry.name : CanvasFolder.stripCanvasExtension(entry.name);
     final updated = await showDialog<String>(
       context: context,
       builder: (ctx) => _NamePromptDialog(
-        title: 'Rename canvas',
+        title: isFolder ? 'Rename folder' : 'Rename canvas',
         initialValue: initial,
-        hintText: 'Canvas name',
+        hintText: isFolder ? 'Folder name' : 'Canvas name',
         confirmLabel: 'Rename',
         onSubmit: (value) async {
           if (value == initial) return null;
+          if (isFolder) {
+            try {
+              await CanvasFolder.renameFolder(widget.rootPath, entry.path, value);
+              return null;
+            } on FormatException catch (error) {
+              return error.message;
+            } on FileSystemException catch (error) {
+              if (error.message.isNotEmpty) return error.message;
+              return error.osError?.message ?? 'Could not rename folder.';
+            } catch (error) {
+              return error.toString();
+            }
+          }
           final result = await CanvasFolder.renameCanvas(entry.path, value);
           return switch (result.status) {
             core.RenameStatus.ok => null,
@@ -183,7 +262,234 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       ),
     );
     if (updated != null && mounted) {
+      _evictPreviewsUnder(entry.path);
       await _loadCurrentFolder();
+    }
+  }
+
+  Future<void> _promptMove(FolderEntry entry) async {
+    if (_busyAction) return;
+    final isFolder = entry.kind == FolderEntryKind.folder;
+    final titleName = isFolder ? entry.name : CanvasFolder.stripCanvasExtension(entry.name);
+    final parent = CanvasFolder.rawParent(entry.path) ?? _currentPath;
+    final dest = await showFolderPickerDialog(
+      context: context,
+      rootPath: widget.rootPath,
+      initialFolderPath: _currentPath,
+      title: 'Move "$titleName"',
+      confirmLabel: 'Move here',
+      isMove: true,
+      currentParentPath: parent,
+      blockedFolderPath: isFolder ? entry.path : null,
+    );
+    if (dest == null || !mounted) return;
+
+    setState(() => _busyAction = true);
+    try {
+      final res = await CanvasFolder.moveEntry(widget.rootPath, entry.path, dest);
+      if (!mounted) return;
+      if (res.noOp) return;
+      _evictPreviewsUnder(entry.path);
+      await _loadCurrentFolder();
+      if (mounted && res.renamedOnCollision) {
+        final shown = isFolder ? res.finalName : CanvasFolder.stripCanvasExtension(res.finalName);
+        _showMessage('Moved as "$shown".');
+      }
+    } on FormatException catch (error) {
+      if (mounted) _showMessage(error.message);
+    } on FileSystemException catch (error) {
+      if (mounted) _showMessage("Couldn't move \"$titleName\": ${error.osError?.message ?? error.message}");
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't move \"$titleName\": $error");
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _promptCopy(FolderEntry entry) async {
+    if (_busyAction) return;
+    final isFolder = entry.kind == FolderEntryKind.folder;
+    final titleName = isFolder ? entry.name : CanvasFolder.stripCanvasExtension(entry.name);
+    final dest = await showFolderPickerDialog(
+      context: context,
+      rootPath: widget.rootPath,
+      initialFolderPath: _currentPath,
+      title: 'Copy "$titleName"',
+      confirmLabel: 'Copy here',
+      isMove: false,
+    );
+    if (dest == null || !mounted) return;
+
+    setState(() => _busyAction = true);
+    try {
+      final res = await CanvasFolder.copyEntry(widget.rootPath, entry.path, dest);
+      if (!mounted) return;
+      await _loadCurrentFolder();
+      if (mounted) {
+        final shown = isFolder ? res.finalName : CanvasFolder.stripCanvasExtension(res.finalName);
+        _showMessage(res.renamedOnCollision ? 'Copied as "$shown".' : 'Copied "$shown".');
+      }
+    } on FileSystemException catch (error) {
+      if (mounted) _showMessage("Couldn't copy \"$titleName\": ${error.osError?.message ?? error.message}");
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't copy \"$titleName\": $error");
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _deleteToTrash(FolderEntry entry) async {
+    if (_busyAction) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busyAction = true);
+    try {
+      final trashed = await _trash.moveToTrash(widget.rootPath, entry.path);
+      _evictPreviewsUnder(entry.path);
+      await _loadCurrentFolder();
+      if (!mounted) return;
+      messenger
+        ?..removeCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Moved "${trashed.displayName}" to Trash'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              unawaited(_undoDelete(trashed.id, trashed.displayName));
+            },
+          ),
+        ));
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't move \"${entry.name}\" to Trash: $error");
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _undoDelete(String trashId, String name) async {
+    try {
+      await _trash.restore(widget.rootPath, trashId);
+      if (mounted) await _loadCurrentFolder();
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't restore \"$name\": $error");
+    }
+  }
+
+  Future<void> _openTrash() async {
+    if (_busyAction) return;
+    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => TrashScreen(
+          rootPath: widget.rootPath,
+          trashStore: _trash,
+          previewCache: _previews,
+          highlighterOverlap: widget.settings.highlighterOverlap,
+        ),
+      ),
+    );
+    if (mounted) {
+      await _loadCurrentFolder();
+    }
+  }
+
+  void _enterSearch() {
+    if (_searching) {
+      _searchFocusNode.requestFocus();
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _searchAll = false;
+      _searchResults = const [];
+      _searchLoading = false;
+      _searchController.clear();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searching) _searchFocusNode.requestFocus();
+    });
+  }
+
+  void _exitSearch() {
+    if (!_searching) return;
+    setState(() {
+      _searching = false;
+      _searchController.clear();
+      _searchResults = const [];
+      _searchLoading = false;
+    });
+  }
+
+  Future<void> _runSearch() async {
+    final gen = ++_searchGeneration;
+    final query = _searchController.text;
+    if (query.trim().isEmpty) {
+      if (mounted) {
+        setState(() {
+          _searchResults = const [];
+          _searchLoading = false;
+        });
+      }
+      return;
+    }
+    if (mounted) setState(() => _searchLoading = true);
+    try {
+      final results = await CanvasFolder.search(
+        widget.rootPath,
+        _currentPath,
+        query,
+        searchAll: _searchAll,
+      );
+      if (!mounted || gen != _searchGeneration || !_searching) return;
+      setState(() {
+        _searchResults = results;
+        _searchLoading = false;
+      });
+      unawaited(_loadPreviews(
+        results.where((m) => !m.isFolder).map((m) => m.path),
+        gen,
+        searchMode: true,
+      ));
+    } catch (error) {
+      if (!mounted || gen != _searchGeneration) return;
+      setState(() {
+        _searchResults = const [];
+        _searchLoading = false;
+      });
+      _showMessage("Search failed: $error");
+    }
+  }
+
+  Future<void> _handleEntryMenuAction(FolderEntry entry, _EntryMenuAction action) async {
+    switch (action) {
+      case _EntryMenuAction.open:
+        if (entry.kind == FolderEntryKind.folder) {
+          _exitSearch();
+          await _openFolder(entry.path);
+        } else {
+          await _openCanvasOrShowInfo(entry, _previewByPath[entry.path]);
+        }
+      case _EntryMenuAction.rename:
+        await _promptRename(entry);
+      case _EntryMenuAction.move:
+        await _promptMove(entry);
+      case _EntryMenuAction.copy:
+        await _promptCopy(entry);
+      case _EntryMenuAction.delete:
+        await _deleteToTrash(entry);
+    }
+  }
+
+  Future<void> _openCanvasOrShowInfo(FolderEntry entry, PreviewResult? preview) async {
+    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    final status = preview?.status;
+    if (entry.kind == FolderEntryKind.canvas &&
+        status != PreviewStatus.corrupt &&
+        status != PreviewStatus.cantAccess &&
+        status != PreviewStatus.newerVersion) {
+      await widget.onOpenCanvas(entry.path);
+    } else {
+      await _showUnreadableInfo(entry, status);
     }
   }
 
@@ -214,6 +520,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
             onPressed: () => Navigator.of(ctx).pop(),
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF3F51B5),
+              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('OK'),
@@ -230,41 +537,118 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     final breadcrumbs = CanvasFolder.breadcrumbs(widget.rootPath, _currentPath);
     final currentLabel = breadcrumbs.isEmpty ? 'Canvases' : breadcrumbs.last.label;
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        foregroundColor: const Color(0xFF1D1D1F),
-        elevation: 0,
-        scrolledUnderElevation: 1,
-        leading: parent == null
-            ? null
-            : IconButton(
-                tooltip: 'Back',
-                style: IconButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _enterSearch,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _enterSearch,
+        if (_searching) const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
+      },
+      child: FocusScope(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Colors.white,
+          appBar: _searching
+              ? _buildSearchAppBar()
+              : _buildBrowseAppBar(width, parent, currentLabel),
+          body: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                if (_searching)
+                  _buildSearchScopeBar(parent != null, currentLabel)
+                else
+                  CanvasBreadcrumbBar(
+                    breadcrumbs: breadcrumbs,
+                    onTapBreadcrumb: _openFolder,
+                  ),
+                const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 960),
+                      child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(),
+                    ),
+                  ),
                 ),
-                icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to parent folder'),
-                onPressed: () => _openFolder(parent),
-              ),
-        title: Text(
-          currentLabel,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+              ],
+            ),
+          ),
+          floatingActionButton: _searching
+              ? null
+              : Semantics(
+                  button: true,
+                  label: 'New canvas',
+                  child: Tooltip(
+                    message: 'New canvas',
+                    child: FloatingActionButton.extended(
+                      heroTag: null,
+                      onPressed: _busyAction ? null : _createCanvas,
+                      backgroundColor: const Color(0xFF3F51B5),
+                      foregroundColor: Colors.white,
+                      icon: const Icon(Icons.add),
+                      label: const Text('New canvas'),
+                    ),
+                  ),
+                ),
         ),
-        actions: [
+      ),
+    );
+  }
+
+  PreferredSizeWidget _buildBrowseAppBar(double width, String? parent, String currentLabel) {
+    final compact = width < 960;
+    final phone = width < 600;
+    final trashSemantic = _trashCount > 0 ? 'Trash ($_trashCount)' : 'Trash';
+
+    return AppBar(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      foregroundColor: const Color(0xFF1D1D1F),
+      elevation: 0,
+      scrolledUnderElevation: 1,
+      leading: parent == null
+          ? null
+          : IconButton(
+              tooltip: 'Back',
+              style: IconButton.styleFrom(
+                visualDensity: VisualDensity.standard,
+                minimumSize: const Size(48, 48),
+              ),
+              icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to parent folder'),
+              onPressed: () => _openFolder(parent),
+            ),
+      title: Text(
+        currentLabel,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+      ),
+      actions: [
+        _HeaderAction(
+          icon: Icons.search,
+          label: 'Search',
+          compact: compact,
+          onPressed: _enterSearch,
+        ),
+        _HeaderAction(
+          icon: Icons.delete_outline,
+          label: 'Trash',
+          semanticLabel: trashSemantic,
+          badgeCount: _trashCount,
+          compact: compact,
+          onPressed: _openTrash,
+        ),
+        if (!phone) ...[
           _HeaderAction(
             icon: Icons.file_open_outlined,
             label: 'Open file',
-            compact: width < 760,
+            compact: compact,
             onPressed: widget.onOpenFile,
           ),
           _HeaderAction(
             icon: Icons.create_new_folder_outlined,
             label: 'New folder',
-            compact: width < 760,
+            compact: compact,
             onPressed: _promptNewFolder,
           ),
           IconButton(
@@ -274,52 +658,284 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               minimumSize: const Size(48, 48),
             ),
             icon: const Icon(Icons.settings_outlined, semanticLabel: 'Settings'),
-            onPressed: () => showSettingsSheet(
-              context: context,
-              initialSettings: widget.settings,
-              viewportWidth: width,
-              onSettingsChanged: widget.onSettingsChanged,
-              onPickFolder: widget.onPickFolder,
+            onPressed: () => _openSettings(width),
+          ),
+        ] else
+          PopupMenuButton<_PhoneOverflowAction>(
+            tooltip: 'More options',
+            color: Colors.white,
+            surfaceTintColor: Colors.white,
+            style: IconButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(48, 48),
+            ),
+            icon: const Icon(Icons.more_vert, semanticLabel: 'More options'),
+            constraints: const BoxConstraints(minWidth: 160),
+            onSelected: (action) {
+              switch (action) {
+                case _PhoneOverflowAction.newFolder:
+                  unawaited(_promptNewFolder());
+                case _PhoneOverflowAction.openFile:
+                  unawaited(widget.onOpenFile());
+                case _PhoneOverflowAction.settings:
+                  unawaited(_openSettings(width));
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _PhoneOverflowAction.newFolder,
+                child: Text('New folder'),
+              ),
+              PopupMenuItem(
+                value: _PhoneOverflowAction.openFile,
+                child: Text('Open file'),
+              ),
+              PopupMenuItem(
+                value: _PhoneOverflowAction.settings,
+                child: Text('Settings'),
+              ),
+            ],
+          ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _buildSearchAppBar() {
+    return AppBar(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      foregroundColor: const Color(0xFF1D1D1F),
+      elevation: 0,
+      scrolledUnderElevation: 1,
+      leading: IconButton(
+        tooltip: 'Close search',
+        style: IconButton.styleFrom(
+          visualDensity: VisualDensity.standard,
+          minimumSize: const Size(48, 48),
+        ),
+        icon: const Icon(Icons.arrow_back, semanticLabel: 'Close search'),
+        onPressed: _exitSearch,
+      ),
+      title: TextField(
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        decoration: const InputDecoration(
+          hintText: 'Search canvases and folders',
+          border: InputBorder.none,
+          isDense: true,
+        ),
+        onChanged: (_) => unawaited(_runSearch()),
+        onSubmitted: (_) => unawaited(_runSearch()),
+      ),
+      actions: [
+        if (_searchController.text.isNotEmpty)
+          IconButton(
+            tooltip: 'Clear search',
+            style: IconButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(48, 48),
+            ),
+            icon: const Icon(Icons.close, semanticLabel: 'Clear search'),
+            onPressed: () {
+              _searchController.clear();
+              unawaited(_runSearch());
+              _searchFocusNode.requestFocus();
+            },
+          ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  Widget _buildSearchScopeBar(bool inSubfolder, String currentLabel) {
+    final scopeText = !inSubfolder || _searchAll
+        ? 'Searching all canvases and folders'
+        : 'Searching in $currentLabel';
+
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFF4F4F6),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    scopeText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+                  ),
+                ),
+                if (inSubfolder)
+                  Semantics(
+                    toggled: _searchAll,
+                    label: 'Search all folders',
+                    child: Tooltip(
+                      message: 'Search all folders',
+                      child: InkWell(
+                        onTap: () {
+                          setState(() => _searchAll = !_searchAll);
+                          unawaited(_runSearch());
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Search all',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF1D1D1F),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Switch(
+                                value: _searchAll,
+                                onChanged: (val) {
+                                  setState(() => _searchAll = val);
+                                  unawaited(_runSearch());
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const SizedBox(height: 44),
+              ],
             ),
           ),
-          const SizedBox(width: 4),
-        ],
+        ),
       ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            const Divider(height: 1, color: Color(0xFFE3E3E6)),
-            _BreadcrumbBar(
-              breadcrumbs: breadcrumbs,
-              onTapBreadcrumb: _openFolder,
-            ),
-            const Divider(height: 1, color: Color(0xFFE3E3E6)),
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: _buildBody(),
+    );
+  }
+
+  Widget _buildSearchBody(String currentLabel, bool inSubfolder) {
+    if (_searchController.text.trim().isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.search, size: 40, color: Color(0xFF5F6368)),
+              const SizedBox(height: 12),
+              Text(
+                inSubfolder && !_searchAll
+                    ? 'Search inside $currentLabel'
+                    : 'Search canvases and folders',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1D1D1F),
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: Semantics(
-        button: true,
-        label: 'New canvas',
-        child: Tooltip(
-          message: 'New canvas',
-          child: FloatingActionButton.extended(
-            onPressed: _busyAction ? null : _createCanvas,
-            backgroundColor: const Color(0xFF3F51B5),
-            foregroundColor: Colors.white,
-            icon: const Icon(Icons.add),
-            label: const Text('New canvas'),
+              const SizedBox(height: 6),
+              const Text(
+                'Type part of a folder or canvas name. Items in Trash are not shown.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+              ),
+            ],
           ),
         ),
-      ),
+      );
+    }
+
+    if (_searchLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_searchResults.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.search_off, size: 40, color: Color(0xFF5F6368)),
+              const SizedBox(height: 12),
+              Text(
+                inSubfolder && !_searchAll
+                    ? 'No matches in $currentLabel'
+                    : 'No matching canvases or folders',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1D1D1F),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Check the spelling or clear search to return.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+              ),
+              if (inSubfolder && !_searchAll) ...[
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: () {
+                    setState(() => _searchAll = true);
+                    unawaited(_runSearch());
+                  },
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.standard,
+                    minimumSize: const Size(96, 48),
+                  ),
+                  child: const Text('Search all folders'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: _searchResults.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final match = _searchResults[index];
+        final entry = FolderEntry(
+          name: match.name,
+          path: match.path,
+          kind: match.isFolder ? FolderEntryKind.folder : FolderEntryKind.canvas,
+          modified: match.modified,
+        );
+        if (match.isFolder) {
+          return _FolderRow(
+            entry: entry,
+            locationSubtitle: match.locationLabel,
+            onOpen: () {
+              _exitSearch();
+              unawaited(_openFolder(entry.path));
+            },
+            onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+          );
+        }
+        final preview = _previewByPath[entry.path];
+        return _CanvasRow(
+          entry: entry,
+          preview: preview,
+          locationSubtitle: match.locationLabel,
+          onTap: () => unawaited(_openCanvasOrShowInfo(entry, preview)),
+          onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+        );
+      },
     );
   }
 
@@ -328,12 +944,12 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_entries.isEmpty) {
-      return Center(
+      return const Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: const [
+            children: [
               Icon(Icons.draw_outlined, size: 40, color: Color(0xFF5F6368)),
               SizedBox(height: 12),
               Text(
@@ -363,24 +979,18 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       itemBuilder: (context, index) {
         final entry = _entries[index];
         if (entry.kind == FolderEntryKind.folder) {
-          return _FolderRow(entry: entry, onOpen: () => _openFolder(entry.path));
+          return _FolderRow(
+            entry: entry,
+            onOpen: () => _openFolder(entry.path),
+            onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+          );
         }
         final preview = _previewByPath[entry.path];
         return _CanvasRow(
           entry: entry,
           preview: preview,
-          onTap: () {
-            final status = preview?.status;
-            if (entry.kind == FolderEntryKind.canvas &&
-                status != PreviewStatus.corrupt &&
-                status != PreviewStatus.cantAccess &&
-                status != PreviewStatus.newerVersion) {
-              unawaited(widget.onOpenCanvas(entry.path));
-            } else {
-              unawaited(_showUnreadableInfo(entry, status));
-            }
-          },
-          onRename: entry.kind == FolderEntryKind.canvas ? () => _promptRename(entry) : null,
+          onTap: () => unawaited(_openCanvasOrShowInfo(entry, preview)),
+          onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
         );
       },
     );
@@ -393,41 +1003,50 @@ class _HeaderAction extends StatelessWidget {
     required this.label,
     required this.compact,
     required this.onPressed,
+    this.semanticLabel,
+    this.badgeCount = 0,
   });
 
   final IconData icon;
   final String label;
+  final String? semanticLabel;
+  final int badgeCount;
   final bool compact;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveSemantic = semanticLabel ?? label;
     if (compact) {
+      final iconWidget = Icon(icon, semanticLabel: effectiveSemantic);
       return IconButton(
         tooltip: label,
         style: IconButton.styleFrom(
           visualDensity: VisualDensity.standard,
           minimumSize: const Size(48, 48),
         ),
-        icon: Icon(icon, semanticLabel: label),
+        icon: badgeCount > 0
+            ? Badge.count(count: badgeCount, child: iconWidget)
+            : iconWidget,
         onPressed: onPressed,
       );
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Semantics(
         button: true,
-        label: label,
+        label: effectiveSemantic,
         child: Tooltip(
           message: label,
           child: TextButton.icon(
             onPressed: onPressed,
             style: TextButton.styleFrom(
               foregroundColor: const Color(0xFF1D1D1F),
+              visualDensity: VisualDensity.standard,
               minimumSize: const Size(48, 48),
             ),
             icon: Icon(icon, size: 18),
-            label: Text(label),
+            label: badgeCount > 0 ? Text('$label ($badgeCount)') : Text(label),
           ),
         ),
       ),
@@ -435,67 +1054,74 @@ class _HeaderAction extends StatelessWidget {
   }
 }
 
-class _BreadcrumbBar extends StatelessWidget {
-  const _BreadcrumbBar({
+class CanvasBreadcrumbBar extends StatelessWidget {
+  const CanvasBreadcrumbBar({
+    super.key,
     required this.breadcrumbs,
     required this.onTapBreadcrumb,
+    this.constrainedWidth = true,
   });
 
   final List<Breadcrumb> breadcrumbs;
   final ValueChanged<String> onTapBreadcrumb;
+  final bool constrainedWidth;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      color: const Color(0xFFF4F4F6),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                for (var i = 0; i < breadcrumbs.length; i++) ...[
-                  if (i > 0)
-                    const Icon(Icons.chevron_right, size: 18, color: Color(0xFF5F6368)),
-                  Semantics(
-                    button: true,
-                    label: 'Open folder ${breadcrumbs[i].label}',
-                    child: Tooltip(
-                      message: 'Open ${breadcrumbs[i].label}',
-                      child: InkWell(
-                        onTap: i == breadcrumbs.length - 1
-                            ? null
-                            : () => onTapBreadcrumb(breadcrumbs[i].path),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          alignment: Alignment.center,
-                          child: Text(
-                            breadcrumbs[i].label,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: i == breadcrumbs.length - 1
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: i == breadcrumbs.length - 1
-                                  ? const Color(0xFF1D1D1F)
-                                  : const Color(0xFF3F51B5),
-                            ),
-                          ),
-                        ),
+    final list = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          for (var i = 0; i < breadcrumbs.length; i++) ...[
+            if (i > 0)
+              const Icon(Icons.chevron_right, size: 18, color: Color(0xFF5F6368)),
+            Semantics(
+              button: true,
+              label: 'Open folder ${breadcrumbs[i].label}',
+              child: Tooltip(
+                message: 'Open ${breadcrumbs[i].label}',
+                child: InkWell(
+                  onTap: i == breadcrumbs.length - 1
+                      ? null
+                      : () => onTapBreadcrumb(breadcrumbs[i].path),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    child: Text(
+                      breadcrumbs[i].label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: i == breadcrumbs.length - 1
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: i == breadcrumbs.length - 1
+                            ? const Color(0xFF1D1D1F)
+                            : const Color(0xFF3F51B5),
                       ),
                     ),
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
-          ),
-        ),
+          ],
+        ],
       ),
+    );
+
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFF4F4F6),
+      child: constrainedWidth
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: list,
+              ),
+            )
+          : list,
     );
   }
 }
@@ -504,53 +1130,96 @@ class _FolderRow extends StatelessWidget {
   const _FolderRow({
     required this.entry,
     required this.onOpen,
+    required this.onMenuAction,
+    this.locationSubtitle,
   });
 
   final FolderEntry entry;
   final VoidCallback onOpen;
+  final ValueChanged<_EntryMenuAction> onMenuAction;
+  final String? locationSubtitle;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      button: true,
-      label: 'Folder ${entry.name}',
-      child: Tooltip(
-        message: 'Open folder ${entry.name}',
-        child: Material(
-          color: const Color(0xFFF4F4F6),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: Color(0xFFE3E3E6)),
-          ),
-          child: InkWell(
-            onTap: onOpen,
-            borderRadius: BorderRadius.circular(10),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 56),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(
-                  children: [
-                    const Icon(Icons.folder_outlined, color: Color(0xFF3F51B5), size: 24),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1D1D1F),
+      container: true,
+      explicitChildNodes: true,
+      child: Material(
+        color: const Color(0xFFF4F4F6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: Color(0xFFE3E3E6)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                button: true,
+                label: locationSubtitle == null
+                    ? 'Folder ${entry.name}'
+                    : 'Folder ${entry.name}, $locationSubtitle',
+                child: Tooltip(
+                  message: 'Open folder ${entry.name}',
+                  child: InkWell(
+                    onTap: onOpen,
+                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(10)),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.folder_outlined, color: Color(0xFF3F51B5), size: 24),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    entry.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF1D1D1F),
+                                    ),
+                                  ),
+                                  if (locationSubtitle != null) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      locationSubtitle!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: Color(0xFF5F6368),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right, color: Color(0xFF5F6368)),
+                          ],
                         ),
                       ),
                     ),
-                    const Icon(Icons.chevron_right, color: Color(0xFF5F6368)),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _EntryPopupMenu(
+                title: entry.name,
+                renameLabel: 'Rename folder',
+                showOpen: true,
+                onSelected: onMenuAction,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -562,13 +1231,15 @@ class _CanvasRow extends StatelessWidget {
     required this.entry,
     required this.preview,
     required this.onTap,
-    this.onRename,
+    required this.onMenuAction,
+    this.locationSubtitle,
   });
 
   final FolderEntry entry;
   final PreviewResult? preview;
   final VoidCallback onTap;
-  final VoidCallback? onRename;
+  final ValueChanged<_EntryMenuAction> onMenuAction;
+  final String? locationSubtitle;
 
   static String _formatModified(DateTime dt) {
     final local = dt.toLocal();
@@ -584,7 +1255,7 @@ class _CanvasRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = CanvasFolder.stripCanvasExtension(entry.name);
     final status = preview?.status;
-    final (subtitle, isError) = switch ((entry.kind, status)) {
+    final (baseSubtitle, isError) = switch ((entry.kind, status)) {
       (FolderEntryKind.corrupt, _) || (_, PreviewStatus.corrupt) => ('Corrupt', true),
       (FolderEntryKind.cantAccess, _) || (_, PreviewStatus.cantAccess) => ("Can't access", true),
       (FolderEntryKind.newerVersion, _) || (_, PreviewStatus.newerVersion) => (
@@ -593,6 +1264,11 @@ class _CanvasRow extends StatelessWidget {
       ),
       _ => (_formatModified(entry.modified), false),
     };
+    final subtitle = locationSubtitle == null ? baseSubtitle : '$locationSubtitle · $baseSubtitle';
+    final canOpen = entry.kind == FolderEntryKind.canvas &&
+        status != PreviewStatus.corrupt &&
+        status != PreviewStatus.cantAccess &&
+        status != PreviewStatus.newerVersion;
 
     return Semantics(
       container: true,
@@ -622,7 +1298,7 @@ class _CanvasRow extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                         child: Row(
                           children: [
-                            _PreviewTile(kind: entry.kind, preview: preview),
+                            CanvasPreviewTile(kind: entry.kind, preview: preview),
                             const SizedBox(width: 14),
                             Expanded(
                               child: Column(
@@ -663,30 +1339,15 @@ class _CanvasRow extends StatelessWidget {
                 ),
               ),
             ),
-            if (entry.kind == FolderEntryKind.canvas)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: PopupMenuButton<String>(
-                  tooltip: 'More actions for $title',
-                  color: Colors.white,
-                  surfaceTintColor: Colors.white,
-                  icon: Icon(
-                    Icons.more_vert,
-                    color: const Color(0xFF5F6368),
-                    semanticLabel: 'More actions for $title',
-                  ),
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  onSelected: (value) {
-                    if (value == 'open') onTap();
-                    if (value == 'rename' && onRename != null) onRename!();
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'open', child: Text('Open')),
-                    if (onRename != null)
-                      const PopupMenuItem(value: 'rename', child: Text('Rename canvas')),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _EntryPopupMenu(
+                title: title,
+                renameLabel: 'Rename canvas',
+                showOpen: canOpen,
+                onSelected: onMenuAction,
               ),
+            ),
           ],
         ),
       ),
@@ -694,8 +1355,53 @@ class _CanvasRow extends StatelessWidget {
   }
 }
 
-class _PreviewTile extends StatelessWidget {
-  const _PreviewTile({required this.kind, required this.preview});
+class _EntryPopupMenu extends StatelessWidget {
+  const _EntryPopupMenu({
+    required this.title,
+    required this.renameLabel,
+    required this.showOpen,
+    required this.onSelected,
+  });
+
+  final String title;
+  final String renameLabel;
+  final bool showOpen;
+  final ValueChanged<_EntryMenuAction> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<_EntryMenuAction>(
+      tooltip: 'More actions for $title',
+      color: Colors.white,
+      surfaceTintColor: Colors.white,
+      style: IconButton.styleFrom(
+        visualDensity: VisualDensity.standard,
+        minimumSize: const Size(48, 48),
+      ),
+      icon: Icon(
+        Icons.more_vert,
+        color: const Color(0xFF5F6368),
+        semanticLabel: 'More actions for $title',
+      ),
+      constraints: const BoxConstraints(minWidth: 168),
+      onSelected: onSelected,
+      itemBuilder: (_) => [
+        if (showOpen) const PopupMenuItem(value: _EntryMenuAction.open, child: Text('Open')),
+        PopupMenuItem(value: _EntryMenuAction.rename, child: Text(renameLabel)),
+        const PopupMenuItem(value: _EntryMenuAction.move, child: Text('Move')),
+        const PopupMenuItem(value: _EntryMenuAction.copy, child: Text('Copy')),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          value: _EntryMenuAction.delete,
+          child: Text('Delete', style: TextStyle(color: Color(0xFFB3261E))),
+        ),
+      ],
+    );
+  }
+}
+
+class CanvasPreviewTile extends StatelessWidget {
+  const CanvasPreviewTile({super.key, required this.kind, required this.preview});
 
   final FolderEntryKind kind;
   final PreviewResult? preview;
@@ -820,13 +1526,17 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.standard,
+            minimumSize: const Size(64, 48),
+          ),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFF3F51B5),
+            visualDensity: VisualDensity.standard,
             minimumSize: const Size(76, 48),
           ),
           child: Text(widget.confirmLabel),

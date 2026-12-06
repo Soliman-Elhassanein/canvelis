@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use crate::canvas_file::{self, CanvasHandle, CreateError, OpenError, RenameError, SaveOutcome};
+use crate::canvas_file::{
+    self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
+};
 use crate::coords::{cell_scale, Camera};
 use crate::document::{self, DocumentClass, DocumentTile};
 use crate::exact::{covered, drawn};
@@ -929,6 +931,39 @@ pub fn canvas_file_recover(journal_dir: String) -> Vec<String> {
 
 pub fn canvas_file_rename_path(path: String, new_name: String) -> RenameFileOut {
     rename_out(canvas_file::rename_path(Path::new(&path), &new_name))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovePathStatus {
+    Ok,
+    Exists,
+    NotFound,
+    Unsupported,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct MovePathOut {
+    pub status: MovePathStatus,
+    pub message: Option<String>,
+}
+
+pub fn canvas_file_move_noreplace(from: String, to: String) -> MovePathOut {
+    match canvas_file::move_noreplace_path(Path::new(&from), Path::new(&to)) {
+        Ok(()) => MovePathOut { status: MovePathStatus::Ok, message: None },
+        Err(MovePathError::Exists) => MovePathOut { status: MovePathStatus::Exists, message: None },
+        Err(MovePathError::NotFound) => MovePathOut { status: MovePathStatus::NotFound, message: None },
+        Err(MovePathError::Unsupported) => {
+            MovePathOut { status: MovePathStatus::Unsupported, message: None }
+        }
+        Err(MovePathError::Failed(msg)) => {
+            MovePathOut { status: MovePathStatus::Failed, message: Some(msg) }
+        }
+    }
+}
+
+pub fn replace_canvas_id(bytes: Vec<u8>, new_id: Vec<u8>) -> Option<Vec<u8>> {
+    document::replace_canvas_id(&bytes, &new_id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
