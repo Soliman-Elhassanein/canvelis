@@ -51,6 +51,8 @@ class CanvasInput {
     this.sink, {
     this.palmRejection = true,
     this.fingerToPan = true,
+    this.lockZoom = false,
+    this.lockPan = false,
     this._penDetected = false,
     this.penQuietTime = defaultPenQuietTime,
     this.onFirstPenLift,
@@ -63,6 +65,8 @@ class CanvasInput {
   final InputSink sink;
   bool palmRejection;
   bool fingerToPan;
+  bool lockZoom;
+  bool lockPan;
   final Duration penQuietTime;
   final void Function()? onFirstPenLift;
 
@@ -87,22 +91,24 @@ class CanvasInput {
   }
 
   String gestureFor(InputSample sample) {
-    if (sample.kind == InputKind.wheel) return 'zoom';
+    if (sample.kind == InputKind.wheel) return lockZoom ? 'ignored' : 'zoom';
     if (sample.device == InputDevice.touch && _isTouchSuppressed(sample)) {
       return 'ignored';
     }
     if (_touchGesture ||
         (sample.device == InputDevice.touch && sample.kind == InputKind.down &&
          _touches.isNotEmpty)) {
-      return 'zoom';
+      return (lockZoom && lockPan) ? 'ignored' : 'zoom';
     }
     if (_penDetected && sample.device == InputDevice.touch) {
-      if (fingerToPan || _panning?.pointer == sample.pointer) return 'pan';
+      if (fingerToPan || _panning?.pointer == sample.pointer) {
+        return lockPan ? 'ignored' : 'pan';
+      }
       if (palmRejection) return 'ignored';
       return 'draw';
     }
     if (sample.middleButton || _panning?.pointer == sample.pointer) {
-      return 'pan';
+      return lockPan ? 'ignored' : 'pan';
     }
     return 'draw';
   }
@@ -127,7 +133,9 @@ class CanvasInput {
       return;
     }
     if (sample.kind == InputKind.wheel) {
-      sink.zoom(sample.x, sample.y, math.exp(-sample.scrollDy / 200));
+      if (!lockZoom) {
+        sink.zoom(sample.x, sample.y, math.exp(-sample.scrollDy / 200));
+      }
       return;
     }
     if (sample.device == InputDevice.pen) {
@@ -166,7 +174,7 @@ class CanvasInput {
       case InputKind.down:
         if (_touchGesture) return;
         if (sample.middleButton || (_penDetected && fingerToPan && sample.device == InputDevice.touch)) {
-          if (_panning == null && (_drawing == null || !palmRejection && _drawing!.device == InputDevice.pen)) {
+          if (!lockPan && _panning == null && (_drawing == null || !palmRejection && _drawing!.device == InputDevice.pen)) {
             _panning = sample;
           }
           return;
@@ -224,10 +232,12 @@ class CanvasInput {
         final oldY = (before[0].y + before[1].y) / 2;
         final newX = (after[0].x + after[1].x) / 2;
         final newY = (after[0].y + after[1].y) / 2;
-        sink.pan(newX - oldX, newY - oldY);
+        if (!lockPan) {
+          sink.pan(newX - oldX, newY - oldY);
+        }
         final oldDistance = _distance(before[0], before[1]);
         final newDistance = _distance(after[0], after[1]);
-        if (oldDistance > 0 && newDistance > 0) {
+        if (!lockZoom && oldDistance > 0 && newDistance > 0) {
           sink.zoom(newX, newY, newDistance / oldDistance);
         }
       }

@@ -10,10 +10,10 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `brush`, `copied`, `core`, `corners`, `drag_amount`, `erase_to`, `finish_select`, `id`, `idle`, `open_decoded`, `paste_strokes`, `record`, `rename_out`, `scene_document`, `selection_box`, `selection_out`, `start_erase`, `start_select`, `transform_selection`
+// These functions are ignored because they are not marked as `pub`: `brush`, `bump_nav`, `copied`, `core`, `corners`, `drag_amount`, `erase_to`, `finish_select`, `id`, `idle`, `live_minimap_extent`, `open_decoded`, `paste_strokes`, `push_view_history`, `record`, `rename_out`, `scene_document`, `selection_box`, `selection_out`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `Selecting`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_paste`, `can_redo`, `can_undo`, `cancel_stroke`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_selection`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `restyle_selection`, `save_document`, `selection_count`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_selection`, `finish_stroke`, `fit_all`, `frame`, `home`, `invalidate_tiles`, `jump_to_bookmark`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `navigation_revision`, `new_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -69,6 +69,41 @@ void zoomAt({required double x, required double y, required double factor}) =>
     RustLib.instance.api.crateApiZoomAt(x: x, y: y, factor: factor);
 
 void home() => RustLib.instance.api.crateApiHome();
+
+void fitAll() => RustLib.instance.api.crateApiFitAll();
+
+bool viewBack() => RustLib.instance.api.crateApiViewBack();
+
+bool canViewBack() => RustLib.instance.api.crateApiCanViewBack();
+
+BigInt navigationRevision() =>
+    RustLib.instance.api.crateApiNavigationRevision();
+
+MinimapSnapshot minimapSnapshot({required double aspect}) =>
+    RustLib.instance.api.crateApiMinimapSnapshot(aspect: aspect);
+
+void minimapBeginNavigation({required double aspect}) =>
+    RustLib.instance.api.crateApiMinimapBeginNavigation(aspect: aspect);
+
+void minimapJumpNormalized({required double nx, required double ny}) =>
+    RustLib.instance.api.crateApiMinimapJumpNormalized(nx: nx, ny: ny);
+
+void minimapEndNavigation() =>
+    RustLib.instance.api.crateApiMinimapEndNavigation();
+
+List<BookmarkOut> bookmarks() => RustLib.instance.api.crateApiBookmarks();
+
+String? saveBookmark({required String name}) =>
+    RustLib.instance.api.crateApiSaveBookmark(name: name);
+
+String? renameBookmark({required int index, required String newName}) =>
+    RustLib.instance.api.crateApiRenameBookmark(index: index, newName: newName);
+
+bool deleteBookmark({required int index}) =>
+    RustLib.instance.api.crateApiDeleteBookmark(index: index);
+
+bool jumpToBookmark({required int index}) =>
+    RustLib.instance.api.crateApiJumpToBookmark(index: index);
 
 void newCanvas() => RustLib.instance.api.crateApiNewCanvas();
 
@@ -145,7 +180,7 @@ FrameOut frame({
   frameIntervalUs: frameIntervalUs,
 );
 
-/// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+/// Encodes the committed ink, overlap order, view, canvas id and bookmarks into file bytes.
 /// The core is locked only for the shared snapshot, so drawing can continue while it runs.
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
     RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
@@ -220,6 +255,30 @@ Future<PreviewOut> previewStrokes({
 
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
+
+class BookmarkOut {
+  final int index;
+  final String name;
+  final String zoomLabel;
+
+  const BookmarkOut({
+    required this.index,
+    required this.name,
+    required this.zoomLabel,
+  });
+
+  @override
+  int get hashCode => index.hashCode ^ name.hashCode ^ zoomLabel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BookmarkOut &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          name == other.name &&
+          zoomLabel == other.zoomLabel;
+}
 
 class CheckResult {
   final String name;
@@ -312,6 +371,85 @@ class FrameOut {
           activeTip == other.activeTip &&
           activeLast == other.activeLast &&
           selection == other.selection;
+}
+
+class MinimapPin {
+  final int bookmarkIndex;
+  final String name;
+  final double nx;
+  final double ny;
+
+  const MinimapPin({
+    required this.bookmarkIndex,
+    required this.name,
+    required this.nx,
+    required this.ny,
+  });
+
+  @override
+  int get hashCode =>
+      bookmarkIndex.hashCode ^ name.hashCode ^ nx.hashCode ^ ny.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapPin &&
+          runtimeType == other.runtimeType &&
+          bookmarkIndex == other.bookmarkIndex &&
+          name == other.name &&
+          nx == other.nx &&
+          ny == other.ny;
+}
+
+class MinimapSnapshot {
+  final BigInt rev;
+  final List<MinimapMark> marks;
+  final List<MinimapPin> pins;
+  final double vpLeft;
+  final double vpTop;
+  final double vpRight;
+  final double vpBottom;
+  final bool hasInk;
+  final bool canViewBack;
+
+  const MinimapSnapshot({
+    required this.rev,
+    required this.marks,
+    required this.pins,
+    required this.vpLeft,
+    required this.vpTop,
+    required this.vpRight,
+    required this.vpBottom,
+    required this.hasInk,
+    required this.canViewBack,
+  });
+
+  @override
+  int get hashCode =>
+      rev.hashCode ^
+      marks.hashCode ^
+      pins.hashCode ^
+      vpLeft.hashCode ^
+      vpTop.hashCode ^
+      vpRight.hashCode ^
+      vpBottom.hashCode ^
+      hasInk.hashCode ^
+      canViewBack.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapSnapshot &&
+          runtimeType == other.runtimeType &&
+          rev == other.rev &&
+          marks == other.marks &&
+          pins == other.pins &&
+          vpLeft == other.vpLeft &&
+          vpTop == other.vpTop &&
+          vpRight == other.vpRight &&
+          vpBottom == other.vpBottom &&
+          hasInk == other.hasInk &&
+          canViewBack == other.canViewBack;
 }
 
 class MovePathOut {

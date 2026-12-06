@@ -147,6 +147,19 @@ struct Tile {
     cached: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinimapMark {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub color: u32,
+    pub is_highlighter: bool,
+}
+
+pub(crate) const MAX_MINIMAP_MARKS: usize = 1024;
+const MINIMAP_GRID: usize = 22;
+
 #[derive(Default)]
 pub struct Scene {
     tiles: Vec<Tile>,
@@ -459,6 +472,171 @@ impl Scene {
                 origin, strokes, bounds, visible: Vec::new(), mesh: Mesh::default(), runs: Vec::new(),
                 cached: false,
             });
+        }
+    }
+
+    pub(crate) fn has_ink(&self) -> bool {
+        self.tiles.iter().any(|t| t.strokes.iter().any(|s| !s.hidden))
+    }
+
+    fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64) -> Option<(f64, [f64; 2])> {
+        if (tile.origin.level as i128 - ref_level as i128).abs() > 2 {
+            return None;
+        }
+        let scale = cell_scale(tile.origin.level, ref_level, 1.0);
+        let delta = tile.origin.relative_to(ref_origin, ref_level, 1.0);
+        if !scale.is_finite()
+            || scale <= 0.0
+            || !delta[0].is_finite()
+            || !delta[1].is_finite()
+            || delta[0].abs() > 1e100
+            || delta[1].abs() > 1e100
+        {
+            return None;
+        }
+        Some((scale, delta))
+    }
+
+    pub(crate) fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64) -> Option<[f64; 4]> {
+        let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut found = false;
+        for tile in &self.tiles {
+            if !tile.strokes.iter().any(|s| !s.hidden) {
+                continue;
+            }
+            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level) else {
+                continue;
+            };
+            for stroke in &tile.strokes {
+                if stroke.hidden {
+                    continue;
+                }
+                let l = delta[0] + f64::from(stroke.bounds[0]) * scale;
+                let t = delta[1] + f64::from(stroke.bounds[1]) * scale;
+                let r = delta[0] + f64::from(stroke.bounds[2]) * scale;
+                let b = delta[1] + f64::from(stroke.bounds[3]) * scale;
+                if l.is_finite() && t.is_finite() && r.is_finite() && b.is_finite() {
+                    out[0] = out[0].min(l);
+                    out[1] = out[1].min(t);
+                    out[2] = out[2].max(r);
+                    out[3] = out[3].max(b);
+                    found = true;
+                }
+            }
+        }
+        found.then_some(out)
+    }
+
+    pub(crate) fn fit_bounds(&self, camera: &Camera) -> Option<(CanvasPos, i64, [f64; 4])> {
+        let mut min_level: Option<i64> = None;
+        let mut max_level: Option<i64> = None;
+        for tile in &self.tiles {
+            if !tile.strokes.iter().any(|s| !s.hidden) {
+                continue;
+            }
+            min_level = Some(min_level.map_or(tile.origin.level, |m| m.min(tile.origin.level)));
+            max_level = Some(max_level.map_or(tile.origin.level, |m| m.max(tile.origin.level)));
+        }
+        let (min_l, max_l) = (min_level?, max_level?);
+        let target_level = if max_l.saturating_sub(min_l) <= 2 {
+            min_l
+        } else {
+            self.tiles
+                .iter()
+                .filter(|t| t.strokes.iter().any(|s| !s.hidden))
+                .min_by_key(|t| t.origin.level.abs_diff(camera.view_level))?
+                .origin
+                .level
+        };
+        let ref_origin = self
+            .tiles
+            .iter()
+            .find(|t| t.origin.level == target_level && t.strokes.iter().any(|s| !s.hidden))?
+            .origin
+            .clone();
+        self.content_bounds(&ref_origin, target_level)
+            .map(|bounds| (ref_origin, target_level, bounds))
+    }
+
+    pub(crate) fn minimap_marks(
+        &self,
+        ref_origin: &CanvasPos,
+        ref_level: i64,
+        extent: [f64; 4],
+        max_marks: usize,
+    ) -> Vec<MinimapMark> {
+        let [ex0, ey0, ex1, ey1] = extent;
+        let (ew, eh) = (ex1 - ex0, ey1 - ey0);
+        if !ew.is_finite() || !eh.is_finite() || ew <= 0.0 || eh <= 0.0 {
+            return Vec::new();
+        }
+        let mut exact = Vec::new();
+        let mut cells: Option<Vec<Option<MinimapMark>>> = None;
+
+        let push_grid = |cells: &mut [Option<MinimapMark>], mark: MinimapMark| {
+            let cx = ((mark.left + mark.right) * 0.5).clamp(0.0, 0.9999);
+            let cy = ((mark.top + mark.bottom) * 0.5).clamp(0.0, 0.9999);
+            let gx = (cx * MINIMAP_GRID as f32) as usize;
+            let gy = (cy * MINIMAP_GRID as f32) as usize;
+            let slot = (gy * MINIMAP_GRID + gx) * 2 + usize::from(mark.is_highlighter);
+            match &mut cells[slot] {
+                Some(existing) => {
+                    existing.left = existing.left.min(mark.left);
+                    existing.top = existing.top.min(mark.top);
+                    existing.right = existing.right.max(mark.right);
+                    existing.bottom = existing.bottom.max(mark.bottom);
+                    existing.color = mark.color;
+                }
+                slot_ref @ None => *slot_ref = Some(mark),
+            }
+        };
+
+        for tile in &self.tiles {
+            if !tile.strokes.iter().any(|s| !s.hidden) {
+                continue;
+            }
+            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level) else {
+                continue;
+            };
+            for stroke in &tile.strokes {
+                if stroke.hidden {
+                    continue;
+                }
+                let l = ((delta[0] + f64::from(stroke.bounds[0]) * scale - ex0) / ew) as f32;
+                let t = ((delta[1] + f64::from(stroke.bounds[1]) * scale - ey0) / eh) as f32;
+                let r = ((delta[0] + f64::from(stroke.bounds[2]) * scale - ex0) / ew) as f32;
+                let b = ((delta[1] + f64::from(stroke.bounds[3]) * scale - ey0) / eh) as f32;
+                if !l.is_finite() || !t.is_finite() || !r.is_finite() || !b.is_finite() {
+                    continue;
+                }
+                if r < -0.05 || l > 1.05 || b < -0.05 || t > 1.05 {
+                    continue;
+                }
+                let mark = MinimapMark {
+                    left: l.clamp(0.0, 1.0),
+                    top: t.clamp(0.0, 1.0),
+                    right: r.clamp(0.0, 1.0),
+                    bottom: b.clamp(0.0, 1.0),
+                    color: stroke.style.color,
+                    is_highlighter: stroke.style.kind == BrushKind::Highlight,
+                };
+                if let Some(ref mut grid) = cells {
+                    push_grid(grid, mark);
+                } else if exact.len() < max_marks {
+                    exact.push(mark);
+                } else {
+                    let mut grid = vec![None; MINIMAP_GRID * MINIMAP_GRID * 2];
+                    for m in exact.drain(..) {
+                        push_grid(&mut grid, m);
+                    }
+                    push_grid(&mut grid, mark);
+                    cells = Some(grid);
+                }
+            }
+        }
+        match cells {
+            Some(grid) => grid.into_iter().flatten().collect(),
+            None => exact,
         }
     }
 
@@ -995,5 +1173,39 @@ mod tests {
         assert_eq!(scene.pick_at(&camera, VIEW, [550.0, 525.0], 8.0), None);
         let b = scene.screen_bounds(&camera, VIEW, &[(0, 0), (0, 2)]);
         assert_eq!(b, [498.0, 398.0, 602.0, 502.0]);
+    }
+
+    #[test]
+    fn minimap_bounds_colors_deep_zoom_safety_and_10k_cap() {
+        let mut empty = Scene::default();
+        assert!(!empty.has_ink());
+        assert!(empty.content_bounds(&CanvasPos::default(), 0).is_none());
+        assert!(empty.fit_bounds(&Camera::default()).is_none());
+        assert!(empty.minimap_marks(&CanvasPos::default(), 0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_MARKS).is_empty());
+
+        let mut colored = Scene::default();
+        colored.add(line(CanvasPos::default().shifted([10.0, 20.0]), 30.0, 4.0).styled(RED));
+        colored.add(line(CanvasPos::default().shifted([50.0, 60.0]), 20.0, 8.0).styled(MARKER));
+        assert!(colored.has_ink());
+        let (_, _, bounds) = colored.fit_bounds(&Camera::default()).unwrap();
+        assert!(bounds[0] < bounds[2] && bounds[1] < bounds[3]);
+        let marks = colored.minimap_marks(&CanvasPos::default(), 0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_MARKS);
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0].color, RED.color);
+        assert!(!marks[0].is_highlighter);
+        assert_eq!(marks[1].color, MARKER.color);
+        assert!(marks[1].is_highlighter);
+
+        let mut deep_origin = CanvasPos::default();
+        deep_origin.refine(30);
+        colored.add(line(deep_origin, 10.0, 2.0).styled(BLUE));
+        assert!(colored.content_bounds(&CanvasPos::default(), 0).unwrap().iter().all(|v| v.is_finite()));
+
+        empty.load_scene(9, 10_000);
+        let started = std::time::Instant::now();
+        let dense = empty.minimap_marks(&CanvasPos::default(), 0, [-600.0, -500.0, 600.0, 500.0], MAX_MINIMAP_MARKS);
+        assert!(dense.len() <= MAX_MINIMAP_MARKS);
+        assert!(!dense.is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_millis(50));
     }
 }

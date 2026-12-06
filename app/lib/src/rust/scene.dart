@@ -7,6 +7,45 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'stroke.dart';
 
+class MinimapMark {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final int color;
+  final bool isHighlighter;
+
+  const MinimapMark({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.color,
+    required this.isHighlighter,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      color.hashCode ^
+      isHighlighter.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapMark &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          color == other.color &&
+          isHighlighter == other.isHighlighter;
+}
+
 /// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
 /// run; every highlighter stroke gets its own, so it can be blended as one layer.
 class StyleRun {

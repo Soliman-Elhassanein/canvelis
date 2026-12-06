@@ -19,9 +19,11 @@ import 'local_store.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 import 'previews.dart';
 import 'records.dart';
+import 'screens/bookmarks_sheet.dart';
 import 'screens/canvas_controls.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
+import 'screens/minimap.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -620,6 +622,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _penPopupRequested = false;
   bool _leaving = false;
   ToolPosition? _localToolPosition;
+  bool _lockZoom = false;
+  bool _lockPan = false;
+  bool _minimapExpanded = false;
+  core.MinimapSnapshot? _minimapSnap;
+  (BigInt, double, double, double)? _minimapSnapKey;
 
   @override
   void initState() {
@@ -631,6 +638,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       _CanvasInputSink(_ink, onZoom: () => _zoomOccurred = true),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
+      lockZoom: _lockZoom,
+      lockPan: _lockPan,
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _onFirstPenLift,
     );
@@ -667,6 +676,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         highlighterColor: _settings.highlighterColor,
         highlighterWidth: _settings.highlighterWidth,
         highlighterOverlap: _settings.highlighterOverlap,
+        minimapVisible: _settings.minimapVisible,
       );
       _input.palmRejection = _settings.palmRejection;
       _input.fingerToPan = _settings.fingerToPan;
@@ -814,12 +824,118 @@ class _CanvasScreenState extends State<CanvasScreen>
     return mounted;
   }
 
-  void _handleHome() {
+  void _endCanvasGesture() {
+    _longPress?.cancel();
+    _pressAt = null;
     _drainQueue();
     _ink.clear();
-    core.home();
+  }
+
+  void _runNavigation(bool Function() action) {
+    _endCanvasGesture();
+    if (!action()) return;
     _autosave?.edited();
     setState(_showZoomOverlay);
+  }
+
+  void _handleHome() => _runNavigation(() {
+    core.home();
+    return true;
+  });
+
+  void _handleFitAll() => _runNavigation(() {
+    core.fitAll();
+    return true;
+  });
+
+  void _handleViewBack() => _runNavigation(core.viewBack);
+
+  void _jumpBookmark(int index) => _runNavigation(() => core.jumpToBookmark(index: index));
+
+  void _openBookmarks() {
+    _closeStyle();
+    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
+    unawaited(showBookmarksSheet(
+      context: context,
+      viewportWidth: width,
+      canViewBack: core.canViewBack(),
+      loadBookmarks: core.bookmarks,
+      onSaveBookmark: (name) {
+        final error = core.saveBookmark(name: name);
+        if (error == null) {
+          _autosave?.edited();
+          if (mounted) setState(() {});
+        }
+        return error;
+      },
+      onRenameBookmark: (index, newName) {
+        final error = core.renameBookmark(index: index, newName: newName);
+        if (error == null) {
+          _autosave?.edited();
+          if (mounted) setState(() {});
+        }
+        return error;
+      },
+      onDeleteBookmark: (index) {
+        if (core.deleteBookmark(index: index)) {
+          _autosave?.edited();
+          if (mounted) setState(() {});
+        }
+      },
+      onJumpBookmark: _jumpBookmark,
+      onFitAll: _handleFitAll,
+      onViewBack: _handleViewBack,
+      onHome: _handleHome,
+    ));
+  }
+
+  Future<void> _setMinimapVisible(bool visible) async {
+    final next = _settings.copyWith(minimapVisible: visible);
+    setState(() {
+      _settings = next;
+      if (!visible) {
+        _minimapExpanded = false;
+        _minimapSnap = null;
+        _minimapSnapKey = null;
+      }
+    });
+    await _persistSettings(next);
+  }
+
+  void _setLockZoom(bool locked) {
+    _input.lockZoom = locked;
+    setState(() => _lockZoom = locked);
+  }
+
+  void _setLockPan(bool locked) {
+    _input.lockPan = locked;
+    setState(() => _lockPan = locked);
+  }
+
+  void _unlockView() {
+    _input.lockZoom = false;
+    _input.lockPan = false;
+    setState(() {
+      _lockZoom = false;
+      _lockPan = false;
+    });
+  }
+
+  void _beginMinimap(double aspect) {
+    _endCanvasGesture();
+    _closeStyle();
+    core.minimapBeginNavigation(aspect: aspect);
+  }
+
+  void _jumpMinimapNormalized(double nx, double ny) {
+    core.minimapJumpNormalized(nx: nx, ny: ny);
+    _autosave?.edited();
+    setState(() {});
+  }
+
+  void _endMinimap() {
+    core.minimapEndNavigation();
+    if (mounted) setState(() {});
   }
 
   ToolPosition _effectiveToolPosition(double viewportWidth) {
@@ -990,7 +1106,15 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final Map<ShortcutActivator, VoidCallback> _shortcuts = {
     const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
-    const SingleActivator(LogicalKeyboardKey.escape): () => setState(core.clearSelection),
+    const SingleActivator(LogicalKeyboardKey.escape): () {
+      if (_minimapExpanded) {
+        setState(() => _minimapExpanded = false);
+      } else {
+        setState(core.clearSelection);
+      }
+    },
+    const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _handleViewBack,
+    const SingleActivator(LogicalKeyboardKey.digit0, control: true): _handleFitAll,
     const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
     const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),
     const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => _selectionAction(core.cloneSelection),
@@ -1224,6 +1348,22 @@ class _CanvasScreenState extends State<CanvasScreen>
           },
         ));
         const dockReach = 64.0;
+        final minimapAspect = CanvasMinimapOverlay.aspectForViewport(
+          viewport.width,
+          viewport.height,
+          expanded: _minimapExpanded,
+        );
+        core.MinimapSnapshot? minimapSnapshot;
+        if (_settings.minimapVisible) {
+          final key = (core.navigationRevision(), minimapAspect, viewport.width, viewport.height);
+          if (_minimapSnap == null || _minimapSnapKey != key) {
+            _minimapSnap = core.minimapSnapshot(aspect: minimapAspect);
+            _minimapSnapKey = key;
+          }
+          minimapSnapshot = _minimapSnap;
+        }
+        final minimapRightInset = rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0);
+        final minimapBottomInset = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
         final selected = core.selectionCount();
         if (selected == 0) _restyleTool = null;
         final restyling = _restyleTool;
@@ -1304,6 +1444,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
+              onBookmarks: _openBookmarks,
               onHome: _handleHome,
               onMore: () => showCanvasMoreSheet(
                 context: context,
@@ -1314,6 +1455,17 @@ class _CanvasScreenState extends State<CanvasScreen>
                 prediction: _prediction,
                 showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
                 inkWanted: _inkWanted,
+                canViewBack: core.canViewBack(),
+                minimapVisible: _settings.minimapVisible,
+                lockZoom: _lockZoom,
+                lockPan: _lockPan,
+                bookmarkCount: core.bookmarks().length,
+                onFitAll: _handleFitAll,
+                onViewBack: _handleViewBack,
+                onOpenBookmarks: _openBookmarks,
+                onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+                onLockZoomChanged: _setLockZoom,
+                onLockPanChanged: _setLockPan,
                 onSelectToolPosition: _setCanvasToolPosition,
                 onResetToolPosition: _resetCanvasToolPosition,
                 onSmoothingChanged: (value) {
@@ -1414,13 +1566,47 @@ class _CanvasScreenState extends State<CanvasScreen>
             ),
           Positioned(
             top: zoomTop,
-            left: leftSafe,
-            right: rightSafe,
+            left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+            right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
             child: Align(
               alignment: Alignment.topCenter,
-              child: ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_lockZoom || _lockPan) ...[
+                    ViewLockPill(
+                      lockZoom: _lockZoom,
+                      lockPan: _lockPan,
+                      onUnlock: _unlockView,
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
+                ],
+              ),
             ),
           ),
+          if (minimapSnapshot case final snap?)
+            CanvasMinimapOverlay(
+              viewportWidth: viewport.width,
+              viewportHeight: viewport.height,
+              rightInset: minimapRightInset,
+              bottomInset: minimapBottomInset,
+              snapshot: snap,
+              expanded: _minimapExpanded,
+              onBeginNavigation: () => _beginMinimap(minimapAspect),
+              onJumpNormalized: _jumpMinimapNormalized,
+              onEndNavigation: _endMinimap,
+              onExpand: () {
+                _closeStyle();
+                setState(() => _minimapExpanded = true);
+              },
+              onCollapse: () => setState(() => _minimapExpanded = false),
+              onViewBack: _handleViewBack,
+              onFitAll: _handleFitAll,
+              onHome: _handleHome,
+              onJumpBookmark: _jumpBookmark,
+            ),
         ]);
       }),
     )));

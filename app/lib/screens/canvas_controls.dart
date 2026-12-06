@@ -13,11 +13,13 @@ class CanvasTopBar extends StatelessWidget {
     required this.onHome,
     required this.onMore,
     this.onBack,
+    this.onBookmarks,
     this.cardKey,
   });
 
   final String title;
   final VoidCallback? onBack;
+  final VoidCallback? onBookmarks;
   final VoidCallback onHome;
   final VoidCallback onMore;
   final Key? cardKey;
@@ -71,6 +73,20 @@ class CanvasTopBar extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onBookmarks != null)
+                  IconButton(
+                    tooltip: 'Bookmarks',
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(
+                      Icons.bookmark_outline,
+                      color: Color(0xFF1D1D1F),
+                      semanticLabel: 'Bookmarks',
+                    ),
+                    onPressed: onBookmarks,
+                  ),
                 IconButton(
                   tooltip: 'Home',
                   style: IconButton.styleFrom(
@@ -93,7 +109,7 @@ class CanvasTopBar extends StatelessWidget {
                   icon: const Icon(
                     Icons.more_horiz,
                     color: Color(0xFF1D1D1F),
-                    semanticLabel: 'More canvas options',
+                    semanticLabel: 'More options',
                   ),
                   onPressed: onMore,
                 ),
@@ -583,7 +599,69 @@ class ZoomReadoutOverlay extends StatelessWidget {
   }
 }
 
-/// Opens the More menu containing per-canvas toolbar placement and canvas controls.
+/// Status pill shown beneath the top bar while pinch/wheel zoom or gesture pan is locked.
+class ViewLockPill extends StatelessWidget {
+  const ViewLockPill({
+    super.key,
+    required this.lockZoom,
+    required this.lockPan,
+    required this.onUnlock,
+  });
+
+  final bool lockZoom;
+  final bool lockPan;
+  final VoidCallback onUnlock;
+
+  String get _label {
+    if (lockZoom && lockPan) return 'View locked';
+    if (lockZoom) return 'Zoom locked';
+    return 'Pan locked';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      key: const ValueKey('view-lock-pill'),
+      color: const Color(0xFFFFF8E1),
+      elevation: 2,
+      shape: const StadiumBorder(side: BorderSide(color: Color(0xFFFFE082))),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12, right: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.lock_outline, size: 16, color: Color(0xFF5D4037)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                _label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF5D4037),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            TextButton(
+              onPressed: onUnlock,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.standard,
+                minimumSize: const Size(64, 48),
+                foregroundColor: const Color(0xFF5D4037),
+              ),
+              child: const Text('Unlock'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the More menu containing navigation controls, per-canvas toolbar placement, and tuning.
 Future<void> showCanvasMoreSheet({
   required BuildContext context,
   required double viewportWidth,
@@ -599,6 +677,17 @@ Future<void> showCanvasMoreSheet({
   required Future<void> Function() onExport,
   Future<void> Function(ToolPosition)? onSelectToolPosition,
   Future<void> Function()? onResetToolPosition,
+  bool canViewBack = false,
+  bool minimapVisible = true,
+  bool lockZoom = false,
+  bool lockPan = false,
+  int bookmarkCount = 0,
+  VoidCallback? onFitAll,
+  VoidCallback? onViewBack,
+  VoidCallback? onOpenBookmarks,
+  ValueChanged<bool>? onMinimapVisibleChanged,
+  ValueChanged<bool>? onLockZoomChanged,
+  ValueChanged<bool>? onLockPanChanged,
 }) {
   Widget body(BuildContext sheetContext) => _CanvasMoreBody(
     effectivePosition: effectivePosition,
@@ -613,6 +702,17 @@ Future<void> showCanvasMoreSheet({
     onPredictionChanged: onPredictionChanged,
     onInkChanged: onInkChanged,
     onExport: onExport,
+    canViewBack: canViewBack,
+    minimapVisible: minimapVisible,
+    lockZoom: lockZoom,
+    lockPan: lockPan,
+    bookmarkCount: bookmarkCount,
+    onFitAll: onFitAll,
+    onViewBack: onViewBack,
+    onOpenBookmarks: onOpenBookmarks,
+    onMinimapVisibleChanged: onMinimapVisibleChanged,
+    onLockZoomChanged: onLockZoomChanged,
+    onLockPanChanged: onLockPanChanged,
     onClose: () => Navigator.of(sheetContext).pop(),
   );
 
@@ -657,6 +757,17 @@ class _CanvasMoreBody extends StatefulWidget {
     required this.onPredictionChanged,
     required this.onInkChanged,
     required this.onExport,
+    required this.canViewBack,
+    required this.minimapVisible,
+    required this.lockZoom,
+    required this.lockPan,
+    required this.bookmarkCount,
+    required this.onFitAll,
+    required this.onViewBack,
+    required this.onOpenBookmarks,
+    required this.onMinimapVisibleChanged,
+    required this.onLockZoomChanged,
+    required this.onLockPanChanged,
     required this.onClose,
   });
 
@@ -672,6 +783,17 @@ class _CanvasMoreBody extends StatefulWidget {
   final ValueChanged<bool> onPredictionChanged;
   final ValueChanged<bool> onInkChanged;
   final Future<void> Function() onExport;
+  final bool canViewBack;
+  final bool minimapVisible;
+  final bool lockZoom;
+  final bool lockPan;
+  final int bookmarkCount;
+  final VoidCallback? onFitAll;
+  final VoidCallback? onViewBack;
+  final VoidCallback? onOpenBookmarks;
+  final ValueChanged<bool>? onMinimapVisibleChanged;
+  final ValueChanged<bool>? onLockZoomChanged;
+  final ValueChanged<bool>? onLockPanChanged;
   final VoidCallback onClose;
 
   @override
@@ -684,6 +806,17 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
   late double _smoothing = widget.smoothing;
   late bool _prediction = widget.prediction;
   late bool _inkWanted = widget.inkWanted;
+  late bool _minimapVisible = widget.minimapVisible;
+  late bool _lockZoom = widget.lockZoom;
+  late bool _lockPan = widget.lockPan;
+
+  bool get _hasNavigationSection =>
+      widget.onFitAll != null ||
+      widget.onViewBack != null ||
+      widget.onOpenBookmarks != null ||
+      widget.onMinimapVisibleChanged != null ||
+      widget.onLockZoomChanged != null ||
+      widget.onLockPanChanged != null;
 
   @override
   Widget build(BuildContext context) {
@@ -696,7 +829,7 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
             children: [
               const Expanded(
                 child: Text(
-                  'Canvas options',
+                  'Options',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
@@ -723,10 +856,117 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
         const Divider(height: 1, color: Color(0xFFE3E3E6)),
         Flexible(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_hasNavigationSection) ...[
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Navigation',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1D1D1F),
+                          ),
+                        ),
+                      ),
+                      if (widget.onOpenBookmarks != null)
+                        TextButton.icon(
+                          onPressed: () {
+                            widget.onClose();
+                            widget.onOpenBookmarks!();
+                          },
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.standard,
+                            minimumSize: const Size(64, 48),
+                            foregroundColor: const Color(0xFF283593),
+                          ),
+                          icon: const Icon(Icons.bookmark_outline, size: 18),
+                          label: Text('Bookmarks (${widget.bookmarkCount})'),
+                        ),
+                    ],
+                  ),
+                  if (widget.onFitAll != null || widget.onViewBack != null)
+                    Row(
+                      children: [
+                        if (widget.onFitAll != null)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                widget.onFitAll!();
+                                widget.onClose();
+                              },
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.standard,
+                                minimumSize: const Size(0, 48),
+                                foregroundColor: const Color(0xFF1D1D1F),
+                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                              ),
+                              icon: const Icon(Icons.fit_screen_outlined, size: 18),
+                              label: const Text('Fit everything', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        if (widget.onFitAll != null && widget.onViewBack != null)
+                          const SizedBox(width: 8),
+                        if (widget.onViewBack != null)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: widget.canViewBack
+                                  ? () {
+                                      widget.onViewBack!();
+                                      widget.onClose();
+                                    }
+                                  : null,
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.standard,
+                                minimumSize: const Size(0, 48),
+                                foregroundColor: const Color(0xFF1D1D1F),
+                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                              ),
+                              icon: const Icon(Icons.u_turn_left, size: 18),
+                              label: const Text('Previous view', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                      ],
+                    ),
+                  for (final (label, value, handler, assign) in [
+                    (
+                      'Show minimap',
+                      _minimapVisible,
+                      widget.onMinimapVisibleChanged,
+                      (bool v) => _minimapVisible = v,
+                    ),
+                    (
+                      'Lock zoom',
+                      _lockZoom,
+                      widget.onLockZoomChanged,
+                      (bool v) => _lockZoom = v,
+                    ),
+                    (
+                      'Lock pan',
+                      _lockPan,
+                      widget.onLockPanChanged,
+                      (bool v) => _lockPan = v,
+                    ),
+                  ])
+                    if (handler != null)
+                      SwitchListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(label),
+                        activeThumbColor: const Color(0xFF3F51B5),
+                        value: value,
+                        onChanged: (next) {
+                          setState(() => assign(next));
+                          handler(next);
+                        },
+                      ),
+                  const Divider(height: 12, color: Color(0xFFE3E3E6)),
+                ],
                 if (widget.onSelectToolPosition != null) ...[
                   Row(
                     children: [

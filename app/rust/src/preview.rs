@@ -1,5 +1,5 @@
 use crate::coords::cell_scale;
-use crate::document::{self, DocumentClass, DocumentStroke};
+use crate::document::{self, DocumentClass, DocumentStroke, ParsedDocument};
 use crate::stroke::BrushKind;
 
 const REF_WIDTH: f64 = 1000.0;
@@ -62,7 +62,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
         DocumentClass::Readable => {}
     }
 
-    let Ok((_, camera, tiles)) = document::parse(bytes) else {
+    let Ok(ParsedDocument { camera, tiles, .. }) = document::parse(bytes) else {
         return PreviewOut {
             ok: false,
             newer_version: false,
@@ -204,7 +204,7 @@ mod tests {
         assert!(!corrupt.ok && !corrupt.newer_version);
 
         let mut newer = bytes.clone();
-        newer[4] = 3;
+        newer[4] = (crate::document::FORMAT_VERSION + 1) as u8;
         newer[5] = 0;
         let newer_out = preview_strokes(&newer, 100);
         assert!(!newer_out.ok && newer_out.newer_version);

@@ -4,12 +4,13 @@ use std::sync::{Mutex, OnceLock};
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
 };
-use crate::coords::{cell_scale, Camera};
-use crate::document::{self, DocumentClass, DocumentTile};
+use crate::coords::{cell_scale, Camera, CanvasPos, LEVEL_SCALE};
+use crate::document::{self, DocumentBookmark, DocumentClass, DocumentTile, ParsedDocument};
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile};
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile, MAX_MINIMAP_MARKS};
+pub use crate::scene::MinimapMark;
 use crate::select::transformed;
 use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
     HIGHLIGHTER_WIDTH_PX, MAX_SMOOTHING, PEN_WIDTH_PX};
@@ -90,6 +91,36 @@ pub struct CheckResult {
     pub error_px: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinimapPin {
+    pub bookmark_index: u32,
+    pub name: String,
+    pub nx: f32,
+    pub ny: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinimapSnapshot {
+    pub rev: u64,
+    pub marks: Vec<MinimapMark>,
+    pub pins: Vec<MinimapPin>,
+    pub vp_left: f32,
+    pub vp_top: f32,
+    pub vp_right: f32,
+    pub vp_bottom: f32,
+    pub has_ink: bool,
+    pub can_view_back: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookmarkOut {
+    pub index: u32,
+    pub name: String,
+    pub zoom_label: String,
+}
+
+const MAX_VIEW_HISTORY: usize = 20;
+
 #[flutter_rust_bridge::frb(ignore)]
 pub struct Core {
     pub camera: Camera,
@@ -112,6 +143,11 @@ pub struct Core {
     floating: Option<(Mesh, Vec<StyleRun>)>,
     clipboard: Vec<Clip>,
     restyled: bool,
+    bookmarks: Vec<DocumentBookmark>,
+    view_history: Vec<Camera>,
+    minimap_frozen: Option<(CanvasPos, i64, [f64; 4])>,
+    nav_rev: u64,
+    minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,8 +180,27 @@ impl Default for Core {
             prediction: false, active_mesh: Mesh::default(), viewport: [0.0; 2],
             select_mode: SelectMode::Lasso, selection: Vec::new(), selecting: None, floating: None,
             clipboard: Vec::new(), restyled: false,
+            bookmarks: Vec::new(), view_history: Vec::new(), minimap_frozen: None,
+            nav_rev: 0, minimap_cache: None,
         }
     }
+}
+
+fn validate_bookmark_name(name: &str, existing: &[DocumentBookmark], skip: Option<usize>) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a bookmark name".to_string());
+    }
+    if trimmed.chars().count() > 80 || trimmed.len() > document::MAX_BOOKMARK_NAME_BYTES {
+        return Err("Bookmark name is too long".to_string());
+    }
+    let lower = trimmed.to_lowercase();
+    for (i, item) in existing.iter().enumerate() {
+        if skip != Some(i) && item.name.to_lowercase() == lower {
+            return Err("A bookmark with that name already exists".to_string());
+        }
+    }
+    Ok(trimmed.to_string())
 }
 
 fn brush(color: u32, width_px: f32, max_px: f32) -> Option<(u32, f32)> {
@@ -153,6 +208,11 @@ fn brush(color: u32, width_px: f32, max_px: f32) -> Option<(u32, f32)> {
 }
 
 impl Core {
+    fn bump_nav(&mut self) {
+        self.nav_rev = self.nav_rev.wrapping_add(1);
+        self.minimap_cache = None;
+    }
+
     pub fn load_scene(&mut self, seed: u64, strokes: u32) {
         self.camera = Camera::default();
         self.active = None;
@@ -160,8 +220,12 @@ impl Core {
         self.clear_selection();
         self.undo.clear();
         self.redo.clear();
+        self.bookmarks.clear();
+        self.view_history.clear();
+        self.minimap_frozen = None;
         self.active_mesh.clear();
         self.scene.load_scene(seed, strokes);
+        self.bump_nav();
     }
 
     pub fn invalidate_tiles(&mut self) { self.scene.invalidate_tiles(); }
@@ -231,9 +295,14 @@ impl Core {
 
     fn erase_to(&mut self, x: f64, y: f64) {
         let Some(erasing) = &mut self.erasing else { return; };
+        let before = erasing.changes.len();
         self.scene.erase(&self.camera, self.viewport, [erasing.last, [x, y]], ERASER_RADIUS_PX,
             erasing.mode, &mut erasing.changes);
+        let changed = erasing.changes.len() != before;
         erasing.last = [x, y];
+        if changed {
+            self.bump_nav();
+        }
     }
 
     /// Ends the current draw or erase gesture and records it as one edit.
@@ -244,6 +313,9 @@ impl Core {
             (None, Some(erasing)) => erasing.changes,
             (None, None) => Vec::new(),
         };
+        if !changes.is_empty() {
+            self.bump_nav();
+        }
         self.record(changes);
         self.active_mesh.clear();
     }
@@ -253,10 +325,14 @@ impl Core {
         if self.selecting.take().is_some() {
             self.scene.set_hidden(&self.selection, false);
             self.floating = None;
+            self.bump_nav();
         }
         self.active = None;
         if let Some(erasing) = self.erasing.take() {
             self.scene.apply_all(&erasing.changes, false);
+            if !erasing.changes.is_empty() {
+                self.bump_nav();
+            }
         }
         self.active_mesh.clear();
     }
@@ -295,6 +371,7 @@ impl Core {
         if let Some(changes) = self.undo.pop() {
             self.scene.apply_all(&changes, false);
             self.redo.push(changes);
+            self.bump_nav();
         }
     }
 
@@ -305,20 +382,303 @@ impl Core {
         if let Some(changes) = self.redo.pop() {
             self.scene.apply_all(&changes, true);
             self.undo.push(changes);
+            self.bump_nav();
         }
+    }
+
+    fn push_view_history(&mut self) {
+        if self.view_history.last().is_some_and(|prev| prev == &self.camera) {
+            return;
+        }
+        if self.view_history.len() >= MAX_VIEW_HISTORY {
+            self.view_history.remove(0);
+        }
+        self.view_history.push(self.camera.clone());
+        self.bump_nav();
     }
 
     /// Ignored during a select gesture, whose points are in screen pixels of the view it started in.
     pub fn pan(&mut self, dx: f64, dy: f64) {
-        if self.selecting.is_none() { self.camera.pan(dx, dy); }
+        if self.selecting.is_none() {
+            self.camera.pan(dx, dy);
+            self.bump_nav();
+        }
     }
 
     pub fn zoom_at(&mut self, x: f64, y: f64, factor: f64) {
-        if self.selecting.is_none() { self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]); }
+        if self.selecting.is_none() {
+            self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]);
+            self.bump_nav();
+        }
+    }
+
+    pub fn navigation_revision(&self) -> u64 {
+        self.nav_rev
     }
 
     pub fn home(&mut self) {
-        if self.selecting.is_none() { self.camera = Camera::default(); }
+        if self.selecting.is_some() { return; }
+        let target = Camera::default();
+        if target == self.camera { return; }
+        self.push_view_history();
+        self.camera = target;
+        self.bump_nav();
+    }
+
+    pub fn fit_all(&mut self) {
+        if self.selecting.is_some() { return; }
+        let target = match self.scene.fit_bounds(&self.camera) {
+            None => Camera::default(),
+            Some((ref_origin, ref_level, bounds)) => {
+                let vw = self.viewport[0].max(1.0);
+                let vh = self.viewport[1].max(1.0);
+                let bw = (bounds[2] - bounds[0]).max(1.0);
+                let bh = (bounds[3] - bounds[1]).max(1.0);
+                let cx = (bounds[0] + bounds[2]) / 2.0;
+                let cy = (bounds[1] + bounds[3]) / 2.0;
+                let mut scale = ((vw * 0.88) / bw).min((vh * 0.88) / bh);
+                if !scale.is_finite() || scale <= 0.0 {
+                    scale = 1.0;
+                }
+                let mut level = ref_level;
+                let mut zoom = scale;
+                while zoom >= LEVEL_SCALE {
+                    let Some(next) = level.checked_add(1).filter(|l| *l <= 4000) else { break; };
+                    level = next;
+                    zoom /= LEVEL_SCALE;
+                }
+                while zoom < 1.0 {
+                    let Some(prev) = level.checked_sub(1).filter(|l| *l >= -4000) else { break; };
+                    level = prev;
+                    zoom *= LEVEL_SCALE;
+                }
+                let zoom = zoom.clamp(1.0, LEVEL_SCALE - 1e-6);
+                let center = ref_origin.shifted_from_level([cx, cy], ref_level).at_level(level);
+                Camera { pos: center, view_level: level, zoom }
+            }
+        };
+        if target == self.camera { return; }
+        self.push_view_history();
+        self.camera = target;
+        self.bump_nav();
+    }
+
+    pub fn view_back(&mut self) -> bool {
+        if self.selecting.is_some() { return false; }
+        let Some(previous) = self.view_history.pop() else { return false; };
+        self.camera = previous;
+        self.bump_nav();
+        true
+    }
+
+    pub fn can_view_back(&self) -> bool {
+        !self.view_history.is_empty()
+    }
+
+    fn live_minimap_extent(&self, aspect: f64) -> (CanvasPos, i64, [f64; 4]) {
+        let [vw, vh] = [self.viewport[0].max(1.0), self.viewport[1].max(1.0)];
+        let safe_aspect = if aspect.is_finite() { aspect.clamp(0.25, 4.0) } else { 1.4 };
+        let ref_origin = self.camera.pos.clone();
+        let ref_level = self.camera.view_level;
+        let tl = self.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
+        let br = self.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
+        let vis = [tl[0].min(br[0]), tl[1].min(br[1]), tl[0].max(br[0]), tl[1].max(br[1])];
+        let mut raw = match self.scene.content_bounds(&ref_origin, ref_level) {
+            Some(c) => [c[0].min(vis[0]), c[1].min(vis[1]), c[2].max(vis[2]), c[3].max(vis[3])],
+            None => vis,
+        };
+        for bookmark in &self.bookmarks {
+            if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
+                continue;
+            }
+            let d = bookmark.pos.relative_to(&ref_origin, ref_level, 1.0);
+            if d[0].is_finite() && d[1].is_finite() {
+                raw[0] = raw[0].min(d[0]);
+                raw[1] = raw[1].min(d[1]);
+                raw[2] = raw[2].max(d[0]);
+                raw[3] = raw[3].max(d[1]);
+            }
+        }
+        let cx = (raw[0] + raw[2]) / 2.0;
+        let cy = (raw[1] + raw[3]) / 2.0;
+        let min_w = (vis[2] - vis[0]).abs().max(1.0);
+        let min_h = (vis[3] - vis[1]).abs().max(1.0);
+        let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
+        let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
+        if ew / eh < safe_aspect {
+            ew = eh * safe_aspect;
+        } else {
+            eh = ew / safe_aspect;
+        }
+        (ref_origin, ref_level, [cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0])
+    }
+
+    pub fn minimap_snapshot(&mut self, aspect: f64) -> MinimapSnapshot {
+        let safe_aspect = if aspect.is_finite() { aspect.clamp(0.25, 4.0) } else { 1.4 };
+        let key = [safe_aspect.to_bits(), self.viewport[0].to_bits(), self.viewport[1].to_bits()];
+        if let Some((rev, cached_key, snapshot)) = &self.minimap_cache {
+            if *rev == self.nav_rev && *cached_key == key {
+                return snapshot.clone();
+            }
+        }
+        let [vw, vh] = [self.viewport[0].max(1.0), self.viewport[1].max(1.0)];
+        let (ref_origin, ref_level, extent) = self
+            .minimap_frozen
+            .clone()
+            .unwrap_or_else(|| self.live_minimap_extent(safe_aspect));
+        let ew = (extent[2] - extent[0]).max(1e-9);
+        let eh = (extent[3] - extent[1]).max(1e-9);
+        let tl = self.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
+        let br = self.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
+        let nx = |x: f64| (((x - extent[0]) / ew) as f32).clamp(0.0, 1.0);
+        let ny = |y: f64| (((y - extent[1]) / eh) as f32).clamp(0.0, 1.0);
+        let (vp_left, vp_right) = if tl[0].is_finite() && br[0].is_finite() {
+            (nx(tl[0].min(br[0])), nx(tl[0].max(br[0])))
+        } else {
+            (0.0, 1.0)
+        };
+        let (vp_top, vp_bottom) = if tl[1].is_finite() && br[1].is_finite() {
+            (ny(tl[1].min(br[1])), ny(tl[1].max(br[1])))
+        } else {
+            (0.0, 1.0)
+        };
+        let marks = self.scene.minimap_marks(&ref_origin, ref_level, extent, MAX_MINIMAP_MARKS);
+        let mut pins = Vec::new();
+        for (bookmark_index, bookmark) in self.bookmarks.iter().enumerate() {
+            if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
+                continue;
+            }
+            let d = bookmark.pos.relative_to(&ref_origin, ref_level, 1.0);
+            if d[0].is_finite() && d[1].is_finite() {
+                let px = (d[0] - extent[0]) / ew;
+                let py = (d[1] - extent[1]) / eh;
+                if (-0.05..=1.05).contains(&px) && (-0.05..=1.05).contains(&py) {
+                    pins.push(MinimapPin {
+                        bookmark_index: bookmark_index as u32,
+                        name: bookmark.name.clone(),
+                        nx: (px as f32).clamp(0.0, 1.0),
+                        ny: (py as f32).clamp(0.0, 1.0),
+                    });
+                }
+            }
+        }
+        let snapshot = MinimapSnapshot {
+            rev: self.nav_rev,
+            marks,
+            pins,
+            vp_left,
+            vp_top,
+            vp_right,
+            vp_bottom,
+            has_ink: self.scene.has_ink(),
+            can_view_back: self.can_view_back(),
+        };
+        self.minimap_cache = Some((self.nav_rev, key, snapshot.clone()));
+        snapshot
+    }
+
+    pub fn minimap_begin_navigation(&mut self, aspect: f64) {
+        if self.selecting.is_some() { return; }
+        self.push_view_history();
+        self.minimap_frozen = Some(self.live_minimap_extent(aspect));
+        self.bump_nav();
+    }
+
+    pub fn minimap_jump_normalized(&mut self, nx: f64, ny: f64) {
+        if self.selecting.is_some() || !nx.is_finite() || !ny.is_finite() { return; }
+        let (ref_origin, ref_level, extent) = self
+            .minimap_frozen
+            .clone()
+            .unwrap_or_else(|| self.live_minimap_extent(1.4));
+        let x = extent[0] + nx.clamp(0.0, 1.0) * (extent[2] - extent[0]);
+        let y = extent[1] + ny.clamp(0.0, 1.0) * (extent[3] - extent[1]);
+        if !x.is_finite() || !y.is_finite() { return; }
+        self.camera.pos = ref_origin
+            .shifted_from_level([x, y], ref_level)
+            .at_level(self.camera.view_level);
+        self.bump_nav();
+    }
+
+    pub fn minimap_end_navigation(&mut self) {
+        if self.minimap_frozen.take().is_some() {
+            self.bump_nav();
+        }
+    }
+
+    pub fn bookmarks(&self) -> Vec<BookmarkOut> {
+        self.bookmarks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| BookmarkOut {
+                index: i as u32,
+                name: b.name.clone(),
+                zoom_label: readout::zoom_readout(&Camera {
+                    pos: b.pos.clone(),
+                    view_level: b.view_level,
+                    zoom: b.zoom,
+                }),
+            })
+            .collect()
+    }
+
+    pub fn save_bookmark(&mut self, name: String) -> Option<String> {
+        if self.bookmarks.len() >= document::MAX_BOOKMARKS {
+            return Some("Bookmark limit reached".to_string());
+        }
+        let clean = match validate_bookmark_name(&name, &self.bookmarks, None) {
+            Ok(clean) => clean,
+            Err(error) => return Some(error),
+        };
+        self.bookmarks.push(DocumentBookmark {
+            name: clean,
+            pos: self.camera.pos.clone(),
+            view_level: self.camera.view_level,
+            zoom: self.camera.zoom,
+        });
+        self.bump_nav();
+        None
+    }
+
+    pub fn rename_bookmark(&mut self, index: u32, new_name: String) -> Option<String> {
+        let idx = index as usize;
+        if idx >= self.bookmarks.len() {
+            return Some("Bookmark not found".to_string());
+        }
+        let clean = match validate_bookmark_name(&new_name, &self.bookmarks, Some(idx)) {
+            Ok(clean) => clean,
+            Err(error) => return Some(error),
+        };
+        self.bookmarks[idx].name = clean;
+        self.bump_nav();
+        None
+    }
+
+    pub fn delete_bookmark(&mut self, index: u32) -> bool {
+        let idx = index as usize;
+        if idx >= self.bookmarks.len() {
+            return false;
+        }
+        self.bookmarks.remove(idx);
+        self.bump_nav();
+        true
+    }
+
+    pub fn jump_to_bookmark(&mut self, index: u32) -> bool {
+        if self.selecting.is_some() { return false; }
+        let Some(bookmark) = self.bookmarks.get(index as usize).cloned() else {
+            return false;
+        };
+        let target = Camera {
+            pos: bookmark.pos,
+            view_level: bookmark.view_level,
+            zoom: bookmark.zoom,
+        };
+        if target != self.camera {
+            self.push_view_history();
+            self.camera = target;
+            self.bump_nav();
+        }
+        true
     }
 
     pub fn new_canvas(&mut self) {
@@ -345,20 +705,25 @@ impl Core {
         }
     }
 
-    /// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+    /// Encodes the committed ink, overlap order, view, canvas id and bookmarks into file bytes.
     pub fn save_document(&self, canvas_id: &[u8]) -> Result<Vec<u8>, String> {
-        document::serialize(&self.scene_document(), &self.camera, canvas_id)
+        document::serialize(&self.scene_document(), &self.camera, canvas_id, &self.bookmarks)
     }
 
-    /// Decodes file bytes and replaces the canvas with them: ink, overlap order, view and
-    /// the returned canvas id. History starts blank; a rejected file changes nothing.
+    /// Decodes file bytes and replaces the canvas with them: ink, overlap order, view, bookmarks
+    /// and the returned canvas id. History starts blank; a rejected file changes nothing.
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
-        let (canvas_id, camera, tiles) = document::parse(bytes)?;
-        self.open_decoded(camera, tiles);
+        let ParsedDocument { canvas_id, camera, tiles, bookmarks } = document::parse(bytes)?;
+        self.open_decoded(camera, tiles, bookmarks);
         Ok(canvas_id)
     }
 
-    pub(crate) fn open_decoded(&mut self, camera: Camera, tiles: Vec<DocumentTile>) {
+    pub(crate) fn open_decoded(
+        &mut self,
+        camera: Camera,
+        tiles: Vec<DocumentTile>,
+        bookmarks: Vec<DocumentBookmark>,
+    ) {
         self.camera = camera;
         self.clear_selection();
         self.scene.load_document(tiles);
@@ -366,13 +731,21 @@ impl Core {
         self.erasing = None;
         self.undo.clear();
         self.redo.clear();
+        self.bookmarks = bookmarks;
+        self.view_history.clear();
+        self.minimap_frozen = None;
         self.active_mesh.clear();
+        self.bump_nav();
     }
 
 
     pub fn frame(&mut self, width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
         if width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0 {
-            self.viewport = [width, height];
+            let next = [width, height];
+            if next != self.viewport {
+                self.viewport = next;
+                self.bump_nav();
+            }
         }
         let [width, height] = self.viewport;
         let mut tiles = Vec::new();
@@ -415,8 +788,11 @@ impl Core {
     pub fn clear_selection(&mut self) {
         self.restyled = false;
         self.selecting = None;
-        self.scene.set_hidden(&self.selection, false);
-        self.selection.clear();
+        if !self.selection.is_empty() {
+            self.scene.set_hidden(&self.selection, false);
+            self.selection.clear();
+            self.bump_nav();
+        }
         self.floating = None;
     }
 
@@ -425,6 +801,7 @@ impl Core {
         if changes.is_empty() { return; }
         self.undo.push(changes);
         self.redo.clear();
+        self.bump_nav();
     }
 
     fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
@@ -451,6 +828,7 @@ impl Core {
             } else { None };
             if let Some((kind, pivot)) = grab {
                 self.scene.set_hidden(&self.selection, true);
+                self.bump_nav();
                 let strokes = self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, pivot);
                 let (mut mesh, mut runs) = (Mesh::default(), Vec::new());
                 let mut last_group = None;
@@ -498,6 +876,7 @@ impl Core {
             }
             Selecting::Drag { kind, pivot, start, now, size, .. } => {
                 self.scene.set_hidden(&self.selection, false);
+                self.bump_nav();
                 self.floating = None;
                 let (k, theta, d) = Self::drag_amount(kind, pivot, start, now, size);
                 self.transform_selection(pivot, k, theta, d);
@@ -611,6 +990,7 @@ impl Core {
             Some(last) if merge && self.restyled => {
                 last.extend(changes);
                 self.redo.clear();
+                self.bump_nav();
             }
             _ => self.record(changes),
         }
@@ -681,6 +1061,42 @@ pub fn zoom_at(x: f64, y: f64, factor: f64) { core().lock().unwrap().zoom_at(x, 
 #[flutter_rust_bridge::frb(sync)]
 pub fn home() { core().lock().unwrap().home(); }
 #[flutter_rust_bridge::frb(sync)]
+pub fn fit_all() { core().lock().unwrap().fit_all(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn view_back() -> bool { core().lock().unwrap().view_back() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn can_view_back() -> bool { core().lock().unwrap().can_view_back() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn navigation_revision() -> u64 { core().lock().unwrap().navigation_revision() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn minimap_snapshot(aspect: f64) -> MinimapSnapshot {
+    core().lock().unwrap().minimap_snapshot(aspect)
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn minimap_begin_navigation(aspect: f64) {
+    core().lock().unwrap().minimap_begin_navigation(aspect);
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn minimap_jump_normalized(nx: f64, ny: f64) {
+    core().lock().unwrap().minimap_jump_normalized(nx, ny);
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn minimap_end_navigation() { core().lock().unwrap().minimap_end_navigation(); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn bookmarks() -> Vec<BookmarkOut> { core().lock().unwrap().bookmarks() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn save_bookmark(name: String) -> Option<String> {
+    core().lock().unwrap().save_bookmark(name)
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn rename_bookmark(index: u32, new_name: String) -> Option<String> {
+    core().lock().unwrap().rename_bookmark(index, new_name)
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn delete_bookmark(index: u32) -> bool { core().lock().unwrap().delete_bookmark(index) }
+#[flutter_rust_bridge::frb(sync)]
+pub fn jump_to_bookmark(index: u32) -> bool { core().lock().unwrap().jump_to_bookmark(index) }
+#[flutter_rust_bridge::frb(sync)]
 pub fn new_canvas() { core().lock().unwrap().new_canvas(); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_readout() -> String { core().lock().unwrap().zoom_readout() }
@@ -744,21 +1160,21 @@ pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
     core().lock().unwrap().frame(width, height, frame_interval_us)
 }
 
-/// Encodes the committed ink, overlap order, view and canvas id into file bytes.
+/// Encodes the committed ink, overlap order, view, canvas id and bookmarks into file bytes.
 /// The core is locked only for the shared snapshot, so drawing can continue while it runs.
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
-    let (tiles, camera) = {
+    let (tiles, camera, bookmarks) = {
         let core = core().lock().unwrap();
-        (core.scene_document(), core.camera.clone())
+        (core.scene_document(), core.camera.clone(), core.bookmarks.clone())
     };
-    document::serialize(&tiles, &camera, &canvas_id)
+    document::serialize(&tiles, &camera, &canvas_id, &bookmarks)
 }
 
 /// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
 /// A rejected file is reported and leaves the current canvas untouched.
 pub fn open_document(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let (canvas_id, camera, tiles) = document::parse(&bytes)?;
-    core().lock().unwrap().open_decoded(camera, tiles);
+    let ParsedDocument { canvas_id, camera, tiles, bookmarks } = document::parse(&bytes)?;
+    core().lock().unwrap().open_decoded(camera, tiles, bookmarks);
     Ok(canvas_id)
 }
 
@@ -2117,5 +2533,119 @@ mod selection_tests {
         assert_eq!(core.undo.len(), 3, "a slider drag is one undo step");
         core.undo();
         assert_eq!(core.scene.snapshot(), before);
+    }
+
+    #[test]
+    fn fit_all_view_history_and_navigation_keep_ink_undo_intact() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        core.pan(400.0, 300.0);
+        assert!(!core.can_view_back());
+        core.fit_all();
+        assert_eq!(core.camera, Camera::default(), "empty canvas fits to Home");
+        assert!(core.can_view_back());
+        assert!(core.view_back());
+        assert!(!core.can_view_back());
+        core.home();
+        assert_eq!(core.view_history.len(), 1);
+        core.home();
+        assert_eq!(core.view_history.len(), 1, "no-op home from Home pushes no view history");
+        core.load_scene(0, 0);
+        core.frame(W, H, 0);
+        core.home();
+        assert!(!core.can_view_back(), "home from initial Home pushes no view history");
+
+        core.home();
+        core.set_pen_style(0x1E64E8, 4.0);
+        gesture(&mut core, &[[100.0, 120.0], [220.0, 120.0]]);
+        let rev_before_restyle = core.navigation_revision();
+        core.set_tool(Tool::Select);
+        core.pointer_down(99, 160.0, 120.0, None, 10_000);
+        core.pointer_up(99, 12_000);
+        core.restyle_selection(false, Some(0x188038), None, false);
+        core.restyle_selection(false, Some(0xD93025), None, true);
+        assert!(core.navigation_revision() > rev_before_restyle);
+        assert!(
+            core.minimap_snapshot(168.0 / 120.0).marks.iter().any(|m| m.color == 0xFFD9_3025),
+            "merged restyle invalidates minimap cache cleanly",
+        );
+        core.undo();
+        core.clear_selection();
+        core.set_tool(Tool::Draw);
+        core.pan(-1200.0, -900.0);
+        core.set_pen_style(0xD93025, 4.0);
+        gesture(&mut core, &[[700.0, 620.0], [880.0, 620.0]]);
+        let ink_undo = core.undo.len();
+        assert_eq!(ink_undo, 2);
+
+        for i in 0..25 {
+            core.pan(50.0 + i as f64, 10.0);
+            core.fit_all();
+        }
+        assert_eq!(core.view_history.len(), MAX_VIEW_HISTORY, "view history caps cleanly at 20");
+        assert_eq!(core.undo.len(), ink_undo, "navigation never changes drawing undo");
+        let snapshot = core.minimap_snapshot(168.0 / 120.0);
+        assert!(snapshot.has_ink);
+        assert!(snapshot.can_view_back);
+        assert!(snapshot.marks.iter().any(|m| m.color == 0xFF1E_64E8));
+        assert!(snapshot.marks.iter().any(|m| m.color == 0xFFD9_3025));
+
+        core.fit_all();
+        assert_eq!(core.undo.len(), ink_undo);
+        let far_camera = core.camera.clone();
+        core.minimap_begin_navigation(168.0 / 120.0);
+        let frozen = core.minimap_frozen.clone().unwrap();
+        core.minimap_jump_normalized(0.02, 0.02);
+        assert_eq!(core.minimap_frozen, Some(frozen), "drag extent stays frozen across moves");
+        core.minimap_jump_normalized(0.8, 0.8);
+        core.minimap_end_navigation();
+        assert!(core.minimap_frozen.is_none());
+        assert!(core.view_back());
+        assert_eq!(core.camera, far_camera, "one slide gesture records a single back step");
+    }
+
+    #[test]
+    fn bookmarks_persist_validate_and_center_across_screen_sizes() {
+        let mut core = Core::default();
+        core.frame(1440.0, 900.0, 0);
+        core.set_pen_style(0x188038, 3.0);
+        gesture(&mut core, &[[620.0, 400.0], [820.0, 400.0]]);
+        core.zoom_at(720.0, 450.0, 4.0);
+        core.pan(-140.0, 85.0);
+        let target_pos = core.camera.pos.clone();
+        let target_level = core.camera.view_level;
+        let target_zoom = core.camera.zoom;
+
+        assert!(core.save_bookmark("   ".to_string()).is_some());
+        assert!(core.save_bookmark("  Lecture 1  ".to_string()).is_none());
+        assert!(core.save_bookmark("lecture 1".to_string()).is_some());
+        assert_eq!(core.bookmarks()[0].name, "Lecture 1");
+        assert!(core.rename_bookmark(0, "Formulas".to_string()).is_none());
+        let id = [17_u8; 16];
+        let bytes = core.save_document(&id).unwrap();
+
+        let mut reopened = Core::default();
+        assert_eq!(reopened.open_document(&bytes).unwrap(), id);
+        assert!(!reopened.can_view_back());
+        reopened.frame(375.0, 740.0, 0);
+        reopened.home();
+        assert!(reopened.jump_to_bookmark(0));
+        assert_eq!(reopened.camera.pos, target_pos);
+        assert_eq!(reopened.camera.view_level, target_level);
+        assert_eq!(reopened.camera.zoom, target_zoom);
+        let screen = reopened.camera.canvas_to_screen(&target_pos, 375.0, 740.0);
+        near([screen[0], screen[1], 0.0, 0.0], [187.5, 370.0, 0.0, 0.0]);
+
+        let snap = reopened.minimap_snapshot(140.0 / 100.0);
+        assert_eq!(snap.pins.len(), 1);
+        assert_eq!(snap.pins[0].name, "Formulas");
+        reopened.fit_all();
+        assert!(
+            reopened.minimap_snapshot(140.0 / 100.0).pins.iter().any(|p| p.name == "Formulas"),
+            "bookmark pin stays within minimap extent even after Fit all frames ink elsewhere",
+        );
+        assert!(reopened.delete_bookmark(0));
+        assert!(reopened.bookmarks().is_empty());
+        assert!(!reopened.delete_bookmark(0));
     }
 }

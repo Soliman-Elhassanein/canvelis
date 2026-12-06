@@ -1,0 +1,564 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../src/rust/api.dart' as core;
+import '../src/rust/scene.dart' as rust_scene;
+
+/// Bottom-right colored minimap card with tap/slide navigation, brief grow+bounce animation,
+/// Return chip, and centered Canvas map overlay.
+class CanvasMinimapOverlay extends StatefulWidget {
+  const CanvasMinimapOverlay({
+    super.key,
+    required this.viewportWidth,
+    required this.viewportHeight,
+    required this.rightInset,
+    required this.bottomInset,
+    required this.snapshot,
+    required this.expanded,
+    required this.onBeginNavigation,
+    required this.onJumpNormalized,
+    required this.onEndNavigation,
+    required this.onExpand,
+    required this.onCollapse,
+    required this.onViewBack,
+    required this.onFitAll,
+    required this.onHome,
+    required this.onJumpBookmark,
+  });
+
+  static const Size desktopCardSize = Size(168, 120);
+  static const Size phoneCardSize = Size(140, 100);
+  static const double _semiHeaderHeight = 56;
+
+  static Size compactSizeForWidth(double viewportWidth) =>
+      viewportWidth < 600 ? phoneCardSize : desktopCardSize;
+
+  static Size semiFullscreenSize(double viewportWidth, double viewportHeight) {
+    final narrow = viewportWidth < 600;
+    final w = (viewportWidth * (narrow ? 0.90 : 0.78)).clamp(280.0, 900.0);
+    final h = (viewportHeight * (narrow ? 0.62 : 0.72)).clamp(240.0, 620.0);
+    return Size(w, h);
+  }
+
+  static double aspectForViewport(
+    double viewportWidth,
+    double viewportHeight, {
+    required bool expanded,
+  }) {
+    if (!expanded) {
+      final compact = compactSizeForWidth(viewportWidth);
+      return compact.width / compact.height;
+    }
+    final panel = semiFullscreenSize(viewportWidth, viewportHeight);
+    return panel.width / math.max(120.0, panel.height - _semiHeaderHeight);
+  }
+
+  final double viewportWidth;
+  final double viewportHeight;
+  final double rightInset;
+  final double bottomInset;
+  final core.MinimapSnapshot snapshot;
+  final bool expanded;
+  final VoidCallback onBeginNavigation;
+  final void Function(double nx, double ny) onJumpNormalized;
+  final VoidCallback onEndNavigation;
+  final VoidCallback onExpand;
+  final VoidCallback onCollapse;
+  final VoidCallback onViewBack;
+  final VoidCallback onFitAll;
+  final VoidCallback onHome;
+  final void Function(int bookmarkIndex) onJumpBookmark;
+
+  @override
+  State<CanvasMinimapOverlay> createState() => _CanvasMinimapOverlayState();
+}
+
+class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _bounce;
+  late final Animation<double> _scale;
+  Timer? _settleTimer;
+  int? _activePointer;
+  bool _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bounce = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: const Duration(milliseconds: 180),
+    );
+    _scale = Tween<double>(begin: 1.0, end: 1.12).animate(
+      CurvedAnimation(
+        parent: _bounce,
+        curve: Curves.easeOutBack,
+        reverseCurve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _settleTimer?.cancel();
+    _bounce.dispose();
+    super.dispose();
+  }
+
+  void _startBounce() {
+    _settleTimer?.cancel();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _bounce.value = 0;
+      return;
+    }
+    unawaited(_bounce.forward());
+  }
+
+  void _scheduleBounceReverse() {
+    _settleTimer?.cancel();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _bounce.value = 0;
+      return;
+    }
+    _settleTimer = Timer(const Duration(milliseconds: 240), () {
+      if (mounted && !_dragging) {
+        unawaited(_bounce.reverse());
+      }
+    });
+  }
+
+  void _handlePointerDown(PointerDownEvent event, Size size, {required bool animateBounce}) {
+    if (_activePointer != null) return;
+    _activePointer = event.pointer;
+    _dragging = true;
+    if (animateBounce) _startBounce();
+    widget.onBeginNavigation();
+    _jumpAt(event.localPosition, size);
+  }
+
+  void _handlePointerMove(PointerMoveEvent event, Size size) {
+    if (event.pointer != _activePointer) return;
+    _jumpAt(event.localPosition, size);
+  }
+
+  void _handlePointerDone(PointerEvent event, {required bool animateBounce}) {
+    if (event.pointer != _activePointer) return;
+    _activePointer = null;
+    _dragging = false;
+    widget.onEndNavigation();
+    if (animateBounce) _scheduleBounceReverse();
+  }
+
+  void _jumpAt(Offset local, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final nx = (local.dx / size.width).clamp(0.0, 1.0);
+    final ny = (local.dy / size.height).clamp(0.0, 1.0);
+    widget.onJumpNormalized(nx, ny);
+  }
+
+  Widget _buildMapSurface({
+    required Key key,
+    required Size size,
+    required bool drawPins,
+    required bool animateBounce,
+  }) =>
+      Listener(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (e) => _handlePointerDown(e, size, animateBounce: animateBounce),
+        onPointerMove: (e) => _handlePointerMove(e, size),
+        onPointerUp: (e) => _handlePointerDone(e, animateBounce: animateBounce),
+        onPointerCancel: (e) => _handlePointerDone(e, animateBounce: animateBounce),
+        child: CustomPaint(
+          painter: _MinimapPainter(
+            snapshot: widget.snapshot,
+            drawPins: drawPins,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.expanded) {
+      return _buildSemiFullscreen(context);
+    }
+    final cardSize = CanvasMinimapOverlay.compactSizeForWidth(widget.viewportWidth);
+    final cornerRight = widget.rightInset + 6;
+    final cornerBottom = widget.bottomInset + 6;
+
+    return Positioned(
+      right: cornerRight,
+      bottom: cornerBottom,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (widget.snapshot.canViewBack) ...[
+            Tooltip(
+              message: 'Return to previous view',
+              child: Semantics(
+                button: true,
+                label: 'Return to previous view',
+                excludeSemantics: true,
+                child: Material(
+                  key: const ValueKey('minimap-return-chip'),
+                  color: Colors.white,
+                  elevation: 2,
+                  shape: const StadiumBorder(
+                    side: BorderSide(color: Color(0xFFE3E3E6)),
+                  ),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: widget.onViewBack,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.u_turn_left, size: 18, color: Color(0xFF1D1D1F)),
+                            SizedBox(width: 6),
+                            Text(
+                              'Return',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1D1D1F),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          ScaleTransition(
+            key: const ValueKey('minimap-bounce-scale'),
+            scale: _scale,
+            alignment: Alignment.bottomRight,
+            child: Semantics(
+              container: true,
+              label: 'Canvas minimap, tap to jump or slide to pan',
+              child: Container(
+                key: const ValueKey('minimap-card'),
+                width: cardSize.width,
+                height: cardSize.height,
+                decoration: BoxDecoration(
+                  color: const Color(0xDCFFFFFF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0x7A3F51B5), width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x1F000000),
+                      blurRadius: 10,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: _buildMapSurface(
+                        key: const ValueKey('minimap-surface'),
+                        size: cardSize,
+                        drawPins: true,
+                        animateBounce: true,
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      child: IconButton(
+                        key: const ValueKey('minimap-expand'),
+                        tooltip: 'Expand canvas map',
+                        padding: EdgeInsets.zero,
+                        style: IconButton.styleFrom(
+                          visualDensity: VisualDensity.standard,
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: widget.onExpand,
+                        icon: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: const Color(0xEBFFFFFF),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: const Color(0xFFE3E3E6)),
+                          ),
+                          child: const Icon(
+                            Icons.open_in_full,
+                            size: 16,
+                            color: Color(0xFF1D1D1F),
+                            semanticLabel: 'Expand canvas map',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSemiFullscreen(BuildContext context) {
+    final panel = CanvasMinimapOverlay.semiFullscreenSize(
+      widget.viewportWidth,
+      widget.viewportHeight,
+    );
+    final mapSize = Size(
+      panel.width,
+      math.max(120.0, panel.height - CanvasMinimapOverlay._semiHeaderHeight),
+    );
+
+    return Positioned.fill(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey('minimap-scrim'),
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onCollapse,
+              child: const ColoredBox(color: Color(0x47101218)),
+            ),
+          ),
+          Material(
+            key: const ValueKey('minimap-expanded-card'),
+            color: Colors.white,
+            surfaceTintColor: Colors.white,
+            elevation: 8,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Color(0xFFE3E3E6)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: panel.width,
+              height: panel.height,
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: CanvasMinimapOverlay._semiHeaderHeight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 6),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Canvas map',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1D1D1F),
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: widget.onFitAll,
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.standard,
+                              minimumSize: const Size(56, 48),
+                              foregroundColor: const Color(0xFF1D1D1F),
+                            ),
+                            child: const Text('Fit all'),
+                          ),
+                          TextButton(
+                            onPressed: widget.onHome,
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.standard,
+                              minimumSize: const Size(56, 48),
+                              foregroundColor: const Color(0xFF1D1D1F),
+                            ),
+                            child: const Text('Home'),
+                          ),
+                          IconButton(
+                            key: const ValueKey('minimap-collapse'),
+                            tooltip: 'Collapse canvas map',
+                            style: IconButton.styleFrom(
+                              visualDensity: VisualDensity.standard,
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: widget.onCollapse,
+                            icon: const Icon(
+                              Icons.close_fullscreen,
+                              color: Color(0xFF1D1D1F),
+                              semanticLabel: 'Collapse canvas map',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  Expanded(
+                    child: ColoredBox(
+                      color: const Color(0xFFFAFBFE),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: _buildMapSurface(
+                              key: const ValueKey('minimap-expanded-surface'),
+                              size: mapSize,
+                              drawPins: false,
+                              animateBounce: false,
+                            ),
+                          ),
+                          for (final pin in widget.snapshot.pins)
+                            Positioned(
+                              left: (pin.nx * mapSize.width - 66)
+                                  .clamp(4.0, math.max(4.0, mapSize.width - 136)),
+                              top: (pin.ny * mapSize.height - 24)
+                                  .clamp(4.0, math.max(4.0, mapSize.height - 52)),
+                              child: Tooltip(
+                                message: 'Jump to bookmark ${pin.name}',
+                                child: Semantics(
+                                  button: true,
+                                  label: 'Jump to bookmark ${pin.name}',
+                                  excludeSemantics: true,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () {
+                                      widget.onJumpBookmark(pin.bookmarkIndex);
+                                      widget.onCollapse();
+                                    },
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                                      child: Center(
+                                        child: Container(
+                                          constraints: const BoxConstraints(maxWidth: 132),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF3F51B5),
+                                            borderRadius: BorderRadius.circular(999),
+                                            boxShadow: const [
+                                              BoxShadow(
+                                                color: Color(0x333F51B5),
+                                                blurRadius: 6,
+                                                offset: Offset(0, 2),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Text(
+                                            pin.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MinimapPainter extends CustomPainter {
+  const _MinimapPainter({required this.snapshot, required this.drawPins});
+
+  final core.MinimapSnapshot snapshot;
+  final bool drawPins;
+
+  static ui.Rect _markRect(rust_scene.MinimapMark mark, Size size) {
+    final l = mark.left * size.width;
+    final t = mark.top * size.height;
+    final r = mark.right * size.width;
+    final b = mark.bottom * size.height;
+    final w = math.max(2.0, r - l);
+    final h = math.max(2.0, b - t);
+    final cx = (l + r) / 2;
+    final cy = (t + b) / 2;
+    return ui.Rect.fromCenter(center: Offset(cx, cy), width: w, height: h);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (final mark in snapshot.marks) {
+      if (!mark.isHighlighter) continue;
+      paint.color = Color(mark.color).withValues(alpha: 0.35);
+      canvas.drawRect(_markRect(mark, size), paint);
+    }
+    for (final mark in snapshot.marks) {
+      if (mark.isHighlighter) continue;
+      paint.color = Color(mark.color).withValues(alpha: 0.88);
+      canvas.drawRect(_markRect(mark, size), paint);
+    }
+
+    if (drawPins) {
+      final dotFill = Paint()..color = const Color(0xFF3F51B5);
+      final dotRing = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0;
+      for (final pin in snapshot.pins) {
+        final center = Offset(pin.nx * size.width, pin.ny * size.height);
+        canvas.drawCircle(center, 3.0, dotFill);
+        canvas.drawCircle(center, 3.0, dotRing);
+      }
+    }
+
+    final vpL = snapshot.vpLeft * size.width;
+    final vpT = snapshot.vpTop * size.height;
+    final vpR = snapshot.vpRight * size.width;
+    final vpB = snapshot.vpBottom * size.height;
+    final vpW = math.max(8.0, vpR - vpL);
+    final vpH = math.max(8.0, vpB - vpT);
+    final vpRect = ui.Rect.fromCenter(
+      center: Offset((vpL + vpR) / 2, (vpT + vpB) / 2),
+      width: vpW,
+      height: vpH,
+    );
+    canvas.drawRect(
+      vpRect,
+      Paint()..color = const Color(0x143F51B5),
+    );
+    canvas.drawRect(
+      vpRect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = const Color(0xFF3F51B5),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MinimapPainter oldDelegate) =>
+      oldDelegate.snapshot.rev != snapshot.rev || oldDelegate.drawPins != drawPins;
+}

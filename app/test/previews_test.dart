@@ -70,7 +70,7 @@ void main() {
     // Newer version gives newerVersion status.
     final newerPath = '${root.path}/newer.cnvl';
     final newerBytes = await File(path).readAsBytes();
-    newerBytes[4] = 3;
+    newerBytes[4] = 99;
     newerBytes[5] = 0;
     File(newerPath).writeAsBytesSync(newerBytes, flush: true);
     expect((await cache.getPreview(newerPath)).status, PreviewStatus.newerVersion);

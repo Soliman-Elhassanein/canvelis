@@ -85,7 +85,7 @@ impl CanvasPos {
         })
     }
 
-    fn shifted_from_level(&self, delta: [f64; 2], level: i64) -> Self {
+    pub(crate) fn shifted_from_level(&self, delta: [f64; 2], level: i64) -> Self {
         assert!(delta.iter().all(|distance| distance.is_finite()));
         if delta == [0.0; 2] { return self.clone(); }
         let terms = delta.map(|distance| {
