@@ -25,6 +25,7 @@ import 'screens/first_run.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'trash_store.dart';
 
 String? launchCanvasPath(List<String> args) =>
     args.isNotEmpty && args.first.isNotEmpty ? args.first : null;
@@ -205,6 +206,7 @@ class CanvelisApp extends StatefulWidget {
     this.pickCanvasFile,
     this.isFolderReadable,
     this.journalDirectory,
+    this.trashStore,
     this.inkLayer = true,
   });
 
@@ -216,6 +218,7 @@ class CanvelisApp extends StatefulWidget {
   final Future<String?> Function()? pickCanvasFile;
   final bool Function(String path)? isFolderReadable;
   final String? journalDirectory;
+  final TrashStore? trashStore;
   final bool inkLayer;
 
   @override
@@ -477,6 +480,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       initialFolder: _currentFolder ?? folder,
       settings: _settings,
       previewCache: widget.previewCache,
+      trashStore: widget.trashStore,
       refreshToken: _refreshToken,
       onOpenCanvas: _openCanvasPath,
       onNewCanvas: _createNewCanvas,

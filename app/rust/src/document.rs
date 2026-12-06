@@ -48,6 +48,16 @@ pub(crate) fn classify(bytes: &[u8]) -> DocumentClass {
         Err(_) => DocumentClass::Corrupt,
     }
 }
+
+/// Returns a copy of readable bytes with the 16-byte canvas identity replaced.
+pub(crate) fn replace_canvas_id(bytes: &[u8], new_id: &[u8]) -> Option<Vec<u8>> {
+    if new_id.len() != ID_BYTES || classify(bytes) != DocumentClass::Readable {
+        return None;
+    }
+    let mut out = bytes.to_vec();
+    out[6..6 + ID_BYTES].copy_from_slice(new_id);
+    Some(out)
+}
 const ID_BYTES: usize = 16;
 const MAX_CELL_BYTES: usize = 1 << 20;
 const MAX_LEVEL: i64 = 4096;
@@ -539,5 +549,31 @@ mod tests {
             let bytes = serialize(&tiles, &good_cam, &[1_u8; ID_BYTES]).unwrap();
             assert!(parse(&bytes).is_ok(), "zoom {good_zoom} should be accepted");
         }
+    }
+
+    #[test]
+    fn replace_canvas_id_updates_readable_v1_and_v2_and_skips_invalid() {
+        let (tiles, camera) = sample();
+        let old_id = [1_u8; ID_BYTES];
+        let new_id = [42_u8; ID_BYTES];
+
+        let v2_bytes = serialize(&tiles, &camera, &old_id).unwrap();
+        let reid_v2 = replace_canvas_id(&v2_bytes, &new_id).unwrap();
+        assert_ne!(reid_v2, v2_bytes);
+        let (parsed_id_v2, _, parsed_tiles_v2) = parse(&reid_v2).unwrap();
+        assert_eq!(parsed_id_v2, new_id);
+        assert_eq!(parsed_tiles_v2.len(), 1);
+        assert_eq!(parse(&v2_bytes).unwrap().0, old_id);
+
+        let v1_bytes = version_one(&tiles, &camera, &old_id);
+        let reid_v1 = replace_canvas_id(&v1_bytes, &new_id).unwrap();
+        let (parsed_id_v1, _, _) = parse(&reid_v1).unwrap();
+        assert_eq!(parsed_id_v1, new_id);
+
+        assert!(replace_canvas_id(b"corrupt", &new_id).is_none());
+        let mut newer = v2_bytes.clone();
+        newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+        assert!(replace_canvas_id(&newer, &new_id).is_none());
+        assert!(replace_canvas_id(&v2_bytes, &[7_u8; 15]).is_none());
     }
 }

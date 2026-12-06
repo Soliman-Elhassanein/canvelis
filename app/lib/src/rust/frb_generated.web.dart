@@ -121,6 +121,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh dco_decode_mesh(dynamic raw);
 
   @protected
+  MovePathOut dco_decode_move_path_out(dynamic raw);
+
+  @protected
+  MovePathStatus dco_decode_move_path_status(dynamic raw);
+
+  @protected
   OpenFileOut dco_decode_open_file_out(dynamic raw);
 
   @protected
@@ -152,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
@@ -310,6 +319,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh sse_decode_mesh(SseDeserializer deserializer);
 
   @protected
+  MovePathOut sse_decode_move_path_out(SseDeserializer deserializer);
+
+  @protected
+  MovePathStatus sse_decode_move_path_status(SseDeserializer deserializer);
+
+  @protected
   OpenFileOut sse_decode_open_file_out(SseDeserializer deserializer);
 
   @protected
@@ -347,6 +362,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
@@ -535,6 +553,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
 
   @protected
+  void sse_encode_move_path_out(MovePathOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_move_path_status(
+    MovePathStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_open_file_out(OpenFileOut self, SseSerializer serializer);
 
   @protected
@@ -581,6 +608,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_list_style_run(

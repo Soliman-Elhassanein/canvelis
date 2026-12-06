@@ -1,0 +1,569 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../canvas_folder.dart';
+import '../previews.dart';
+import '../settings.dart';
+import '../trash_store.dart';
+import 'canvases.dart';
+
+class TrashScreen extends StatefulWidget {
+  const TrashScreen({
+    super.key,
+    required this.rootPath,
+    required this.trashStore,
+    this.previewCache,
+    this.highlighterOverlap = HighlighterOverlap.blend,
+  });
+
+  final String rootPath;
+  final TrashStore trashStore;
+  final PreviewCache? previewCache;
+  final HighlighterOverlap highlighterOverlap;
+
+  @override
+  State<TrashScreen> createState() => _TrashScreenState();
+}
+
+enum _RowTapChoice { restore, deleteForever }
+
+class _TrashScreenState extends State<TrashScreen> {
+  late final PreviewCache _previews = widget.previewCache ?? PreviewCache();
+  List<TrashItem> _items = const [];
+  final Map<String, PreviewResult> _previewById = {};
+  bool _loading = true;
+  bool _busy = false;
+  bool _changed = false;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadTrash(showSpinner: true));
+  }
+
+  Future<void> _loadTrash({bool showSpinner = false}) async {
+    final gen = ++_generation;
+    if (mounted && (showSpinner || _items.isEmpty)) {
+      setState(() => _loading = true);
+    }
+    try {
+      final items = await widget.trashStore.list(widget.rootPath);
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+      unawaited(_loadPreviews(items, gen));
+    } catch (error) {
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _items = const [];
+        _loading = false;
+      });
+      _showMessage("Couldn't read Trash: $error");
+    }
+  }
+
+  Future<void> _loadPreviews(List<TrashItem> items, int gen) async {
+    for (final item in items) {
+      if (!mounted || gen != _generation) return;
+      if (item.kind != TrashItemKind.canvas) continue;
+      final preview = await _previews.getPreview(
+        item.payloadPath,
+        overlap: widget.highlighterOverlap,
+      );
+      if (!mounted || gen != _generation) return;
+      setState(() => _previewById[item.id] = preview);
+    }
+  }
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _restoreItem(TrashItem item) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await widget.trashStore.restore(widget.rootPath, item.id);
+      _changed = true;
+      _previewById.remove(item.id);
+      await _loadTrash();
+      if (!mounted) return;
+      final display = item.kind == TrashItemKind.canvas
+          ? CanvasFolder.stripCanvasExtension(res.finalName)
+          : res.finalName;
+      _showMessage(res.renamedOnCollision
+          ? 'Restored "$display" to ${item.originalLocationLabel}.'
+          : 'Restored "${item.displayName}".');
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't restore \"${item.displayName}\": $error");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmDeleteItem(TrashItem item) async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _PermanentDeleteDialog(
+        title: 'Delete permanently?',
+        body: '"${item.displayName}" will be permanently deleted from your device. '
+            'This cannot be undone.',
+        confirmLabel: 'Delete permanently',
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.trashStore.deletePermanently(widget.rootPath, item.id);
+      _changed = true;
+      _previewById.remove(item.id);
+      await _loadTrash();
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't permanently delete \"${item.displayName}\": $error");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmEmptyTrash() async {
+    if (_busy || _items.isEmpty) return;
+    final count = _items.length;
+    final body = count == 1
+        ? '1 item in Trash will be permanently deleted from your device. This cannot be undone.'
+        : 'All $count items in Trash will be permanently deleted from your device. This cannot be undone.';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _PermanentDeleteDialog(
+        title: 'Empty Trash?',
+        body: body,
+        confirmLabel: 'Empty Trash',
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.trashStore.emptyTrash(widget.rootPath);
+      _changed = true;
+      _previewById.clear();
+      await _loadTrash();
+    } catch (error) {
+      if (mounted) _showMessage("Couldn't empty Trash: $error");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _onTapRow(TrashItem item) async {
+    if (_busy) return;
+    final choice = await showDialog<_RowTapChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
+        content: Text(
+          item.kind == TrashItemKind.canvas
+              ? 'Canvases in Trash cannot be opened for drawing. Restore it to open it again.'
+              : 'Folders in Trash cannot be browsed here. Restore it to open it again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(64, 48),
+            ),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFB3261E),
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(80, 48),
+            ),
+            child: const Text('Delete permanently'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.restore),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF3F51B5),
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(80, 48),
+            ),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == _RowTapChoice.restore) {
+      await _restoreItem(item);
+    } else {
+      await _confirmDeleteItem(item);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 600;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_changed);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          foregroundColor: const Color(0xFF1D1D1F),
+          elevation: 0,
+          scrolledUnderElevation: 1,
+          leading: IconButton(
+            tooltip: 'Back',
+            style: IconButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(48, 48),
+            ),
+            icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to canvases'),
+            onPressed: () => Navigator.of(context).pop(_changed),
+          ),
+          title: const Text('Trash', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Tooltip(
+                message: 'Empty Trash',
+                child: Semantics(
+                  button: true,
+                  label: 'Empty Trash',
+                  child: OutlinedButton.icon(
+                    onPressed: _items.isEmpty || _busy ? null : _confirmEmptyTrash,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB3261E),
+                      side: BorderSide(
+                        color: _items.isEmpty
+                            ? const Color(0xFFE3E3E6)
+                            : const Color(0xFFEBC3C0),
+                      ),
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.delete_forever_outlined, size: 18),
+                    label: Text(compact ? 'Empty' : 'Empty Trash'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              const Divider(height: 1, color: Color(0xFFE3E3E6)),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 960),
+                    child: _buildBody(compact),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(bool compact) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_items.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.delete_outline, size: 42, color: Color(0xFF5F6368)),
+              SizedBox(height: 12),
+              Text(
+                'Trash is empty',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1D1D1F),
+                ),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Deleted folders and canvases stay here for 30 days before permanent removal.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: _items.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF4F4F6),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE3E3E6)),
+            ),
+            child: const Text(
+              'Items in Trash stay here for 30 days, then are removed permanently.',
+              style: TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+            ),
+          );
+        }
+        final item = _items[index - 1];
+        return _TrashRow(
+          item: item,
+          preview: _previewById[item.id],
+          compact: compact,
+          disabled: _busy,
+          onTap: () => _onTapRow(item),
+          onRestore: () => _restoreItem(item),
+          onDeleteForever: () => _confirmDeleteItem(item),
+        );
+      },
+    );
+  }
+}
+
+class _TrashRow extends StatelessWidget {
+  const _TrashRow({
+    required this.item,
+    required this.preview,
+    required this.compact,
+    required this.disabled,
+    required this.onTap,
+    required this.onRestore,
+    required this.onDeleteForever,
+  });
+
+  final TrashItem item;
+  final PreviewResult? preview;
+  final bool compact;
+  final bool disabled;
+  final VoidCallback onTap;
+  final VoidCallback onRestore;
+  final VoidCallback onDeleteForever;
+
+  @override
+  Widget build(BuildContext context) {
+    final isFolder = item.kind == TrashItemKind.folder;
+    final kindLabel = isFolder ? 'Folder' : 'Canvas';
+    final expiresSoon = item.daysLeft <= 1;
+
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: Color(0xFFE3E3E6)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                button: true,
+                label: 'Trashed $kindLabel ${item.displayName}, '
+                    'from ${item.originalLocationLabel}, ${item.expiryLabel}',
+                child: InkWell(
+                  onTap: disabled ? null : onTap,
+                  borderRadius: const BorderRadius.horizontal(left: Radius.circular(10)),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 84),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                      child: Row(
+                        children: [
+                          if (isFolder)
+                            Container(
+                              width: 50,
+                              height: 64,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF4F4F6),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFFE3E3E6)),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.folder_outlined,
+                                size: 24,
+                                color: Color(0xFF3F51B5),
+                              ),
+                            )
+                          else
+                            CanvasPreviewTile(kind: FolderEntryKind.canvas, preview: preview),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  item.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1D1D1F),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '$kindLabel · From ${item.originalLocationLabel}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF5F6368),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  item.expiryLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: expiresSoon ? FontWeight.w600 : FontWeight.w400,
+                                    color: expiresSoon
+                                        ? const Color(0xFF8C1D18)
+                                        : const Color(0xFF5F6368),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (compact)
+              IconButton(
+                tooltip: 'Restore ${item.displayName}',
+                style: IconButton.styleFrom(
+                  foregroundColor: const Color(0xFF3F51B5),
+                  visualDensity: VisualDensity.standard,
+                  minimumSize: const Size(48, 48),
+                ),
+                icon: Icon(Icons.restore, semanticLabel: 'Restore ${item.displayName}'),
+                onPressed: disabled ? null : onRestore,
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Tooltip(
+                  message: 'Restore ${item.displayName}',
+                  child: Semantics(
+                    button: true,
+                    label: 'Restore ${item.displayName}',
+                    child: OutlinedButton.icon(
+                      onPressed: disabled ? null : onRestore,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1D1D1F),
+                        side: const BorderSide(color: Color(0xFFE3E3E6)),
+                        visualDensity: VisualDensity.standard,
+                        minimumSize: const Size(48, 48),
+                      ),
+                      icon: const Icon(Icons.restore, size: 18),
+                      label: const Text('Restore'),
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: IconButton(
+                tooltip: 'Delete ${item.displayName} permanently',
+                style: IconButton.styleFrom(
+                  foregroundColor: const Color(0xFFB3261E),
+                  visualDensity: VisualDensity.standard,
+                  minimumSize: const Size(48, 48),
+                ),
+                icon: Icon(
+                  Icons.delete_forever_outlined,
+                  semanticLabel: 'Delete ${item.displayName} permanently',
+                ),
+                onPressed: disabled ? null : onDeleteForever,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PermanentDeleteDialog extends StatelessWidget {
+  const _PermanentDeleteDialog({
+    required this.title,
+    required this.body,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String body;
+  final String confirmLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.standard,
+            minimumSize: const Size(68, 48),
+          ),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFB3261E),
+            visualDensity: VisualDensity.standard,
+            minimumSize: const Size(96, 48),
+          ),
+          child: Text(confirmLabel),
+        ),
+      ],
+    );
+  }
+}
