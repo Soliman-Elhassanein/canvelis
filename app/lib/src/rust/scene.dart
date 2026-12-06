@@ -7,6 +7,44 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'stroke.dart';
 
+class MinimapStroke {
+  /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
+  final Float32List points;
+  final int color;
+  final bool isHighlighter;
+
+  /// Mean stroke width as a fraction of the minimap extent width.
+  final double widthNorm;
+  final int group;
+
+  const MinimapStroke({
+    required this.points,
+    required this.color,
+    required this.isHighlighter,
+    required this.widthNorm,
+    required this.group,
+  });
+
+  @override
+  int get hashCode =>
+      points.hashCode ^
+      color.hashCode ^
+      isHighlighter.hashCode ^
+      widthNorm.hashCode ^
+      group.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapStroke &&
+          runtimeType == other.runtimeType &&
+          points == other.points &&
+          color == other.color &&
+          isHighlighter == other.isHighlighter &&
+          widthNorm == other.widthNorm &&
+          group == other.group;
+}
+
 /// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
 /// run; every highlighter stroke gets its own, so it can be blended as one layer.
 class StyleRun {

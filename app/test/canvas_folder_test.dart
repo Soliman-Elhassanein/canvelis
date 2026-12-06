@@ -61,7 +61,7 @@ void main() {
     corrupt.setLastModifiedSync(DateTime.utc(2026, 1, 3));
 
     final futureBytes = Uint8List.fromList(await validBytes());
-    futureBytes[4] = 3;
+    futureBytes[4] = 99;
     futureBytes[5] = 0;
     final future = File('${canvasRoot.path}/Future.cnvl')..writeAsBytesSync(futureBytes);
     future.setLastModifiedSync(DateTime.utc(2026, 1, 4));

@@ -28,6 +28,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  BookmarkOut dco_decode_bookmark_out(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -91,7 +94,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<BookmarkOut> dco_decode_list_bookmark_out(dynamic raw);
+
+  @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
+
+  @protected
+  List<MinimapPin> dco_decode_list_minimap_pin(dynamic raw);
+
+  @protected
+  List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw);
 
   @protected
   List<PreviewStroke> dco_decode_list_preview_stroke(dynamic raw);
@@ -119,6 +131,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Mesh dco_decode_mesh(dynamic raw);
+
+  @protected
+  MinimapPin dco_decode_minimap_pin(dynamic raw);
+
+  @protected
+  MinimapSnapshot dco_decode_minimap_snapshot(dynamic raw);
+
+  @protected
+  MinimapStroke dco_decode_minimap_stroke(dynamic raw);
 
   @protected
   MovePathOut dco_decode_move_path_out(dynamic raw);
@@ -220,6 +241,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  BookmarkOut sse_decode_bookmark_out(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -287,7 +311,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<BookmarkOut> sse_decode_list_bookmark_out(SseDeserializer deserializer);
+
+  @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
+
+  @protected
+  List<MinimapPin> sse_decode_list_minimap_pin(SseDeserializer deserializer);
+
+  @protected
+  List<MinimapStroke> sse_decode_list_minimap_stroke(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<PreviewStroke> sse_decode_list_preview_stroke(
@@ -317,6 +352,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Mesh sse_decode_mesh(SseDeserializer deserializer);
+
+  @protected
+  MinimapPin sse_decode_minimap_pin(SseDeserializer deserializer);
+
+  @protected
+  MinimapSnapshot sse_decode_minimap_snapshot(SseDeserializer deserializer);
+
+  @protected
+  MinimapStroke sse_decode_minimap_stroke(SseDeserializer deserializer);
 
   @protected
   MovePathOut sse_decode_move_path_out(SseDeserializer deserializer);
@@ -424,6 +468,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bookmark_out(BookmarkOut self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -502,8 +549,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_bookmark_out(
+    List<BookmarkOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_check_result(
     List<CheckResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_minimap_pin(
+    List<MinimapPin> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_minimap_stroke(
+    List<MinimapStroke> self,
     SseSerializer serializer,
   );
 
@@ -551,6 +616,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_minimap_pin(MinimapPin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_minimap_snapshot(
+    MinimapSnapshot self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_minimap_stroke(MinimapStroke self, SseSerializer serializer);
 
   @protected
   void sse_encode_move_path_out(MovePathOut self, SseSerializer serializer);
