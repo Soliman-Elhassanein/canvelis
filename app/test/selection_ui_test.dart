@@ -1,0 +1,206 @@
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Color and brush of every committed run, in draw order.
+List<(int, bool)> committedRuns(Size size) {
+  core.invalidateTiles();
+  final frame = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16_667));
+  return [
+    for (final tile in frame.tiles)
+      for (final run in tile.changedStyles ?? const <Never>[]) (run.color, run.isHighlighter),
+  ];
+}
+
+Finder get bar => find.byType(SelectionActionBar);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late DeviceSettings saved;
+
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    saved = settings;
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(
+      home: CanvasScreen(inkLayer: false, settings: settings, onUpdateSettings: (next) async => saved = next),
+    ));
+    await tester.pump();
+  }
+
+  Future<void> path(WidgetTester tester, List<Offset> points) async {
+    final gesture = await tester.startGesture(points.first, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    for (final p in points.skip(1)) {
+      await gesture.moveTo(p);
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+  }
+
+  /// Draws a pen line, then lassoes it with the Select tool.
+  Future<void> drawAndSelect(WidgetTester tester, Offset from, Offset to) async {
+    await path(tester, [from, Offset.lerp(from, to, 0.5)!, to]);
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    final r = Rect.fromPoints(from, to).inflate(20);
+    await path(tester, [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft.translate(0, 1)]);
+  }
+
+  const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left);
+  const desktop = Size(1440, 900);
+
+  testWidgets('Select button chooses lasso or rectangle and remembers it', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, desktop, settings);
+    expect(find.bySemanticsLabel(RegExp(r'^Select, lasso')), findsOneWidget);
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    expect(find.byType(SelectModePopover), findsNothing, reason: 'the first tap only selects the tool');
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    expect(find.byType(SelectModePopover), findsOneWidget);
+    final rectangle = find.bySemanticsLabel('Select with Rectangle');
+    expect(tester.getSize(rectangle).height, greaterThanOrEqualTo(48));
+    await tester.tap(rectangle);
+    await tester.pump();
+    expect(find.byType(SelectModePopover), findsNothing);
+    expect(saved.selectMode, core.SelectMode.rectangle);
+    expect(find.bySemanticsLabel(RegExp(r'^Select, rectangle')), findsOneWidget);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the action bar stays on screen and clear of the top card and dock', (tester) async {
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1180, 820), desktop]) {
+      for (final position in ToolPosition.values) {
+        await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position));
+        final c = size.center(Offset.zero);
+        // Near the top of the canvas, then in the middle, then near the bottom.
+        for (final y in [150.0, c.dy, size.height - 170]) {
+          if (y != 150) {
+            core.clearSelection();
+            await tester.tap(find.byTooltip('Pen'));
+            await tester.pump();
+          }
+          await drawAndSelect(tester, Offset(c.dx - 60, y), Offset(c.dx + 60, y));
+          final why = '$size, dock $position, line at $y';
+          expect(core.selectionCount(), 1, reason: why);
+          expect(bar, findsOneWidget, reason: why);
+          final rect = tester.getRect(bar);
+          expect(Offset.zero & size, _contains(rect), reason: why);
+          expect(rect.overlaps(tester.getRect(find.byType(CanvasTopBar))), isFalse, reason: why);
+          expect(rect.overlaps(tester.getRect(find.byType(CanvasToolDock))), isFalse, reason: why);
+          for (final button in tester.widgetList<IconButton>(find.descendant(of: bar, matching: find.byType(IconButton)))) {
+            expect(button.tooltip, isNotNull);
+          }
+          expect(tester.getSize(find.byTooltip('Clone (Ctrl+D)')).width, greaterThanOrEqualTo(48));
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('buttons and keys edit the selection; long press offers Paste once something is copied',
+    (tester) async {
+    await open(tester, desktop, settings);
+    await drawAndSelect(tester, const Offset(600, 450), const Offset(800, 450));
+    expect(core.selectionCount(), 1);
+    await tester.tap(find.byTooltip('Clone (Ctrl+D)'));
+    await tester.pump();
+    expect(core.selectionCount(), 1, reason: 'the clone is selected');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(core.selectionCount(), 0);
+    expect(bar, findsNothing);
+
+    // Long press on empty canvas: nothing copied yet, so no menu.
+    final empty = await tester.startGesture(const Offset(1000, 200), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 600));
+    await empty.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Paste'), findsNothing);
+
+    await path(tester, const [Offset(560, 400), Offset(840, 400), Offset(840, 500), Offset(560, 500), Offset(560, 401)]);
+    expect(core.selectionCount(), 2, reason: 'the original and the first clone, 24 px lower');
+    await tester.tap(find.byTooltip('Cut (Ctrl+X)'));
+    await tester.pump();
+    expect(core.selectionCount(), 0);
+    expect(core.canPaste(), isTrue);
+
+    final moved = await tester.startGesture(const Offset(1000, 200), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 100));
+    await moved.moveTo(const Offset(1020, 200));
+    await tester.pump(const Duration(milliseconds: 600));
+    await moved.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Paste'), findsNothing, reason: 'moving 8 px or more cancels the long press');
+    core.clearSelection();
+
+    final still = await tester.startGesture(const Offset(1000, 200), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Paste'), findsOneWidget);
+    await still.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Paste'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(core.selectionCount(), 2, reason: 'the pasted strokes are selected');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(core.selectionCount(), 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Pen with a selection recolors the selected pen strokes, not the pen', (tester) async {
+    await open(tester, desktop, settings);
+    await drawAndSelect(tester, const Offset(600, 450), const Offset(800, 450));
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.text('Selected pen strokes'), findsOneWidget);
+    expect(bar, findsNothing, reason: 'the bar hides while the controls are open');
+    expect(find.text('When highlighters overlap'), findsNothing);
+    await tester.tap(find.byTooltip('Red'));
+    await tester.pump();
+    expect(committedRuns(desktop), [(0xFFD93025, false)]);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.penColor, 0xFF202020, reason: 'the pen keeps its own color');
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(find.text('Selected highlighter strokes'), findsOneWidget);
+    await tester.tap(find.byTooltip('Green'));
+    await tester.pump();
+    expect(committedRuns(desktop), [(0xFFD93025, false)], reason: 'no highlighter strokes are selected');
+
+    core.clearSelection();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await path(tester, const [Offset(600, 600), Offset(700, 600), Offset(800, 600)]);
+    expect(committedRuns(desktop), [(0xFFD93025, false), (0xFF202020, false)],
+      reason: 'new writing uses the pen color from before the recolor');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+Matcher _contains(Rect inner) => predicate<Rect>(
+  (outer) => outer.contains(inner.topLeft) && outer.contains(inner.bottomRight - const Offset(0.01, 0.01)),
+  'contains $inner');

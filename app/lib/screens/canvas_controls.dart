@@ -119,6 +119,7 @@ class CanvasToolDock extends StatelessWidget {
     required this.onRedo,
     required this.pen,
     required this.highlighter,
+    this.selectMode = core.SelectMode.lasso,
     this.dockKey,
   });
 
@@ -127,6 +128,8 @@ class CanvasToolDock extends StatelessWidget {
   /// Color and width of the pen and the highlighter, shown on their buttons.
   final (int, double) pen;
   final (int, double) highlighter;
+  /// Shown on the Select button: a lasso or a rectangle.
+  final core.SelectMode selectMode;
   final bool canUndo;
   final bool canRedo;
   final ValueChanged<core.Tool> onSelectTool;
@@ -187,6 +190,9 @@ class CanvasToolDock extends StatelessWidget {
           ])
         else
           _toolButton(tool, icon, label, label),
+      _toolButton(core.Tool.select,
+        selectMode == core.SelectMode.lasso ? Icons.gesture : Icons.crop_free, 'Select',
+        'Select, ${selectMode.name}, tap again to choose lasso or rectangle'),
       _isVertical
           ? const SizedBox(width: 28, child: Divider(height: 8, color: Color(0xFFE3E3E6)))
           : const SizedBox(height: 28, child: VerticalDivider(width: 8, color: Color(0xFFE3E3E6))),
@@ -255,9 +261,12 @@ class DrawingStylePopover extends StatelessWidget {
     required this.onChanged,
     required this.overlap,
     required this.onOverlapChanged,
+    this.forSelection = false,
   });
 
   final BrushPresets presets;
+  /// Edits the selected strokes of this kind instead of the tool: retitled, no overlap choice.
+  final bool forSelection;
   final int color;
   final double width;
   final void Function(int color, double width) onChanged;
@@ -287,8 +296,9 @@ class DrawingStylePopover extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(children: [
-                Expanded(child: Text('$toolName color', style: _label)),
-                Container(
+                Expanded(child: Text(
+                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color', style: _label)),
+                if (!forSelection || presets.colors.any((entry) => entry.$2 == color)) Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: const Color(0xFFE8EAF6),
@@ -396,7 +406,7 @@ class DrawingStylePopover extends StatelessWidget {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF5F6368))),
                 ),
               ]),
-              if (presets.isHighlighter) ...[
+              if (presets.isHighlighter && !forSelection) ...[
                 const SizedBox(height: 4),
                 const Text('When highlighters overlap', style: _label),
                 DropdownButton<HighlighterOverlap>(
@@ -413,7 +423,7 @@ class DrawingStylePopover extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
               ],
-              ExcludeSemantics(
+              if (!forSelection) ExcludeSemantics(
                 child: Container(
                   height: 32,
                   decoration: BoxDecoration(
@@ -949,4 +959,106 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
       ),
     );
   }
+}
+
+/// Lasso or Rectangle, opened by tapping the active Select button.
+class SelectModePopover extends StatelessWidget {
+  const SelectModePopover({super.key, required this.mode, required this.onChanged});
+
+  final core.SelectMode mode;
+  final ValueChanged<core.SelectMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    surfaceTintColor: Colors.white,
+    elevation: 6,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: Color(0xFFE3E3E6)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Select with', style: DrawingStylePopover._label),
+        const SizedBox(height: 6),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (final (option, icon, label) in [
+            (core.SelectMode.lasso, Icons.gesture, 'Lasso'),
+            (core.SelectMode.rectangle, Icons.crop_free, 'Rectangle'),
+          ]) ...[
+            if (option == core.SelectMode.rectangle) const SizedBox(width: 4),
+            Semantics(
+              button: true,
+              selected: option == mode,
+              label: 'Select with $label',
+              excludeSemantics: true,
+              child: OutlinedButton.icon(
+                onPressed: () => onChanged(option),
+                icon: Icon(icon),
+                label: Text(label),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  backgroundColor: option == mode ? const Color(0xFFE8EAF6) : null,
+                  foregroundColor: option == mode ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+                  side: BorderSide(color: option == mode ? const Color(0xFF3F51B5) : const Color(0xFFE3E3E6)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      ]),
+    ),
+  );
+}
+
+/// Clone, Cut, Copy and Delete for the current selection.
+class SelectionActionBar extends StatelessWidget {
+  const SelectionActionBar({
+    super.key,
+    required this.count,
+    required this.onClone,
+    required this.onCut,
+    required this.onCopy,
+    required this.onDelete,
+  });
+
+  /// Bar size, for placing it: 4 buttons of 48 px, a divider and padding.
+  static const size = Size(4 * 48 + 9 + 8, 56);
+
+  final int count;
+  final VoidCallback onClone;
+  final VoidCallback onCut;
+  final VoidCallback onCopy;
+  final VoidCallback onDelete;
+
+  Widget _button(IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
+    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+    icon: Icon(icon, color: color ?? const Color(0xFF1D1D1F), semanticLabel: label),
+    tooltip: tooltip,
+    onPressed: onPressed,
+  );
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    surfaceTintColor: Colors.white,
+    elevation: 6,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: Color(0xFFE3E3E6)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        _button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone),
+        _button(Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut),
+        _button(Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy),
+        const SizedBox(height: 32, child: VerticalDivider(width: 9, color: Color(0xFFE3E3E6))),
+        _button(Icons.delete, 'Delete (Del)', 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
+          color: const Color(0xFFD93025)),
+      ]),
+    ),
+  );
 }

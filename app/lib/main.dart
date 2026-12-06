@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import 'canvas.dart';
 import 'canvas_folder.dart';
@@ -592,6 +593,15 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _inkWanted = false;
   core.Tool _tool = core.Tool.draw;
   bool _styleOpen = false;
+  /// Pen or Highlighter tapped while strokes are selected: its controls edit those strokes.
+  core.Tool? _restyleTool;
+  /// The last color and width picked for the selection; -1 is no color picked yet.
+  (int, double) _selectionStyle = (-1, 0);
+  bool _selectModeOpen = false;
+  Timer? _longPress;
+  Offset? _pressAt;
+  Offset? _lastPointer;
+  ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
   Future<void> _brushSaves = Future.value();
   double _smoothing = 0.5;
@@ -622,6 +632,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       onFirstPenLift: _onFirstPenLift,
     );
     core.setTool(tool: _tool);
+    core.setSelectMode(mode: _settings.selectMode);
     _pictures.overlap = _settings.highlighterOverlap;
     _applyBrushes();
     core.setSmoothing(strength: _smoothing);
@@ -863,22 +874,122 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   /// A tap on the drawing tool already in use opens or closes its color and size controls.
+  /// With strokes selected, Pen or Highlighter opens its controls for those strokes instead (FR-009),
+  /// and a tap on the Select tool in use opens Lasso / Rectangle.
   void _selectTool(core.Tool tool) {
-    if (tool == _tool && (tool == core.Tool.draw || tool == core.Tool.highlight)) {
-      setState(() => _styleOpen = !_styleOpen);
+    final brush = tool == core.Tool.draw || tool == core.Tool.highlight;
+    if (brush && core.selectionCount() > 0) {
+      setState(() {
+        _restyleTool = _restyleTool == tool ? null : tool;
+        _selectionStyle = (-1, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
+        _styleOpen = _selectModeOpen = false;
+      });
+      return;
+    }
+    if (tool == _tool && (brush || tool == core.Tool.select)) {
+      setState(() {
+        if (brush) _styleOpen = !_styleOpen;
+        if (!brush) _selectModeOpen = !_selectModeOpen;
+      });
       return;
     }
     core.setTool(tool: tool);
     setState(() {
       _tool = tool;
-      _styleOpen = false;
+      _styleOpen = _selectModeOpen = false;
+      _restyleTool = null;
     });
     _syncInk();
   }
 
   void _closeStyle() {
-    if (_styleOpen) setState(() => _styleOpen = false);
+    if (_styleOpen || _selectModeOpen || _restyleTool != null) {
+      setState(() {
+        _styleOpen = _selectModeOpen = false;
+        _restyleTool = null;
+      });
+    }
   }
+
+  void _setSelectMode(core.SelectMode mode) {
+    core.setSelectMode(mode: mode);
+    final next = _settings.copyWith(selectMode: mode);
+    setState(() {
+      _settings = next;
+      _selectModeOpen = false;
+    });
+    unawaited(_persistSettings(next));
+  }
+
+  /// Changes only what was just picked, so a size pick never recolors and a color pick never resizes.
+  void _restyle(int color, double width) {
+    final (oldColor, oldWidth) = _selectionStyle;
+    core.restyleSelection(highlighter: _restyleTool == core.Tool.highlight,
+      color: color == oldColor ? null : color, widthPx: width == oldWidth ? null : width);
+    setState(() => _selectionStyle = (color, width));
+    _autosave?.edited();
+  }
+
+  void _selectionAction(void Function() action) {
+    setState(action);
+    _closeStyle();
+    _autosave?.edited();
+  }
+
+  void _paste([Offset? at]) {
+    final point = at ?? _lastPointer ?? (_viewport ?? Size.zero).center(Offset.zero);
+    _selectionAction(() => core.paste(x: point.dx, y: point.dy));
+  }
+
+  /// A still press on the canvas outside the selection, with something to paste, offers Paste (Q6).
+  void _startLongPress(PointerDownEvent event) {
+    _longPress?.cancel();
+    final at = event.localPosition;
+    if (_tool != core.Tool.select || !core.canPaste() || (_selectionBox?.contains(at) ?? false)) return;
+    _pressAt = at;
+    _longPress = Timer(const Duration(milliseconds: 500), () async {
+      if (!mounted) return;
+      _drainQueue();
+      core.cancelStroke();
+      final paste = await showMenu<bool>(
+        context: context,
+        position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+        items: const [
+          PopupMenuItem(value: true, height: 48, child: Row(children: [
+            Icon(Icons.content_paste, semanticLabel: 'Paste'), SizedBox(width: 12), Text('Paste'),
+          ])),
+        ],
+      );
+      if (paste == true && mounted) _paste(at);
+    });
+  }
+
+  void _trackLongPress(PointerEvent event) {
+    final at = _pressAt;
+    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance >= 8)) {
+      _longPress?.cancel();
+      _pressAt = null;
+    }
+  }
+
+  Map<ShortcutActivator, VoidCallback> get _shortcuts => {
+    const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
+    const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
+    const SingleActivator(LogicalKeyboardKey.escape): () => setState(core.clearSelection),
+    const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
+    const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),
+    const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => _selectionAction(core.cloneSelection),
+    const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
+      if (core.canPaste()) _paste();
+    },
+    for (final (key, dx, dy) in [
+      (LogicalKeyboardKey.arrowLeft, -1.0, 0.0), (LogicalKeyboardKey.arrowRight, 1.0, 0.0),
+      (LogicalKeyboardKey.arrowUp, 0.0, -1.0), (LogicalKeyboardKey.arrowDown, 0.0, 1.0),
+    ]) ...{
+      SingleActivator(key): () => _selectionAction(() => core.nudgeSelection(dx: dx, dy: dy)),
+      SingleActivator(key, shift: true): () => _selectionAction(() => core.nudgeSelection(dx: dx * 10, dy: dy * 10)),
+    },
+  };
 
   /// The dock and the open style controls; a press anywhere else closes the controls and still
   /// reaches whatever was pressed, so a stroke started on the canvas is drawn. Presses inside a
@@ -976,6 +1087,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void dispose() {
     _zoomHideTimer?.cancel();
+    _longPress?.cancel();
     if (_brushSaveTimer?.isActive ?? false) {
       _brushSaveTimer!.cancel();
       _saveBrushes();
@@ -995,7 +1107,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   Widget build(BuildContext context) {
-    final screen = Scaffold(
+    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(autofocus: true, child: Scaffold(
       backgroundColor: Colors.white,
       body: LayoutBuilder(builder: (context, constraints) {
         final cutoffUs = _records.nowUs();
@@ -1079,6 +1191,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final dock = _styleRegion(CanvasToolDock(
           position: toolPosition,
           selectedTool: _tool,
+          selectMode: _settings.selectMode,
           canUndo: core.canUndo(),
           canRedo: core.canRedo(),
           pen: (_settings.penColor, _settings.penWidth),
@@ -1096,15 +1209,40 @@ class _CanvasScreenState extends State<CanvasScreen>
           },
         ));
         const dockReach = 64.0;
-        final highlighting = _tool == core.Tool.highlight;
-        final popover = DrawingStylePopover(
-          presets: highlighting ? DrawingPresets.highlighter : DrawingPresets.pen,
-          color: highlighting ? _settings.highlighterColor : _settings.penColor,
-          width: highlighting ? _settings.highlighterWidth : _settings.penWidth,
-          onChanged: _setBrush,
-          overlap: _settings.highlighterOverlap,
-          onOverlapChanged: _setOverlap,
-        );
+        final selected = core.selectionCount();
+        if (selected == 0) _restyleTool = null;
+        final restyling = _restyleTool;
+        final highlighting = (restyling ?? _tool) == core.Tool.highlight;
+        final Widget popover = _selectModeOpen
+            ? SelectModePopover(mode: _settings.selectMode, onChanged: _setSelectMode)
+            : DrawingStylePopover(
+                presets: highlighting ? DrawingPresets.highlighter : DrawingPresets.pen,
+                color: restyling != null ? _selectionStyle.$1
+                    : highlighting ? _settings.highlighterColor : _settings.penColor,
+                width: restyling != null ? _selectionStyle.$2
+                    : highlighting ? _settings.highlighterWidth : _settings.penWidth,
+                onChanged: restyling != null ? _restyle : _setBrush,
+                overlap: _settings.highlighterOverlap,
+                onOverlapChanged: _setOverlap,
+                forSelection: restyling != null,
+              );
+        final popoverOpen = _styleOpen || _selectModeOpen || restyling != null;
+        final box = frame.selection?.bounds;
+        _selectionBox = box != null && box.length == 4 ? ui.Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
+        final selectionBox = _selectionBox;
+        final dragging = frame.selection?.pivot.isNotEmpty ?? false;
+        Offset? barAt;
+        if (selectionBox != null && !dragging && !popoverOpen) {
+          const bar = SelectionActionBar.size;
+          final minX = leftSafe + 8 + (toolPosition == ToolPosition.left ? dockReach : 0);
+          final maxX = viewport.width - rightSafe - 8 - bar.width - (toolPosition == ToolPosition.right ? dockReach : 0);
+          final minY = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
+          final maxY = viewport.height - bottomSafe - bar.height - (toolPosition == ToolPosition.bottom ? dockReach : 0);
+          final above = selectionBox.top - selectionRotateHandle - 16 - 8 - bar.height;
+          final y = above >= minY ? above : selectionBox.bottom + 16;
+          barAt = Offset((selectionBox.center.dx - bar.width / 2).clamp(minX, math.max(minX, maxX)),
+            y.clamp(minY, math.max(minY, maxY)));
+        }
 
         return Stack(children: [
           Positioned.fill(child: Listener(
@@ -1112,18 +1250,25 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerDown: (event) {
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.down, arrival);
+              _lastPointer = event.localPosition;
+              _startLongPress(event);
             },
             onPointerMove: (event) {
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.move, arrival);
+              _lastPointer = event.localPosition;
+              _trackLongPress(event);
             },
+            onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.up, arrival);
+              _trackLongPress(event);
             },
             onPointerCancel: (event) {
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.cancel, arrival);
+              _trackLongPress(event);
             },
             onPointerSignal: (event) {
               final arrival = _records.nowUs();
@@ -1205,7 +1350,36 @@ class _CanvasScreenState extends State<CanvasScreen>
               right: rightSafe,
               child: Align(alignment: Alignment.bottomCenter, child: dock),
             ),
-          if (_styleOpen)
+          if (selectionBox != null && !dragging) ...[
+            for (final (at, label) in [
+              (selectionBox.topLeft, 'Resize from top left corner'),
+              (selectionBox.topRight, 'Resize from top right corner'),
+              (selectionBox.bottomRight, 'Resize from bottom right corner'),
+              (selectionBox.bottomLeft, 'Resize from bottom left corner'),
+              (selectionBox.center, 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
+              (selectionBox.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
+            ])
+              Positioned(
+                left: at.dx - 24,
+                top: at.dy - 24,
+                width: 48,
+                height: 48,
+                child: IgnorePointer(child: Semantics(container: true, label: label, child: const SizedBox.expand())),
+              ),
+          ],
+          if (barAt case final at?)
+            Positioned(
+              left: at.dx,
+              top: at.dy,
+              child: SelectionActionBar(
+                count: selected,
+                onClone: () => _selectionAction(core.cloneSelection),
+                onCut: () => _selectionAction(core.cutSelection),
+                onCopy: core.copySelection,
+                onDelete: () => _selectionAction(core.deleteSelection),
+              ),
+            ),
+          if (popoverOpen)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
               right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
@@ -1232,7 +1406,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           ),
         ]);
       }),
-    );
+    )));
 
     if (widget.onBack == null) return screen;
     return PopScope(

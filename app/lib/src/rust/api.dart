@@ -10,10 +10,10 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `brush`, `core`, `erase_to`, `idle`, `open_decoded`, `rename_out`, `scene_document`, `start_erase`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Erasing`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_redo`, `can_undo`, `cancel_stroke`, `default`, `defer_meshes`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `open_document`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `save_document`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
+// These functions are ignored because they are not marked as `pub`: `brush`, `copied`, `core`, `drag_amount`, `erase_to`, `finish_select`, `idle`, `open_decoded`, `paste_strokes`, `record`, `rename_out`, `scene_document`, `selection_box`, `selection_out`, `start_erase`, `start_select`, `transform_selection`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Drag`, `Erasing`, `Selecting`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_paste`, `can_redo`, `can_undo`, `cancel_stroke`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_selection`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `restyle_selection`, `save_document`, `selection_count`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -99,6 +99,39 @@ void redo() => RustLib.instance.api.crateApiRedo();
 bool canUndo() => RustLib.instance.api.crateApiCanUndo();
 
 bool canRedo() => RustLib.instance.api.crateApiCanRedo();
+
+void setSelectMode({required SelectMode mode}) =>
+    RustLib.instance.api.crateApiSetSelectMode(mode: mode);
+
+void clearSelection() => RustLib.instance.api.crateApiClearSelection();
+
+int selectionCount() => RustLib.instance.api.crateApiSelectionCount();
+
+bool canPaste() => RustLib.instance.api.crateApiCanPaste();
+
+void deleteSelection() => RustLib.instance.api.crateApiDeleteSelection();
+
+void cutSelection() => RustLib.instance.api.crateApiCutSelection();
+
+void copySelection() => RustLib.instance.api.crateApiCopySelection();
+
+void cloneSelection() => RustLib.instance.api.crateApiCloneSelection();
+
+void paste({required double x, required double y}) =>
+    RustLib.instance.api.crateApiPaste(x: x, y: y);
+
+void nudgeSelection({required double dx, required double dy}) =>
+    RustLib.instance.api.crateApiNudgeSelection(dx: dx, dy: dy);
+
+void restyleSelection({
+  required bool highlighter,
+  int? color,
+  double? widthPx,
+}) => RustLib.instance.api.crateApiRestyleSelection(
+  highlighter: highlighter,
+  color: color,
+  widthPx: widthPx,
+);
 
 FrameOut frame({
   required double width,
@@ -233,6 +266,7 @@ class FrameOut {
   final Transform? activeTransform;
   final ScreenPoint? activeTip;
   final ScreenPoint? activeLast;
+  final SelectionOut? selection;
 
   const FrameOut({
     required this.tiles,
@@ -241,6 +275,7 @@ class FrameOut {
     this.activeTransform,
     this.activeTip,
     this.activeLast,
+    this.selection,
   });
 
   @override
@@ -250,7 +285,8 @@ class FrameOut {
       activeStyle.hashCode ^
       activeTransform.hashCode ^
       activeTip.hashCode ^
-      activeLast.hashCode;
+      activeLast.hashCode ^
+      selection.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -262,7 +298,8 @@ class FrameOut {
           activeStyle == other.activeStyle &&
           activeTransform == other.activeTransform &&
           activeTip == other.activeTip &&
-          activeLast == other.activeLast;
+          activeLast == other.activeLast &&
+          selection == other.selection;
 }
 
 class OpenFileOut {
@@ -366,4 +403,64 @@ class ScreenPoint {
           y == other.y;
 }
 
-enum Tool { draw, highlight, erasePart, eraseStroke }
+enum SelectMode { lasso, rectangle }
+
+/// What the Select tool shows this frame (contracts/core-api.md).
+class SelectionOut {
+  /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
+  final Float32List outline;
+
+  /// The selection box (left, top, right, bottom) in screen pixels, padded to at least
+  /// `SELECTION_MIN_PX`, before the live drag; empty when nothing is selected. Handles sit on its
+  /// corners, its center (move) and `ROTATE_HANDLE_PX` above its top edge (rotate).
+  final Float32List bounds;
+
+  /// The dragged strokes in pixels around `pivot`, sent on the first frame of a drag only.
+  final Mesh? mesh;
+  final List<StyleRun>? styles;
+
+  /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
+  /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
+  final Float32List pivot;
+  final double scale;
+  final double angle;
+  final Float32List moved;
+
+  const SelectionOut({
+    required this.outline,
+    required this.bounds,
+    this.mesh,
+    this.styles,
+    required this.pivot,
+    required this.scale,
+    required this.angle,
+    required this.moved,
+  });
+
+  @override
+  int get hashCode =>
+      outline.hashCode ^
+      bounds.hashCode ^
+      mesh.hashCode ^
+      styles.hashCode ^
+      pivot.hashCode ^
+      scale.hashCode ^
+      angle.hashCode ^
+      moved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SelectionOut &&
+          runtimeType == other.runtimeType &&
+          outline == other.outline &&
+          bounds == other.bounds &&
+          mesh == other.mesh &&
+          styles == other.styles &&
+          pivot == other.pivot &&
+          scale == other.scale &&
+          angle == other.angle &&
+          moved == other.moved;
+}
+
+enum Tool { draw, highlight, erasePart, eraseStroke, select }
