@@ -403,7 +403,7 @@ class MinimapPin {
 
 class MinimapSnapshot {
   final BigInt rev;
-  final List<MinimapMark> marks;
+  final List<MinimapStroke> strokes;
   final List<MinimapPin> pins;
   final double vpLeft;
   final double vpTop;
@@ -414,7 +414,7 @@ class MinimapSnapshot {
 
   const MinimapSnapshot({
     required this.rev,
-    required this.marks,
+    required this.strokes,
     required this.pins,
     required this.vpLeft,
     required this.vpTop,
@@ -427,7 +427,7 @@ class MinimapSnapshot {
   @override
   int get hashCode =>
       rev.hashCode ^
-      marks.hashCode ^
+      strokes.hashCode ^
       pins.hashCode ^
       vpLeft.hashCode ^
       vpTop.hashCode ^
@@ -442,7 +442,7 @@ class MinimapSnapshot {
       other is MinimapSnapshot &&
           runtimeType == other.runtimeType &&
           rev == other.rev &&
-          marks == other.marks &&
+          strokes == other.strokes &&
           pins == other.pins &&
           vpLeft == other.vpLeft &&
           vpTop == other.vpTop &&

@@ -4,8 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../canvas.dart' show highlighterInk;
+import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
-import '../src/rust/scene.dart' as rust_scene;
 
 /// Bottom-right colored minimap card with tap/slide navigation, brief grow+bounce animation,
 /// Return chip, and centered Canvas map overlay.
@@ -17,6 +18,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
     required this.rightInset,
     required this.bottomInset,
     required this.snapshot,
+    this.highlighterOverlap = HighlighterOverlap.blend,
     required this.expanded,
     required this.onBeginNavigation,
     required this.onJumpNormalized,
@@ -61,6 +63,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final double rightInset;
   final double bottomInset;
   final core.MinimapSnapshot snapshot;
+  final HighlighterOverlap highlighterOverlap;
   final bool expanded;
   final VoidCallback onBeginNavigation;
   final void Function(double nx, double ny) onJumpNormalized;
@@ -175,7 +178,9 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
         child: CustomPaint(
           painter: _MinimapPainter(
             snapshot: widget.snapshot,
+            highlighterOverlap: widget.highlighterOverlap,
             drawPins: drawPins,
+            compact: animateBounce,
           ),
         ),
       );
@@ -252,9 +257,9 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 width: cardSize.width,
                 height: cardSize.height,
                 decoration: BoxDecoration(
-                  color: const Color(0xDCFFFFFF),
+                  color: const Color(0xEBFFFFFF),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0x7A3F51B5), width: 1.5),
+                  border: Border.all(color: const Color(0xFFD5DAE2), width: 1.0),
                   boxShadow: const [
                     BoxShadow(
                       color: Color(0x1F000000),
@@ -280,23 +285,24 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                       child: IconButton(
                         key: const ValueKey('minimap-expand'),
                         tooltip: 'Expand canvas map',
-                        padding: EdgeInsets.zero,
+                        alignment: Alignment.topLeft,
+                        padding: const EdgeInsets.only(left: 6, top: 6),
                         style: IconButton.styleFrom(
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(48, 48),
                         ),
                         onPressed: widget.onExpand,
                         icon: Container(
-                          width: 28,
-                          height: 28,
+                          width: 26,
+                          height: 26,
                           decoration: BoxDecoration(
-                            color: const Color(0xEBFFFFFF),
+                            color: const Color(0xF0FFFFFF),
                             borderRadius: BorderRadius.circular(7),
                             border: Border.all(color: const Color(0xFFE3E3E6)),
                           ),
                           child: const Icon(
                             Icons.open_in_full,
-                            size: 16,
+                            size: 15,
                             color: Color(0xFF1D1D1F),
                             semanticLabel: 'Expand canvas map',
                           ),
@@ -488,38 +494,69 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
 }
 
 class _MinimapPainter extends CustomPainter {
-  const _MinimapPainter({required this.snapshot, required this.drawPins});
+  const _MinimapPainter({
+    required this.snapshot,
+    required this.highlighterOverlap,
+    required this.drawPins,
+    required this.compact,
+  });
 
   final core.MinimapSnapshot snapshot;
+  final HighlighterOverlap highlighterOverlap;
   final bool drawPins;
-
-  static ui.Rect _markRect(rust_scene.MinimapMark mark, Size size) {
-    final l = mark.left * size.width;
-    final t = mark.top * size.height;
-    final r = mark.right * size.width;
-    final b = mark.bottom * size.height;
-    final w = math.max(2.0, r - l);
-    final h = math.max(2.0, b - t);
-    final cx = (l + r) / 2;
-    final cy = (t + b) / 2;
-    return ui.Rect.fromCenter(center: Offset(cx, cy), width: w, height: h);
-  }
+  final bool compact;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
 
-    final paint = Paint()..style = PaintingStyle.fill;
-    for (final mark in snapshot.marks) {
-      if (!mark.isHighlighter) continue;
-      paint.color = Color(mark.color).withValues(alpha: 0.35);
-      canvas.drawRect(_markRect(mark, size), paint);
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+
+    int? layerGroup;
+    void closeLayer() {
+      if (layerGroup != null) canvas.restore();
+      layerGroup = null;
     }
-    for (final mark in snapshot.marks) {
-      if (mark.isHighlighter) continue;
-      paint.color = Color(mark.color).withValues(alpha: 0.88);
-      canvas.drawRect(_markRect(mark, size), paint);
+
+    final minWidth = compact ? 1.25 : 1.6;
+    final maxWidth = size.width * 0.18;
+    for (final stroke in snapshot.strokes) {
+      final pts = stroke.points;
+      if (pts.length < 2) continue;
+      final width = (stroke.widthNorm * size.width).clamp(minWidth, maxWidth);
+      final path = ui.Path()..moveTo(pts[0] * size.width, pts[1] * size.height);
+      for (var i = 2; i + 1 < pts.length; i += 2) {
+        path.lineTo(pts[i] * size.width, pts[i + 1] * size.height);
+      }
+      if (pts.length == 2) {
+        path.lineTo(pts[0] * size.width, pts[1] * size.height);
+      }
+
+      void draw(Paint paint) => canvas.drawPath(
+        path,
+        paint
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+
+      final stacks = stroke.isHighlighter && highlighterOverlap == HighlighterOverlap.darken;
+      if (!stacks || layerGroup != stroke.group) closeLayer();
+      if (stacks && layerGroup == null) {
+        canvas.saveLayer(Offset.zero & size, Paint()..blendMode = BlendMode.multiply);
+        layerGroup = stroke.group;
+      }
+      if (stroke.isHighlighter) {
+        draw(Paint()
+          ..color = highlighterInk(stroke.color)
+          ..blendMode = stacks ? BlendMode.srcOver : BlendMode.darken);
+      } else {
+        draw(Paint()..color = Color(stroke.color));
+      }
     }
+    closeLayer();
 
     if (drawPins) {
       final dotFill = Paint()..color = const Color(0xFF3F51B5);
@@ -538,12 +575,14 @@ class _MinimapPainter extends CustomPainter {
     final vpT = snapshot.vpTop * size.height;
     final vpR = snapshot.vpRight * size.width;
     final vpB = snapshot.vpBottom * size.height;
-    final vpW = math.max(8.0, vpR - vpL);
-    final vpH = math.max(8.0, vpB - vpT);
+    final rawW = math.max(0.5, vpR - vpL);
+    final rawH = math.max(0.5, vpB - vpT);
+    final longest = math.max(rawW, rawH);
+    final boost = longest < 6.0 ? 6.0 / longest : 1.0;
     final vpRect = ui.Rect.fromCenter(
       center: Offset((vpL + vpR) / 2, (vpT + vpB) / 2),
-      width: vpW,
-      height: vpH,
+      width: rawW * boost,
+      height: rawH * boost,
     );
     canvas.drawRect(
       vpRect,
@@ -556,9 +595,13 @@ class _MinimapPainter extends CustomPainter {
         ..strokeWidth = 1.5
         ..color = const Color(0xFF3F51B5),
     );
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(_MinimapPainter oldDelegate) =>
-      oldDelegate.snapshot.rev != snapshot.rev || oldDelegate.drawPins != drawPins;
+      oldDelegate.snapshot.rev != snapshot.rev ||
+      oldDelegate.highlighterOverlap != highlighterOverlap ||
+      oldDelegate.drawPins != drawPins ||
+      oldDelegate.compact != compact;
 }

@@ -98,10 +98,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
 
   @protected
-  List<MinimapMark> dco_decode_list_minimap_mark(dynamic raw);
+  List<MinimapPin> dco_decode_list_minimap_pin(dynamic raw);
 
   @protected
-  List<MinimapPin> dco_decode_list_minimap_pin(dynamic raw);
+  List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw);
 
   @protected
   List<PreviewStroke> dco_decode_list_preview_stroke(dynamic raw);
@@ -131,13 +131,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh dco_decode_mesh(dynamic raw);
 
   @protected
-  MinimapMark dco_decode_minimap_mark(dynamic raw);
-
-  @protected
   MinimapPin dco_decode_minimap_pin(dynamic raw);
 
   @protected
   MinimapSnapshot dco_decode_minimap_snapshot(dynamic raw);
+
+  @protected
+  MinimapStroke dco_decode_minimap_stroke(dynamic raw);
 
   @protected
   MovePathOut dco_decode_move_path_out(dynamic raw);
@@ -315,10 +315,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
 
   @protected
-  List<MinimapMark> sse_decode_list_minimap_mark(SseDeserializer deserializer);
+  List<MinimapPin> sse_decode_list_minimap_pin(SseDeserializer deserializer);
 
   @protected
-  List<MinimapPin> sse_decode_list_minimap_pin(SseDeserializer deserializer);
+  List<MinimapStroke> sse_decode_list_minimap_stroke(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<PreviewStroke> sse_decode_list_preview_stroke(
@@ -350,13 +352,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh sse_decode_mesh(SseDeserializer deserializer);
 
   @protected
-  MinimapMark sse_decode_minimap_mark(SseDeserializer deserializer);
-
-  @protected
   MinimapPin sse_decode_minimap_pin(SseDeserializer deserializer);
 
   @protected
   MinimapSnapshot sse_decode_minimap_snapshot(SseDeserializer deserializer);
+
+  @protected
+  MinimapStroke sse_decode_minimap_stroke(SseDeserializer deserializer);
 
   @protected
   MovePathOut sse_decode_move_path_out(SseDeserializer deserializer);
@@ -557,14 +559,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_minimap_mark(
-    List<MinimapMark> self,
+  void sse_encode_list_minimap_pin(
+    List<MinimapPin> self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_list_minimap_pin(
-    List<MinimapPin> self,
+  void sse_encode_list_minimap_stroke(
+    List<MinimapStroke> self,
     SseSerializer serializer,
   );
 
@@ -614,9 +616,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
 
   @protected
-  void sse_encode_minimap_mark(MinimapMark self, SseSerializer serializer);
-
-  @protected
   void sse_encode_minimap_pin(MinimapPin self, SseSerializer serializer);
 
   @protected
@@ -624,6 +623,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     MinimapSnapshot self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_minimap_stroke(MinimapStroke self, SseSerializer serializer);
 
   @protected
   void sse_encode_move_path_out(MovePathOut self, SseSerializer serializer);

@@ -2246,18 +2246,6 @@ impl SseDecode for Vec<crate::api::CheckResult> {
     }
 }
 
-impl SseDecode for Vec<crate::scene::MinimapMark> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::scene::MinimapMark>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<crate::api::MinimapPin> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2265,6 +2253,18 @@ impl SseDecode for Vec<crate::api::MinimapPin> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::MinimapPin>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::scene::MinimapStroke> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::scene::MinimapStroke>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2366,26 +2366,6 @@ impl SseDecode for crate::stroke::Mesh {
     }
 }
 
-impl SseDecode for crate::scene::MinimapMark {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_left = <f32>::sse_decode(deserializer);
-        let mut var_top = <f32>::sse_decode(deserializer);
-        let mut var_right = <f32>::sse_decode(deserializer);
-        let mut var_bottom = <f32>::sse_decode(deserializer);
-        let mut var_color = <u32>::sse_decode(deserializer);
-        let mut var_isHighlighter = <bool>::sse_decode(deserializer);
-        return crate::scene::MinimapMark {
-            left: var_left,
-            top: var_top,
-            right: var_right,
-            bottom: var_bottom,
-            color: var_color,
-            is_highlighter: var_isHighlighter,
-        };
-    }
-}
-
 impl SseDecode for crate::api::MinimapPin {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2406,7 +2386,7 @@ impl SseDecode for crate::api::MinimapSnapshot {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_rev = <u64>::sse_decode(deserializer);
-        let mut var_marks = <Vec<crate::scene::MinimapMark>>::sse_decode(deserializer);
+        let mut var_strokes = <Vec<crate::scene::MinimapStroke>>::sse_decode(deserializer);
         let mut var_pins = <Vec<crate::api::MinimapPin>>::sse_decode(deserializer);
         let mut var_vpLeft = <f32>::sse_decode(deserializer);
         let mut var_vpTop = <f32>::sse_decode(deserializer);
@@ -2416,7 +2396,7 @@ impl SseDecode for crate::api::MinimapSnapshot {
         let mut var_canViewBack = <bool>::sse_decode(deserializer);
         return crate::api::MinimapSnapshot {
             rev: var_rev,
-            marks: var_marks,
+            strokes: var_strokes,
             pins: var_pins,
             vp_left: var_vpLeft,
             vp_top: var_vpTop,
@@ -2424,6 +2404,24 @@ impl SseDecode for crate::api::MinimapSnapshot {
             vp_bottom: var_vpBottom,
             has_ink: var_hasInk,
             can_view_back: var_canViewBack,
+        };
+    }
+}
+
+impl SseDecode for crate::scene::MinimapStroke {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_points = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_isHighlighter = <bool>::sse_decode(deserializer);
+        let mut var_widthNorm = <f32>::sse_decode(deserializer);
+        let mut var_group = <u32>::sse_decode(deserializer);
+        return crate::scene::MinimapStroke {
+            points: var_points,
+            color: var_color,
+            is_highlighter: var_isHighlighter,
+            width_norm: var_widthNorm,
+            group: var_group,
         };
     }
 }
@@ -3093,26 +3091,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::stroke::Mesh> for crate::stroke::M
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::scene::MinimapMark {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.left.into_into_dart().into_dart(),
-            self.top.into_into_dart().into_dart(),
-            self.right.into_into_dart().into_dart(),
-            self.bottom.into_into_dart().into_dart(),
-            self.color.into_into_dart().into_dart(),
-            self.is_highlighter.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::scene::MinimapMark {}
-impl flutter_rust_bridge::IntoIntoDart<crate::scene::MinimapMark> for crate::scene::MinimapMark {
-    fn into_into_dart(self) -> crate::scene::MinimapMark {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::MinimapPin {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3135,7 +3113,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::MinimapSnapshot {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.rev.into_into_dart().into_dart(),
-            self.marks.into_into_dart().into_dart(),
+            self.strokes.into_into_dart().into_dart(),
             self.pins.into_into_dart().into_dart(),
             self.vp_left.into_into_dart().into_dart(),
             self.vp_top.into_into_dart().into_dart(),
@@ -3152,6 +3130,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::MinimapSnapshot>
     for crate::api::MinimapSnapshot
 {
     fn into_into_dart(self) -> crate::api::MinimapSnapshot {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::scene::MinimapStroke {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.points.into_into_dart().into_dart(),
+            self.color.into_into_dart().into_dart(),
+            self.is_highlighter.into_into_dart().into_dart(),
+            self.width_norm.into_into_dart().into_dart(),
+            self.group.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::scene::MinimapStroke {}
+impl flutter_rust_bridge::IntoIntoDart<crate::scene::MinimapStroke>
+    for crate::scene::MinimapStroke
+{
+    fn into_into_dart(self) -> crate::scene::MinimapStroke {
         self
     }
 }
@@ -3636,22 +3635,22 @@ impl SseEncode for Vec<crate::api::CheckResult> {
     }
 }
 
-impl SseEncode for Vec<crate::scene::MinimapMark> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::scene::MinimapMark>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<crate::api::MinimapPin> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::MinimapPin>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::scene::MinimapStroke> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::scene::MinimapStroke>::sse_encode(item, serializer);
         }
     }
 }
@@ -3734,18 +3733,6 @@ impl SseEncode for crate::stroke::Mesh {
     }
 }
 
-impl SseEncode for crate::scene::MinimapMark {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <f32>::sse_encode(self.left, serializer);
-        <f32>::sse_encode(self.top, serializer);
-        <f32>::sse_encode(self.right, serializer);
-        <f32>::sse_encode(self.bottom, serializer);
-        <u32>::sse_encode(self.color, serializer);
-        <bool>::sse_encode(self.is_highlighter, serializer);
-    }
-}
-
 impl SseEncode for crate::api::MinimapPin {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3760,7 +3747,7 @@ impl SseEncode for crate::api::MinimapSnapshot {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u64>::sse_encode(self.rev, serializer);
-        <Vec<crate::scene::MinimapMark>>::sse_encode(self.marks, serializer);
+        <Vec<crate::scene::MinimapStroke>>::sse_encode(self.strokes, serializer);
         <Vec<crate::api::MinimapPin>>::sse_encode(self.pins, serializer);
         <f32>::sse_encode(self.vp_left, serializer);
         <f32>::sse_encode(self.vp_top, serializer);
@@ -3768,6 +3755,17 @@ impl SseEncode for crate::api::MinimapSnapshot {
         <f32>::sse_encode(self.vp_bottom, serializer);
         <bool>::sse_encode(self.has_ink, serializer);
         <bool>::sse_encode(self.can_view_back, serializer);
+    }
+}
+
+impl SseEncode for crate::scene::MinimapStroke {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<f32>>::sse_encode(self.points, serializer);
+        <u32>::sse_encode(self.color, serializer);
+        <bool>::sse_encode(self.is_highlighter, serializer);
+        <f32>::sse_encode(self.width_norm, serializer);
+        <u32>::sse_encode(self.group, serializer);
     }
 }
 

@@ -9,8 +9,8 @@ use crate::document::{self, DocumentBookmark, DocumentClass, DocumentTile, Parse
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile, MAX_MINIMAP_MARKS};
-pub use crate::scene::MinimapMark;
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile, MAX_MINIMAP_POINTS};
+pub use crate::scene::MinimapStroke;
 use crate::select::transformed;
 use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
     HIGHLIGHTER_WIDTH_PX, MAX_SMOOTHING, PEN_WIDTH_PX};
@@ -102,7 +102,7 @@ pub struct MinimapPin {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinimapSnapshot {
     pub rev: u64,
-    pub marks: Vec<MinimapMark>,
+    pub strokes: Vec<MinimapStroke>,
     pub pins: Vec<MinimapPin>,
     pub vp_left: f32,
     pub vp_top: f32,
@@ -145,7 +145,7 @@ pub struct Core {
     restyled: bool,
     bookmarks: Vec<DocumentBookmark>,
     view_history: Vec<Camera>,
-    minimap_frozen: Option<(CanvasPos, i64, [f64; 4])>,
+    minimap_frozen: Option<(CanvasPos, i64, f64, [f64; 4])>,
     nav_rev: u64,
     minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
 }
@@ -432,11 +432,17 @@ impl Core {
             Some((ref_origin, ref_level, bounds)) => {
                 let vw = self.viewport[0].max(1.0);
                 let vh = self.viewport[1].max(1.0);
-                let bw = (bounds[2] - bounds[0]).max(1.0);
-                let bh = (bounds[3] - bounds[1]).max(1.0);
+                let raw_w = bounds[2] - bounds[0];
+                let raw_h = bounds[3] - bounds[1];
                 let cx = (bounds[0] + bounds[2]) / 2.0;
                 let cy = (bounds[1] + bounds[3]) / 2.0;
-                let mut scale = ((vw * 0.88) / bw).min((vh * 0.88) / bh);
+                let mut scale = if raw_w <= 1e-12 && raw_h <= 1e-12 {
+                    1.0
+                } else {
+                    let bw = raw_w.max(1e-12);
+                    let bh = raw_h.max(1e-12);
+                    ((vw * 0.88) / bw).min((vh * 0.88) / bh)
+                };
                 if !scale.is_finite() || scale <= 0.0 {
                     scale = 1.0;
                 }
@@ -475,15 +481,14 @@ impl Core {
         !self.view_history.is_empty()
     }
 
-    fn live_minimap_extent(&self, aspect: f64) -> (CanvasPos, i64, [f64; 4]) {
+    fn live_minimap_extent(&self, aspect: f64) -> (CanvasPos, i64, f64, [f64; 4]) {
         let [vw, vh] = [self.viewport[0].max(1.0), self.viewport[1].max(1.0)];
         let safe_aspect = if aspect.is_finite() { aspect.clamp(0.25, 4.0) } else { 1.4 };
         let ref_origin = self.camera.pos.clone();
         let ref_level = self.camera.view_level;
-        let tl = self.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
-        let br = self.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
-        let vis = [tl[0].min(br[0]), tl[1].min(br[1]), tl[0].max(br[0]), tl[1].max(br[1])];
-        let mut raw = match self.scene.content_bounds(&ref_origin, ref_level) {
+        let ref_zoom = self.camera.zoom;
+        let vis = [-vw / 2.0, -vh / 2.0, vw / 2.0, vh / 2.0];
+        let mut raw = match self.scene.content_bounds(&ref_origin, ref_level, ref_zoom) {
             Some(c) => [c[0].min(vis[0]), c[1].min(vis[1]), c[2].max(vis[2]), c[3].max(vis[3])],
             None => vis,
         };
@@ -491,7 +496,7 @@ impl Core {
             if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
                 continue;
             }
-            let d = bookmark.pos.relative_to(&ref_origin, ref_level, 1.0);
+            let d = bookmark.pos.relative_to(&ref_origin, ref_level, ref_zoom);
             if d[0].is_finite() && d[1].is_finite() {
                 raw[0] = raw[0].min(d[0]);
                 raw[1] = raw[1].min(d[1]);
@@ -501,8 +506,8 @@ impl Core {
         }
         let cx = (raw[0] + raw[2]) / 2.0;
         let cy = (raw[1] + raw[3]) / 2.0;
-        let min_w = (vis[2] - vis[0]).abs().max(1.0);
-        let min_h = (vis[3] - vis[1]).abs().max(1.0);
+        let min_w = vw;
+        let min_h = vh;
         let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
         let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
         if ew / eh < safe_aspect {
@@ -510,7 +515,7 @@ impl Core {
         } else {
             eh = ew / safe_aspect;
         }
-        (ref_origin, ref_level, [cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0])
+        (ref_origin, ref_level, ref_zoom, [cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0])
     }
 
     pub fn minimap_snapshot(&mut self, aspect: f64) -> MinimapSnapshot {
@@ -522,14 +527,14 @@ impl Core {
             }
         }
         let [vw, vh] = [self.viewport[0].max(1.0), self.viewport[1].max(1.0)];
-        let (ref_origin, ref_level, extent) = self
+        let (ref_origin, ref_level, ref_zoom, extent) = self
             .minimap_frozen
             .clone()
             .unwrap_or_else(|| self.live_minimap_extent(safe_aspect));
         let ew = (extent[2] - extent[0]).max(1e-9);
         let eh = (extent[3] - extent[1]).max(1e-9);
-        let tl = self.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
-        let br = self.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(&ref_origin, ref_level, 1.0);
+        let tl = self.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(&ref_origin, ref_level, ref_zoom);
+        let br = self.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(&ref_origin, ref_level, ref_zoom);
         let nx = |x: f64| (((x - extent[0]) / ew) as f32).clamp(0.0, 1.0);
         let ny = |y: f64| (((y - extent[1]) / eh) as f32).clamp(0.0, 1.0);
         let (vp_left, vp_right) = if tl[0].is_finite() && br[0].is_finite() {
@@ -542,13 +547,13 @@ impl Core {
         } else {
             (0.0, 1.0)
         };
-        let marks = self.scene.minimap_marks(&ref_origin, ref_level, extent, MAX_MINIMAP_MARKS);
+        let strokes = self.scene.minimap_strokes(&ref_origin, ref_level, ref_zoom, extent, MAX_MINIMAP_POINTS);
         let mut pins = Vec::new();
         for (bookmark_index, bookmark) in self.bookmarks.iter().enumerate() {
             if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
                 continue;
             }
-            let d = bookmark.pos.relative_to(&ref_origin, ref_level, 1.0);
+            let d = bookmark.pos.relative_to(&ref_origin, ref_level, ref_zoom);
             if d[0].is_finite() && d[1].is_finite() {
                 let px = (d[0] - extent[0]) / ew;
                 let py = (d[1] - extent[1]) / eh;
@@ -564,7 +569,7 @@ impl Core {
         }
         let snapshot = MinimapSnapshot {
             rev: self.nav_rev,
-            marks,
+            strokes,
             pins,
             vp_left,
             vp_top,
@@ -586,15 +591,17 @@ impl Core {
 
     pub fn minimap_jump_normalized(&mut self, nx: f64, ny: f64) {
         if self.selecting.is_some() || !nx.is_finite() || !ny.is_finite() { return; }
-        let (ref_origin, ref_level, extent) = self
+        let (ref_origin, ref_level, ref_zoom, extent) = self
             .minimap_frozen
             .clone()
             .unwrap_or_else(|| self.live_minimap_extent(1.4));
         let x = extent[0] + nx.clamp(0.0, 1.0) * (extent[2] - extent[0]);
         let y = extent[1] + ny.clamp(0.0, 1.0) * (extent[3] - extent[1]);
-        if !x.is_finite() || !y.is_finite() { return; }
+        if !x.is_finite() || !y.is_finite() || !ref_zoom.is_finite() || ref_zoom <= 0.0 {
+            return;
+        }
         self.camera.pos = ref_origin
-            .shifted_from_level([x, y], ref_level)
+            .shifted_from_level([x / ref_zoom, y / ref_zoom], ref_level)
             .at_level(self.camera.view_level);
         self.bump_nav();
     }
@@ -2566,7 +2573,7 @@ mod selection_tests {
         core.restyle_selection(false, Some(0xD93025), None, true);
         assert!(core.navigation_revision() > rev_before_restyle);
         assert!(
-            core.minimap_snapshot(168.0 / 120.0).marks.iter().any(|m| m.color == 0xFFD9_3025),
+            core.minimap_snapshot(168.0 / 120.0).strokes.iter().any(|s| s.color == 0xFFD9_3025),
             "merged restyle invalidates minimap cache cleanly",
         );
         core.undo();
@@ -2587,8 +2594,8 @@ mod selection_tests {
         let snapshot = core.minimap_snapshot(168.0 / 120.0);
         assert!(snapshot.has_ink);
         assert!(snapshot.can_view_back);
-        assert!(snapshot.marks.iter().any(|m| m.color == 0xFF1E_64E8));
-        assert!(snapshot.marks.iter().any(|m| m.color == 0xFFD9_3025));
+        assert!(snapshot.strokes.iter().any(|s| s.color == 0xFF1E_64E8));
+        assert!(snapshot.strokes.iter().any(|s| s.color == 0xFFD9_3025));
 
         core.fit_all();
         assert_eq!(core.undo.len(), ink_undo);
@@ -2647,5 +2654,48 @@ mod selection_tests {
         assert!(reopened.delete_bookmark(0));
         assert!(reopened.bookmarks().is_empty());
         assert!(!reopened.delete_bookmark(0));
+    }
+
+    #[test]
+    fn minimap_is_continuous_across_level_boundary_and_draws_real_curves() {
+        let mut core = Core::default();
+        core.frame(1440.0, 900.0, 0);
+        core.set_pen_style(0xD93025, 4.0);
+        gesture(&mut core, &[[400.0, 300.0], [700.0, 300.0], [700.0, 500.0]]);
+
+        let above = core.minimap_snapshot(1.4);
+        assert_eq!(above.strokes.len(), 1);
+        assert_eq!(above.strokes[0].points.len(), 6, "L-shape polyline keeps all 3 vertices");
+        let w_above = above.vp_right - above.vp_left;
+
+        core.zoom_at(720.0, 450.0, 1.0 / 1.02);
+        let below_tiny = core.minimap_snapshot(1.4);
+        assert_eq!(core.camera.view_level, -1);
+        let w_below_tiny = below_tiny.vp_right - below_tiny.vp_left;
+        assert!(
+            (w_below_tiny - w_above).abs() < 0.03,
+            "viewport rect must not jump across 1.0x boundary: above={w_above}, below={w_below_tiny}",
+        );
+        assert_eq!(below_tiny.strokes[0].points.len(), 6);
+
+        core.home();
+        core.zoom_at(720.0, 450.0, 1.0 / 1.5);
+        assert_eq!(core.camera.view_level, -1);
+        let out_1_5x = core.minimap_snapshot(1.4);
+        let stroke_span_x = out_1_5x.strokes[0].points[2] - out_1_5x.strokes[0].points[0];
+        assert!(stroke_span_x > 0.12, "stroke must stay full-scale at -1.5x, got span {stroke_span_x}");
+        let vp_w = out_1_5x.vp_right - out_1_5x.vp_left;
+        assert!(vp_w > 0.7, "viewport rect covers wide fraction at -1.5x, got {vp_w}");
+
+        let before = core.camera.pos.clone();
+        core.minimap_begin_navigation(1.4);
+        core.minimap_jump_normalized(0.15, 0.25);
+        core.minimap_end_navigation();
+        let moved = core.camera.pos.relative_to(&before, core.camera.view_level, core.camera.zoom);
+        assert!(moved[0].hypot(moved[1]) > 50.0, "minimap navigation works smoothly at -1.5x: {moved:?}");
+
+        gesture(&mut core, &[[200.0, 200.0], [500.0, 200.0]]);
+        core.fit_all();
+        assert!(core.zoom_readout() != "-1.5×" || core.camera.pos != before);
     }
 }

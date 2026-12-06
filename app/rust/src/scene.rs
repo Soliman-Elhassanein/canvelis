@@ -148,17 +148,17 @@ struct Tile {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct MinimapMark {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
+pub struct MinimapStroke {
+    /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
+    pub points: Vec<f32>,
     pub color: u32,
     pub is_highlighter: bool,
+    /// Mean stroke width as a fraction of the minimap extent width.
+    pub width_norm: f32,
+    pub group: u32,
 }
 
-pub(crate) const MAX_MINIMAP_MARKS: usize = 1024;
-const MINIMAP_GRID: usize = 22;
+pub(crate) const MAX_MINIMAP_POINTS: usize = 4_096;
 
 #[derive(Default)]
 pub struct Scene {
@@ -479,12 +479,12 @@ impl Scene {
         self.tiles.iter().any(|t| t.strokes.iter().any(|s| !s.hidden))
     }
 
-    fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64) -> Option<(f64, [f64; 2])> {
+    fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<(f64, [f64; 2])> {
         if (tile.origin.level as i128 - ref_level as i128).abs() > 2 {
             return None;
         }
-        let scale = cell_scale(tile.origin.level, ref_level, 1.0);
-        let delta = tile.origin.relative_to(ref_origin, ref_level, 1.0);
+        let scale = cell_scale(tile.origin.level, ref_level, ref_zoom);
+        let delta = tile.origin.relative_to(ref_origin, ref_level, ref_zoom);
         if !scale.is_finite()
             || scale <= 0.0
             || !delta[0].is_finite()
@@ -497,14 +497,14 @@ impl Scene {
         Some((scale, delta))
     }
 
-    pub(crate) fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64) -> Option<[f64; 4]> {
+    pub(crate) fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<[f64; 4]> {
         let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut found = false;
         for tile in &self.tiles {
             if !tile.strokes.iter().any(|s| !s.hidden) {
                 continue;
             }
-            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level) else {
+            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level, ref_zoom) else {
                 continue;
             };
             for stroke in &tile.strokes {
@@ -554,52 +554,52 @@ impl Scene {
             .find(|t| t.origin.level == target_level && t.strokes.iter().any(|s| !s.hidden))?
             .origin
             .clone();
-        self.content_bounds(&ref_origin, target_level)
+        self.content_bounds(&ref_origin, target_level, 1.0)
             .map(|bounds| (ref_origin, target_level, bounds))
     }
 
-    pub(crate) fn minimap_marks(
+    pub(crate) fn minimap_strokes(
         &self,
         ref_origin: &CanvasPos,
         ref_level: i64,
+        ref_zoom: f64,
         extent: [f64; 4],
-        max_marks: usize,
-    ) -> Vec<MinimapMark> {
+        max_points: usize,
+    ) -> Vec<MinimapStroke> {
         let [ex0, ey0, ex1, ey1] = extent;
         let (ew, eh) = (ex1 - ex0, ey1 - ey0);
-        if !ew.is_finite() || !eh.is_finite() || ew <= 0.0 || eh <= 0.0 {
+        if max_points == 0 || !ew.is_finite() || !eh.is_finite() || ew <= 0.0 || eh <= 0.0 {
             return Vec::new();
         }
-        let mut exact = Vec::new();
-        let mut cells: Option<Vec<Option<MinimapMark>>> = None;
-
-        let push_grid = |cells: &mut [Option<MinimapMark>], mark: MinimapMark| {
-            let cx = ((mark.left + mark.right) * 0.5).clamp(0.0, 0.9999);
-            let cy = ((mark.top + mark.bottom) * 0.5).clamp(0.0, 0.9999);
-            let gx = (cx * MINIMAP_GRID as f32) as usize;
-            let gy = (cy * MINIMAP_GRID as f32) as usize;
-            let slot = (gy * MINIMAP_GRID + gx) * 2 + usize::from(mark.is_highlighter);
-            match &mut cells[slot] {
-                Some(existing) => {
-                    existing.left = existing.left.min(mark.left);
-                    existing.top = existing.top.min(mark.top);
-                    existing.right = existing.right.max(mark.right);
-                    existing.bottom = existing.bottom.max(mark.bottom);
-                    existing.color = mark.color;
-                }
-                slot_ref @ None => *slot_ref = Some(mark),
-            }
-        };
+        let total_strokes: usize = self
+            .tiles
+            .iter()
+            .filter(|tile| Self::project_tile(tile, ref_origin, ref_level, ref_zoom).is_some())
+            .map(|tile| tile.strokes.iter().filter(|s| !s.hidden && !s.points.is_empty()).count())
+            .sum();
+        if total_strokes == 0 {
+            return Vec::new();
+        }
+        let stride = total_strokes.div_ceil((max_points / 4).max(1)).max(1);
+        let mut seen = 0usize;
+        let mut candidates = Vec::new();
+        let mut total_points = 0usize;
+        const DECIMATE_SQ: f32 = 0.004 * 0.004;
 
         for tile in &self.tiles {
             if !tile.strokes.iter().any(|s| !s.hidden) {
                 continue;
             }
-            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level) else {
+            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level, ref_zoom) else {
                 continue;
             };
             for stroke in &tile.strokes {
-                if stroke.hidden {
+                if stroke.hidden || stroke.points.is_empty() {
+                    continue;
+                }
+                let index = seen;
+                seen += 1;
+                if !index.is_multiple_of(stride) {
                     continue;
                 }
                 let l = ((delta[0] + f64::from(stroke.bounds[0]) * scale - ex0) / ew) as f32;
@@ -612,32 +612,84 @@ impl Scene {
                 if r < -0.05 || l > 1.05 || b < -0.05 || t > 1.05 {
                     continue;
                 }
-                let mark = MinimapMark {
-                    left: l.clamp(0.0, 1.0),
-                    top: t.clamp(0.0, 1.0),
-                    right: r.clamp(0.0, 1.0),
-                    bottom: b.clamp(0.0, 1.0),
+
+                let mut mapped = Vec::new();
+                let last_idx = stroke.points.len() - 1;
+                let mut prev: Option<[f32; 2]> = None;
+                for (i, p) in stroke.points.iter().enumerate() {
+                    let nx = (((f64::from(p.x) + f64::from(stroke.offset[0])) * scale + delta[0] - ex0) / ew) as f32;
+                    let ny = (((f64::from(p.y) + f64::from(stroke.offset[1])) * scale + delta[1] - ey0) / eh) as f32;
+                    if !nx.is_finite() || !ny.is_finite() {
+                        continue;
+                    }
+                    let keep = i == 0 || i == last_idx || match prev {
+                        None => true,
+                        Some([px, py]) => (nx - px) * (nx - px) + (ny - py) * (ny - py) >= DECIMATE_SQ,
+                    };
+                    if keep {
+                        if i == last_idx && prev == Some([nx, ny]) && mapped.len() >= 2 {
+                            continue;
+                        }
+                        mapped.push(nx);
+                        mapped.push(ny);
+                        prev = Some([nx, ny]);
+                    }
+                }
+                if mapped.is_empty() {
+                    continue;
+                }
+                let mean_width = stroke.points.iter().map(|p| f64::from(p.width)).sum::<f64>()
+                    / stroke.points.len() as f64;
+                let width_norm = ((mean_width * scale / ew) as f32).clamp(0.0, 1.0);
+                total_points += mapped.len() / 2;
+                candidates.push(MinimapStroke {
+                    points: mapped,
                     color: stroke.style.color,
                     is_highlighter: stroke.style.kind == BrushKind::Highlight,
-                };
-                if let Some(ref mut grid) = cells {
-                    push_grid(grid, mark);
-                } else if exact.len() < max_marks {
-                    exact.push(mark);
-                } else {
-                    let mut grid = vec![None; MINIMAP_GRID * MINIMAP_GRID * 2];
-                    for m in exact.drain(..) {
-                        push_grid(&mut grid, m);
-                    }
-                    push_grid(&mut grid, mark);
-                    cells = Some(grid);
-                }
+                    width_norm,
+                    group: stroke.group,
+                });
             }
         }
-        match cells {
-            Some(grid) => grid.into_iter().flatten().collect(),
-            None => exact,
+        if total_points <= max_points {
+            return candidates;
         }
+        let mut result = Vec::with_capacity(candidates.len());
+        let mut used = 0usize;
+        for candidate in candidates {
+            let remaining = max_points.saturating_sub(used);
+            if remaining == 0 {
+                break;
+            }
+            let count = candidate.points.len() / 2;
+            let share = ((count * max_points) / total_points.max(1)).max(if count == 1 { 1 } else { 2 });
+            let keep = share.min(remaining).min(count);
+            if keep == 0 {
+                continue;
+            }
+            let points = if keep == count {
+                candidate.points
+            } else if keep == 1 || count == 1 {
+                vec![candidate.points[0], candidate.points[1]]
+            } else {
+                let mut flat = Vec::with_capacity(keep * 2);
+                for i in 0..keep {
+                    let src = i * (count - 1) / (keep - 1);
+                    flat.push(candidate.points[src * 2]);
+                    flat.push(candidate.points[src * 2 + 1]);
+                }
+                flat
+            };
+            used += points.len() / 2;
+            result.push(MinimapStroke {
+                points,
+                color: candidate.color,
+                is_highlighter: candidate.is_highlighter,
+                width_norm: candidate.width_norm,
+                group: candidate.group,
+            });
+        }
+        result
     }
 
     pub fn load_scene(&mut self, seed: u64, count: u32) {
@@ -1179,32 +1231,50 @@ mod tests {
     fn minimap_bounds_colors_deep_zoom_safety_and_10k_cap() {
         let mut empty = Scene::default();
         assert!(!empty.has_ink());
-        assert!(empty.content_bounds(&CanvasPos::default(), 0).is_none());
+        assert!(empty.content_bounds(&CanvasPos::default(), 0, 1.0).is_none());
         assert!(empty.fit_bounds(&Camera::default()).is_none());
-        assert!(empty.minimap_marks(&CanvasPos::default(), 0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_MARKS).is_empty());
+        assert!(empty.minimap_strokes(&CanvasPos::default(), 0, 1.0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_POINTS).is_empty());
 
         let mut colored = Scene::default();
-        colored.add(line(CanvasPos::default().shifted([10.0, 20.0]), 30.0, 4.0).styled(RED));
+        let mut l_shape = Stroke::new(CanvasPos::default().shifted([10.0, 20.0]), 4.0, 1.0);
+        l_shape.push(0.0, 0.0, None, 0);
+        l_shape.push(40.0, 0.0, None, 10);
+        l_shape.push(40.0, 40.0, None, 20);
+        colored.add(l_shape.styled(RED));
         colored.add(line(CanvasPos::default().shifted([50.0, 60.0]), 20.0, 8.0).styled(MARKER));
         assert!(colored.has_ink());
         let (_, _, bounds) = colored.fit_bounds(&Camera::default()).unwrap();
         assert!(bounds[0] < bounds[2] && bounds[1] < bounds[3]);
-        let marks = colored.minimap_marks(&CanvasPos::default(), 0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_MARKS);
-        assert_eq!(marks.len(), 2);
-        assert_eq!(marks[0].color, RED.color);
-        assert!(!marks[0].is_highlighter);
-        assert_eq!(marks[1].color, MARKER.color);
-        assert!(marks[1].is_highlighter);
+        let strokes = colored.minimap_strokes(&CanvasPos::default(), 0, 1.0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_POINTS);
+        assert_eq!(strokes.len(), 2);
+        assert_eq!(strokes[0].color, RED.color);
+        assert!(!strokes[0].is_highlighter);
+        assert_eq!(strokes[0].points.len(), 6, "L-shape keeps start, corner, and end");
+        assert!((strokes[0].width_norm - 0.04).abs() < 1e-4);
+        assert_eq!(strokes[1].color, MARKER.color);
+        assert!(strokes[1].is_highlighter);
+
+        let zoomed_out_ref_zoom = crate::coords::LEVEL_SCALE / 1.5;
+        let scaled = colored.minimap_strokes(
+            &CanvasPos::default(),
+            -1,
+            zoomed_out_ref_zoom,
+            [0.0, 0.0, 100.0 / 1.5, 100.0 / 1.5],
+            MAX_MINIMAP_POINTS,
+        );
+        assert_eq!(scaled.len(), 2);
+        assert!((scaled[0].points[2] - 0.5).abs() < 1e-4, "corner x keeps 0.5 at -1.5x zoom");
 
         let mut deep_origin = CanvasPos::default();
         deep_origin.refine(30);
         colored.add(line(deep_origin, 10.0, 2.0).styled(BLUE));
-        assert!(colored.content_bounds(&CanvasPos::default(), 0).unwrap().iter().all(|v| v.is_finite()));
+        assert!(colored.content_bounds(&CanvasPos::default(), 0, 1.0).unwrap().iter().all(|v| v.is_finite()));
 
         empty.load_scene(9, 10_000);
         let started = std::time::Instant::now();
-        let dense = empty.minimap_marks(&CanvasPos::default(), 0, [-600.0, -500.0, 600.0, 500.0], MAX_MINIMAP_MARKS);
-        assert!(dense.len() <= MAX_MINIMAP_MARKS);
+        let dense = empty.minimap_strokes(&CanvasPos::default(), 0, 1.0, [-600.0, -500.0, 600.0, 500.0], MAX_MINIMAP_POINTS);
+        let total_pts: usize = dense.iter().map(|s| s.points.len() / 2).sum();
+        assert!(total_pts <= MAX_MINIMAP_POINTS);
         assert!(!dense.is_empty());
         assert!(started.elapsed() < std::time::Duration::from_millis(50));
     }

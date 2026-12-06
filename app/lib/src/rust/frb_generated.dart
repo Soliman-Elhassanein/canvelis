@@ -2060,15 +2060,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<MinimapMark> dco_decode_list_minimap_mark(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_minimap_mark).toList();
-  }
-
-  @protected
   List<MinimapPin> dco_decode_list_minimap_pin(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_minimap_pin).toList();
+  }
+
+  @protected
+  List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_minimap_stroke).toList();
   }
 
   @protected
@@ -2132,22 +2132,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  MinimapMark dco_decode_minimap_mark(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
-    return MinimapMark(
-      left: dco_decode_f_32(arr[0]),
-      top: dco_decode_f_32(arr[1]),
-      right: dco_decode_f_32(arr[2]),
-      bottom: dco_decode_f_32(arr[3]),
-      color: dco_decode_u_32(arr[4]),
-      isHighlighter: dco_decode_bool(arr[5]),
-    );
-  }
-
-  @protected
   MinimapPin dco_decode_minimap_pin(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2169,7 +2153,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return MinimapSnapshot(
       rev: dco_decode_u_64(arr[0]),
-      marks: dco_decode_list_minimap_mark(arr[1]),
+      strokes: dco_decode_list_minimap_stroke(arr[1]),
       pins: dco_decode_list_minimap_pin(arr[2]),
       vpLeft: dco_decode_f_32(arr[3]),
       vpTop: dco_decode_f_32(arr[4]),
@@ -2177,6 +2161,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       vpBottom: dco_decode_f_32(arr[6]),
       hasInk: dco_decode_bool(arr[7]),
       canViewBack: dco_decode_bool(arr[8]),
+    );
+  }
+
+  @protected
+  MinimapStroke dco_decode_minimap_stroke(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return MinimapStroke(
+      points: dco_decode_list_prim_f_32_strict(arr[0]),
+      color: dco_decode_u_32(arr[1]),
+      isHighlighter: dco_decode_bool(arr[2]),
+      widthNorm: dco_decode_f_32(arr[3]),
+      group: dco_decode_u_32(arr[4]),
     );
   }
 
@@ -2683,18 +2682,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<MinimapMark> sse_decode_list_minimap_mark(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <MinimapMark>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_minimap_mark(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   List<MinimapPin> sse_decode_list_minimap_pin(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2702,6 +2689,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <MinimapPin>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_minimap_pin(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MinimapStroke> sse_decode_list_minimap_stroke(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MinimapStroke>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_minimap_stroke(deserializer));
     }
     return ans_;
   }
@@ -2788,25 +2789,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  MinimapMark sse_decode_minimap_mark(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_left = sse_decode_f_32(deserializer);
-    var var_top = sse_decode_f_32(deserializer);
-    var var_right = sse_decode_f_32(deserializer);
-    var var_bottom = sse_decode_f_32(deserializer);
-    var var_color = sse_decode_u_32(deserializer);
-    var var_isHighlighter = sse_decode_bool(deserializer);
-    return MinimapMark(
-      left: var_left,
-      top: var_top,
-      right: var_right,
-      bottom: var_bottom,
-      color: var_color,
-      isHighlighter: var_isHighlighter,
-    );
-  }
-
-  @protected
   MinimapPin sse_decode_minimap_pin(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_bookmarkIndex = sse_decode_u_32(deserializer);
@@ -2825,7 +2807,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MinimapSnapshot sse_decode_minimap_snapshot(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_rev = sse_decode_u_64(deserializer);
-    var var_marks = sse_decode_list_minimap_mark(deserializer);
+    var var_strokes = sse_decode_list_minimap_stroke(deserializer);
     var var_pins = sse_decode_list_minimap_pin(deserializer);
     var var_vpLeft = sse_decode_f_32(deserializer);
     var var_vpTop = sse_decode_f_32(deserializer);
@@ -2835,7 +2817,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_canViewBack = sse_decode_bool(deserializer);
     return MinimapSnapshot(
       rev: var_rev,
-      marks: var_marks,
+      strokes: var_strokes,
       pins: var_pins,
       vpLeft: var_vpLeft,
       vpTop: var_vpTop,
@@ -2843,6 +2825,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       vpBottom: var_vpBottom,
       hasInk: var_hasInk,
       canViewBack: var_canViewBack,
+    );
+  }
+
+  @protected
+  MinimapStroke sse_decode_minimap_stroke(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_points = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_color = sse_decode_u_32(deserializer);
+    var var_isHighlighter = sse_decode_bool(deserializer);
+    var var_widthNorm = sse_decode_f_32(deserializer);
+    var var_group = sse_decode_u_32(deserializer);
+    return MinimapStroke(
+      points: var_points,
+      color: var_color,
+      isHighlighter: var_isHighlighter,
+      widthNorm: var_widthNorm,
+      group: var_group,
     );
   }
 
@@ -3401,18 +3400,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_minimap_mark(
-    List<MinimapMark> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_minimap_mark(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_list_minimap_pin(
     List<MinimapPin> self,
     SseSerializer serializer,
@@ -3421,6 +3408,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_minimap_pin(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_minimap_stroke(
+    List<MinimapStroke> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_minimap_stroke(item, serializer);
     }
   }
 
@@ -3520,17 +3519,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_minimap_mark(MinimapMark self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_f_32(self.left, serializer);
-    sse_encode_f_32(self.top, serializer);
-    sse_encode_f_32(self.right, serializer);
-    sse_encode_f_32(self.bottom, serializer);
-    sse_encode_u_32(self.color, serializer);
-    sse_encode_bool(self.isHighlighter, serializer);
-  }
-
-  @protected
   void sse_encode_minimap_pin(MinimapPin self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.bookmarkIndex, serializer);
@@ -3546,7 +3534,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self.rev, serializer);
-    sse_encode_list_minimap_mark(self.marks, serializer);
+    sse_encode_list_minimap_stroke(self.strokes, serializer);
     sse_encode_list_minimap_pin(self.pins, serializer);
     sse_encode_f_32(self.vpLeft, serializer);
     sse_encode_f_32(self.vpTop, serializer);
@@ -3554,6 +3542,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.vpBottom, serializer);
     sse_encode_bool(self.hasInk, serializer);
     sse_encode_bool(self.canViewBack, serializer);
+  }
+
+  @protected
+  void sse_encode_minimap_stroke(MinimapStroke self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_f_32_strict(self.points, serializer);
+    sse_encode_u_32(self.color, serializer);
+    sse_encode_bool(self.isHighlighter, serializer);
+    sse_encode_f_32(self.widthNorm, serializer);
+    sse_encode_u_32(self.group, serializer);
   }
 
   @protected

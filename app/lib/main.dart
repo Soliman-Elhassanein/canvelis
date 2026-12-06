@@ -1593,6 +1593,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               rightInset: minimapRightInset,
               bottomInset: minimapBottomInset,
               snapshot: snap,
+              highlighterOverlap: _settings.highlighterOverlap,
               expanded: _minimapExpanded,
               onBeginNavigation: () => _beginMinimap(minimapAspect),
               onJumpNormalized: _jumpMinimapNormalized,

@@ -177,6 +177,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     await draw.moveTo(const Offset(540, 300));
     await tester.pump(const Duration(milliseconds: 16));
+    await draw.moveTo(const Offset(540, 420));
+    await tester.pump(const Duration(milliseconds: 16));
     await draw.up();
     await tester.pump(const Duration(milliseconds: 16));
     expect(core.canUndo(), isTrue);
@@ -185,6 +187,16 @@ void main() {
     expect(surface, findsOneWidget);
     final beforeVp = core.minimapSnapshot(aspect: 1.4);
     expect(beforeVp.hasInk, isTrue);
+    expect(beforeVp.strokes, hasLength(1));
+    expect(beforeVp.strokes.first.points.length, greaterThanOrEqualTo(6));
+
+    core.zoomAt(x: 720, y: 450, factor: 1 / 1.5);
+    final outVp = core.minimapSnapshot(aspect: 1.4);
+    expect(outVp.vpRight - outVp.vpLeft, greaterThan(0.7));
+    final xs = [for (var i = 0; i < outVp.strokes.first.points.length; i += 2) outVp.strokes.first.points[i]];
+    final spanX = xs.reduce((a, b) => a > b ? a : b) - xs.reduce((a, b) => a < b ? a : b);
+    expect(spanX, greaterThan(0.1));
+    core.zoomAt(x: 720, y: 450, factor: 1.5);
 
     final rect = tester.getRect(surface);
     final slide = await tester.startGesture(
