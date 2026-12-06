@@ -159,6 +159,7 @@ pub struct MinimapStroke {
 }
 
 pub(crate) const MAX_MINIMAP_POINTS: usize = 4_096;
+pub(crate) const MAX_MINIMAP_LEVEL_SPAN: i128 = 50;
 
 #[derive(Default)]
 pub struct Scene {
@@ -480,21 +481,31 @@ impl Scene {
     }
 
     fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<(f64, [f64; 2])> {
-        if (tile.origin.level as i128 - ref_level as i128).abs() > 2 {
+        if (tile.origin.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
             return None;
         }
         let scale = cell_scale(tile.origin.level, ref_level, ref_zoom);
         let delta = tile.origin.relative_to(ref_origin, ref_level, ref_zoom);
         if !scale.is_finite()
             || scale <= 0.0
+            || scale > 1e250
             || !delta[0].is_finite()
             || !delta[1].is_finite()
-            || delta[0].abs() > 1e100
-            || delta[1].abs() > 1e100
+            || delta[0].abs() > 1e250
+            || delta[1].abs() > 1e250
         {
             return None;
         }
         Some((scale, delta))
+    }
+
+    pub(crate) fn nearest_ink_frame(&self, view_level: i64) -> Option<(CanvasPos, i64)> {
+        let tile = self
+            .tiles
+            .iter()
+            .filter(|t| t.strokes.iter().any(|s| !s.hidden))
+            .min_by_key(|t| t.origin.level.abs_diff(view_level))?;
+        Some((tile.origin.clone(), tile.origin.level))
     }
 
     pub(crate) fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<[f64; 4]> {
@@ -538,7 +549,7 @@ impl Scene {
             max_level = Some(max_level.map_or(tile.origin.level, |m| m.max(tile.origin.level)));
         }
         let (min_l, max_l) = (min_level?, max_level?);
-        let target_level = if max_l.saturating_sub(min_l) <= 2 {
+        let target_level = if i128::from(max_l) - i128::from(min_l) <= MAX_MINIMAP_LEVEL_SPAN {
             min_l
         } else {
             self.tiles
@@ -1266,9 +1277,10 @@ mod tests {
         assert!((scaled[0].points[2] - 0.5).abs() < 1e-4, "corner x keeps 0.5 at -1.5x zoom");
 
         let mut deep_origin = CanvasPos::default();
-        deep_origin.refine(30);
+        deep_origin.refine(200);
         colored.add(line(deep_origin, 10.0, 2.0).styled(BLUE));
         assert!(colored.content_bounds(&CanvasPos::default(), 0, 1.0).unwrap().iter().all(|v| v.is_finite()));
+        assert!(!colored.minimap_strokes(&CanvasPos::default(), 0, 1.0, [0.0, 0.0, 100.0, 100.0], MAX_MINIMAP_POINTS).is_empty());
 
         empty.load_scene(9, 10_000);
         let started = std::time::Instant::now();

@@ -181,6 +181,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
             highlighterOverlap: widget.highlighterOverlap,
             drawPins: drawPins,
             compact: animateBounce,
+            viewportAspect: widget.viewportWidth / math.max(1.0, widget.viewportHeight),
           ),
         ),
       );
@@ -499,12 +500,14 @@ class _MinimapPainter extends CustomPainter {
     required this.highlighterOverlap,
     required this.drawPins,
     required this.compact,
+    required this.viewportAspect,
   });
 
   final core.MinimapSnapshot snapshot;
   final HighlighterOverlap highlighterOverlap;
   final bool drawPins;
   final bool compact;
+  final double viewportAspect;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -575,14 +578,30 @@ class _MinimapPainter extends CustomPainter {
     final vpT = snapshot.vpTop * size.height;
     final vpR = snapshot.vpRight * size.width;
     final vpB = snapshot.vpBottom * size.height;
-    final rawW = math.max(0.5, vpR - vpL);
-    final rawH = math.max(0.5, vpB - vpT);
-    final longest = math.max(rawW, rawH);
-    final boost = longest < 6.0 ? 6.0 / longest : 1.0;
+    final spanW = vpR - vpL;
+    final spanH = vpB - vpT;
+    final double vpW;
+    final double vpH;
+    if (spanW < 1e-3 && spanH < 1e-3) {
+      if (viewportAspect >= 1.0) {
+        vpW = 6.0;
+        vpH = math.max(2.5, 6.0 / viewportAspect);
+      } else {
+        vpH = 6.0;
+        vpW = math.max(2.5, 6.0 * viewportAspect);
+      }
+    } else {
+      final rawW = math.max(0.5, spanW);
+      final rawH = math.max(0.5, spanH);
+      final longest = math.max(rawW, rawH);
+      final boost = longest < 6.0 ? 6.0 / longest : 1.0;
+      vpW = rawW * boost;
+      vpH = rawH * boost;
+    }
     final vpRect = ui.Rect.fromCenter(
       center: Offset((vpL + vpR) / 2, (vpT + vpB) / 2),
-      width: rawW * boost,
-      height: rawH * boost,
+      width: vpW,
+      height: vpH,
     );
     canvas.drawRect(
       vpRect,
@@ -603,5 +622,6 @@ class _MinimapPainter extends CustomPainter {
       oldDelegate.snapshot.rev != snapshot.rev ||
       oldDelegate.highlighterOverlap != highlighterOverlap ||
       oldDelegate.drawPins != drawPins ||
-      oldDelegate.compact != compact;
+      oldDelegate.compact != compact ||
+      oldDelegate.viewportAspect != viewportAspect;
 }

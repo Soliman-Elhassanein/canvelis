@@ -9,7 +9,7 @@ use crate::document::{self, DocumentBookmark, DocumentClass, DocumentTile, Parse
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile, MAX_MINIMAP_POINTS};
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile, MAX_MINIMAP_LEVEL_SPAN, MAX_MINIMAP_POINTS};
 pub use crate::scene::MinimapStroke;
 use crate::select::transformed;
 use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
@@ -484,20 +484,41 @@ impl Core {
     fn live_minimap_extent(&self, aspect: f64) -> (CanvasPos, i64, f64, [f64; 4]) {
         let [vw, vh] = [self.viewport[0].max(1.0), self.viewport[1].max(1.0)];
         let safe_aspect = if aspect.is_finite() { aspect.clamp(0.25, 4.0) } else { 1.4 };
-        let ref_origin = self.camera.pos.clone();
-        let ref_level = self.camera.view_level;
-        let ref_zoom = self.camera.zoom;
         let vis = [-vw / 2.0, -vh / 2.0, vw / 2.0, vh / 2.0];
-        let mut raw = match self.scene.content_bounds(&ref_origin, ref_level, ref_zoom) {
-            Some(c) => [c[0].min(vis[0]), c[1].min(vis[1]), c[2].max(vis[2]), c[3].max(vis[3])],
-            None => vis,
+        let (ref_origin, ref_level, ref_zoom, mut raw, min_w, min_h) = if let Some(c) =
+            self.scene.content_bounds(&self.camera.pos, self.camera.view_level, self.camera.zoom)
+        {
+            (
+                self.camera.pos.clone(),
+                self.camera.view_level,
+                self.camera.zoom,
+                [c[0].min(vis[0]), c[1].min(vis[1]), c[2].max(vis[2]), c[3].max(vis[3])],
+                vw,
+                vh,
+            )
+        } else if let Some((ink_origin, ink_level)) = self.scene.nearest_ink_frame(self.camera.view_level) {
+            let mut box_raw = self
+                .scene
+                .content_bounds(&ink_origin, ink_level, 1.0)
+                .unwrap_or([-1.0, -1.0, 1.0, 1.0]);
+            let cam = self.camera.pos.relative_to(&ink_origin, ink_level, 1.0);
+            if cam[0].is_finite() && cam[1].is_finite() && cam[0].abs() <= 1e250 && cam[1].abs() <= 1e250 {
+                box_raw[0] = box_raw[0].min(cam[0]);
+                box_raw[1] = box_raw[1].min(cam[1]);
+                box_raw[2] = box_raw[2].max(cam[0]);
+                box_raw[3] = box_raw[3].max(cam[1]);
+            }
+            let min_span = (box_raw[2] - box_raw[0]).abs().max((box_raw[3] - box_raw[1]).abs()).max(1e-9);
+            (ink_origin, ink_level, 1.0, box_raw, min_span * 0.25, min_span * 0.25)
+        } else {
+            (self.camera.pos.clone(), self.camera.view_level, self.camera.zoom, vis, vw, vh)
         };
         for bookmark in &self.bookmarks {
-            if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
+            if (bookmark.pos.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
                 continue;
             }
             let d = bookmark.pos.relative_to(&ref_origin, ref_level, ref_zoom);
-            if d[0].is_finite() && d[1].is_finite() {
+            if d[0].is_finite() && d[1].is_finite() && d[0].abs() <= 1e250 && d[1].abs() <= 1e250 {
                 raw[0] = raw[0].min(d[0]);
                 raw[1] = raw[1].min(d[1]);
                 raw[2] = raw[2].max(d[0]);
@@ -506,8 +527,6 @@ impl Core {
         }
         let cx = (raw[0] + raw[2]) / 2.0;
         let cy = (raw[1] + raw[3]) / 2.0;
-        let min_w = vw;
-        let min_h = vh;
         let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
         let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
         if ew / eh < safe_aspect {
@@ -550,11 +569,11 @@ impl Core {
         let strokes = self.scene.minimap_strokes(&ref_origin, ref_level, ref_zoom, extent, MAX_MINIMAP_POINTS);
         let mut pins = Vec::new();
         for (bookmark_index, bookmark) in self.bookmarks.iter().enumerate() {
-            if (bookmark.pos.level as i128 - ref_level as i128).abs() > 2 {
+            if (bookmark.pos.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
                 continue;
             }
             let d = bookmark.pos.relative_to(&ref_origin, ref_level, ref_zoom);
-            if d[0].is_finite() && d[1].is_finite() {
+            if d[0].is_finite() && d[1].is_finite() && d[0].abs() <= 1e250 && d[1].abs() <= 1e250 {
                 let px = (d[0] - extent[0]) / ew;
                 let py = (d[1] - extent[1]) / eh;
                 if (-0.05..=1.05).contains(&px) && (-0.05..=1.05).contains(&py) {
@@ -2697,5 +2716,43 @@ mod selection_tests {
         gesture(&mut core, &[[200.0, 200.0], [500.0, 200.0]]);
         core.fit_all();
         assert!(core.zoom_readout() != "-1.5×" || core.camera.pos != before);
+    }
+
+    #[test]
+    fn minimap_keeps_drawings_visible_across_deep_zoom_levels() {
+        let mut core = Core::default();
+        core.frame(1440.0, 900.0, 0);
+        core.zoom_at(720.0, 450.0, 1.0 / 1.5);
+        core.set_pen_style(0xD93025, 4.0);
+        gesture(&mut core, &[[400.0, 300.0], [700.0, 300.0], [700.0, 500.0]]);
+
+        core.home();
+        core.set_pen_style(0x1E64E8, 3.0);
+        gesture(&mut core, &[[710.0, 440.0], [712.0, 440.0]]);
+
+        for (view_level, zoom) in [(1, 6560.0), (2, 2328.0), (6, 100.0), (104, 10.0)] {
+            core.camera.view_level = view_level;
+            core.camera.zoom = zoom;
+            core.bump_nav();
+            let snap = core.minimap_snapshot(1.4);
+            assert!(snap.has_ink);
+            assert_eq!(
+                snap.strokes.len(),
+                2,
+                "drawings from level -1 and 0 must both stay visible at view_level={view_level}",
+            );
+            assert_eq!(snap.strokes[0].points.len(), 6);
+            assert!(snap.strokes[0].points.iter().all(|v| v.is_finite()));
+            assert!(snap.vp_left.is_finite() && snap.vp_right.is_finite());
+        }
+
+        core.camera.view_level = 2;
+        core.camera.zoom = 2328.0;
+        core.bump_nav();
+        let pre_jump = core.camera.pos.clone();
+        core.minimap_begin_navigation(1.4);
+        core.minimap_jump_normalized(0.2, 0.2);
+        core.minimap_end_navigation();
+        assert_ne!(core.camera.pos, pre_jump);
     }
 }
