@@ -3,16 +3,15 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// SC-004: on the 100,000-stroke scene, select about 10,000 strokes, then time the box, drag,
-/// resize and rotate frames, and a recolor. Core and painting, as the canvas screen runs them.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async => RustLib.init());
 
-  testWidgets('selecting 10000 of 100000 strokes stays within SC-004', (tester) async {
+  testWidgets('selecting 10000 of 100000 strokes stays within budget', (tester) async {
     const w = 1440.0, h = 900.0;
     final interval = BigInt.from(16_667);
     final pictures = TilePictures();
@@ -33,7 +32,6 @@ void main() {
     }
 
     frame();
-    // The scene spans about 900 × 700 px around the center; a 252 px square holds about a tenth.
     const l = w / 2 - 126, t = h / 2 - 126, r = w / 2 + 126, b = h / 2 + 126;
     core.pointerDown(id: BigInt.one, x: l, y: t, tUs: BigInt.zero);
     core.pointerMove(id: BigInt.one, x: r, y: b, tUs: BigInt.from(4000));
@@ -72,8 +70,7 @@ void main() {
     });
     int median(List<int> v) => (v.toList()..sort())[v.length ~/ 2];
     int worst(List<int> v) => v.reduce((a, b) => a > b ? a : b);
-    // ignore: avoid_print
-    print('SC-004 selected=$count box=${box ~/ 1000} ms '
+    debugPrint('Selection benchmark selected=$count box=${box ~/ 1000} ms '
       'move median=${median(move) ~/ 1000} ms worst=${worst(move) ~/ 1000} ms '
       'resize median=${median(resize) ~/ 1000} ms worst=${worst(resize) ~/ 1000} ms '
       'rotate median=${median(rotate) ~/ 1000} ms worst=${worst(rotate) ~/ 1000} ms '

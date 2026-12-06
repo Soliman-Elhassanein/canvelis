@@ -7,26 +7,26 @@ use crate::document::{self, DocumentClass, DocumentTile};
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StyleRun, TileStroke, Transform, VisibleTile};
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile};
 use crate::select::transformed;
 use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
     HIGHLIGHTER_WIDTH_PX, MAX_SMOOTHING, PEN_WIDTH_PX};
 
 /// Eraser radius in logical pixels at the current view.
 pub const ERASER_RADIUS_PX: f64 = 8.0;
-/// A selection box is never drawn smaller than this, so its handles never overlap (FR-017).
+/// A selection box is never drawn smaller than this, so its handles never overlap.
 pub const SELECTION_MIN_PX: f64 = 96.0;
-/// How far from a handle's center a press still grabs it: half of a 48 px target.
-const HANDLE_REACH_PX: f64 = 24.0;
+const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
 /// The rotate handle sits this far above the box's top edge.
 pub const ROTATE_HANDLE_PX: f64 = 40.0;
-/// A lasso that never strays this far from where it started is a tap.
 const TAP_PX: f64 = 8.0;
-/// Clone puts the copy this far right and down.
 const CLONE_SHIFT_PX: f64 = 24.0;
 
-/// A copied stroke: style, group and points in screen pixels relative to its box's top-left corner.
-type Clip = (StrokeStyle, u32, Vec<Point>);
+struct Clip {
+    style: StrokeStyle,
+    group: u32,
+    points: Vec<Point>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -43,7 +43,7 @@ pub enum SelectMode {
     Rectangle,
 }
 
-/// What the Select tool shows this frame (contracts/core-api.md).
+/// What the Select tool shows this frame.
 #[derive(Clone, Debug)]
 pub struct SelectionOut {
     /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
@@ -105,14 +105,10 @@ pub struct Core {
     active_mesh: Mesh,
     viewport: [f64; 2],
     select_mode: SelectMode,
-    /// `(tile, index)` of each selected stroke.
     selection: Vec<(usize, usize)>,
     selecting: Option<Selecting>,
-    /// The dragged strokes' mesh, until the first frame of the drag sends it.
     floating: Option<(Mesh, Vec<StyleRun>)>,
-    /// Style, group and points in screen pixels relative to the copied box's top-left corner.
     clipboard: Vec<Clip>,
-    /// The last undo entry is a restyle that a `merge` restyle may extend.
     restyled: bool,
 }
 
@@ -128,7 +124,6 @@ impl Selecting {
     fn id(&self) -> u64 { match self { Self::Lasso { id, .. } | Self::Drag { id, .. } => *id } }
 }
 
-/// The corners of the rectangle with opposite corners `a` and `b`.
 fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
 
 struct Erasing {
@@ -311,14 +306,17 @@ impl Core {
         }
     }
 
-    pub fn pan(&mut self, dx: f64, dy: f64) { self.camera.pan(dx, dy); }
+    /// Ignored during a select gesture, whose points are in screen pixels of the view it started in.
+    pub fn pan(&mut self, dx: f64, dy: f64) {
+        if self.selecting.is_none() { self.camera.pan(dx, dy); }
+    }
 
     pub fn zoom_at(&mut self, x: f64, y: f64, factor: f64) {
-        self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]);
+        if self.selecting.is_none() { self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]); }
     }
 
     pub fn home(&mut self) {
-        self.camera = Camera::default();
+        if self.selecting.is_none() { self.camera = Camera::default(); }
     }
 
     pub fn new_canvas(&mut self) {
@@ -413,6 +411,7 @@ impl Core {
     pub fn can_paste(&self) -> bool { !self.clipboard.is_empty() }
 
     pub fn clear_selection(&mut self) {
+        self.restyled = false;
         self.selecting = None;
         self.scene.set_hidden(&self.selection, false);
         self.selection.clear();
@@ -426,8 +425,6 @@ impl Core {
         self.redo.clear();
     }
 
-    /// The selected strokes' screen rectangle, padded to at least `SELECTION_MIN_PX` around its
-    /// center, and its unpadded size.
     fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
         if self.selection.is_empty() { return None; }
         let b = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
@@ -455,21 +452,20 @@ impl Core {
                 let strokes = self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, pivot);
                 let (mut mesh, mut runs) = (Mesh::default(), Vec::new());
                 let mut last_group = None;
-                for (style, group, points) in strokes {
+                for stroke in strokes {
                     let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
-                    mesh.append_points(&points, [0.0; 2]);
-                    add_run(&mut runs, &mesh, style, last_group == Some(group), index_start, vertex_start);
-                    last_group = Some(group);
+                    mesh.append_points(&stroke.points, [0.0; 2]);
+                    add_run(&mut runs, &mesh, stroke.style, last_group == Some(stroke.group), index_start, vertex_start);
+                    last_group = Some(stroke.group);
                 }
                 self.floating = Some((mesh, runs));
-                self.selecting = Some(Selecting::Drag { id, kind, pivot, start: at, now: at, size: size[0].min(size[1]) });
+                self.selecting = Some(Selecting::Drag { id, kind, pivot, start: at, now: at, size: size[0].max(size[1]) });
                 return;
             }
         }
         self.selecting = Some(Selecting::Lasso { id, points: vec![at] });
     }
 
-    /// Scale, angle and move a drag gives so far (research R3).
     fn drag_amount(kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64) -> (f64, f64, [f64; 2]) {
         let from = [start[0] - pivot[0], start[1] - pivot[1]];
         let to = [now[0] - pivot[0], now[1] - pivot[1]];
@@ -477,7 +473,7 @@ impl Core {
             Drag::Move => (1.0, 0.0, [now[0] - start[0], now[1] - start[1]]),
             Drag::Resize => {
                 let k = to[0].hypot(to[1]) / from[0].hypot(from[1]);
-                let smallest = if size > 0.0 { 4.0 / size } else { 1.0 };
+                let smallest = if size > 0.0 { (4.0 / size).min(1.0) } else { 1.0 };
                 (if k.is_finite() { k.max(smallest) } else { 1.0 }, 0.0, [0.0; 2])
             }
             Drag::Rotate => (1.0, to[1].atan2(to[0]) - from[1].atan2(from[0]), [0.0; 2]),
@@ -507,13 +503,15 @@ impl Core {
         }
     }
 
-    /// Scales by `k` and turns by `theta` about screen point `pivot`, then moves by `d` screen
-    /// pixels, as one undo step.
     fn transform_selection(&mut self, pivot: [f64; 2], k: f64, theta: f64, d: [f64; 2]) {
         if k == 1.0 && theta == 0.0 && d == [0.0; 2] { return; }
         let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, pivot, |s, scale, pu| {
             let (offset, points) = transformed(s.offset, &s.points, pu, k, theta, [d[0] / scale, d[1] / scale]);
-            Some(Some(TileStroke::new(s.style, s.group, points.unwrap_or_else(|| s.points.clone()), offset)))
+            if !offset.iter().all(|v| v.is_finite())
+                || points.as_ref().is_some_and(|ps| ps.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.width.is_finite())) {
+                return StrokeEdit::Keep;
+            }
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, points.unwrap_or_else(|| s.points.clone()), offset))
         });
         self.record(changes);
     }
@@ -525,31 +523,38 @@ impl Core {
 
     pub fn delete_selection(&mut self) {
         if !self.idle() { return; }
-        let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, [0.0; 2], |_, _, _| Some(None));
+        let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, [0.0; 2], |_, _, _| StrokeEdit::Delete);
         self.record(changes);
         self.selection.clear();
     }
 
-    /// The selection as screen-pixel strokes relative to its top-left corner, and that corner.
-    fn copied(&self) -> (Vec<Clip>, [f64; 2]) {
-        if self.selection.is_empty() { return (Vec::new(), [0.0; 2]); }
+    fn copied(&self) -> (Vec<Clip>, Vec<(usize, usize)>, [f64; 2]) {
+        if self.selection.is_empty() { return (Vec::new(), Vec::new(), [0.0; 2]); }
         let t = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
-        (self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, [t[0], t[1]]), [t[0], t[1]])
+        let (copied, clips) = self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, [t[0], t[1]])
+            .into_iter().map(|s| (s.tile_index, Clip { style: s.style, group: s.group, points: s.points })).unzip();
+        (clips, copied, [t[0], t[1]])
     }
 
     pub fn copy_selection(&mut self) {
-        let (strokes, _) = self.copied();
+        let (strokes, _, _) = self.copied();
         if !strokes.is_empty() { self.clipboard = strokes; }
     }
 
+    /// Copies, then deletes only what was copied, so strokes too small to copy are never lost.
     pub fn cut_selection(&mut self) {
-        self.copy_selection();
+        if !self.idle() { return; }
+        let (strokes, copied, _) = self.copied();
+        if strokes.is_empty() { return; }
+        self.clipboard = strokes;
+        self.clear_selection();
+        self.selection = copied;
         self.delete_selection();
     }
 
     pub fn clone_selection(&mut self) {
         if !self.idle() { return; }
-        let (strokes, at) = self.copied();
+        let (strokes, _, at) = self.copied();
         self.paste_strokes(&strokes, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX]);
     }
 
@@ -561,8 +566,6 @@ impl Core {
         self.clipboard = strokes;
     }
 
-    /// Adds copies of screen-pixel strokes at the current view level with their box's top-left at
-    /// `at`, selects them, and records one undo step. Each source group gets one new group.
     fn paste_strokes(&mut self, strokes: &[Clip], at: [f64; 2]) {
         if strokes.is_empty() { return; }
         self.clear_selection();
@@ -571,17 +574,17 @@ impl Core {
         let zoom = self.camera.zoom as f32;
         let mut groups = HashMap::new();
         let mut changes = Vec::new();
-        for (style, group, points) in strokes {
-            let group = *groups.entry(*group).or_insert_with(|| self.scene.new_group());
-            let points = points.iter().map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom }).collect();
-            let change = self.scene.insert(&anchor, *style, group, points);
+        for clip in strokes {
+            let group = *groups.entry(clip.group).or_insert_with(|| self.scene.new_group());
+            let points = clip.points.iter().map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom }).collect();
+            let change = self.scene.insert(&anchor, clip.style, group, points);
             self.selection.push(change.tile_index());
             changes.push(change);
         }
         self.record(changes);
     }
 
-    /// Recolors or resizes the width of selected strokes of one kind only (FR-009, research R5).
+    /// Recolors or resizes the width of selected strokes of one kind only.
     /// Never changes the pen's or highlighter's own color and width.
     /// With `merge`, the change joins the previous restyle's undo step, so one visit to the controls
     /// (slider drags included) undoes at once.
@@ -591,15 +594,15 @@ impl Core {
         let color = color.map(|c| c | 0xFF00_0000);
         let width_px = width_px.filter(|w| w.is_finite() && *w > 0.0);
         let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, [0.0; 2], |s, scale, _| {
-            if s.style.kind != kind { return None; }
+            if s.style.kind != kind { return StrokeEdit::Keep; }
             let style = StrokeStyle { kind, color: color.unwrap_or(s.style.color) };
             let widest = s.points.iter().map(|p| p.width).fold(0.0f32, f32::max);
             let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
             let resize = factor.is_finite() && factor != 1.0;
-            if style == s.style && !resize { return None; }
+            if style == s.style && !resize { return StrokeEdit::Keep; }
             let points = if resize { s.points.iter().map(|p| Point { width: p.width * factor, ..*p }).collect() }
                 else { s.points.clone() };
-            Some(Some(TileStroke::new(style, s.group, points, s.offset)))
+            StrokeEdit::Replace(TileStroke::new(style, s.group, points, s.offset))
         });
         if changes.is_empty() { return; }
         match self.undo.last_mut() {
@@ -1849,7 +1852,6 @@ mod selection_tests {
         core.pointer_up(9, points.len() as u64 * 4_000);
     }
 
-    /// Three 200 px pen lines at y = 300, 400 and 500, then the Select tool.
     fn three_lines() -> Core {
         let mut core = Core::default();
         core.frame(W, H, 0);
@@ -1957,7 +1959,6 @@ mod selection_tests {
         lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
         let (b, _) = core.selection_box().unwrap();
         let old = bounds(&core);
-        // Drag the bottom-right handle away from the top-left one to twice the distance.
         gesture(&mut core, &[[b[2], b[3]], [2.0 * b[2] - b[0], 2.0 * b[3] - b[1]]]);
         let new = bounds(&core);
         near([new[2] - new[0], new[3] - new[1], 0.0, 0.0], [2.0 * (old[2] - old[0]), 2.0 * (old[3] - old[1]), 0.0, 0.0]);
@@ -1967,7 +1968,6 @@ mod selection_tests {
         let (b, _) = core.selection_box().unwrap();
         let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
         let r = b[1] - ROTATE_HANDLE_PX;
-        // A quarter turn: from straight above the center to straight right of it.
         gesture(&mut core, &[[c[0], r], [c[0] + (c[1] - r), c[1]]]);
         let turned = bounds(&core);
         near(turned, [c[0] - 1.5, c[1] - 101.5, c[0] + 1.5, c[1] + 101.5]);
@@ -1999,6 +1999,54 @@ mod selection_tests {
         core.paste(100.0, 600.0);
         assert_eq!(core.scene.snapshot().len(), 4, "the clipboard survives opening a canvas and pastes twice");
         near(bounds(&core), [100.0, 600.0, 100.0 + original[2] - original[0], 600.0 + original[3] - original[1]]);
+    }
+
+    #[test]
+    fn review_fixes_thin_resize_cut_and_merge_and_zoom() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let before = core.scene.snapshot();
+        let (b, _) = core.selection_box().unwrap();
+        gesture(&mut core, &[[b[2], b[3]], [b[2], b[3]]]);
+        assert_eq!(core.scene.snapshot(), before, "pressing a corner of a thin line without moving changes nothing");
+        let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        gesture(&mut core, &[[b[2], b[3]], [c[0] + (b[2] - c[0]) / 2.0, c[1] + (b[3] - c[1]) / 2.0]]);
+        let shrunk = bounds(&core);
+        assert!(shrunk[2] - shrunk[0] < 203.0, "a thin line can shrink: {shrunk:?}");
+
+        core.pan(20.0, 0.0);
+        core.pointer_down(9, c[0] + 20.0, c[1], None, 0);
+        core.pointer_move(9, c[0] + 70.0, c[1], None, 1);
+        let camera = core.camera.clone();
+        core.zoom_at(500.0, 400.0, 2.0);
+        core.pan(10.0, 0.0);
+        core.home();
+        assert_eq!(core.camera, camera, "no zoom, pan or home during a drag");
+        core.pointer_up(9, 2);
+        core.home();
+
+        core.restyle_selection(false, Some(0xD93025), None, false);
+        core.clear_selection();
+        lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
+        let steps = core.undo.len();
+        core.restyle_selection(false, Some(0x1E64E8), None, true);
+        assert_eq!(core.undo.len(), steps + 1, "a new selection never merges into an old restyle");
+    }
+
+    #[test]
+    fn cut_keeps_strokes_too_small_to_copy() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e6);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e-6);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 520.0);
+        assert_eq!(core.selection_count(), 2);
+        core.cut_selection();
+        assert_eq!(core.scene.snapshot().len(), 1, "the tiny stroke that could not be copied stays");
+        assert_eq!(core.clipboard.len(), 1);
     }
 
     #[test]

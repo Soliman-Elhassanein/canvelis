@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use crate::stroke::Point;
 
-/// Even-odd test: whether `p` lies inside the closed `polygon`.
 pub(crate) fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
     let mut result = false;
     let mut j = polygon.len().wrapping_sub(1);
@@ -15,15 +14,11 @@ pub(crate) fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
     result
 }
 
-/// A stroke is selected when at least half of its points lie inside (Q1). `polygon` and `points`
-/// are in the same units, with the stroke's offset already removed.
 pub(crate) fn picked(polygon: &[[f64; 2]], points: &[Point]) -> bool {
     let count = points.iter().filter(|p| inside(polygon, [f64::from(p.x), f64::from(p.y)])).count();
     !points.is_empty() && 2 * count >= points.len()
 }
 
-/// Scales by `k` and turns by `theta` about pivot `pu`, then moves by `d`, all in the stroke's tile
-/// units. Returns the new offset, and new points unless they are unchanged (shared, not copied).
 pub(crate) fn transformed(offset: [f32; 2], points: &Arc<[Point]>, pu: [f64; 2], k: f64, theta: f64,
     d: [f64; 2]) -> ([f32; 2], Option<Arc<[Point]>>) {
     let (sin, cos) = theta.sin_cos();
@@ -64,7 +59,6 @@ mod tests {
 
     #[test]
     fn concave_lasso_and_single_points() {
-        // A U shape: the notch between x 4..6 above y 2 is outside.
         let u = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [6.0, 10.0], [6.0, 2.0], [4.0, 2.0], [4.0, 10.0], [0.0, 10.0]];
         let dot = |x: f32, y: f32| [Point { x, y, width: 1.0 }];
         assert!(picked(&u, &dot(2.0, 5.0)));
@@ -72,7 +66,6 @@ mod tests {
         assert!(!picked(&u, &dot(5.0, 5.0)), "inside the notch");
         assert!(picked(&u, &dot(5.0, 1.0)), "below the notch");
         assert!(!picked(&u, &dot(11.0, 5.0)));
-        // 5 of 10 points in the left arm: exactly half is picked.
         let half: Vec<Point> = (0..10).map(|i| Point { x: if i < 5 { 2.0 } else { 5.0 }, y: 3.0 + i as f32 * 0.5, width: 1.0 }).collect();
         assert!(picked(&u, &half));
         let less: Vec<Point> = (0..10).map(|i| Point { x: if i < 4 { 2.0 } else { 5.0 }, y: 3.0 + i as f32 * 0.5, width: 1.0 }).collect();
@@ -98,17 +91,14 @@ mod tests {
     #[test]
     fn scale_rotate_and_move_about_a_pivot() {
         let points: Arc<[Point]> = vec![Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 4.0, y: 0.0, width: 3.0 }].into();
-        // Scale 2 about (0, 0): offset (1, 1) → (2, 2), points and widths double.
         let (o, p) = transformed([1.0, 1.0], &points, [0.0, 0.0], 2.0, 0.0, [0.0; 2]);
         let p = p.unwrap();
         close(at(o, &p, 0), [2.0, 2.0, 4.0]);
         close(at(o, &p, 1), [10.0, 2.0, 6.0]);
-        // Rotate 90° about (1, 1): the point (5, 1) goes to (1, 5); widths unchanged.
         let (o, p) = transformed([1.0, 1.0], &points, [1.0, 1.0], 1.0, std::f64::consts::FRAC_PI_2, [0.0; 2]);
         let p = p.unwrap();
         close(at(o, &p, 0), [1.0, 1.0, 2.0]);
         close(at(o, &p, 1), [1.0, 5.0, 3.0]);
-        // All three: scale 2, rotate 180° about (0, 0), then move (10, 0).
         let (o, p) = transformed([1.0, 0.0], &points, [0.0, 0.0], 2.0, std::f64::consts::PI, [10.0, 0.0]);
         let p = p.unwrap();
         close(at(o, &p, 0), [8.0, 0.0, 4.0]);

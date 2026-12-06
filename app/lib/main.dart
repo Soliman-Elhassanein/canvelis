@@ -593,11 +593,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _inkWanted = false;
   core.Tool _tool = core.Tool.draw;
   bool _styleOpen = false;
-  /// Pen or Highlighter tapped while strokes are selected: its controls edit those strokes.
   core.Tool? _restyleTool;
-  /// The last color and width picked for the selection; -1 is no color picked yet.
-  (int, double) _selectionStyle = (-1, 0);
-  /// Picks after the first in one visit to the controls join its undo step.
+  (int?, double) _selectionStyle = (null, 0);
   bool _restyleMerge = false;
   bool _selectModeOpen = false;
   Timer? _longPress;
@@ -876,15 +873,13 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   /// A tap on the drawing tool already in use opens or closes its color and size controls.
-  /// With strokes selected, Pen or Highlighter opens its controls for those strokes instead (FR-009),
-  /// and a tap on the Select tool in use opens Lasso / Rectangle.
   void _selectTool(core.Tool tool) {
     final brush = tool == core.Tool.draw || tool == core.Tool.highlight;
     if (brush && core.selectionCount() > 0) {
       setState(() {
         _restyleTool = _restyleTool == tool ? null : tool;
         _restyleMerge = false;
-        _selectionStyle = (-1, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
+        _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
         _styleOpen = _selectModeOpen = false;
       });
       return;
@@ -927,17 +922,16 @@ class _CanvasScreenState extends State<CanvasScreen>
     unawaited(_persistSettings(next));
   }
 
-  /// Changes only what was just picked, so a size pick never recolors and a color pick never resizes.
-  void _restyle(int color, double width) {
-    final (oldColor, oldWidth) = _selectionStyle;
-    core.restyleSelection(highlighter: _restyleTool == core.Tool.highlight,
-      color: color == oldColor ? null : color, widthPx: width == oldWidth ? null : width, merge: _restyleMerge);
+  void _restyle({int? color, double? width}) {
+    core.restyleSelection(highlighter: _restyleTool == core.Tool.highlight, color: color, widthPx: width,
+      merge: _restyleMerge);
     _restyleMerge = true;
-    setState(() => _selectionStyle = (color, width));
+    setState(() => _selectionStyle = (color ?? _selectionStyle.$1, width ?? _selectionStyle.$2));
     _autosave?.edited();
   }
 
   void _selectionAction(void Function() action) {
+    if (core.selectionCount() == 0) return;
     setState(action);
     _closeStyle();
     _autosave?.edited();
@@ -945,25 +939,35 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _paste([Offset? at]) {
     final point = at ?? _lastPointer ?? (_viewport ?? Size.zero).center(Offset.zero);
-    _selectionAction(() => core.paste(x: point.dx, y: point.dy));
+    if (_tool != core.Tool.select) _selectTool(core.Tool.select);
+    setState(() => core.paste(x: point.dx, y: point.dy));
+    _closeStyle();
+    _autosave?.edited();
   }
 
-  /// A still press on the canvas outside the selection, with something to paste, offers Paste (Q6).
   void _startLongPress(PointerDownEvent event) {
     _longPress?.cancel();
     final at = event.localPosition;
-    if (_tool != core.Tool.select || !core.canPaste() || (_selectionBox?.contains(at) ?? false)) return;
+    final box = _selectionBox;
+    final onSelection = box != null && (box.inflate(24).contains(at) || Rect.fromCenter(
+      center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48).contains(at));
+    if (_tool != core.Tool.select || !core.canPaste() || onSelection || event.buttons & kMiddleMouseButton != 0) return;
+    if (event.kind == PointerDeviceKind.touch && _input.gestureFor(InputSample(
+      id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
+      x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
+      return;
+    }
     _pressAt = at;
     _longPress = Timer(const Duration(milliseconds: 500), () async {
       if (!mounted) return;
-      _drainQueue();
-      core.cancelStroke();
+      _queue.takeCutoff();
+      _input.cancel();
       final paste = await showMenu<bool>(
         context: context,
         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
         items: const [
           PopupMenuItem(value: true, height: 48, child: Row(children: [
-            Icon(Icons.content_paste, semanticLabel: 'Paste'), SizedBox(width: 12), Text('Paste'),
+            Icon(Icons.content_paste), SizedBox(width: 12), Text('Paste'),
           ])),
         ],
       );
@@ -1228,7 +1232,9 @@ class _CanvasScreenState extends State<CanvasScreen>
                     : highlighting ? _settings.highlighterColor : _settings.penColor,
                 width: restyling != null ? _selectionStyle.$2
                     : highlighting ? _settings.highlighterWidth : _settings.penWidth,
-                onChanged: restyling != null ? _restyle : _setBrush,
+                onChanged: _setBrush,
+                onColor: restyling != null ? (color) => _restyle(color: color) : null,
+                onWidth: restyling != null ? (width) => _restyle(width: width) : null,
                 overlap: _settings.highlighterOverlap,
                 onOverlapChanged: _setOverlap,
                 forSelection: restyling != null,

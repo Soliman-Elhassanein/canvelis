@@ -13,7 +13,6 @@ import 'src/rust/stroke.dart';
 
 class TilePictures {
   final Map<BigInt, ui.Picture> _pictures = {};
-  /// The dragged selection, recorded once when the core sends its mesh.
   ui.Picture? _floating;
 
   /// Applies to pictures recorded from here on; resend the meshes to redraw the others.

@@ -48,7 +48,6 @@ void main() {
 
   Future<Uint8List> save() => core.saveDocument(canvasId: Uint8List(16));
 
-  /// Saved strokes and their point count, from the same bytes the Canvases thumbnail reads.
   Future<List<int>> thumbnail(Uint8List bytes) async =>
     [for (final stroke in (await core.previewStrokes(bytes: bytes, maxPoints: 100000)).strokes) stroke.points.length];
 
@@ -72,7 +71,6 @@ void main() {
     await tester.tap(find.byTooltip('Select'));
     await tester.pump();
 
-    // US1: lasso the middle word and its highlight, move it, undo, redo.
     await lasso(tester, const Rect.fromLTRB(580, 400, 820, 500));
     expect(core.selectionCount(), 2);
     expect(find.byType(SelectionActionBar), findsOneWidget);
@@ -88,7 +86,6 @@ void main() {
     await tester.pump();
     expect(await save(), moved);
 
-    // US1: rectangle mode, delete, undo.
     await tester.tap(find.byTooltip('Select'));
     await tester.pump();
     await tester.tap(find.text('Rectangle'));
@@ -103,7 +100,6 @@ void main() {
     await tester.pump();
     expect(await save(), moved);
 
-    // US2: resize from a corner, rotate, clone.
     await path(tester, const [Offset(580, 250), Offset(820, 320)]);
     final box = tester.getRect(find.bySemanticsLabel('Move selection, 1 stroke selected'));
     final corner = tester.getCenter(find.bySemanticsLabel('Resize from bottom right corner'));
@@ -118,7 +114,6 @@ void main() {
     expect(await thumbnail(await save()), hasLength(5));
     expect(box.width, greaterThan(0));
 
-    // US2: cut, long press, paste.
     await tester.tap(find.byTooltip('Cut (Ctrl+X)'));
     await tester.pump();
     expect(await thumbnail(await save()), hasLength(4));
@@ -132,7 +127,6 @@ void main() {
     expect(await thumbnail(await save()), hasLength(5));
     expect(core.selectionCount(), 1);
 
-    // US3: recolor the selected pen stroke from the dock; the pen keeps its color.
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
     expect(find.text('Selected pen strokes'), findsOneWidget);
@@ -145,7 +139,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(settings.penColor, 0xFF202020);
 
-    // Reopen: every edit is still there.
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await core.openDocument(bytes: bytes);
     expect(await save(), bytes);
@@ -165,7 +158,6 @@ void main() {
           settings: DeviceSettings(penPopupShown: true, defaultToolPosition: position))));
         await tester.pump();
         final c = size.center(Offset.zero);
-        // A dot: the smallest selection, so the handles are padded out (FR-017).
         await path(tester, [c, c + const Offset(1, 0)]);
         await tester.tap(find.byTooltip('Select'));
         await tester.pump();

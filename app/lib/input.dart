@@ -107,6 +107,15 @@ class CanvasInput {
     return 'draw';
   }
 
+  void cancel() {
+    sink.cancel();
+    _drawing = null;
+    _panning = null;
+    _touches.clear();
+    _touchGesture = false;
+    _penDown = false;
+  }
+
   void consume(InputSample sample) {
     if (sample.kind == InputKind.finish) {
       sink.finish();

@@ -262,12 +262,21 @@ class DrawingStylePopover extends StatelessWidget {
     required this.overlap,
     required this.onOverlapChanged,
     this.forSelection = false,
+    this.onColor,
+    this.onWidth,
   });
 
   final BrushPresets presets;
   /// Edits the selected strokes of this kind instead of the tool: retitled, no overlap choice.
   final bool forSelection;
-  final int color;
+  /// When set, a color or size pick reports only what was picked, not the other value too.
+  final ValueChanged<int>? onColor;
+  final ValueChanged<double>? onWidth;
+
+  void _color(int value) => onColor != null ? onColor!(value) : onChanged(value, width);
+
+  void _width(double value) => onWidth != null ? onWidth!(value) : onChanged(color ?? presets.defaultColor, value);
+  final int? color;
   final double width;
   final void Function(int color, double width) onChanged;
   final HighlighterOverlap overlap;
@@ -277,7 +286,8 @@ class DrawingStylePopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorName = presets.colorName(color);
+    final pickedColor = color;
+    final colorName = pickedColor == null ? null : presets.colorName(pickedColor);
     final toolName = presets.name;
     return Material(
       color: Colors.white,
@@ -298,13 +308,13 @@ class DrawingStylePopover extends StatelessWidget {
               Row(children: [
                 Expanded(child: Text(
                   forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color', style: _label)),
-                if (!forSelection || presets.colors.any((entry) => entry.$2 == color)) Container(
+                if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor))) Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: const Color(0xFFE8EAF6),
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: Text(colorName,
+                  child: Text(colorName!,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF283593))),
                 ),
               ]),
@@ -319,7 +329,7 @@ class DrawingStylePopover extends StatelessWidget {
                       excludeSemantics: true,
                       child: InkResponse(
                         radius: 24,
-                        onTap: () => onChanged(value, width),
+                        onTap: () => _color(value),
                         child: SizedBox.square(
                           dimension: 48,
                           child: Center(
@@ -363,7 +373,7 @@ class DrawingStylePopover extends StatelessWidget {
                         label: '$toolName size ${_px(size)} px',
                         excludeSemantics: true,
                         child: OutlinedButton(
-                          onPressed: () => onChanged(color, size),
+                          onPressed: () => _width(size),
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(48, 48),
                             padding: EdgeInsets.zero,
@@ -377,7 +387,10 @@ class DrawingStylePopover extends StatelessWidget {
                             Container(
                               width: (size / presets.sizes.last * 14).clamp(4, 14),
                               height: (size / presets.sizes.last * 14).clamp(4, 14),
-                              decoration: BoxDecoration(color: Color(color), shape: BoxShape.circle),
+                              decoration: BoxDecoration(
+                                color: pickedColor == null ? const Color(0xFF1D1D1F) : Color(pickedColor),
+                                shape: BoxShape.circle,
+                              ),
                             ),
                             const SizedBox(width: 4),
                             Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
@@ -397,7 +410,7 @@ class DrawingStylePopover extends StatelessWidget {
                     activeColor: const Color(0xFF3F51B5),
                     semanticFormatterCallback: (value) => '${_px(value)} px',
                     label: '$toolName size',
-                    onChanged: (value) => onChanged(color, (value * 2).roundToDouble() / 2),
+                    onChanged: (value) => _width((value * 2).roundToDouble() / 2),
                   ),
                 ),
                 SizedBox(
@@ -432,7 +445,8 @@ class DrawingStylePopover extends StatelessWidget {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(7),
-                    child: CustomPaint(painter: _SampleStroke(color, width, presets.isHighlighter, overlap)),
+                    child: CustomPaint(
+                      painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, overlap)),
                   ),
                 ),
               ),
@@ -998,6 +1012,7 @@ class SelectModePopover extends StatelessWidget {
                 icon: Icon(icon),
                 label: Text(label),
                 style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.standard,
                   minimumSize: const Size(48, 48),
                   backgroundColor: option == mode ? const Color(0xFFE8EAF6) : null,
                   foregroundColor: option == mode ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
@@ -1034,7 +1049,7 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onDelete;
 
   Widget _button(IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
-    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
     icon: Icon(icon, color: color ?? const Color(0xFF1D1D1F), semanticLabel: label),
     tooltip: tooltip,
     onPressed: onPressed,

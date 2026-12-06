@@ -88,7 +88,6 @@ pub(crate) struct TileStroke {
     pub(crate) points: Arc<[Point]>,
     pub(crate) offset: [f32; 2],
     bounds: [f32; 4],
-    /// Left out of the tile's mesh while a selection drag draws it instead; still saved.
     hidden: bool,
 }
 
@@ -118,8 +117,20 @@ pub(crate) struct Change {
     inserted: Vec<TileStroke>,
 }
 
+pub(crate) struct ScreenStroke {
+    pub(crate) tile_index: (usize, usize),
+    pub(crate) style: StrokeStyle,
+    pub(crate) group: u32,
+    pub(crate) points: Vec<Point>,
+}
+
+pub(crate) enum StrokeEdit {
+    Keep,
+    Delete,
+    Replace(TileStroke),
+}
+
 impl Change {
-    /// Where an insert put its stroke.
     pub(crate) fn tile_index(&self) -> (usize, usize) { (self.tile, self.index) }
 }
 
@@ -179,7 +190,6 @@ impl Scene {
         group
     }
 
-    /// Adds a stroke on top of everything, anchored at `anchor`, and returns the applied change.
     pub(crate) fn insert(&mut self, anchor: &CanvasPos, style: StrokeStyle, group: u32, points: Arc<[Point]>) -> Change {
         let key = (anchor.level, std::array::from_fn(|axis| &anchor.cell[axis] >> 8usize));
         if self.last_block.as_ref() != Some(&key)
@@ -204,7 +214,6 @@ impl Scene {
         change
     }
 
-    /// Screen scale of a tile, and `screen` in its local units.
     fn local(&self, camera: &Camera, [width, height]: [f64; 2], tile: usize, screen: [f64; 2]) -> (f64, [f64; 2]) {
         let tile = &self.tiles[tile];
         let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
@@ -212,11 +221,8 @@ impl Scene {
         (scale, pos.relative_to(&tile.origin, tile.origin.level, 1.0))
     }
 
-    /// Replaces each selected stroke with what `f` returns for it: `None` keeps it, `Some(None)`
-    /// deletes it, `Some(Some(stroke))` puts `stroke` in its place. `f` also gets the tile's screen
-    /// scale and `pivot` in the tile's units. Applies and returns the changes, in order.
     pub(crate) fn edit(&mut self, camera: &Camera, viewport: [f64; 2], selection: &[(usize, usize)],
-        pivot: [f64; 2], mut f: impl FnMut(&TileStroke, f64, [f64; 2]) -> Option<Option<TileStroke>>) -> Vec<Change> {
+        pivot: [f64; 2], mut f: impl FnMut(&TileStroke, f64, [f64; 2]) -> StrokeEdit) -> Vec<Change> {
         let mut order = selection.to_vec();
         order.sort_unstable_by(|a, b| b.cmp(a));
         let mut changes = Vec::new();
@@ -228,8 +234,12 @@ impl Scene {
             }
             let (_, scale, pu) = cached.unwrap();
             let stroke = &self.tiles[tile].strokes[index];
-            let Some(result) = f(stroke, scale, pu) else { continue; };
-            let change = Change { tile, index, removed: vec![stroke.clone()], inserted: result.into_iter().collect() };
+            let inserted = match f(stroke, scale, pu) {
+                StrokeEdit::Keep => continue,
+                StrokeEdit::Delete => Vec::new(),
+                StrokeEdit::Replace(next) => vec![next],
+            };
+            let change = Change { tile, index, removed: vec![stroke.clone()], inserted };
             self.splice(&change, true);
             changes.push(change);
         }
@@ -244,7 +254,6 @@ impl Scene {
         }
     }
 
-    /// Every stroke (seen or too small to see) with at least half its points inside the screen polygon.
     pub(crate) fn select(&self, camera: &Camera, viewport: [f64; 2], polygon: &[[f64; 2]]) -> Vec<(usize, usize)> {
         let mut picked = Vec::new();
         if polygon.len() < 3 { return picked; }
@@ -264,7 +273,6 @@ impl Scene {
         picked
     }
 
-    /// The topmost stroke seen at this view within `radius_px` of a screen point.
     pub(crate) fn pick_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64) -> Option<(usize, usize)> {
         for id in (0..self.tiles.len()).rev() {
             let (scale, p) = self.local(camera, viewport, id, at);
@@ -280,7 +288,6 @@ impl Scene {
         None
     }
 
-    /// The screen rectangle (left, top, right, bottom) around the selected strokes.
     pub(crate) fn screen_bounds(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)]) -> [f64; 4] {
         let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut cached: Option<(usize, f64, [f64; 2])> = None;
@@ -300,24 +307,27 @@ impl Scene {
         b
     }
 
-    /// The selected strokes seen at this view, in draw order, as style, group and points in screen
-    /// pixels relative to `origin`.
     pub(crate) fn screen_strokes(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)],
-        origin: [f64; 2]) -> Vec<(StrokeStyle, u32, Vec<Point>)> {
+        origin: [f64; 2]) -> Vec<ScreenStroke> {
         let mut order = selection.to_vec();
         order.sort_unstable();
-        order.into_iter().filter_map(|(tile, index)| {
-            let tile = &self.tiles[tile];
+        order.into_iter().filter_map(|(id, index)| {
+            let tile = &self.tiles[id];
             let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
             let o = camera.canvas_to_screen(&tile.origin, width, height);
             let stroke = &tile.strokes[index];
             let base = [o[0] - origin[0] + f64::from(stroke.offset[0]) * scale, o[1] - origin[1] + f64::from(stroke.offset[1]) * scale];
-            // shortcut: strokes too small to see or far off screen are left out of the drag preview and copies.
+            // shortcut: strokes too small to see or far off screen are left out of the drag preview and copies; store clips in canvas units if deep-zoom copy needs them.
             if !large_enough(stroke.bounds, scale) || !base.iter().all(|v| v.is_finite() && v.abs() < 1e7) { return None; }
-            Some((stroke.style, stroke.group, stroke.points.iter().map(|p| Point {
-                x: (f64::from(p.x) * scale + base[0]) as f32, y: (f64::from(p.y) * scale + base[1]) as f32,
-                width: (f64::from(p.width) * scale) as f32,
-            }).collect()))
+            Some(ScreenStroke {
+                tile_index: (id, index),
+                style: stroke.style,
+                group: stroke.group,
+                points: stroke.points.iter().map(|p| Point {
+                    x: (f64::from(p.x) * scale + base[0]) as f32, y: (f64::from(p.y) * scale + base[1]) as f32,
+                    width: (f64::from(p.width) * scale) as f32,
+                }).collect(),
+            })
         }).collect()
     }
 
@@ -328,7 +338,6 @@ impl Scene {
         self.refresh(change.tile);
     }
 
-    /// Applies (or reverts, in reverse) a whole edit, updating each touched tile once.
     pub(crate) fn apply_all(&mut self, changes: &[Change], forward: bool) {
         if forward {
             for change in changes { self.splice(change, true); }
@@ -344,7 +353,6 @@ impl Scene {
         self.tiles[change.tile].strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
     }
 
-    /// Rebuilds a tile's bounds and marks its mesh for rebuilding.
     fn refresh(&mut self, id: usize) {
         self.deferred.remove(&(id as u64));
         let tile = &mut self.tiles[id];
@@ -940,13 +948,13 @@ mod tests {
         let camera = Camera::default();
         let all = [(0, 0), (0, 1), (0, 2)];
         let recolor = scene.edit(&camera, VIEW, &all, [0.0; 2], |s, _, _| {
-            Some(Some(TileStroke { style: MARKER, ..s.clone() }))
+            StrokeEdit::Replace(TileStroke { style: MARKER, ..s.clone() })
         });
         let moved = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |s, _, _| {
-            Some(Some(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]])))
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]]))
         });
-        let deleted = scene.edit(&camera, VIEW, &all[1..], [0.0; 2], |_, _, _| Some(None));
-        let kept = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |_, _, _| None);
+        let deleted = scene.edit(&camera, VIEW, &all[1..], [0.0; 2], |_, _, _| StrokeEdit::Delete);
+        let kept = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |_, _, _| StrokeEdit::Keep);
         assert!(kept.is_empty());
         let after = scene.snapshot();
         assert_eq!(after.len(), 1);
@@ -979,7 +987,6 @@ mod tests {
     fn select_pick_and_bounds_on_screen() {
         let scene = three_lines();
         let camera = Camera::default();
-        // Lines run from screen (500, 400 + y) to (600, 400 + y).
         let around_middle = [[480.0, 430.0], [620.0, 430.0], [620.0, 470.0], [480.0, 470.0]];
         assert_eq!(scene.select(&camera, VIEW, &around_middle), [(0, 1)]);
         let left_half = [[480.0, 380.0], [552.0, 380.0], [552.0, 520.0], [480.0, 520.0]];
