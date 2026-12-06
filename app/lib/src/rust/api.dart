@@ -10,7 +10,7 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `brush`, `copied`, `core`, `drag_amount`, `erase_to`, `finish_select`, `idle`, `open_decoded`, `paste_strokes`, `record`, `rename_out`, `scene_document`, `selection_box`, `selection_out`, `start_erase`, `start_select`, `transform_selection`
+// These functions are ignored because they are not marked as `pub`: `brush`, `copied`, `core`, `corners`, `drag_amount`, `erase_to`, `finish_select`, `id`, `idle`, `open_decoded`, `paste_strokes`, `record`, `rename_out`, `scene_document`, `selection_box`, `selection_out`, `start_erase`, `start_select`, `transform_selection`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`, `Drag`, `Erasing`, `Selecting`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `can_paste`, `can_redo`, `can_undo`, `cancel_stroke`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_selection`, `finish_stroke`, `frame`, `home`, `invalidate_tiles`, `load_scene`, `magnification_log10`, `new_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `restyle_selection`, `save_document`, `selection_count`, `set_highlighter_style`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `visible_tiles`, `zoom_at`, `zoom_readout`
@@ -127,10 +127,12 @@ void restyleSelection({
   required bool highlighter,
   int? color,
   double? widthPx,
+  required bool merge,
 }) => RustLib.instance.api.crateApiRestyleSelection(
   highlighter: highlighter,
   color: color,
   widthPx: widthPx,
+  merge: merge,
 );
 
 FrameOut frame({

@@ -100,16 +100,19 @@ class TilePictures {
   }
 
   static void _dashed(ui.Canvas canvas, ui.Path path) {
-    final paint = ui.Paint()
-      ..color = selectionColor
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+    final dashes = ui.Path();
     for (final metric in path.computeMetrics()) {
       for (var d = 0.0; d < metric.length; d += 13) {
-        canvas.drawPath(metric.extractPath(d, math.min(d + 7, metric.length)), paint);
+        dashes.addPath(metric.extractPath(d, math.min(d + 7, metric.length)), ui.Offset.zero);
       }
     }
+    canvas.drawPath(dashes, ui.Paint()
+      ..color = selectionColor
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 1.5);
   }
+
+  static final _icons = <IconData, TextPainter>{};
 
   static void _handle(ui.Canvas canvas, ui.Offset at, double radius, IconData? icon) {
     canvas.drawCircle(at, radius, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
@@ -118,14 +121,13 @@ class TilePictures {
       ..style = ui.PaintingStyle.stroke
       ..strokeWidth = 2);
     if (icon == null) return;
-    final text = TextPainter(
+    final text = _icons.putIfAbsent(icon, () => TextPainter(
       text: TextSpan(text: String.fromCharCode(icon.codePoint),
         style: TextStyle(fontFamily: icon.fontFamily, package: icon.fontPackage, fontSize: 18,
           color: const ui.Color(0xFF283593))),
       textDirection: TextDirection.ltr,
-    )..layout();
+    )..layout());
     text.paint(canvas, at - ui.Offset(text.width / 2, text.height / 2));
-    text.dispose();
   }
 
   void dispose() {

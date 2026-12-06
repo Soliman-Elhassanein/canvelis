@@ -25,6 +25,9 @@ const TAP_PX: f64 = 8.0;
 /// Clone puts the copy this far right and down.
 const CLONE_SHIFT_PX: f64 = 24.0;
 
+/// A copied stroke: style, group and points in screen pixels relative to its box's top-left corner.
+type Clip = (StrokeStyle, u32, Vec<Point>);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Draw,
@@ -108,7 +111,9 @@ pub struct Core {
     /// The dragged strokes' mesh, until the first frame of the drag sends it.
     floating: Option<(Mesh, Vec<StyleRun>)>,
     /// Style, group and points in screen pixels relative to the copied box's top-left corner.
-    clipboard: Vec<(StrokeStyle, u32, Vec<Point>)>,
+    clipboard: Vec<Clip>,
+    /// The last undo entry is a restyle that a `merge` restyle may extend.
+    restyled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +123,13 @@ enum Selecting {
     Lasso { id: u64, points: Vec<[f64; 2]> },
     Drag { id: u64, kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64 },
 }
+
+impl Selecting {
+    fn id(&self) -> u64 { match self { Self::Lasso { id, .. } | Self::Drag { id, .. } => *id } }
+}
+
+/// The corners of the rectangle with opposite corners `a` and `b`.
+fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
 
 struct Erasing {
     id: u64,
@@ -134,7 +146,7 @@ impl Default for Core {
             highlighter: (DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX), smoothing: 0, undo: Vec::new(), redo: Vec::new(),
             prediction: false, active_mesh: Mesh::default(), viewport: [0.0; 2],
             select_mode: SelectMode::Lasso, selection: Vec::new(), selecting: None, floating: None,
-            clipboard: Vec::new(),
+            clipboard: Vec::new(), restyled: false,
         }
     }
 }
@@ -212,9 +224,7 @@ impl Core {
     pub fn pointer_up(&mut self, id: u64, _t_us: u64) {
         if self.active.as_ref().is_some_and(|(active_id, _)| *active_id == id)
             || self.erasing.as_ref().is_some_and(|erasing| erasing.id == id)
-            || self.selecting.as_ref().is_some_and(|selecting| match selecting {
-                Selecting::Lasso { id: owner, .. } | Selecting::Drag { id: owner, .. } => *owner == id,
-            }) { self.finish_stroke(); }
+            || self.selecting.as_ref().is_some_and(|selecting| selecting.id() == id) { self.finish_stroke(); }
     }
 
     fn start_erase(&mut self, id: u64, x: f64, y: f64, mode: EraseMode) {
@@ -237,10 +247,7 @@ impl Core {
             (None, Some(erasing)) => erasing.changes,
             (None, None) => Vec::new(),
         };
-        if !changes.is_empty() {
-            self.undo.push(changes);
-            self.redo.clear();
-        }
+        self.record(changes);
         self.active_mesh.clear();
     }
 
@@ -252,7 +259,7 @@ impl Core {
         }
         self.active = None;
         if let Some(erasing) = self.erasing.take() {
-            for change in erasing.changes.iter().rev() { self.scene.apply(change, false); }
+            self.scene.apply_all(&erasing.changes, false);
         }
         self.active_mesh.clear();
     }
@@ -289,7 +296,7 @@ impl Core {
         if !self.idle() { return; }
         self.clear_selection();
         if let Some(changes) = self.undo.pop() {
-            for change in changes.iter().rev() { self.scene.apply(change, false); }
+            self.scene.apply_all(&changes, false);
             self.redo.push(changes);
         }
     }
@@ -299,7 +306,7 @@ impl Core {
         if !self.idle() { return; }
         self.clear_selection();
         if let Some(changes) = self.redo.pop() {
-            for change in &changes { self.scene.apply(change, true); }
+            self.scene.apply_all(&changes, true);
             self.undo.push(changes);
         }
     }
@@ -413,6 +420,7 @@ impl Core {
     }
 
     fn record(&mut self, changes: Vec<Change>) {
+        self.restyled = false;
         if changes.is_empty() { return; }
         self.undo.push(changes);
         self.redo.clear();
@@ -485,8 +493,7 @@ impl Core {
                 self.selection = if tap {
                     self.scene.pick_at(&self.camera, self.viewport, start, TAP_PX).into_iter().collect()
                 } else if self.select_mode == SelectMode::Rectangle {
-                    let [a, b] = [start, *points.last().unwrap()];
-                    self.scene.select(&self.camera, self.viewport, &[a, [b[0], a[1]], b, [a[0], b[1]]])
+                    self.scene.select(&self.camera, self.viewport, &corners(start, *points.last().unwrap()))
                 } else {
                     self.scene.select(&self.camera, self.viewport, &points)
                 };
@@ -523,15 +530,15 @@ impl Core {
         self.selection.clear();
     }
 
-    /// The selection as screen-pixel strokes relative to its top-left corner.
-    fn copied(&self) -> Vec<(StrokeStyle, u32, Vec<Point>)> {
-        if self.selection.is_empty() { return Vec::new(); }
+    /// The selection as screen-pixel strokes relative to its top-left corner, and that corner.
+    fn copied(&self) -> (Vec<Clip>, [f64; 2]) {
+        if self.selection.is_empty() { return (Vec::new(), [0.0; 2]); }
         let t = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
-        self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, [t[0], t[1]])
+        (self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, [t[0], t[1]]), [t[0], t[1]])
     }
 
     pub fn copy_selection(&mut self) {
-        let strokes = self.copied();
+        let (strokes, _) = self.copied();
         if !strokes.is_empty() { self.clipboard = strokes; }
     }
 
@@ -542,10 +549,8 @@ impl Core {
 
     pub fn clone_selection(&mut self) {
         if !self.idle() { return; }
-        let strokes = self.copied();
-        if strokes.is_empty() { return; }
-        let t = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
-        self.paste_strokes(&strokes, [t[0] + CLONE_SHIFT_PX, t[1] + CLONE_SHIFT_PX]);
+        let (strokes, at) = self.copied();
+        self.paste_strokes(&strokes, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX]);
     }
 
     /// Pastes the clipboard with its box's top-left corner at screen point (x, y).
@@ -558,7 +563,7 @@ impl Core {
 
     /// Adds copies of screen-pixel strokes at the current view level with their box's top-left at
     /// `at`, selects them, and records one undo step. Each source group gets one new group.
-    fn paste_strokes(&mut self, strokes: &[(StrokeStyle, u32, Vec<Point>)], at: [f64; 2]) {
+    fn paste_strokes(&mut self, strokes: &[Clip], at: [f64; 2]) {
         if strokes.is_empty() { return; }
         self.clear_selection();
         let anchor = self.camera.screen_to_canvas(at[0], at[1], self.viewport[0], self.viewport[1])
@@ -578,7 +583,9 @@ impl Core {
 
     /// Recolors or resizes the width of selected strokes of one kind only (FR-009, research R5).
     /// Never changes the pen's or highlighter's own color and width.
-    pub fn restyle_selection(&mut self, highlighter: bool, color: Option<u32>, width_px: Option<f32>) {
+    /// With `merge`, the change joins the previous restyle's undo step, so one visit to the controls
+    /// (slider drags included) undoes at once.
+    pub fn restyle_selection(&mut self, highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
         if !self.idle() { return; }
         let kind = if highlighter { BrushKind::Highlight } else { BrushKind::Pen };
         let color = color.map(|c| c | 0xFF00_0000);
@@ -588,22 +595,30 @@ impl Core {
             let style = StrokeStyle { kind, color: color.unwrap_or(s.style.color) };
             let widest = s.points.iter().map(|p| p.width).fold(0.0f32, f32::max);
             let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
-            if style == s.style && (factor == 1.0 || !factor.is_finite()) { return None; }
-            let points = if factor == 1.0 || !factor.is_finite() { s.points.clone() } else {
-                s.points.iter().map(|p| Point { width: p.width * factor, ..*p }).collect()
-            };
+            let resize = factor.is_finite() && factor != 1.0;
+            if style == s.style && !resize { return None; }
+            let points = if resize { s.points.iter().map(|p| Point { width: p.width * factor, ..*p }).collect() }
+                else { s.points.clone() };
             Some(Some(TileStroke::new(style, s.group, points, s.offset)))
         });
-        self.record(changes);
+        if changes.is_empty() { return; }
+        match self.undo.last_mut() {
+            Some(last) if merge && self.restyled => {
+                last.extend(changes);
+                self.redo.clear();
+            }
+            _ => self.record(changes),
+        }
+        self.restyled = true;
     }
 
     fn selection_out(&mut self) -> Option<SelectionOut> {
         let outline = match &self.selecting {
-            Some(Selecting::Lasso { points, .. }) if self.select_mode == SelectMode::Rectangle && points.len() > 1 => {
-                let [a, b] = [points[0], *points.last().unwrap()];
-                [a, [b[0], a[1]], b, [a[0], b[1]]].iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect()
+            Some(Selecting::Lasso { points, .. }) => {
+                let rectangle = self.select_mode == SelectMode::Rectangle && points.len() > 1;
+                let shape = if rectangle { corners(points[0], *points.last().unwrap()).to_vec() } else { points.clone() };
+                shape.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect()
             }
-            Some(Selecting::Lasso { points, .. }) => points.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect(),
             _ => Vec::new(),
         };
         let bounds: Vec<f32> = self.selection_box().map(|(b, _)| b.map(|v| v as f32).to_vec()).unwrap_or_default();
@@ -715,8 +730,8 @@ pub fn paste(x: f64, y: f64) { core().lock().unwrap().paste(x, y); }
 pub fn nudge_selection(dx: f64, dy: f64) { core().lock().unwrap().nudge_selection(dx, dy); }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option<f32>) {
-    core().lock().unwrap().restyle_selection(highlighter, color, width_px);
+pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
+    core().lock().unwrap().restyle_selection(highlighter, color, width_px, merge);
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1998,17 +2013,25 @@ mod selection_tests {
         lasso(&mut core, 380.0, 380.0, 620.0, 480.0);
         assert_eq!(core.selection_count(), 2);
         let before = core.scene.snapshot();
-        core.restyle_selection(false, Some(0xD93025), Some(6.0));
+        core.restyle_selection(false, Some(0xD93025), Some(6.0), false);
         let after = core.scene.snapshot();
         assert_eq!(after[0].3, StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 });
         assert!(after[0].2.iter().all(|p| (p.width - 6.0).abs() < 1e-4));
         assert_eq!(after[1], before[1], "the highlighter is untouched");
-        core.restyle_selection(true, Some(0x34C759), None);
+        core.restyle_selection(true, Some(0x34C759), None, false);
         assert_eq!(core.scene.snapshot()[1].3.color, 0xFF34_C759);
-        core.restyle_selection(false, None, Some(6.0));
+        core.restyle_selection(false, None, Some(6.0), false);
         assert_eq!(core.undo.len(), 4, "a no-op restyle adds no undo step");
         assert_eq!(core.pen, (0xFF1E_64E8, 3.0), "the pen keeps its own color and width");
         core.undo();
+        core.undo();
+        assert_eq!(core.scene.snapshot(), before);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 480.0);
+        for (i, width) in [4.0, 5.0, 6.0].into_iter().enumerate() {
+            core.restyle_selection(false, None, Some(width), i > 0);
+        }
+        assert_eq!(core.undo.len(), 3, "a slider drag is one undo step");
         core.undo();
         assert_eq!(core.scene.snapshot(), before);
     }

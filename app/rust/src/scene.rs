@@ -87,9 +87,9 @@ pub(crate) struct TileStroke {
     pub(crate) group: u32,
     pub(crate) points: Arc<[Point]>,
     pub(crate) offset: [f32; 2],
-    pub(crate) bounds: [f32; 4],
+    bounds: [f32; 4],
     /// Left out of the tile's mesh while a selection drag draws it instead; still saved.
-    pub(crate) hidden: bool,
+    hidden: bool,
 }
 
 impl TileStroke {
@@ -230,9 +230,11 @@ impl Scene {
             let stroke = &self.tiles[tile].strokes[index];
             let Some(result) = f(stroke, scale, pu) else { continue; };
             let change = Change { tile, index, removed: vec![stroke.clone()], inserted: result.into_iter().collect() };
-            self.apply(&change, true);
+            self.splice(&change, true);
             changes.push(change);
         }
+        let tiles: HashSet<usize> = changes.iter().map(|change| change.tile).collect();
+        for tile in tiles { self.refresh(tile); }
         changes
     }
 
@@ -281,10 +283,14 @@ impl Scene {
     /// The screen rectangle (left, top, right, bottom) around the selected strokes.
     pub(crate) fn screen_bounds(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)]) -> [f64; 4] {
         let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut cached: Option<(usize, f64, [f64; 2])> = None;
         for &(tile, index) in selection {
-            let origin = &self.tiles[tile].origin;
-            let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
-            let o = camera.canvas_to_screen(origin, width, height);
+            if cached.is_none_or(|(id, ..)| id != tile) {
+                let origin = &self.tiles[tile].origin;
+                cached = Some((tile, cell_scale(origin.level, camera.view_level, camera.zoom),
+                    camera.canvas_to_screen(origin, width, height)));
+            }
+            let (_, scale, o) = cached.unwrap();
             let s = self.tiles[tile].strokes[index].bounds;
             let r = [f64::from(s[0]) * scale + o[0], f64::from(s[1]) * scale + o[1],
                 f64::from(s[2]) * scale + o[0], f64::from(s[3]) * scale + o[1]];
@@ -318,10 +324,30 @@ impl Scene {
     /// Applies a change, or reverts it when `forward` is false. Changes must be reverted in
     /// the reverse of the order they were applied.
     pub(crate) fn apply(&mut self, change: &Change, forward: bool) {
+        self.splice(change, forward);
+        self.refresh(change.tile);
+    }
+
+    /// Applies (or reverts, in reverse) a whole edit, updating each touched tile once.
+    pub(crate) fn apply_all(&mut self, changes: &[Change], forward: bool) {
+        if forward {
+            for change in changes { self.splice(change, true); }
+        } else {
+            for change in changes.iter().rev() { self.splice(change, false); }
+        }
+        let tiles: HashSet<usize> = changes.iter().map(|change| change.tile).collect();
+        for tile in tiles { self.refresh(tile); }
+    }
+
+    fn splice(&mut self, change: &Change, forward: bool) {
         let (from, to) = if forward { (&change.removed, &change.inserted) } else { (&change.inserted, &change.removed) };
-        self.deferred.remove(&(change.tile as u64));
-        let tile = &mut self.tiles[change.tile];
-        tile.strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
+        self.tiles[change.tile].strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
+    }
+
+    /// Rebuilds a tile's bounds and marks its mesh for rebuilding.
+    fn refresh(&mut self, id: usize) {
+        self.deferred.remove(&(id as u64));
+        let tile = &mut self.tiles[id];
         tile.bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         for stroke in &tile.strokes {
             for axis in 0..2 {

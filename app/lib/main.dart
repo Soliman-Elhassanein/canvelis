@@ -597,6 +597,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   core.Tool? _restyleTool;
   /// The last color and width picked for the selection; -1 is no color picked yet.
   (int, double) _selectionStyle = (-1, 0);
+  /// Picks after the first in one visit to the controls join its undo step.
+  bool _restyleMerge = false;
   bool _selectModeOpen = false;
   Timer? _longPress;
   Offset? _pressAt;
@@ -881,6 +883,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (brush && core.selectionCount() > 0) {
       setState(() {
         _restyleTool = _restyleTool == tool ? null : tool;
+        _restyleMerge = false;
         _selectionStyle = (-1, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
         _styleOpen = _selectModeOpen = false;
       });
@@ -888,8 +891,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
     if (tool == _tool && (brush || tool == core.Tool.select)) {
       setState(() {
-        if (brush) _styleOpen = !_styleOpen;
-        if (!brush) _selectModeOpen = !_selectModeOpen;
+        if (brush) {
+          _styleOpen = !_styleOpen;
+        } else {
+          _selectModeOpen = !_selectModeOpen;
+        }
       });
       return;
     }
@@ -925,7 +931,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _restyle(int color, double width) {
     final (oldColor, oldWidth) = _selectionStyle;
     core.restyleSelection(highlighter: _restyleTool == core.Tool.highlight,
-      color: color == oldColor ? null : color, widthPx: width == oldWidth ? null : width);
+      color: color == oldColor ? null : color, widthPx: width == oldWidth ? null : width, merge: _restyleMerge);
+    _restyleMerge = true;
     setState(() => _selectionStyle = (color, width));
     _autosave?.edited();
   }
@@ -972,7 +979,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  Map<ShortcutActivator, VoidCallback> get _shortcuts => {
+  late final Map<ShortcutActivator, VoidCallback> _shortcuts = {
     const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.escape): () => setState(core.clearSelection),

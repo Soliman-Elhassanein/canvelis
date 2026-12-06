@@ -187,6 +187,7 @@ abstract class RustLibApi extends BaseApi {
     required bool highlighter,
     int? color,
     double? widthPx,
+    required bool merge,
   });
 
   Future<Uint8List> crateApiSaveDocument({required List<int> canvasId});
@@ -1128,6 +1129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool highlighter,
     int? color,
     double? widthPx,
+    required bool merge,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -1136,6 +1138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(highlighter, serializer);
           sse_encode_opt_box_autoadd_u_32(color, serializer);
           sse_encode_opt_box_autoadd_f_32(widthPx, serializer);
+          sse_encode_bool(merge, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
@@ -1143,7 +1146,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiRestyleSelectionConstMeta,
-        argValues: [highlighter, color, widthPx],
+        argValues: [highlighter, color, widthPx, merge],
         apiImpl: this,
       ),
     );
@@ -1151,7 +1154,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiRestyleSelectionConstMeta => const TaskConstMeta(
     debugName: "restyle_selection",
-    argNames: ["highlighter", "color", "widthPx"],
+    argNames: ["highlighter", "color", "widthPx", "merge"],
   );
 
   @override

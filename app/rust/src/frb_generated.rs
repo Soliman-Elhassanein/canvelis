@@ -1182,10 +1182,16 @@ fn wire__crate__api__restyle_selection_impl(
             let api_highlighter = <bool>::sse_decode(&mut deserializer);
             let api_color = <Option<u32>>::sse_decode(&mut deserializer);
             let api_width_px = <Option<f32>>::sse_decode(&mut deserializer);
+            let api_merge = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
-                    crate::api::restyle_selection(api_highlighter, api_color, api_width_px);
+                    crate::api::restyle_selection(
+                        api_highlighter,
+                        api_color,
+                        api_width_px,
+                        api_merge,
+                    );
                 })?;
                 std::result::Result::Ok(output_ok)
             })())

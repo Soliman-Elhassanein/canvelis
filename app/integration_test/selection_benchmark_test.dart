@@ -67,7 +67,7 @@ void main() {
     final rotate = drag((bounds[0] + bounds[2]) / 2, bounds[1] - selectionRotateHandle,
       (i) => i * 3.0, (i) => i * 3.0);
     final recolor = us(() {
-      core.restyleSelection(highlighter: false, color: 0xFFD93025);
+      core.restyleSelection(highlighter: false, color: 0xFFD93025, merge: false);
       frame();
     });
     int median(List<int> v) => (v.toList()..sort())[v.length ~/ 2];
