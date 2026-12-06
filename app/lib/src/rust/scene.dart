@@ -7,6 +7,41 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'stroke.dart';
 
+class InfinitePatternFrame {
+  final double coarseSpacingPx;
+  final double fineSpacingPx;
+  final double fineAlpha;
+  final double phaseXPx;
+  final double phaseYPx;
+
+  const InfinitePatternFrame({
+    required this.coarseSpacingPx,
+    required this.fineSpacingPx,
+    required this.fineAlpha,
+    required this.phaseXPx,
+    required this.phaseYPx,
+  });
+
+  @override
+  int get hashCode =>
+      coarseSpacingPx.hashCode ^
+      fineSpacingPx.hashCode ^
+      fineAlpha.hashCode ^
+      phaseXPx.hashCode ^
+      phaseYPx.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InfinitePatternFrame &&
+          runtimeType == other.runtimeType &&
+          coarseSpacingPx == other.coarseSpacingPx &&
+          fineSpacingPx == other.fineSpacingPx &&
+          fineAlpha == other.fineAlpha &&
+          phaseXPx == other.phaseXPx &&
+          phaseYPx == other.phaseYPx;
+}
+
 class MinimapStroke {
   /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
   final Float32List points;

@@ -18,6 +18,10 @@ FrameOut tileFrame(Mesh? mesh, {double scale = 1, double x = 0}) => FrameOut(
     transform: Transform(scale: scale, translateX: x, translateY: 0),
     changedMesh: mesh, bounds: Float32List(4))],
   activeMesh: triangles([]),
+  spaceKind: SpaceKind.infinite,
+  pages: const [],
+  activePageIndex: 0,
+  pageCount: 0,
 );
 
 Future<ByteData> pixels(void Function(ui.Canvas) draw) async {
@@ -75,7 +79,14 @@ void main() {
     expect(alpha(data, 2, 2), 0);
     expect(alpha(data, 22, 2), 255);
 
-    final empty = FrameOut(tiles: [], activeMesh: triangles([]));
+    final empty = FrameOut(
+      tiles: [],
+      activeMesh: triangles([]),
+      spaceKind: SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     pictures.update(empty);
     data = await pixels((canvas) => pictures.paint(canvas, empty));
     expect(alpha(data, 22, 2), 0);
@@ -100,8 +111,15 @@ void main() {
   test('active mesh uses its own transform on every frame', () async {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
-    final frame = FrameOut(tiles: [], activeMesh: triangles([0, 0, 10, 0, 0, 10]),
-      activeTransform: const Transform(scale: 2, translateX: 20, translateY: 10));
+    final frame = FrameOut(
+      tiles: [],
+      activeMesh: triangles([0, 0, 10, 0, 0, 10]),
+      activeTransform: const Transform(scale: 2, translateX: 20, translateY: 10),
+      spaceKind: SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     final data = await pixels((canvas) => pictures.paint(canvas, frame));
     expect(alpha(data, 22, 12), 255);
     expect(alpha(data, 2, 2), 0);
@@ -161,9 +179,16 @@ void main() {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
     final mesh = triangles([0, 0, 64, 0, 0, 64, 0, 0, 64, 0, 64, 64]);
-    final frame = FrameOut(tiles: [], activeMesh: mesh,
+    final frame = FrameOut(
+      tiles: [],
+      activeMesh: mesh,
       activeStyle: run(0xFF38BDF8, 0, 6, highlighter: true),
-      activeTransform: const Transform(scale: 1, translateX: 0, translateY: 0));
+      activeTransform: const Transform(scale: 1, translateX: 0, translateY: 0),
+      spaceKind: SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     final data = await pixels((canvas) {
       paper(canvas);
       pictures.paint(canvas, frame);

@@ -3,6 +3,7 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'api.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -11,17 +12,44 @@ class PreviewOut {
   final bool newerVersion;
   final List<PreviewStroke> strokes;
   final String? message;
+  final SpaceKind spaceKind;
+  final int pageCount;
+  final double pageWidthMm;
+  final double pageHeightMm;
+  final PaperSpecOut paper;
+  final CoverSpecOut cover;
+  final Uint8List? coverImageBytes;
+  final Uint8List? paperImageBytes;
 
   const PreviewOut({
     required this.ok,
     required this.newerVersion,
     required this.strokes,
     this.message,
+    required this.spaceKind,
+    required this.pageCount,
+    required this.pageWidthMm,
+    required this.pageHeightMm,
+    required this.paper,
+    required this.cover,
+    this.coverImageBytes,
+    this.paperImageBytes,
   });
 
   @override
   int get hashCode =>
-      ok.hashCode ^ newerVersion.hashCode ^ strokes.hashCode ^ message.hashCode;
+      ok.hashCode ^
+      newerVersion.hashCode ^
+      strokes.hashCode ^
+      message.hashCode ^
+      spaceKind.hashCode ^
+      pageCount.hashCode ^
+      pageWidthMm.hashCode ^
+      pageHeightMm.hashCode ^
+      paper.hashCode ^
+      cover.hashCode ^
+      coverImageBytes.hashCode ^
+      paperImageBytes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -31,7 +59,15 @@ class PreviewOut {
           ok == other.ok &&
           newerVersion == other.newerVersion &&
           strokes == other.strokes &&
-          message == other.message;
+          message == other.message &&
+          spaceKind == other.spaceKind &&
+          pageCount == other.pageCount &&
+          pageWidthMm == other.pageWidthMm &&
+          pageHeightMm == other.pageHeightMm &&
+          paper == other.paper &&
+          cover == other.cover &&
+          coverImageBytes == other.coverImageBytes &&
+          paperImageBytes == other.paperImageBytes;
 }
 
 class PreviewStroke {

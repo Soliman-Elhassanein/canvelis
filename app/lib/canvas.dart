@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/rendering.dart';
 
+import 'screens/paper_painter.dart';
 import 'settings.dart';
 import 'src/rust/api.dart';
 import 'src/rust/scene.dart' as core;
@@ -18,6 +19,76 @@ class TilePictures {
   /// Applies to pictures recorded from here on; resend the meshes to redraw the others.
   HighlighterOverlap overlap = HighlighterOverlap.blend;
 
+  /// Current viewport bounds in logical pixels, synced before [paint].
+  ui.Size viewport = ui.Size.zero;
+
+  /// Physical page size in millimeters for fixed-page rulings.
+  double pageWidthMm = 210.0;
+  double pageHeightMm = 297.0;
+
+  /// Decoded image assets keyed by Rust image asset ID.
+  Map<int, ui.Image> assets = const {};
+
+  bool _isFloatingDarkPaper(FrameOut frame) {
+    if (frame.spaceKind == SpaceKind.infinite) {
+      final paper = frame.infinitePaper;
+      return paper != null && isDarkPaper(paper.paperColor);
+    }
+    if (frame.pages.isEmpty) return false;
+    final idx = frame.activePageIndex.clamp(0, frame.pages.length - 1);
+    return isDarkPaper(frame.pages[idx].paper.paperColor);
+  }
+
+  void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {
+    for (final tile in tiles) {
+      final mesh = tile.changedMesh;
+      if (mesh == null) {
+        continue;
+      }
+      final recorder = ui.PictureRecorder();
+      drawMesh(
+        ui.Canvas(recorder),
+        mesh,
+        styles: tile.changedStyles,
+        overlap: overlap,
+        darkPaper: darkPaper,
+      );
+      _pictures.remove(tile.id)?.dispose();
+      _pictures[tile.id] = recorder.endRecording();
+    }
+  }
+
+  void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles) {
+    for (final tile in tiles) {
+      final picture = _pictures[tile.id];
+      if (picture == null) {
+        continue;
+      }
+      _withTransform(canvas, tile.transform, () => canvas.drawPicture(picture));
+    }
+  }
+
+  void _paintActive(
+    ui.Canvas canvas,
+    Mesh mesh,
+    core.StyleRun? style,
+    core.Transform? transform, {
+    required bool darkPaper,
+  }) {
+    if (transform == null) return;
+    _withTransform(
+      canvas,
+      transform,
+      () => drawMesh(
+        canvas,
+        mesh,
+        styles: style == null ? null : [style],
+        overlap: overlap,
+        darkPaper: darkPaper,
+      ),
+    );
+  }
+
   void update(FrameOut frame) {
     final selection = frame.selection;
     if (selection == null || selection.pivot.isEmpty) {
@@ -25,42 +96,121 @@ class TilePictures {
       _floating = null;
     } else if (selection.mesh case final mesh?) {
       final recorder = ui.PictureRecorder();
-      drawMesh(ui.Canvas(recorder), mesh, styles: selection.styles, overlap: overlap);
+      drawMesh(
+        ui.Canvas(recorder),
+        mesh,
+        styles: selection.styles,
+        overlap: overlap,
+        darkPaper: _isFloatingDarkPaper(frame),
+      );
       _floating?.dispose();
       _floating = recorder.endRecording();
     }
-    final visible = frame.tiles.map((tile) => tile.id).toSet();
+    final visible = <BigInt>{
+      for (final tile in frame.tiles) tile.id,
+      for (final page in frame.pages)
+        for (final tile in page.tiles) tile.id,
+    };
     for (final id in _pictures.keys.toList()) {
       if (!visible.contains(id)) {
         _pictures.remove(id)!.dispose();
       }
     }
-    for (final tile in frame.tiles) {
-      final mesh = tile.changedMesh;
-      if (mesh == null) {
-        continue;
+    if (frame.spaceKind == SpaceKind.infinite) {
+      final dark = frame.infinitePaper != null && isDarkPaper(frame.infinitePaper!.paperColor);
+      _recordTileList(frame.tiles, darkPaper: dark);
+    } else {
+      for (final page in frame.pages) {
+        _recordTileList(page.tiles, darkPaper: isDarkPaper(page.paper.paperColor));
       }
-      final recorder = ui.PictureRecorder();
-      drawMesh(ui.Canvas(recorder), mesh, styles: tile.changedStyles, overlap: overlap);
-      _pictures.remove(tile.id)?.dispose();
-      _pictures[tile.id] = recorder.endRecording();
     }
   }
 
   void paint(ui.Canvas canvas, FrameOut frame) {
-    for (final tile in frame.tiles) {
-      final picture = _pictures[tile.id];
-      if (picture == null) {
-        continue;
+    if (frame.spaceKind == SpaceKind.infinite) {
+      final paper = frame.infinitePaper;
+      final dark = paper != null && isDarkPaper(paper.paperColor);
+      if (paper != null && viewport.width > 0 && viewport.height > 0) {
+        paintInfinitePaper(canvas, viewport, paper, frame.infinitePattern);
       }
-      _withTransform(canvas, tile.transform, () => canvas.drawPicture(picture));
+      _paintTiles(canvas, frame.tiles);
+      _paintActive(
+        canvas,
+        frame.activeMesh,
+        frame.activeStyle,
+        frame.activeTransform,
+        darkPaper: dark,
+      );
+      if (frame.selection case final selection?) _paintSelection(canvas, selection);
+      return;
     }
-    final transform = frame.activeTransform;
-    if (transform != null) {
-      final style = frame.activeStyle;
-      _withTransform(canvas, transform,
-        () => drawMesh(canvas, frame.activeMesh, styles: style == null ? null : [style], overlap: overlap));
+
+    final viewportRect =
+        viewport.width > 0 && viewport.height > 0 ? ui.Offset.zero & viewport : null;
+
+    // Pass 1: neutral desk backdrop.
+    if (viewportRect != null) {
+      canvas.drawRect(viewportRect, ui.Paint()..color = pagedDeskColor);
     }
+
+    // Pass 2: faint (~32%) ink overflow layer for pages that extend outside page edges.
+    for (final page in frame.pages) {
+      if (!page.hasOverflow && page.activeTransform == null) continue;
+      final dark = isDarkPaper(page.paper.paperColor);
+      canvas.saveLayer(viewportRect, ui.Paint()..color = const ui.Color(0x52FFFFFF));
+      _paintTiles(canvas, page.tiles);
+      _paintActive(
+        canvas,
+        page.activeMesh,
+        page.activeStyle,
+        page.activeTransform,
+        darkPaper: dark,
+      );
+      canvas.restore();
+    }
+
+    // Pass 3: opaque clipped sheets with paper fill, rulings/image, 100% interior ink, and border.
+    for (final page in frame.pages) {
+      final r = page.rectScreen;
+      if (r.length != 4) continue;
+      final rect = ui.Rect.fromLTRB(r[0], r[1], r[2], r[3]);
+      if (rect.isEmpty) continue;
+      final dark = isDarkPaper(page.paper.paperColor);
+
+      canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = const ui.Color(0x120F172A));
+      canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = const ui.Color(0x0D0F172A));
+
+      canvas.save();
+      canvas.clipRect(rect);
+      paintPagePaper(
+        canvas,
+        rect,
+        page.paper,
+        pageWidthMm: pageWidthMm,
+        pageHeightMm: pageHeightMm,
+        backgroundImage: page.paper.imageAssetId != null ? assets[page.paper.imageAssetId!] : null,
+        cullRect: viewportRect,
+      );
+      _paintTiles(canvas, page.tiles);
+      _paintActive(
+        canvas,
+        page.activeMesh,
+        page.activeStyle,
+        page.activeTransform,
+        darkPaper: dark,
+      );
+      canvas.restore();
+
+      canvas.drawRect(
+        rect,
+        ui.Paint()
+          ..color = dark ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2)
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.0,
+      );
+    }
+
+    // Keep selection handles and floating drag unclipped above all sheets.
     if (frame.selection case final selection?) _paintSelection(canvas, selection);
   }
 
@@ -167,8 +317,24 @@ ui.Color highlighterInk(int color) {
 /// whichever is darker, itself or what is under it, so overlapping highlights of one color stay
 /// even. With [HighlighterOverlap.darken] the stroke multiplies in one layer over `bounds`, so it
 /// tints evenly where it overlaps itself but darkens other highlights.
-void paintHighlighter(ui.Canvas canvas, ui.Rect? bounds, int color, HighlighterOverlap overlap,
-    void Function(ui.Paint paint) draw) {
+void paintHighlighter(
+  ui.Canvas canvas,
+  ui.Rect? bounds,
+  int color,
+  HighlighterOverlap overlap,
+  void Function(ui.Paint paint) draw, {
+  bool darkPaper = false,
+}) {
+  if (darkPaper) {
+    final alpha = overlap == HighlighterOverlap.blend ? 96 : 112;
+    canvas.saveLayer(
+      bounds,
+      ui.Paint()..color = ui.Color.fromARGB(alpha, 255, 255, 255),
+    );
+    draw(ui.Paint()..color = ui.Color(color));
+    canvas.restore();
+    return;
+  }
   final paint = ui.Paint()..color = highlighterInk(color);
   if (overlap == HighlighterOverlap.blend) {
     draw(paint..blendMode = ui.BlendMode.darken);
@@ -180,8 +346,13 @@ void paintHighlighter(ui.Canvas canvas, ui.Rect? bounds, int color, HighlighterO
 }
 
 /// Paints `mesh` run by run. Without runs, it is all default dark ink.
-void drawMesh(ui.Canvas canvas, Mesh mesh, {List<core.StyleRun>? styles,
-    HighlighterOverlap overlap = HighlighterOverlap.blend}) {
+void drawMesh(
+  ui.Canvas canvas,
+  Mesh mesh, {
+  List<core.StyleRun>? styles,
+  HighlighterOverlap overlap = HighlighterOverlap.blend,
+  bool darkPaper = false,
+}) {
   if (styles == null || styles.isEmpty) {
     _drawIndices(canvas, mesh, mesh.indices, ui.Paint()..color = const ui.Color(DrawingPresets.darkInk));
     return;
@@ -193,8 +364,14 @@ void drawMesh(ui.Canvas canvas, Mesh mesh, {List<core.StyleRun>? styles,
       continue;
     }
     final b = run.bounds;
-    paintHighlighter(canvas, ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]).inflate(1), run.color, overlap,
-      (paint) => _drawIndices(canvas, mesh, indices, paint));
+    paintHighlighter(
+      canvas,
+      ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]).inflate(1),
+      run.color,
+      overlap,
+      (paint) => _drawIndices(canvas, mesh, indices, paint),
+      darkPaper: darkPaper,
+    );
   }
 }
 
@@ -242,6 +419,7 @@ class CanvasPainter extends CustomPainter {
     if (recording case final picture?) {
       canvas.drawPicture(picture);
     } else {
+      pictures.viewport = size;
       pictures.paint(canvas, frame);
     }
   }

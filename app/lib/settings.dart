@@ -57,6 +57,7 @@ class BrushPresets {
 
 abstract final class DrawingPresets {
   static const darkInk = 0xFF202020;
+  static const whiteInk = 0xFFF5F5F7;
   static const penWidth = 3.0;
   static const yellow = 0xFFF5C518;
   static const highlighterWidth = 20.0;
@@ -71,6 +72,7 @@ abstract final class DrawingPresets {
       ('Green', 0xFF188038),
       ('Purple', 0xFF7E3AF2),
       ('Orange', 0xFFE65100),
+      ('White', whiteInk),
     ],
     sizes: [1.5, 3.0, 5.0, 8.0],
     minWidth: 1.0,
@@ -97,6 +99,337 @@ abstract final class DrawingPresets {
   );
 }
 
+enum PageSizePreset {
+  a5('A5', 148.0, 210.0, false),
+  a4('A4', 210.0, 297.0, false),
+  a3('A3', 297.0, 420.0, false),
+  a2('A2', 420.0, 594.0, false),
+  a1('A1', 594.0, 841.0, false),
+  letter('Letter', 215.9, 279.4, false),
+  legal('Legal', 215.9, 355.6, false),
+  slide16x9('Slide 16:9', 190.5, 338.67, true),
+  slide4x3('Slide 4:3', 190.5, 254.0, true),
+  custom('Custom', 210.0, 297.0, false);
+
+  const PageSizePreset(this.label, this.shortMm, this.longMm, this.defaultLandscape);
+
+  final String label;
+  final double shortMm;
+  final double longMm;
+  final bool defaultLandscape;
+}
+
+(double widthMm, double heightMm) resolvePageSizeMm(
+  PageSizePreset preset, {
+  required bool landscape,
+  required double customWidthMm,
+  required double customHeightMm,
+}) {
+  if (preset == PageSizePreset.custom) {
+    final w = customWidthMm.isFinite ? customWidthMm.clamp(50.0, 2000.0) : 210.0;
+    final h = customHeightMm.isFinite ? customHeightMm.clamp(50.0, 2000.0) : 297.0;
+    return (w, h);
+  }
+  return landscape ? (preset.longMm, preset.shortMm) : (preset.shortMm, preset.longMm);
+}
+
+String describePageDimensions(double widthMm, double heightMm) {
+  final w = widthMm.isFinite ? widthMm : 210.0;
+  final h = heightMm.isFinite ? heightMm : 297.0;
+  final orientation = w > h + 0.5 ? 'Landscape' : 'Portrait';
+  for (final preset in PageSizePreset.values) {
+    if (preset == PageSizePreset.custom) continue;
+    final matchPortrait = (w - preset.shortMm).abs() <= 0.8 && (h - preset.longMm).abs() <= 0.8;
+    final matchLandscape = (w - preset.longMm).abs() <= 0.8 && (h - preset.shortMm).abs() <= 0.8;
+    if (matchPortrait || matchLandscape) {
+      return '${preset.label} $orientation (${w.round()} × ${h.round()} mm)';
+    }
+  }
+  return 'Custom (${w.round()} × ${h.round()} mm)';
+}
+
+abstract final class PaperPalette {
+  static const List<(String, int)> colors = [
+    ('White', 0xFFFFFFFF),
+    ('Warm cream', 0xFFFDF6E3),
+    ('Soft gray', 0xFFF2F4F7),
+    ('Pale blue', 0xFFEEF4FF),
+    ('Pale green', 0xFFEEF7EE),
+    ('Dark charcoal', 0xFF23262E),
+  ];
+
+  static const List<(String, int)> lineColors = [
+    ('Slate', 0xFFCBD5E1),
+    ('Graphite', 0xFF64748B),
+    ('Indigo', 0xFF6366F1),
+    ('Teal', 0xFF14B8A6),
+    ('Coral', 0xFFEF4444),
+    ('Light chalk', 0xFFE2E8F0),
+  ];
+
+  static const defaultPaperSpec = core.PaperSpecOut(
+    pattern: core.PaperPattern.blank,
+    paperColor: 0xFFFFFFFF,
+    basePattern: core.PaperPattern.grid,
+    spacingMm: 8.0,
+    marginEnabled: false,
+    marginMm: 25.0,
+    lineColor: 0xFFCBD5E1,
+    imageCoverFit: false,
+  );
+
+  static const noCover = core.CoverSpecOut(
+    hasCover: false,
+    showTitle: false,
+  );
+}
+
+class CanvasSetupDefaults {
+  const CanvasSetupDefaults({
+    this.spaceKind = core.SpaceKind.pages,
+    this.pagePreset = PageSizePreset.a4,
+    this.customWidthMm = 210.0,
+    this.customHeightMm = 297.0,
+    this.landscape = false,
+    this.paperPattern = core.PaperPattern.blank,
+    this.paperColor = 0xFFFFFFFF,
+    this.customBasePattern = core.PaperPattern.grid,
+    this.customSpacingMm = 8.0,
+    this.customMarginEnabled = false,
+    this.customMarginMm = 25.0,
+    this.customLineColor = 0xFFCBD5E1,
+    this.coverDesignId,
+    this.coverShowTitle = true,
+    this.infiniteZoom = false,
+  });
+
+  final core.SpaceKind spaceKind;
+  final PageSizePreset pagePreset;
+  final double customWidthMm;
+  final double customHeightMm;
+  final bool landscape;
+  final core.PaperPattern paperPattern;
+  final int paperColor;
+  final core.PaperPattern customBasePattern;
+  final double customSpacingMm;
+  final bool customMarginEnabled;
+  final double customMarginMm;
+  final int customLineColor;
+  final int? coverDesignId;
+  final bool coverShowTitle;
+  final bool infiniteZoom;
+
+  CanvasSetupDefaults copyWith({
+    core.SpaceKind? spaceKind,
+    PageSizePreset? pagePreset,
+    double? customWidthMm,
+    double? customHeightMm,
+    bool? landscape,
+    core.PaperPattern? paperPattern,
+    int? paperColor,
+    core.PaperPattern? customBasePattern,
+    double? customSpacingMm,
+    bool? customMarginEnabled,
+    double? customMarginMm,
+    int? customLineColor,
+    int? coverDesignId,
+    bool clearCoverDesign = false,
+    bool? coverShowTitle,
+    bool? infiniteZoom,
+  }) => CanvasSetupDefaults(
+    spaceKind: spaceKind ?? this.spaceKind,
+    pagePreset: pagePreset ?? this.pagePreset,
+    customWidthMm: customWidthMm ?? this.customWidthMm,
+    customHeightMm: customHeightMm ?? this.customHeightMm,
+    landscape: landscape ?? this.landscape,
+    paperPattern: paperPattern ?? this.paperPattern,
+    paperColor: paperColor ?? this.paperColor,
+    customBasePattern: customBasePattern ?? this.customBasePattern,
+    customSpacingMm: customSpacingMm ?? this.customSpacingMm,
+    customMarginEnabled: customMarginEnabled ?? this.customMarginEnabled,
+    customMarginMm: customMarginMm ?? this.customMarginMm,
+    customLineColor: customLineColor ?? this.customLineColor,
+    coverDesignId: clearCoverDesign ? null : (coverDesignId ?? this.coverDesignId),
+    coverShowTitle: coverShowTitle ?? this.coverShowTitle,
+    infiniteZoom: infiniteZoom ?? this.infiniteZoom,
+  );
+
+  core.PaperSpecOut toPaperSpec() => core.PaperSpecOut(
+    pattern: paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
+    paperColor: paperColor,
+    basePattern: customBasePattern,
+    spacingMm: customSpacingMm.clamp(3.0, 25.0),
+    marginEnabled: customMarginEnabled,
+    marginMm: customMarginMm.clamp(10.0, 60.0),
+    lineColor: customLineColor,
+    imageCoverFit: false,
+  );
+
+  core.NewCanvasConfig toNewCanvasConfig() {
+    final (wMm, hMm) = resolvePageSizeMm(
+      pagePreset,
+      landscape: landscape,
+      customWidthMm: customWidthMm,
+      customHeightMm: customHeightMm,
+    );
+    final cover = spaceKind == core.SpaceKind.pages && coverDesignId != null
+        ? core.CoverSpecOut(
+            hasCover: true,
+            builtInDesign: coverDesignId,
+            showTitle: coverShowTitle,
+          )
+        : PaperPalette.noCover;
+    return core.NewCanvasConfig(
+      spaceKind: spaceKind,
+      pageWidthMm: wMm,
+      pageHeightMm: hMm,
+      infiniteZoom: infiniteZoom,
+      defaultPaper: toPaperSpec(),
+      cover: cover,
+      assets: const [],
+    );
+  }
+
+  String shortSummary() {
+    final patternName = switch (paperPattern) {
+      core.PaperPattern.blank => 'Blank',
+      core.PaperPattern.lined => 'Lined',
+      core.PaperPattern.grid => 'Grid',
+      core.PaperPattern.dotted => 'Dotted',
+      core.PaperPattern.cornell => 'Cornell',
+      core.PaperPattern.music => 'Music',
+      core.PaperPattern.customPattern => 'Custom',
+      core.PaperPattern.customImage => 'Blank',
+    };
+    if (spaceKind == core.SpaceKind.infinite) {
+      return 'Infinite · $patternName';
+    }
+    final sizePart = pagePreset == PageSizePreset.custom
+        ? '${customWidthMm.round()}×${customHeightMm.round()}'
+        : '${pagePreset.label}${landscape ? ' wide' : ''}';
+    return '$sizePart · $patternName';
+  }
+
+  Map<String, Object?> toJson() => {
+    'spaceKind': spaceKind.name,
+    'pagePreset': pagePreset.name,
+    'customWidthMm': customWidthMm,
+    'customHeightMm': customHeightMm,
+    'landscape': landscape,
+    'paperPattern': (paperPattern == core.PaperPattern.customImage
+            ? core.PaperPattern.blank
+            : paperPattern)
+        .name,
+    'paperColor': paperColor,
+    'customBasePattern': customBasePattern.name,
+    'customSpacingMm': customSpacingMm,
+    'customMarginEnabled': customMarginEnabled,
+    'customMarginMm': customMarginMm,
+    'customLineColor': customLineColor,
+    'coverDesignId': coverDesignId,
+    'coverShowTitle': coverShowTitle,
+    'infiniteZoom': infiniteZoom,
+  };
+
+  factory CanvasSetupDefaults.fromJson(Object? raw) {
+    if (raw is! Map) return const CanvasSetupDefaults();
+    final spaceKind = core.SpaceKind.values.asNameMap()[raw['spaceKind']] ?? core.SpaceKind.pages;
+    final pagePreset = PageSizePreset.values.asNameMap()[raw['pagePreset']] ?? PageSizePreset.a4;
+    final rawW = raw['customWidthMm'];
+    final rawH = raw['customHeightMm'];
+    final customWidthMm = rawW is num && rawW.isFinite ? rawW.toDouble().clamp(50.0, 2000.0) : 210.0;
+    final customHeightMm = rawH is num && rawH.isFinite ? rawH.toDouble().clamp(50.0, 2000.0) : 297.0;
+    final landscape = raw['landscape'] is bool ? raw['landscape'] as bool : false;
+    var paperPattern =
+        core.PaperPattern.values.asNameMap()[raw['paperPattern']] ?? core.PaperPattern.blank;
+    if (paperPattern == core.PaperPattern.customImage) {
+      paperPattern = core.PaperPattern.blank;
+    }
+    final rawColor = raw['paperColor'];
+    final paperColor = rawColor is int && PaperPalette.colors.any((c) => c.$2 == rawColor)
+        ? rawColor
+        : 0xFFFFFFFF;
+    var basePattern =
+        core.PaperPattern.values.asNameMap()[raw['customBasePattern']] ?? core.PaperPattern.grid;
+    if (basePattern != core.PaperPattern.lined &&
+        basePattern != core.PaperPattern.grid &&
+        basePattern != core.PaperPattern.dotted) {
+      basePattern = core.PaperPattern.grid;
+    }
+    final rawSpacing = raw['customSpacingMm'];
+    final customSpacingMm =
+        rawSpacing is num && rawSpacing.isFinite ? rawSpacing.toDouble().clamp(3.0, 25.0) : 8.0;
+    final customMarginEnabled =
+        raw['customMarginEnabled'] is bool ? raw['customMarginEnabled'] as bool : false;
+    final rawMargin = raw['customMarginMm'];
+    final customMarginMm =
+        rawMargin is num && rawMargin.isFinite ? rawMargin.toDouble().clamp(10.0, 60.0) : 25.0;
+    final rawLine = raw['customLineColor'];
+    final customLineColor = rawLine is int ? rawLine : 0xFFCBD5E1;
+    final rawCover = raw['coverDesignId'];
+    final coverDesignId = rawCover is int && rawCover >= 0 && rawCover < 7 ? rawCover : null;
+    final coverShowTitle = raw['coverShowTitle'] is bool ? raw['coverShowTitle'] as bool : true;
+    final infiniteZoom = raw['infiniteZoom'] is bool ? raw['infiniteZoom'] as bool : false;
+    return CanvasSetupDefaults(
+      spaceKind: spaceKind,
+      pagePreset: pagePreset,
+      customWidthMm: customWidthMm,
+      customHeightMm: customHeightMm,
+      landscape: landscape,
+      paperPattern: paperPattern,
+      paperColor: paperColor,
+      customBasePattern: basePattern,
+      customSpacingMm: customSpacingMm,
+      customMarginEnabled: customMarginEnabled,
+      customMarginMm: customMarginMm,
+      customLineColor: customLineColor,
+      coverDesignId: coverDesignId,
+      coverShowTitle: coverShowTitle,
+      infiniteZoom: infiniteZoom,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CanvasSetupDefaults &&
+          runtimeType == other.runtimeType &&
+          spaceKind == other.spaceKind &&
+          pagePreset == other.pagePreset &&
+          customWidthMm == other.customWidthMm &&
+          customHeightMm == other.customHeightMm &&
+          landscape == other.landscape &&
+          paperPattern == other.paperPattern &&
+          paperColor == other.paperColor &&
+          customBasePattern == other.customBasePattern &&
+          customSpacingMm == other.customSpacingMm &&
+          customMarginEnabled == other.customMarginEnabled &&
+          customMarginMm == other.customMarginMm &&
+          customLineColor == other.customLineColor &&
+          coverDesignId == other.coverDesignId &&
+          coverShowTitle == other.coverShowTitle &&
+          infiniteZoom == other.infiniteZoom;
+
+  @override
+  int get hashCode => Object.hash(
+    spaceKind,
+    pagePreset,
+    customWidthMm,
+    customHeightMm,
+    landscape,
+    paperPattern,
+    paperColor,
+    customBasePattern,
+    customSpacingMm,
+    customMarginEnabled,
+    customMarginMm,
+    customLineColor,
+    coverDesignId,
+    coverShowTitle,
+    infiniteZoom,
+  );
+}
+
 String canvasIdToHex(List<int> bytes) {
   final out = StringBuffer();
   for (final byte in bytes) {
@@ -120,6 +453,7 @@ class DeviceSettings {
     this.highlighterOverlap = HighlighterOverlap.blend,
     this.selectMode = core.SelectMode.lasso,
     this.minimapVisible = true,
+    this.setupDefaults = const CanvasSetupDefaults(),
   });
 
   final String? canvasFolder;
@@ -135,6 +469,7 @@ class DeviceSettings {
   final HighlighterOverlap highlighterOverlap;
   final core.SelectMode selectMode;
   final bool minimapVisible;
+  final CanvasSetupDefaults setupDefaults;
 
   static ToolPosition defaultPositionForWidth(double width) =>
       width < 600.0 ? ToolPosition.bottom : ToolPosition.left;
@@ -166,6 +501,7 @@ class DeviceSettings {
     HighlighterOverlap? highlighterOverlap,
     core.SelectMode? selectMode,
     bool? minimapVisible,
+    CanvasSetupDefaults? setupDefaults,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -182,6 +518,7 @@ class DeviceSettings {
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
     selectMode: selectMode ?? this.selectMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
+    setupDefaults: setupDefaults ?? this.setupDefaults,
   );
 
   Map<String, Object?> toJson() => {
@@ -200,6 +537,7 @@ class DeviceSettings {
     'highlighterOverlap': highlighterOverlap.name,
     'selectMode': selectMode.name,
     'minimapVisible': minimapVisible,
+    'setupDefaults': setupDefaults.toJson(),
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -237,6 +575,7 @@ class DeviceSettings {
         HighlighterOverlap.blend,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
+      setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
     );
   }
 }

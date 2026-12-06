@@ -21,6 +21,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.settings,
     required this.onOpenCanvas,
     required this.onNewCanvas,
+    this.onSetupNewCanvas,
     required this.onOpenFile,
     required this.onSettingsChanged,
     required this.onPickFolder,
@@ -35,6 +36,7 @@ class CanvasesScreen extends StatefulWidget {
   final DeviceSettings settings;
   final Future<void> Function(String path) onOpenCanvas;
   final Future<void> Function(String folderPath) onNewCanvas;
+  final Future<void> Function(String folderPath)? onSetupNewCanvas;
   final Future<void> Function() onOpenFile;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
@@ -162,9 +164,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     for (final path in canvasPaths) {
       if (!mounted) return;
       if (searchMode ? !_searching : gen != _generation) return;
+      final title = CanvasFolder.stripCanvasExtension(CanvasFolder.basename(path));
       final result = await _previews.getPreview(
         path,
         overlap: widget.settings.highlighterOverlap,
+        title: title,
       );
       if (!mounted) return;
       if (searchMode ? (!_searching || gen != _searchGeneration) : gen != _generation) return;
@@ -182,6 +186,16 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     setState(() => _busyAction = true);
     try {
       await widget.onNewCanvas(_currentPath);
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _setupCanvas() async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      await (widget.onSetupNewCanvas ?? widget.onNewCanvas)(_currentPath);
     } finally {
       if (mounted) setState(() => _busyAction = false);
     }
@@ -576,20 +590,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           ),
           floatingActionButton: _searching
               ? null
-              : Semantics(
-                  button: true,
-                  label: 'New canvas',
-                  child: Tooltip(
-                    message: 'New canvas',
-                    child: FloatingActionButton.extended(
-                      heroTag: null,
-                      onPressed: _busyAction ? null : _createCanvas,
-                      backgroundColor: const Color(0xFF3F51B5),
-                      foregroundColor: Colors.white,
-                      icon: const Icon(Icons.add),
-                      label: const Text('New canvas'),
-                    ),
-                  ),
+              : _SplitCreateFab(
+                  summary: widget.settings.setupDefaults.shortSummary(),
+                  disabled: _busyAction,
+                  onQuickCreate: _createCanvas,
+                  onSetup: _setupCanvas,
                 ),
         ),
       ),
@@ -1433,6 +1438,10 @@ class CanvasPreviewTile extends StatelessWidget {
       child = const SizedBox.shrink();
     }
 
+    final showSpaceBadge =
+        kind == FolderEntryKind.canvas &&
+        (status == PreviewStatus.ready || status == PreviewStatus.blank);
+
     return Container(
       width: 50,
       height: 64,
@@ -1442,8 +1451,168 @@ class CanvasPreviewTile extends StatelessWidget {
         border: Border.all(color: const Color(0xFFE3E3E6)),
       ),
       clipBehavior: Clip.antiAlias,
-      alignment: Alignment.center,
-      child: child,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(child: child),
+          if (showSpaceBadge && preview != null)
+            Positioned(
+              right: 2,
+              bottom: 2,
+              child: Container(
+                key: ValueKey(
+                  preview!.spaceKind == core.SpaceKind.pages
+                      ? 'tile-page-badge'
+                      : 'tile-infinite-badge',
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xE6FFFFFF),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0xFFD5DAE2), width: 0.75),
+                ),
+                child: preview!.spaceKind == core.SpaceKind.pages
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.description_outlined, size: 9, color: Color(0xFF1D1D1F)),
+                          const SizedBox(width: 2),
+                          Text(
+                            '${preview!.pageCount}',
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D1D1F),
+                              height: 1.1,
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Text(
+                        '∞',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1D1D1F),
+                          height: 1.0,
+                        ),
+                      ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SplitCreateFab extends StatelessWidget {
+  const _SplitCreateFab({
+    required this.summary,
+    required this.disabled,
+    required this.onQuickCreate,
+    required this.onSetup,
+  });
+
+  final String summary;
+  final bool disabled;
+  final VoidCallback onQuickCreate;
+  final VoidCallback onSetup;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF3F51B5),
+      elevation: 4,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: 'New canvas',
+            child: Semantics(
+              button: true,
+              label: 'New canvas',
+              excludeSemantics: true,
+              child: InkWell(
+                onTap: disabled ? null : onQuickCreate,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 52, minWidth: 112),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.add, color: Colors.white, size: 20),
+                        const SizedBox(width: 8),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'New canvas',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                height: 1.15,
+                              ),
+                            ),
+                            Text(
+                              summary,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xE6FFFFFF),
+                                fontSize: 11,
+                                height: 1.15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(width: 1, height: 30, color: const Color(0x47FFFFFF)),
+          Tooltip(
+            message: 'New canvas setup',
+            child: Semantics(
+              button: true,
+              label: 'New canvas setup',
+              excludeSemantics: true,
+              child: InkWell(
+                key: const ValueKey('new-canvas-setup-button'),
+                onTap: disabled ? null : onSetup,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 68, minHeight: 52),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Setup',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(width: 2),
+                        Icon(Icons.chevron_right, color: Colors.white, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

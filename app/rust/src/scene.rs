@@ -1,13 +1,84 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
+use num_traits::ToPrimitive;
 use crate::coords::{cell_scale, Camera, CanvasPos};
-use crate::document::{DocumentStroke, DocumentTile};
+use crate::document::{
+    DocumentStroke, DocumentTile, MAX_CUSTOM_SPACING_MM, MIN_CUSTOM_SPACING_MM,
+};
 use crate::erase::Eraser;
 use crate::exact::ExactView;
 #[cfg(test)]
 use crate::exact::{covered, drawn};
 use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfinitePatternFrame {
+    pub coarse_spacing_px: f32,
+    pub fine_spacing_px: f32,
+    pub fine_alpha: f32,
+    pub phase_x_px: f32,
+    pub phase_y_px: f32,
+}
+
+pub(crate) fn compute_infinite_pattern(
+    camera: &Camera,
+    viewport: [f64; 2],
+    spacing_mm: f32,
+) -> InfinitePatternFrame {
+    let clamped_mm = if spacing_mm.is_finite() {
+        spacing_mm.clamp(MIN_CUSTOM_SPACING_MM, MAX_CUSTOM_SPACING_MM)
+    } else {
+        8.0
+    };
+    let mm_centi = (f64::from(clamped_mm) * 100.0).round() as u64;
+    let base_px = (mm_centi as f64) * 96.0 / 2540.0;
+    let zoom = if camera.zoom.is_finite() && camera.zoom >= 1.0 { camera.zoom } else { 1.0 };
+
+    let mut s_fine = base_px * zoom;
+    let mut k_rel: i32 = 0;
+    while s_fine >= 72.0 {
+        s_fine *= 0.25;
+        k_rel -= 1;
+    }
+    while s_fine < 18.0 {
+        s_fine *= 4.0;
+        k_rel += 1;
+    }
+    let s_coarse = s_fine * 4.0;
+    let t = ((s_fine - 18.0) / (58.0 - 18.0)).clamp(0.0, 1.0);
+    let fine_alpha = (t * t * (3.0 - 2.0 * t)) as f32;
+
+    let shift = 2 * (k_rel + 1);
+    let (num, den) = if shift >= 0 {
+        (BigInt::from(mm_centi * 96) << (shift as usize), BigInt::from(2540_u64))
+    } else {
+        (BigInt::from(mm_centi * 96), BigInt::from(2540_u64) << ((-shift) as usize))
+    };
+    let den_f64 = den.to_f64().unwrap_or(1.0);
+    let top_left = camera
+        .screen_to_canvas(0.0, 0.0, viewport[0], viewport[1])
+        .at_level(camera.view_level);
+
+    let phase: [f32; 2] = std::array::from_fn(|axis| {
+        let scaled = &top_left.cell[axis] * &den;
+        let mut rem_num = scaled % &num;
+        if rem_num.sign() == Sign::Minus {
+            rem_num += &num;
+        }
+        let rem_cells = rem_num.to_f64().unwrap_or(0.0) / den_f64 + f64::from(top_left.offset[axis]);
+        let rem_px = (rem_cells * zoom).rem_euclid(s_coarse);
+        (s_coarse - rem_px).rem_euclid(s_coarse) as f32
+    });
+
+    InfinitePatternFrame {
+        coarse_spacing_px: s_coarse as f32,
+        fine_spacing_px: s_fine as f32,
+        fine_alpha,
+        phase_x_px: phase[0],
+        phase_y_px: phase[1],
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
@@ -478,6 +549,99 @@ impl Scene {
 
     pub(crate) fn has_ink(&self) -> bool {
         self.tiles.iter().any(|t| t.strokes.iter().any(|s| !s.hidden))
+    }
+
+    pub(crate) fn has_overflow_beyond_rect(&self, width_px: f64, height_px: f64) -> bool {
+        let origin_zero = CanvasPos::default();
+        for tile in &self.tiles {
+            if !tile.strokes.iter().any(|s| !s.hidden) {
+                continue;
+            }
+            let scale = cell_scale(tile.origin.level, 0, 1.0);
+            let origin = tile.origin.relative_to(&origin_zero, 0, 1.0);
+            if !scale.is_finite() || !origin[0].is_finite() || !origin[1].is_finite() {
+                return true;
+            }
+            let tl = origin[0] + f64::from(tile.bounds[0]) * scale;
+            let tt = origin[1] + f64::from(tile.bounds[1]) * scale;
+            let tr = origin[0] + f64::from(tile.bounds[2]) * scale;
+            let tb = origin[1] + f64::from(tile.bounds[3]) * scale;
+            if tl >= 0.0 && tt >= 0.0 && tr <= width_px && tb <= height_px {
+                continue;
+            }
+            for stroke in &tile.strokes {
+                if stroke.hidden {
+                    continue;
+                }
+                let l = origin[0] + f64::from(stroke.bounds[0]) * scale;
+                let t = origin[1] + f64::from(stroke.bounds[1]) * scale;
+                let r = origin[0] + f64::from(stroke.bounds[2]) * scale;
+                let b = origin[1] + f64::from(stroke.bounds[3]) * scale;
+                if !l.is_finite()
+                    || !t.is_finite()
+                    || !r.is_finite()
+                    || !b.is_finite()
+                    || l < 0.0
+                    || t < 0.0
+                    || r > width_px
+                    || b > height_px
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn has_ink_beyond_normal_zoom(
+        &self,
+        page_size_px: Option<[f64; 2]>,
+        min_mag: f64,
+    ) -> bool {
+        let origin_zero = CanvasPos::default();
+        let reach_box = match page_size_px {
+            Some([w, h]) => [-10_000.0, -10_000.0, w + 10_000.0, h + 10_000.0],
+            None => [-60_000.0, -60_000.0, 60_000.0, 60_000.0],
+        };
+        let max_world_width = 1000.0 * (0.10 / min_mag.clamp(0.02, 0.10));
+        for tile in &self.tiles {
+            if !tile.strokes.iter().any(|s| !s.hidden) {
+                continue;
+            }
+            if !(-1..=0).contains(&tile.origin.level) {
+                return true;
+            }
+            let scale = cell_scale(tile.origin.level, 0, 1.0);
+            let origin = tile.origin.relative_to(&origin_zero, 0, 1.0);
+            if !scale.is_finite() || !origin[0].is_finite() || !origin[1].is_finite() {
+                return true;
+            }
+            for stroke in &tile.strokes {
+                if stroke.hidden {
+                    continue;
+                }
+                let l = origin[0] + f64::from(stroke.bounds[0]) * scale;
+                let t = origin[1] + f64::from(stroke.bounds[1]) * scale;
+                let r = origin[0] + f64::from(stroke.bounds[2]) * scale;
+                let b = origin[1] + f64::from(stroke.bounds[3]) * scale;
+                if !l.is_finite()
+                    || !t.is_finite()
+                    || !r.is_finite()
+                    || !b.is_finite()
+                    || l < reach_box[0]
+                    || t < reach_box[1]
+                    || r > reach_box[2]
+                    || b > reach_box[3]
+                {
+                    return true;
+                }
+                let max_width = stroke.points.iter().map(|p| f64::from(p.width)).fold(0.0_f64, f64::max) * scale;
+                if !max_width.is_finite() || max_width < 0.05 || max_width > max_world_width {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<(f64, [f64; 2])> {
@@ -1289,5 +1453,51 @@ mod tests {
         assert!(total_pts <= MAX_MINIMAP_POINTS);
         assert!(!dense.is_empty());
         assert!(started.elapsed() < std::time::Duration::from_millis(50));
+    }
+
+    #[test]
+    fn adaptive_infinite_pattern_spans_all_depths_continuously() {
+        for factor in [1e-100, 0.1, 1.0, 2.3, 65535.9, 65536.0, 1e100] {
+            let mut camera = Camera::default();
+            camera.zoom_at(500.0, 400.0, factor, 1000.0, 800.0);
+            let frame = compute_infinite_pattern(&camera, [1000.0, 800.0], 8.0);
+            assert!((72.0..288.0).contains(&frame.coarse_spacing_px), "{factor}: {frame:?}");
+            assert!((18.0..72.0).contains(&frame.fine_spacing_px), "{factor}: {frame:?}");
+            assert!((0.0..=1.0).contains(&frame.fine_alpha));
+            assert!((0.0..frame.coarse_spacing_px).contains(&frame.phase_x_px));
+            assert!((0.0..frame.coarse_spacing_px).contains(&frame.phase_y_px));
+        }
+
+        let mut before_cross = Camera::default();
+        before_cross.zoom_at(500.0, 400.0, 65535.99, 1000.0, 800.0);
+        let a = compute_infinite_pattern(&before_cross, [1000.0, 800.0], 8.0);
+        before_cross.zoom_at(500.0, 400.0, 65536.01 / 65535.99, 1000.0, 800.0);
+        let b = compute_infinite_pattern(&before_cross, [1000.0, 800.0], 8.0);
+        assert!((a.coarse_spacing_px - b.coarse_spacing_px).abs() < 0.25, "{a:?} vs {b:?}");
+        assert!((a.phase_x_px - b.phase_x_px).abs() < 0.25, "{a:?} vs {b:?}");
+    }
+
+    #[test]
+    fn overflow_and_normal_zoom_bounds_check_scene_ink() {
+        let w = 210.0 * crate::document::PX_PER_MM;
+        let h = 297.0 * crate::document::PX_PER_MM;
+        let mut scene = Scene::default();
+        assert!(!scene.has_overflow_beyond_rect(w, h));
+        scene.add(line(CanvasPos::default().shifted([20.0, 20.0]), 50.0, 2.0));
+        assert!(!scene.has_overflow_beyond_rect(w, h));
+        assert!(!scene.has_ink_beyond_normal_zoom(Some([w, h]), 0.10));
+
+        scene.add(line(CanvasPos::default().shifted([w - 10.0, 50.0]), 60.0, 2.0));
+        assert!(scene.has_overflow_beyond_rect(w, h));
+        assert!(!scene.has_ink_beyond_normal_zoom(Some([w, h]), 0.10));
+
+        scene.add(line(CanvasPos::default().shifted([40.0, 40.0]), 0.2, 0.02));
+        assert!(scene.has_ink_beyond_normal_zoom(Some([w, h]), 0.10));
+
+        let mut deep_scene = Scene::default();
+        let mut deep_pos = CanvasPos::default();
+        deep_pos.refine(2);
+        deep_scene.add(line(deep_pos, 10.0, 2.0));
+        assert!(deep_scene.has_ink_beyond_normal_zoom(None, 0.10));
     }
 }
