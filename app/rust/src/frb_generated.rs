@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1465711572;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1797018060;
 
 // Section: executor
 
@@ -47,6 +47,35 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__can_paste_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "can_paste",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::can_paste())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__can_redo_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -350,6 +379,130 @@ fn wire__crate__api__canvas_file_save_impl(
         },
     )
 }
+fn wire__crate__api__clear_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "clear_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::clear_selection();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__clone_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "clone_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::clone_selection();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__copy_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "copy_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::copy_selection();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__cut_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "cut_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::cut_selection();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__deep_zoom_checks_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -405,6 +558,37 @@ fn wire__crate__api__defer_meshes_impl(
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
                     crate::api::defer_meshes(api_tiles);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__delete_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "delete_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::delete_selection();
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -671,6 +855,39 @@ fn wire__crate__api__new_canvas_impl(
         },
     )
 }
+fn wire__crate__api__nudge_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "nudge_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dx = <f64>::sse_decode(&mut deserializer);
+            let api_dy = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::nudge_selection(api_dx, api_dy);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__open_document_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -731,6 +948,39 @@ fn wire__crate__api__pan_impl(
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
                     crate::api::pan(api_dx, api_dy);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__paste_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "paste",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_x = <f64>::sse_decode(&mut deserializer);
+            let api_y = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::paste(api_x, api_y);
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -908,6 +1158,46 @@ fn wire__crate__api__redo_impl(
         },
     )
 }
+fn wire__crate__api__restyle_selection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "restyle_selection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_highlighter = <bool>::sse_decode(&mut deserializer);
+            let api_color = <Option<u32>>::sse_decode(&mut deserializer);
+            let api_width_px = <Option<f32>>::sse_decode(&mut deserializer);
+            let api_merge = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::restyle_selection(
+                        api_highlighter,
+                        api_color,
+                        api_width_px,
+                        api_merge,
+                    );
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__save_document_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -938,6 +1228,35 @@ fn wire__crate__api__save_document_impl(
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__selection_count_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "selection_count",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::selection_count())?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -1033,6 +1352,38 @@ fn wire__crate__api__set_prediction_impl(
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
                     crate::api::set_prediction(api_on);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__set_select_mode_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_select_mode",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mode = <crate::api::SelectMode>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::set_select_mode(api_mode);
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -1354,6 +1705,7 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_activeTransform = <Option<crate::scene::Transform>>::sse_decode(deserializer);
         let mut var_activeTip = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
         let mut var_activeLast = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
+        let mut var_selection = <Option<crate::api::SelectionOut>>::sse_decode(deserializer);
         return crate::api::FrameOut {
             tiles: var_tiles,
             active_mesh: var_activeMesh,
@@ -1361,6 +1713,7 @@ impl SseDecode for crate::api::FrameOut {
             active_transform: var_activeTransform,
             active_tip: var_activeTip,
             active_last: var_activeLast,
+            selection: var_selection,
         };
     }
 }
@@ -1584,6 +1937,17 @@ impl SseDecode for Option<crate::api::ScreenPoint> {
     }
 }
 
+impl SseDecode for Option<crate::api::SelectionOut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::SelectionOut>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::scene::StyleRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1600,6 +1964,17 @@ impl SseDecode for Option<crate::scene::Transform> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::scene::Transform>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -1721,6 +2096,42 @@ impl SseDecode for crate::api::ScreenPoint {
     }
 }
 
+impl SseDecode for crate::api::SelectMode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::SelectMode::Lasso,
+            1 => crate::api::SelectMode::Rectangle,
+            _ => unreachable!("Invalid variant for SelectMode: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::SelectionOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_outline = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_mesh = <Option<crate::stroke::Mesh>>::sse_decode(deserializer);
+        let mut var_styles = <Option<Vec<crate::scene::StyleRun>>>::sse_decode(deserializer);
+        let mut var_pivot = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_scale = <f32>::sse_decode(deserializer);
+        let mut var_angle = <f32>::sse_decode(deserializer);
+        let mut var_moved = <Vec<f32>>::sse_decode(deserializer);
+        return crate::api::SelectionOut {
+            outline: var_outline,
+            bounds: var_bounds,
+            mesh: var_mesh,
+            styles: var_styles,
+            pivot: var_pivot,
+            scale: var_scale,
+            angle: var_angle,
+            moved: var_moved,
+        };
+    }
+}
+
 impl SseDecode for crate::scene::StyleRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1748,6 +2159,7 @@ impl SseDecode for crate::api::Tool {
             1 => crate::api::Tool::Highlight,
             2 => crate::api::Tool::ErasePart,
             3 => crate::api::Tool::EraseStroke,
+            4 => crate::api::Tool::Select,
             _ => unreachable!("Invalid variant for Tool: {}", inner),
         };
     }
@@ -1820,17 +2232,17 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        4 => wire__crate__api__canvas_file_create_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__canvas_file_open_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__canvas_file_recover_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__canvas_file_rename_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__canvas_file_rename_path_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__canvas_file_save_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__canvas_file_create_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__canvas_file_open_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__canvas_file_recover_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__canvas_file_rename_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__canvas_file_rename_path_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__canvas_file_save_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1843,31 +2255,42 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__can_redo_impl(ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__can_undo_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__cancel_stroke_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__deep_zoom_checks_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__defer_meshes_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__can_paste_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__can_redo_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__can_undo_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__cancel_stroke_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__clear_selection_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__clone_selection_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__copy_selection_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__cut_selection_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__deep_zoom_checks_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__defer_meshes_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__delete_selection_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1996,6 +2419,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
             self.active_transform.into_into_dart().into_dart(),
             self.active_tip.into_into_dart().into_dart(),
             self.active_last.into_into_dart().into_dart(),
+            self.selection.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2189,6 +2613,44 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ScreenPoint> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::SelectMode {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Lasso => 0.into_dart(),
+            Self::Rectangle => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::SelectMode {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::SelectMode> for crate::api::SelectMode {
+    fn into_into_dart(self) -> crate::api::SelectMode {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::SelectionOut {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.outline.into_into_dart().into_dart(),
+            self.bounds.into_into_dart().into_dart(),
+            self.mesh.into_into_dart().into_dart(),
+            self.styles.into_into_dart().into_dart(),
+            self.pivot.into_into_dart().into_dart(),
+            self.scale.into_into_dart().into_dart(),
+            self.angle.into_into_dart().into_dart(),
+            self.moved.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::SelectionOut {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::SelectionOut> for crate::api::SelectionOut {
+    fn into_into_dart(self) -> crate::api::SelectionOut {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::scene::StyleRun {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2215,6 +2677,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Tool {
             Self::Highlight => 1.into_dart(),
             Self::ErasePart => 2.into_dart(),
             Self::EraseStroke => 3.into_dart(),
+            Self::Select => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2372,6 +2835,7 @@ impl SseEncode for crate::api::FrameOut {
         <Option<crate::scene::Transform>>::sse_encode(self.active_transform, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_tip, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_last, serializer);
+        <Option<crate::api::SelectionOut>>::sse_encode(self.selection, serializer);
     }
 }
 
@@ -2565,6 +3029,16 @@ impl SseEncode for Option<crate::api::ScreenPoint> {
     }
 }
 
+impl SseEncode for Option<crate::api::SelectionOut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::SelectionOut>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::scene::StyleRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2581,6 +3055,16 @@ impl SseEncode for Option<crate::scene::Transform> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::scene::Transform>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u32>::sse_encode(value, serializer);
         }
     }
 }
@@ -2683,6 +3167,36 @@ impl SseEncode for crate::api::ScreenPoint {
     }
 }
 
+impl SseEncode for crate::api::SelectMode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::SelectMode::Lasso => 0,
+                crate::api::SelectMode::Rectangle => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::SelectionOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<f32>>::sse_encode(self.outline, serializer);
+        <Vec<f32>>::sse_encode(self.bounds, serializer);
+        <Option<crate::stroke::Mesh>>::sse_encode(self.mesh, serializer);
+        <Option<Vec<crate::scene::StyleRun>>>::sse_encode(self.styles, serializer);
+        <Vec<f32>>::sse_encode(self.pivot, serializer);
+        <f32>::sse_encode(self.scale, serializer);
+        <f32>::sse_encode(self.angle, serializer);
+        <Vec<f32>>::sse_encode(self.moved, serializer);
+    }
+}
+
 impl SseEncode for crate::scene::StyleRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2703,6 +3217,7 @@ impl SseEncode for crate::api::Tool {
                 crate::api::Tool::Highlight => 1,
                 crate::api::Tool::ErasePart => 2,
                 crate::api::Tool::EraseStroke => 3,
+                crate::api::Tool::Select => 4,
                 _ => {
                     unimplemented!("");
                 }

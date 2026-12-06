@@ -43,10 +43,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
 
   @protected
+  SelectionOut dco_decode_box_autoadd_selection_out(dynamic raw);
+
+  @protected
   StyleRun dco_decode_box_autoadd_style_run(dynamic raw);
 
   @protected
   Transform dco_decode_box_autoadd_transform(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw);
@@ -136,10 +142,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
 
   @protected
+  SelectionOut? dco_decode_opt_box_autoadd_selection_out(dynamic raw);
+
+  @protected
   StyleRun? dco_decode_opt_box_autoadd_style_run(dynamic raw);
 
   @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
@@ -164,6 +176,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
+
+  @protected
+  SelectMode dco_decode_select_mode(dynamic raw);
+
+  @protected
+  SelectionOut dco_decode_selection_out(dynamic raw);
 
   @protected
   StyleRun dco_decode_style_run(dynamic raw);
@@ -210,10 +228,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
 
   @protected
+  SelectionOut sse_decode_box_autoadd_selection_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StyleRun sse_decode_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
@@ -309,10 +335,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SelectionOut? sse_decode_opt_box_autoadd_selection_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StyleRun? sse_decode_opt_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
@@ -337,6 +371,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
+
+  @protected
+  SelectMode sse_decode_select_mode(SseDeserializer deserializer);
+
+  @protected
+  SelectionOut sse_decode_selection_out(SseDeserializer deserializer);
 
   @protected
   StyleRun sse_decode_style_run(SseDeserializer deserializer);
@@ -387,6 +427,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_selection_out(
+    SelectionOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_style_run(
     StyleRun self,
     SseSerializer serializer,
@@ -397,6 +443,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Transform self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_canvas_handle(CanvasHandle self, SseSerializer serializer);
@@ -513,6 +562,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_selection_out(
+    SelectionOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_style_run(
     StyleRun? self,
     SseSerializer serializer,
@@ -523,6 +578,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Transform? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_style_run(
@@ -550,6 +608,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_select_mode(SelectMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_selection_out(SelectionOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_style_run(StyleRun self, SseSerializer serializer);

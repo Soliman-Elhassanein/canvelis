@@ -118,6 +118,7 @@ class DeviceSettings {
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
+    this.selectMode = core.SelectMode.lasso,
   });
 
   final String? canvasFolder;
@@ -131,6 +132,7 @@ class DeviceSettings {
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
+  final core.SelectMode selectMode;
 
   static ToolPosition defaultPositionForWidth(double width) =>
       width < 600.0 ? ToolPosition.bottom : ToolPosition.left;
@@ -160,6 +162,7 @@ class DeviceSettings {
     int? highlighterColor,
     double? highlighterWidth,
     HighlighterOverlap? highlighterOverlap,
+    core.SelectMode? selectMode,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -174,6 +177,7 @@ class DeviceSettings {
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
+    selectMode: selectMode ?? this.selectMode,
   );
 
   Map<String, Object?> toJson() => {
@@ -190,6 +194,7 @@ class DeviceSettings {
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
+    'selectMode': selectMode.name,
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -225,6 +230,7 @@ class DeviceSettings {
       highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
       highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
         HighlighterOverlap.blend,
+      selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
     );
   }
 }

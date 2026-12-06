@@ -82,12 +82,13 @@ pub(crate) fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle,
 
 #[derive(Clone, Debug)]
 pub(crate) struct TileStroke {
-    style: StrokeStyle,
+    pub(crate) style: StrokeStyle,
     /// Shared by every piece an erase leaves of one drawn stroke; unique otherwise.
-    group: u32,
-    points: Arc<[Point]>,
-    offset: [f32; 2],
+    pub(crate) group: u32,
+    pub(crate) points: Arc<[Point]>,
+    pub(crate) offset: [f32; 2],
     bounds: [f32; 4],
+    hidden: bool,
 }
 
 impl TileStroke {
@@ -95,7 +96,7 @@ impl TileStroke {
         DocumentStroke { style: self.style, group: self.group, offset: self.offset, points: self.points.clone() }
     }
 
-    fn new(style: StrokeStyle, group: u32, points: Arc<[Point]>, offset: [f32; 2]) -> Self {
+    pub(crate) fn new(style: StrokeStyle, group: u32, points: Arc<[Point]>, offset: [f32; 2]) -> Self {
         let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         for p in points.iter() {
             bounds[0] = bounds[0].min(p.x - p.width / 2.0 + offset[0]);
@@ -103,7 +104,7 @@ impl TileStroke {
             bounds[2] = bounds[2].max(p.x + p.width / 2.0 + offset[0]);
             bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
         }
-        Self { style, group, points, offset, bounds }
+        Self { style, group, points, offset, bounds, hidden: false }
     }
 }
 
@@ -114,6 +115,23 @@ pub(crate) struct Change {
     index: usize,
     removed: Vec<TileStroke>,
     inserted: Vec<TileStroke>,
+}
+
+pub(crate) struct ScreenStroke {
+    pub(crate) tile_index: (usize, usize),
+    pub(crate) style: StrokeStyle,
+    pub(crate) group: u32,
+    pub(crate) points: Vec<Point>,
+}
+
+pub(crate) enum StrokeEdit {
+    Keep,
+    Delete,
+    Replace(TileStroke),
+}
+
+impl Change {
+    pub(crate) fn tile_index(&self) -> (usize, usize) { (self.tile, self.index) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,11 +179,23 @@ pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f
 impl Scene {
     pub(crate) fn add(&mut self, stroke: Stroke) -> Option<Change> {
         if stroke.points().is_empty() { return None; }
-        let key = (stroke.anchor.level, std::array::from_fn(|axis| &stroke.anchor.cell[axis] >> 8usize));
+        let (anchor, style) = (stroke.anchor.clone(), stroke.style);
+        let group = self.new_group();
+        Some(self.insert(&anchor, style, group, stroke.into_points()))
+    }
+
+    pub(crate) fn new_group(&mut self) -> u32 {
+        let group = self.next_group;
+        self.next_group = self.next_group.wrapping_add(1);
+        group
+    }
+
+    pub(crate) fn insert(&mut self, anchor: &CanvasPos, style: StrokeStyle, group: u32, points: Arc<[Point]>) -> Change {
+        let key = (anchor.level, std::array::from_fn(|axis| &anchor.cell[axis] >> 8usize));
         if self.last_block.as_ref() != Some(&key)
             || self.tiles.last().is_some_and(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
             self.last_block = Some(key);
-            let mut origin = stroke.anchor.clone();
+            let mut origin = anchor.clone();
             origin.offset = [0.0; 2];
             self.tiles.push(Tile {
                 origin, strokes: Vec::new(),
@@ -175,25 +205,157 @@ impl Scene {
         }
         let id = self.tiles.len() - 1;
         let tile = &self.tiles[id];
-        let offset = stroke.anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
-        let bounds = std::array::from_fn(|axis| stroke.bounds[axis] + offset[axis % 2]);
+        let offset = anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
         let change = Change {
             tile: id, index: tile.strokes.len(), removed: Vec::new(),
-            inserted: vec![TileStroke { style: stroke.style, group: self.next_group, points: stroke.into_points(),
-                offset, bounds }],
+            inserted: vec![TileStroke::new(style, group, points, offset)],
         };
-        self.next_group = self.next_group.wrapping_add(1);
         self.apply(&change, true);
-        Some(change)
+        change
+    }
+
+    fn local(&self, camera: &Camera, [width, height]: [f64; 2], tile: usize, screen: [f64; 2]) -> (f64, [f64; 2]) {
+        let tile = &self.tiles[tile];
+        let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+        let pos = camera.screen_to_canvas(screen[0], screen[1], width, height);
+        (scale, pos.relative_to(&tile.origin, tile.origin.level, 1.0))
+    }
+
+    pub(crate) fn edit(&mut self, camera: &Camera, viewport: [f64; 2], selection: &[(usize, usize)],
+        pivot: [f64; 2], mut f: impl FnMut(&TileStroke, f64, [f64; 2]) -> StrokeEdit) -> Vec<Change> {
+        let mut order = selection.to_vec();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        let mut changes = Vec::new();
+        let mut cached: Option<(usize, f64, [f64; 2])> = None;
+        for (tile, index) in order {
+            if cached.is_none_or(|(id, ..)| id != tile) {
+                let (scale, pu) = self.local(camera, viewport, tile, pivot);
+                cached = Some((tile, scale, pu));
+            }
+            let (_, scale, pu) = cached.unwrap();
+            let stroke = &self.tiles[tile].strokes[index];
+            let inserted = match f(stroke, scale, pu) {
+                StrokeEdit::Keep => continue,
+                StrokeEdit::Delete => Vec::new(),
+                StrokeEdit::Replace(next) => vec![next],
+            };
+            let change = Change { tile, index, removed: vec![stroke.clone()], inserted };
+            self.splice(&change, true);
+            changes.push(change);
+        }
+        let tiles: HashSet<usize> = changes.iter().map(|change| change.tile).collect();
+        for tile in tiles { self.refresh(tile); }
+        changes
+    }
+
+    pub(crate) fn set_hidden(&mut self, selection: &[(usize, usize)], hidden: bool) {
+        for &(tile, index) in selection {
+            self.tiles[tile].strokes[index].hidden = hidden;
+        }
+    }
+
+    pub(crate) fn select(&self, camera: &Camera, viewport: [f64; 2], polygon: &[[f64; 2]]) -> Vec<(usize, usize)> {
+        let mut picked = Vec::new();
+        if polygon.len() < 3 { return picked; }
+        for (id, tile) in self.tiles.iter().enumerate() {
+            let local: Vec<[f64; 2]> = polygon.iter().map(|&p| self.local(camera, viewport, id, p).1).collect();
+            if !local.iter().flatten().all(|v| v.is_finite()) { continue; }
+            let area = local.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+                |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+            if !overlaps(tile.bounds, area) { continue; }
+            for (index, stroke) in tile.strokes.iter().enumerate() {
+                if !overlaps(stroke.bounds, area) { continue; }
+                let shifted: Vec<[f64; 2]> = local.iter()
+                    .map(|p| [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])]).collect();
+                if crate::select::picked(&shifted, &stroke.points) { picked.push((id, index)); }
+            }
+        }
+        picked
+    }
+
+    pub(crate) fn pick_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64) -> Option<(usize, usize)> {
+        for id in (0..self.tiles.len()).rev() {
+            let (scale, p) = self.local(camera, viewport, id, at);
+            let eraser = Eraser { a: p, b: p, radius: radius_px / scale };
+            if !(p.iter().all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
+            if !overlaps(self.tiles[id].bounds, eraser.bounds()) { continue; }
+            for (index, stroke) in self.tiles[id].strokes.iter().enumerate().rev() {
+                if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) { continue; }
+                let local = [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])];
+                if (Eraser { a: local, b: local, radius: eraser.radius }).hits(&stroke.points) { return Some((id, index)); }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn screen_bounds(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)]) -> [f64; 4] {
+        let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut cached: Option<(usize, f64, [f64; 2])> = None;
+        for &(tile, index) in selection {
+            if cached.is_none_or(|(id, ..)| id != tile) {
+                let origin = &self.tiles[tile].origin;
+                cached = Some((tile, cell_scale(origin.level, camera.view_level, camera.zoom),
+                    camera.canvas_to_screen(origin, width, height)));
+            }
+            let (_, scale, o) = cached.unwrap();
+            let s = self.tiles[tile].strokes[index].bounds;
+            let r = [f64::from(s[0]) * scale + o[0], f64::from(s[1]) * scale + o[1],
+                f64::from(s[2]) * scale + o[0], f64::from(s[3]) * scale + o[1]];
+            if !r.iter().all(|v| v.is_finite()) { continue; }
+            b = [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])];
+        }
+        b
+    }
+
+    pub(crate) fn screen_strokes(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)],
+        origin: [f64; 2]) -> Vec<ScreenStroke> {
+        let mut order = selection.to_vec();
+        order.sort_unstable();
+        order.into_iter().filter_map(|(id, index)| {
+            let tile = &self.tiles[id];
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            let o = camera.canvas_to_screen(&tile.origin, width, height);
+            let stroke = &tile.strokes[index];
+            let base = [o[0] - origin[0] + f64::from(stroke.offset[0]) * scale, o[1] - origin[1] + f64::from(stroke.offset[1]) * scale];
+            // shortcut: strokes too small to see or far off screen are left out of the drag preview and copies; store clips in canvas units if deep-zoom copy needs them.
+            if !large_enough(stroke.bounds, scale) || !base.iter().all(|v| v.is_finite() && v.abs() < 1e7) { return None; }
+            Some(ScreenStroke {
+                tile_index: (id, index),
+                style: stroke.style,
+                group: stroke.group,
+                points: stroke.points.iter().map(|p| Point {
+                    x: (f64::from(p.x) * scale + base[0]) as f32, y: (f64::from(p.y) * scale + base[1]) as f32,
+                    width: (f64::from(p.width) * scale) as f32,
+                }).collect(),
+            })
+        }).collect()
     }
 
     /// Applies a change, or reverts it when `forward` is false. Changes must be reverted in
     /// the reverse of the order they were applied.
     pub(crate) fn apply(&mut self, change: &Change, forward: bool) {
+        self.splice(change, forward);
+        self.refresh(change.tile);
+    }
+
+    pub(crate) fn apply_all(&mut self, changes: &[Change], forward: bool) {
+        if forward {
+            for change in changes { self.splice(change, true); }
+        } else {
+            for change in changes.iter().rev() { self.splice(change, false); }
+        }
+        let tiles: HashSet<usize> = changes.iter().map(|change| change.tile).collect();
+        for tile in tiles { self.refresh(tile); }
+    }
+
+    fn splice(&mut self, change: &Change, forward: bool) {
         let (from, to) = if forward { (&change.removed, &change.inserted) } else { (&change.inserted, &change.removed) };
-        self.deferred.remove(&(change.tile as u64));
-        let tile = &mut self.tiles[change.tile];
-        tile.strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
+        self.tiles[change.tile].strokes.splice(change.index..change.index + from.len(), to.iter().cloned());
+    }
+
+    fn refresh(&mut self, id: usize) {
+        self.deferred.remove(&(id as u64));
+        let tile = &mut self.tiles[id];
         tile.bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         for stroke in &tile.strokes {
             for axis in 0..2 {
@@ -340,7 +502,7 @@ impl Scene {
                 let mut stroke_mesh = Mesh::default();
                 let mut last_group = None;
                 for stroke in &tile.strokes {
-                    if !view.overlaps(stroke.bounds) { continue; }
+                    if stroke.hidden || !view.overlaps(stroke.bounds) { continue; }
                     stroke_mesh.clear();
                     stroke_mesh.append_points(&stroke.points, stroke.offset);
                     let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
@@ -372,7 +534,7 @@ impl Scene {
                 continue;
             };
             let visible: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, stroke)| {
-                (large_enough(stroke.bounds, scale) &&
+                (!stroke.hidden && large_enough(stroke.bounds, scale) &&
                     on_screen(stroke.bounds, offset, scale, width, height)).then_some(i)
             }).collect();
             if visible.is_empty() {
@@ -759,5 +921,79 @@ mod tests {
         reopened.add(line(CanvasPos::default().shifted([0.0, 2.0]), 100.0, 4.0).styled(MARKER));
         reopened.frame(&camera, 1000.0, 800.0, &mut output);
         assert_eq!(output[0].changed_styles.as_ref().unwrap().len(), 3, "saved groups stay apart from new strokes");
+    }
+
+    const VIEW: [f64; 2] = [1000.0, 800.0];
+
+    fn three_lines() -> Scene {
+        let mut scene = Scene::default();
+        for y in [0.0, 50.0, 100.0] { scene.add(line(CanvasPos::default().shifted([0.0, y]), 100.0, 4.0)); }
+        scene
+    }
+
+    #[test]
+    fn insert_matches_add_and_edits_undo_to_the_same_snapshot() {
+        let added = three_lines();
+        let mut inserted = Scene::default();
+        for y in [0.0, 50.0, 100.0] {
+            let stroke = line(CanvasPos::default().shifted([0.0, y]), 100.0, 4.0);
+            let (anchor, style) = (stroke.anchor.clone(), stroke.style);
+            let group = inserted.new_group();
+            inserted.insert(&anchor, style, group, stroke.into_points());
+        }
+        assert_eq!(inserted.snapshot(), added.snapshot());
+
+        let mut scene = three_lines();
+        let before = scene.snapshot();
+        let camera = Camera::default();
+        let all = [(0, 0), (0, 1), (0, 2)];
+        let recolor = scene.edit(&camera, VIEW, &all, [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(TileStroke { style: MARKER, ..s.clone() })
+        });
+        let moved = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]]))
+        });
+        let deleted = scene.edit(&camera, VIEW, &all[1..], [0.0; 2], |_, _, _| StrokeEdit::Delete);
+        let kept = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |_, _, _| StrokeEdit::Keep);
+        assert!(kept.is_empty());
+        let after = scene.snapshot();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].1[0], before[0].1[0] + 7.0);
+        assert_eq!(after[0].3, MARKER);
+        for changes in [&deleted, &moved, &recolor] {
+            for change in changes.iter().rev() { scene.apply(change, false); }
+        }
+        assert_eq!(scene.snapshot(), before);
+    }
+
+    #[test]
+    fn hidden_strokes_draw_nothing_but_still_save() {
+        let mut scene = three_lines();
+        let camera = Camera::default();
+        let mut output = Vec::new();
+        scene.frame(&camera, VIEW[0], VIEW[1], &mut output);
+        let full = output[0].changed_mesh.as_ref().unwrap().indices.len();
+        scene.set_hidden(&[(0, 1)], true);
+        scene.frame(&camera, VIEW[0], VIEW[1], &mut output);
+        let fewer = output[0].changed_mesh.as_ref().expect("hiding rebuilds the tile").indices.len();
+        assert_eq!(fewer * 3, full * 2);
+        assert_eq!(scene.document()[0].strokes.len(), 3);
+        scene.set_hidden(&[(0, 1)], false);
+        scene.frame(&camera, VIEW[0], VIEW[1], &mut output);
+        assert_eq!(output[0].changed_mesh.as_ref().unwrap().indices.len(), full);
+    }
+
+    #[test]
+    fn select_pick_and_bounds_on_screen() {
+        let scene = three_lines();
+        let camera = Camera::default();
+        let around_middle = [[480.0, 430.0], [620.0, 430.0], [620.0, 470.0], [480.0, 470.0]];
+        assert_eq!(scene.select(&camera, VIEW, &around_middle), [(0, 1)]);
+        let left_half = [[480.0, 380.0], [552.0, 380.0], [552.0, 520.0], [480.0, 520.0]];
+        assert_eq!(scene.select(&camera, VIEW, &left_half).len(), 3, "both ends are 2 points; one inside is half");
+        assert_eq!(scene.pick_at(&camera, VIEW, [550.0, 503.0], 8.0), Some((0, 2)));
+        assert_eq!(scene.pick_at(&camera, VIEW, [550.0, 525.0], 8.0), None);
+        let b = scene.screen_bounds(&camera, VIEW, &[(0, 0), (0, 2)]);
+        assert_eq!(b, [498.0, 398.0, 602.0, 502.0]);
     }
 }

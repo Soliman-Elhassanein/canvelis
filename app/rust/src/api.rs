@@ -7,12 +7,26 @@ use crate::document::{self, DocumentClass, DocumentTile};
 use crate::exact::{covered, drawn};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
-use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StyleRun, Transform, VisibleTile};
-use crate::stroke::{BrushKind, Mesh, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
+use crate::scene::{add_run, large_enough, on_screen, Change, EraseMode, Scene, StrokeEdit, StyleRun, TileStroke, Transform, VisibleTile};
+use crate::select::transformed;
+use crate::stroke::{BrushKind, Mesh, Point, Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR,
     HIGHLIGHTER_WIDTH_PX, MAX_SMOOTHING, PEN_WIDTH_PX};
 
 /// Eraser radius in logical pixels at the current view.
 pub const ERASER_RADIUS_PX: f64 = 8.0;
+/// A selection box is never drawn smaller than this, so its handles never overlap.
+pub const SELECTION_MIN_PX: f64 = 96.0;
+const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
+/// The rotate handle sits this far above the box's top edge.
+pub const ROTATE_HANDLE_PX: f64 = 40.0;
+const TAP_PX: f64 = 8.0;
+const CLONE_SHIFT_PX: f64 = 24.0;
+
+struct Clip {
+    style: StrokeStyle,
+    group: u32,
+    points: Vec<Point>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -20,6 +34,33 @@ pub enum Tool {
     Highlight,
     ErasePart,
     EraseStroke,
+    Select,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectMode {
+    Lasso,
+    Rectangle,
+}
+
+/// What the Select tool shows this frame.
+#[derive(Clone, Debug)]
+pub struct SelectionOut {
+    /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
+    pub outline: Vec<f32>,
+    /// The selection box (left, top, right, bottom) in screen pixels, padded to at least
+    /// `SELECTION_MIN_PX`, before the live drag; empty when nothing is selected. Handles sit on its
+    /// corners, its center (move) and `ROTATE_HANDLE_PX` above its top edge (rotate).
+    pub bounds: Vec<f32>,
+    /// The dragged strokes in pixels around `pivot`, sent on the first frame of a drag only.
+    pub mesh: Option<Mesh>,
+    pub styles: Option<Vec<StyleRun>>,
+    /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
+    /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
+    pub pivot: Vec<f32>,
+    pub scale: f32,
+    pub angle: f32,
+    pub moved: Vec<f32>,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +72,7 @@ pub struct FrameOut {
     pub active_transform: Option<Transform>,
     pub active_tip: Option<ScreenPoint>,
     pub active_last: Option<ScreenPoint>,
+    pub selection: Option<SelectionOut>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,7 +104,27 @@ pub struct Core {
     prediction: bool,
     active_mesh: Mesh,
     viewport: [f64; 2],
+    select_mode: SelectMode,
+    selection: Vec<(usize, usize)>,
+    selecting: Option<Selecting>,
+    floating: Option<(Mesh, Vec<StyleRun>)>,
+    clipboard: Vec<Clip>,
+    restyled: bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag { Move, Resize, Rotate }
+
+enum Selecting {
+    Lasso { id: u64, points: Vec<[f64; 2]> },
+    Drag { id: u64, kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64 },
+}
+
+impl Selecting {
+    fn id(&self) -> u64 { match self { Self::Lasso { id, .. } | Self::Drag { id, .. } => *id } }
+}
+
+fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
 
 struct Erasing {
     id: u64,
@@ -78,6 +140,8 @@ impl Default for Core {
             tool: Tool::Draw, pen: (StrokeStyle::DEFAULT_PEN.color, PEN_WIDTH_PX),
             highlighter: (DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX), smoothing: 0, undo: Vec::new(), redo: Vec::new(),
             prediction: false, active_mesh: Mesh::default(), viewport: [0.0; 2],
+            select_mode: SelectMode::Lasso, selection: Vec::new(), selecting: None, floating: None,
+            clipboard: Vec::new(), restyled: false,
         }
     }
 }
@@ -91,6 +155,7 @@ impl Core {
         self.camera = Camera::default();
         self.active = None;
         self.erasing = None;
+        self.clear_selection();
         self.undo.clear();
         self.redo.clear();
         self.active_mesh.clear();
@@ -108,12 +173,13 @@ impl Core {
     }
 
     pub fn pointer_down(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
-        if !x.is_finite() || !y.is_finite() || self.active.is_some() || self.erasing.is_some() { return; }
+        if !x.is_finite() || !y.is_finite() || !self.idle() { return; }
         let (kind, (color, width_px)) = match self.tool {
             Tool::Draw => (BrushKind::Pen, self.pen),
             Tool::Highlight => (BrushKind::Highlight, self.highlighter),
             Tool::ErasePart => return self.start_erase(id, x, y, EraseMode::Part),
             Tool::EraseStroke => return self.start_erase(id, x, y, EraseMode::Stroke),
+            Tool::Select => return self.start_select(id, [x, y]),
         };
         let anchor = self.camera.screen_to_canvas(x, y, self.viewport[0], self.viewport[1])
             .at_level(self.camera.view_level);
@@ -126,6 +192,18 @@ impl Core {
 
     pub fn pointer_move(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
         if !x.is_finite() || !y.is_finite() { return; }
+        match &mut self.selecting {
+            Some(Selecting::Lasso { id: owner, points }) if *owner == id => {
+                if self.select_mode == SelectMode::Rectangle { points.truncate(1); }
+                points.push([x, y]);
+                return;
+            }
+            Some(Selecting::Drag { id: owner, now, .. }) if *owner == id => {
+                *now = [x, y];
+                return;
+            }
+            _ => {}
+        }
         if self.erasing.as_ref().is_some_and(|erasing| erasing.id == id) {
             self.erase_to(x, y);
             return;
@@ -140,7 +218,8 @@ impl Core {
 
     pub fn pointer_up(&mut self, id: u64, _t_us: u64) {
         if self.active.as_ref().is_some_and(|(active_id, _)| *active_id == id)
-            || self.erasing.as_ref().is_some_and(|erasing| erasing.id == id) { self.finish_stroke(); }
+            || self.erasing.as_ref().is_some_and(|erasing| erasing.id == id)
+            || self.selecting.as_ref().is_some_and(|selecting| selecting.id() == id) { self.finish_stroke(); }
     }
 
     fn start_erase(&mut self, id: u64, x: f64, y: f64, mode: EraseMode) {
@@ -157,28 +236,34 @@ impl Core {
 
     /// Ends the current draw or erase gesture and records it as one edit.
     pub fn finish_stroke(&mut self) {
+        if let Some(selecting) = self.selecting.take() { return self.finish_select(selecting); }
         let changes = match (self.active.take(), self.erasing.take()) {
             (Some((_, stroke)), _) => self.scene.add(stroke).into_iter().collect(),
             (None, Some(erasing)) => erasing.changes,
             (None, None) => Vec::new(),
         };
-        if !changes.is_empty() {
-            self.undo.push(changes);
-            self.redo.clear();
-        }
+        self.record(changes);
         self.active_mesh.clear();
     }
 
     /// Drops the current gesture: live ink disappears and erased ink comes back.
     pub fn cancel_stroke(&mut self) {
+        if self.selecting.take().is_some() {
+            self.scene.set_hidden(&self.selection, false);
+            self.floating = None;
+        }
         self.active = None;
         if let Some(erasing) = self.erasing.take() {
-            for change in erasing.changes.iter().rev() { self.scene.apply(change, false); }
+            self.scene.apply_all(&erasing.changes, false);
         }
         self.active_mesh.clear();
     }
 
-    pub fn set_tool(&mut self, tool: Tool) { self.tool = tool; }
+    /// Any tool but Select clears the selection.
+    pub fn set_tool(&mut self, tool: Tool) {
+        if tool != Tool::Select { self.clear_selection(); }
+        self.tool = tool;
+    }
 
     /// Pen color (made opaque) and width in pixels, from the next stroke.
     pub fn set_pen_style(&mut self, color: u32, width_px: f32) {
@@ -197,15 +282,16 @@ impl Core {
         }
     }
 
-    fn idle(&self) -> bool { self.active.is_none() && self.erasing.is_none() }
+    fn idle(&self) -> bool { self.active.is_none() && self.erasing.is_none() && self.selecting.is_none() }
     pub fn can_undo(&self) -> bool { self.idle() && !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { self.idle() && !self.redo.is_empty() }
 
     /// Reverts the last edit. Ignored while a gesture is in progress.
     pub fn undo(&mut self) {
         if !self.idle() { return; }
+        self.clear_selection();
         if let Some(changes) = self.undo.pop() {
-            for change in changes.iter().rev() { self.scene.apply(change, false); }
+            self.scene.apply_all(&changes, false);
             self.redo.push(changes);
         }
     }
@@ -213,20 +299,24 @@ impl Core {
     /// Reapplies the last undone edit. Ignored while a gesture is in progress.
     pub fn redo(&mut self) {
         if !self.idle() { return; }
+        self.clear_selection();
         if let Some(changes) = self.redo.pop() {
-            for change in &changes { self.scene.apply(change, true); }
+            self.scene.apply_all(&changes, true);
             self.undo.push(changes);
         }
     }
 
-    pub fn pan(&mut self, dx: f64, dy: f64) { self.camera.pan(dx, dy); }
+    /// Ignored during a select gesture, whose points are in screen pixels of the view it started in.
+    pub fn pan(&mut self, dx: f64, dy: f64) {
+        if self.selecting.is_none() { self.camera.pan(dx, dy); }
+    }
 
     pub fn zoom_at(&mut self, x: f64, y: f64, factor: f64) {
-        self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]);
+        if self.selecting.is_none() { self.camera.zoom_at(x, y, factor, self.viewport[0], self.viewport[1]); }
     }
 
     pub fn home(&mut self) {
-        self.camera = Camera::default();
+        if self.selecting.is_none() { self.camera = Camera::default(); }
     }
 
     pub fn new_canvas(&mut self) {
@@ -268,6 +358,7 @@ impl Core {
 
     pub(crate) fn open_decoded(&mut self, camera: Camera, tiles: Vec<DocumentTile>) {
         self.camera = camera;
+        self.clear_selection();
         self.scene.load_document(tiles);
         self.active = None;
         self.erasing = None;
@@ -308,8 +399,242 @@ impl Core {
             let screen = |p: crate::stroke::Point| ScreenPoint { x: p.x as f64 * scale + offset[0], y: p.y as f64 * scale + offset[1] };
             Some((screen(tip), screen(last)))
         });
+        let selection = self.selection_out();
         FrameOut { tiles, active_mesh, active_style, active_transform,
-            active_tip: positions.map(|p| p.0), active_last: positions.map(|p| p.1) }
+            active_tip: positions.map(|p| p.0), active_last: positions.map(|p| p.1), selection }
+    }
+
+    pub fn set_select_mode(&mut self, mode: SelectMode) { self.select_mode = mode; }
+
+    pub fn selection_count(&self) -> u32 { self.selection.len() as u32 }
+
+    pub fn can_paste(&self) -> bool { !self.clipboard.is_empty() }
+
+    pub fn clear_selection(&mut self) {
+        self.restyled = false;
+        self.selecting = None;
+        self.scene.set_hidden(&self.selection, false);
+        self.selection.clear();
+        self.floating = None;
+    }
+
+    fn record(&mut self, changes: Vec<Change>) {
+        self.restyled = false;
+        if changes.is_empty() { return; }
+        self.undo.push(changes);
+        self.redo.clear();
+    }
+
+    fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
+        if self.selection.is_empty() { return None; }
+        let b = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
+        if !b.iter().all(|v| v.is_finite()) { return None; }
+        let size = [b[2] - b[0], b[3] - b[1]];
+        let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let half = size.map(|s| s.max(SELECTION_MIN_PX) / 2.0);
+        Some(([c[0] - half[0], c[1] - half[1], c[0] + half[0], c[1] + half[1]], size))
+    }
+
+    fn start_select(&mut self, id: u64, at: [f64; 2]) {
+        if let Some((b, size)) = self.selection_box() {
+            let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+            let near = |h: [f64; 2]| (at[0] - h[0]).abs() <= HANDLE_REACH_PX && (at[1] - h[1]).abs() <= HANDLE_REACH_PX;
+            let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+            let grab = if near([c[0], b[1] - ROTATE_HANDLE_PX]) {
+                Some((Drag::Rotate, c))
+            } else if let Some(i) = (0..4).find(|&i| near(corners[i])) {
+                Some((Drag::Resize, corners[(i + 2) % 4]))
+            } else if near(c) || (at[0] >= b[0] && at[0] <= b[2] && at[1] >= b[1] && at[1] <= b[3]) {
+                Some((Drag::Move, c))
+            } else { None };
+            if let Some((kind, pivot)) = grab {
+                self.scene.set_hidden(&self.selection, true);
+                let strokes = self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, pivot);
+                let (mut mesh, mut runs) = (Mesh::default(), Vec::new());
+                let mut last_group = None;
+                for stroke in strokes {
+                    let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
+                    mesh.append_points(&stroke.points, [0.0; 2]);
+                    add_run(&mut runs, &mesh, stroke.style, last_group == Some(stroke.group), index_start, vertex_start);
+                    last_group = Some(stroke.group);
+                }
+                self.floating = Some((mesh, runs));
+                self.selecting = Some(Selecting::Drag { id, kind, pivot, start: at, now: at, size: size[0].max(size[1]) });
+                return;
+            }
+        }
+        self.selecting = Some(Selecting::Lasso { id, points: vec![at] });
+    }
+
+    fn drag_amount(kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64) -> (f64, f64, [f64; 2]) {
+        let from = [start[0] - pivot[0], start[1] - pivot[1]];
+        let to = [now[0] - pivot[0], now[1] - pivot[1]];
+        match kind {
+            Drag::Move => (1.0, 0.0, [now[0] - start[0], now[1] - start[1]]),
+            Drag::Resize => {
+                let k = to[0].hypot(to[1]) / from[0].hypot(from[1]);
+                let smallest = if size > 0.0 { (4.0 / size).min(1.0) } else { 1.0 };
+                (if k.is_finite() { k.max(smallest) } else { 1.0 }, 0.0, [0.0; 2])
+            }
+            Drag::Rotate => (1.0, to[1].atan2(to[0]) - from[1].atan2(from[0]), [0.0; 2]),
+        }
+    }
+
+    fn finish_select(&mut self, selecting: Selecting) {
+        match selecting {
+            Selecting::Lasso { points, .. } => {
+                let start = points[0];
+                let tap = points.iter().all(|p| (p[0] - start[0]).hypot(p[1] - start[1]) < TAP_PX);
+                self.clear_selection();
+                self.selection = if tap {
+                    self.scene.pick_at(&self.camera, self.viewport, start, TAP_PX).into_iter().collect()
+                } else if self.select_mode == SelectMode::Rectangle {
+                    self.scene.select(&self.camera, self.viewport, &corners(start, *points.last().unwrap()))
+                } else {
+                    self.scene.select(&self.camera, self.viewport, &points)
+                };
+            }
+            Selecting::Drag { kind, pivot, start, now, size, .. } => {
+                self.scene.set_hidden(&self.selection, false);
+                self.floating = None;
+                let (k, theta, d) = Self::drag_amount(kind, pivot, start, now, size);
+                self.transform_selection(pivot, k, theta, d);
+            }
+        }
+    }
+
+    fn transform_selection(&mut self, pivot: [f64; 2], k: f64, theta: f64, d: [f64; 2]) {
+        if k == 1.0 && theta == 0.0 && d == [0.0; 2] { return; }
+        let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, pivot, |s, scale, pu| {
+            let (offset, points) = transformed(s.offset, &s.points, pu, k, theta, [d[0] / scale, d[1] / scale]);
+            if !offset.iter().all(|v| v.is_finite())
+                || points.as_ref().is_some_and(|ps| ps.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.width.is_finite())) {
+                return StrokeEdit::Keep;
+            }
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, points.unwrap_or_else(|| s.points.clone()), offset))
+        });
+        self.record(changes);
+    }
+
+    /// Moves the selection by screen pixels, as one undo step (arrow keys).
+    pub fn nudge_selection(&mut self, dx: f64, dy: f64) {
+        if self.idle() && dx.is_finite() && dy.is_finite() { self.transform_selection([0.0; 2], 1.0, 0.0, [dx, dy]); }
+    }
+
+    pub fn delete_selection(&mut self) {
+        if !self.idle() { return; }
+        let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, [0.0; 2], |_, _, _| StrokeEdit::Delete);
+        self.record(changes);
+        self.selection.clear();
+    }
+
+    fn copied(&self) -> (Vec<Clip>, Vec<(usize, usize)>, [f64; 2]) {
+        if self.selection.is_empty() { return (Vec::new(), Vec::new(), [0.0; 2]); }
+        let t = self.scene.screen_bounds(&self.camera, self.viewport, &self.selection);
+        let (copied, clips) = self.scene.screen_strokes(&self.camera, self.viewport, &self.selection, [t[0], t[1]])
+            .into_iter().map(|s| (s.tile_index, Clip { style: s.style, group: s.group, points: s.points })).unzip();
+        (clips, copied, [t[0], t[1]])
+    }
+
+    pub fn copy_selection(&mut self) {
+        let (strokes, _, _) = self.copied();
+        if !strokes.is_empty() { self.clipboard = strokes; }
+    }
+
+    /// Copies, then deletes only what was copied, so strokes too small to copy are never lost.
+    pub fn cut_selection(&mut self) {
+        if !self.idle() { return; }
+        let (strokes, copied, _) = self.copied();
+        if strokes.is_empty() { return; }
+        self.clipboard = strokes;
+        self.clear_selection();
+        self.selection = copied;
+        self.delete_selection();
+    }
+
+    pub fn clone_selection(&mut self) {
+        if !self.idle() { return; }
+        let (strokes, _, at) = self.copied();
+        self.paste_strokes(&strokes, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX]);
+    }
+
+    /// Pastes the clipboard with its box's top-left corner at screen point (x, y).
+    pub fn paste(&mut self, x: f64, y: f64) {
+        if !self.idle() || !x.is_finite() || !y.is_finite() { return; }
+        let strokes = std::mem::take(&mut self.clipboard);
+        self.paste_strokes(&strokes, [x, y]);
+        self.clipboard = strokes;
+    }
+
+    fn paste_strokes(&mut self, strokes: &[Clip], at: [f64; 2]) {
+        if strokes.is_empty() { return; }
+        self.clear_selection();
+        let anchor = self.camera.screen_to_canvas(at[0], at[1], self.viewport[0], self.viewport[1])
+            .at_level(self.camera.view_level);
+        let zoom = self.camera.zoom as f32;
+        let mut groups = HashMap::new();
+        let mut changes = Vec::new();
+        for clip in strokes {
+            let group = *groups.entry(clip.group).or_insert_with(|| self.scene.new_group());
+            let points = clip.points.iter().map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom }).collect();
+            let change = self.scene.insert(&anchor, clip.style, group, points);
+            self.selection.push(change.tile_index());
+            changes.push(change);
+        }
+        self.record(changes);
+    }
+
+    /// Recolors or resizes the width of selected strokes of one kind only.
+    /// Never changes the pen's or highlighter's own color and width.
+    /// With `merge`, the change joins the previous restyle's undo step, so one visit to the controls
+    /// (slider drags included) undoes at once.
+    pub fn restyle_selection(&mut self, highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
+        if !self.idle() { return; }
+        let kind = if highlighter { BrushKind::Highlight } else { BrushKind::Pen };
+        let color = color.map(|c| c | 0xFF00_0000);
+        let width_px = width_px.filter(|w| w.is_finite() && *w > 0.0);
+        let changes = self.scene.edit(&self.camera, self.viewport, &self.selection, [0.0; 2], |s, scale, _| {
+            if s.style.kind != kind { return StrokeEdit::Keep; }
+            let style = StrokeStyle { kind, color: color.unwrap_or(s.style.color) };
+            let widest = s.points.iter().map(|p| p.width).fold(0.0f32, f32::max);
+            let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
+            let resize = factor.is_finite() && factor != 1.0;
+            if style == s.style && !resize { return StrokeEdit::Keep; }
+            let points = if resize { s.points.iter().map(|p| Point { width: p.width * factor, ..*p }).collect() }
+                else { s.points.clone() };
+            StrokeEdit::Replace(TileStroke::new(style, s.group, points, s.offset))
+        });
+        if changes.is_empty() { return; }
+        match self.undo.last_mut() {
+            Some(last) if merge && self.restyled => {
+                last.extend(changes);
+                self.redo.clear();
+            }
+            _ => self.record(changes),
+        }
+        self.restyled = true;
+    }
+
+    fn selection_out(&mut self) -> Option<SelectionOut> {
+        let outline = match &self.selecting {
+            Some(Selecting::Lasso { points, .. }) => {
+                let rectangle = self.select_mode == SelectMode::Rectangle && points.len() > 1;
+                let shape = if rectangle { corners(points[0], *points.last().unwrap()).to_vec() } else { points.clone() };
+                shape.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect()
+            }
+            _ => Vec::new(),
+        };
+        let bounds: Vec<f32> = self.selection_box().map(|(b, _)| b.map(|v| v as f32).to_vec()).unwrap_or_default();
+        if outline.is_empty() && bounds.is_empty() { return None; }
+        let (pivot, scale, angle, moved) = match &self.selecting {
+            Some(Selecting::Drag { kind, pivot, start, now, size, .. }) => {
+                let (k, theta, d) = Self::drag_amount(*kind, *pivot, *start, *now, *size);
+                (vec![pivot[0] as f32, pivot[1] as f32], k as f32, theta as f32, vec![d[0] as f32, d[1] as f32])
+            }
+            _ => (Vec::new(), 1.0, 0.0, Vec::new()),
+        };
+        let (mesh, styles) = self.floating.take().map_or((None, None), |(m, r)| (Some(m), Some(r)));
+        Some(SelectionOut { outline, bounds, mesh, styles, pivot, scale, angle, moved })
     }
 }
 
@@ -377,6 +702,41 @@ pub fn redo() { core().lock().unwrap().redo(); }
 pub fn can_undo() -> bool { core().lock().unwrap().can_undo() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn can_redo() -> bool { core().lock().unwrap().can_redo() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_select_mode(mode: SelectMode) { core().lock().unwrap().set_select_mode(mode); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_selection() { core().lock().unwrap().clear_selection(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn selection_count() -> u32 { core().lock().unwrap().selection_count() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn can_paste() -> bool { core().lock().unwrap().can_paste() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn delete_selection() { core().lock().unwrap().delete_selection(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn cut_selection() { core().lock().unwrap().cut_selection(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn copy_selection() { core().lock().unwrap().copy_selection(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn clone_selection() { core().lock().unwrap().clone_selection(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn paste(x: f64, y: f64) { core().lock().unwrap().paste(x, y); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn nudge_selection(dx: f64, dy: f64) { core().lock().unwrap().nudge_selection(dx, dy); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
+    core().lock().unwrap().restyle_selection(highlighter, color, width_px, merge);
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
     core().lock().unwrap().frame(width, height, frame_interval_us)
@@ -1476,5 +1836,251 @@ mod tests {
             .sum();
         assert_eq!(committed(&core)[0].2, live_points);
         assert_eq!(committed_indices, live_indices);
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    const W: f64 = 1000.0;
+    const H: f64 = 800.0;
+
+    fn gesture(core: &mut Core, points: &[[f64; 2]]) {
+        core.pointer_down(9, points[0][0], points[0][1], None, 0);
+        for (i, p) in points.iter().enumerate().skip(1) { core.pointer_move(9, p[0], p[1], None, i as u64 * 4_000); }
+        core.pointer_up(9, points.len() as u64 * 4_000);
+    }
+
+    fn three_lines() -> Core {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        for y in [300.0, 400.0, 500.0] { gesture(&mut core, &[[400.0, y], [500.0, y], [600.0, y]]); }
+        core.set_tool(Tool::Select);
+        core
+    }
+
+    fn lasso(core: &mut Core, l: f64, t: f64, r: f64, b: f64) {
+        gesture(core, &[[l, t], [r, t], [r, b], [l, b], [l, t + 1.0]]);
+    }
+
+    fn bounds(core: &Core) -> [f64; 4] { core.scene.screen_bounds(&core.camera, core.viewport, &core.selection) }
+
+    fn near(a: [f64; 4], b: [f64; 4]) {
+        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn lasso_picks_one_line_and_a_drag_moves_it_as_one_undo_step() {
+        let mut core = three_lines();
+        let before = core.scene.snapshot();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        assert_eq!(core.selection_count(), 1);
+        let old = bounds(&core);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 500.0], [500.0, 600.0]]);
+        near(bounds(&core), [old[0], old[1] + 200.0, old[2], old[3] + 200.0]);
+        let moved = core.scene.snapshot();
+        assert_eq!(core.undo.len(), 4, "three lines and one move");
+        core.undo();
+        assert_eq!(core.selection_count(), 0, "undo clears the selection");
+        assert_eq!(core.scene.snapshot(), before);
+        core.redo();
+        assert_eq!(core.scene.snapshot(), moved);
+        let bytes = core.save_document(&[1; 16]).unwrap();
+        let mut reopened = Core::default();
+        reopened.open_document(&bytes).unwrap();
+        assert_eq!(reopened.scene.snapshot(), moved);
+    }
+
+    #[test]
+    fn rectangle_tap_and_delete() {
+        let mut core = three_lines();
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[380.0, 280.0], [500.0, 350.0], [620.0, 420.0]]);
+        assert_eq!(core.selection_count(), 2);
+        let before = core.scene.snapshot();
+        core.delete_selection();
+        assert_eq!(core.scene.snapshot().len(), 1);
+        assert_eq!(core.selection_count(), 0);
+        core.undo();
+        assert_eq!(core.scene.snapshot(), before);
+        gesture(&mut core, &[[450.0, 502.0]]);
+        assert_eq!(core.selection_count(), 1);
+        near(bounds(&core), [398.5, 498.5, 601.5, 501.5]);
+        gesture(&mut core, &[[450.0, 700.0]]);
+        assert_eq!(core.selection_count(), 0, "a tap on empty canvas clears");
+        lasso(&mut core, 700.0, 100.0, 900.0, 200.0);
+        assert_eq!(core.selection_count(), 0);
+        assert_eq!(core.undo.len(), 3, "selecting adds no undo step");
+    }
+
+    #[test]
+    fn a_save_during_a_drag_keeps_the_ink_where_it_was() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let before = core.scene.snapshot();
+        core.pointer_down(9, 500.0, 400.0, None, 0);
+        core.pointer_move(9, 500.0, 650.0, None, 4_000);
+        let frame = core.frame(W, H, 0);
+        let selection = frame.selection.unwrap();
+        assert!(selection.mesh.is_some_and(|m| !m.indices.is_empty()), "the first drag frame sends the strokes");
+        assert_eq!(selection.moved, [0.0, 250.0]);
+        assert!(core.frame(W, H, 0).selection.unwrap().mesh.is_none(), "and only once");
+        let bytes = core.save_document(&[1; 16]).unwrap();
+        let mut saved = Core::default();
+        saved.open_document(&bytes).unwrap();
+        assert_eq!(saved.scene.snapshot(), before);
+        core.cancel_stroke();
+        assert_eq!(core.scene.snapshot(), before);
+        assert_eq!(core.scene.document().iter().map(|t| t.strokes.len()).sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn strokes_from_far_apart_zoom_levels_move_together() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e6);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e-6);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 520.0);
+        assert_eq!(core.selection_count(), 2, "the stroke too small to see is still selected");
+        let tiny = vec![*core.selection.iter().max().unwrap()];
+        let before = core.scene.screen_bounds(&core.camera, core.viewport, &tiny);
+        gesture(&mut core, &[[500.0, 400.0], [600.0, 400.0]]);
+        let after = core.scene.screen_bounds(&core.camera, core.viewport, &tiny);
+        near(after, [before[0] + 100.0, before[1], before[2] + 100.0, before[3]]);
+    }
+
+    #[test]
+    fn a_corner_doubles_size_and_width_and_the_rotate_handle_turns_it() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
+        let (b, _) = core.selection_box().unwrap();
+        let old = bounds(&core);
+        gesture(&mut core, &[[b[2], b[3]], [2.0 * b[2] - b[0], 2.0 * b[3] - b[1]]]);
+        let new = bounds(&core);
+        near([new[2] - new[0], new[3] - new[1], 0.0, 0.0], [2.0 * (old[2] - old[0]), 2.0 * (old[3] - old[1]), 0.0, 0.0]);
+        core.undo();
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
+        let (b, _) = core.selection_box().unwrap();
+        let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let r = b[1] - ROTATE_HANDLE_PX;
+        gesture(&mut core, &[[c[0], r], [c[0] + (c[1] - r), c[1]]]);
+        let turned = bounds(&core);
+        near(turned, [c[0] - 1.5, c[1] - 101.5, c[0] + 1.5, c[1] + 101.5]);
+    }
+
+    #[test]
+    fn clone_cut_and_paste_make_independent_strokes() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let original = bounds(&core);
+        core.clone_selection();
+        assert_eq!(core.scene.snapshot().len(), 4);
+        near(bounds(&core), original.map(|v| v + 24.0));
+        assert!(!core.can_paste(), "clone leaves the clipboard alone");
+        core.set_tool(Tool::EraseStroke);
+        gesture(&mut core, &[[550.0, 424.0]]);
+        assert_eq!(core.scene.snapshot().len(), 3, "erasing the clone");
+        core.set_tool(Tool::Select);
+        assert!(core.scene.pick_at(&core.camera, core.viewport, [550.0, 400.0], 8.0).is_some(), "the original stays");
+
+        lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
+        core.cut_selection();
+        assert_eq!(core.scene.snapshot().len(), 2);
+        assert!(core.can_paste());
+        let bytes = core.save_document(&[1; 16]).unwrap();
+        core.open_document(&bytes).unwrap();
+        core.set_tool(Tool::Select);
+        core.paste(100.0, 100.0);
+        core.paste(100.0, 600.0);
+        assert_eq!(core.scene.snapshot().len(), 4, "the clipboard survives opening a canvas and pastes twice");
+        near(bounds(&core), [100.0, 600.0, 100.0 + original[2] - original[0], 600.0 + original[3] - original[1]]);
+    }
+
+    #[test]
+    fn review_fixes_thin_resize_cut_and_merge_and_zoom() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let before = core.scene.snapshot();
+        let (b, _) = core.selection_box().unwrap();
+        gesture(&mut core, &[[b[2], b[3]], [b[2], b[3]]]);
+        assert_eq!(core.scene.snapshot(), before, "pressing a corner of a thin line without moving changes nothing");
+        let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        gesture(&mut core, &[[b[2], b[3]], [c[0] + (b[2] - c[0]) / 2.0, c[1] + (b[3] - c[1]) / 2.0]]);
+        let shrunk = bounds(&core);
+        assert!(shrunk[2] - shrunk[0] < 203.0, "a thin line can shrink: {shrunk:?}");
+
+        core.pan(20.0, 0.0);
+        core.pointer_down(9, c[0] + 20.0, c[1], None, 0);
+        core.pointer_move(9, c[0] + 70.0, c[1], None, 1);
+        let camera = core.camera.clone();
+        core.zoom_at(500.0, 400.0, 2.0);
+        core.pan(10.0, 0.0);
+        core.home();
+        assert_eq!(core.camera, camera, "no zoom, pan or home during a drag");
+        core.pointer_up(9, 2);
+        core.home();
+
+        core.restyle_selection(false, Some(0xD93025), None, false);
+        core.clear_selection();
+        lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
+        let steps = core.undo.len();
+        core.restyle_selection(false, Some(0x1E64E8), None, true);
+        assert_eq!(core.undo.len(), steps + 1, "a new selection never merges into an old restyle");
+    }
+
+    #[test]
+    fn cut_keeps_strokes_too_small_to_copy() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e6);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.zoom_at(500.0, 500.0, 1e-6);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 520.0);
+        assert_eq!(core.selection_count(), 2);
+        core.cut_selection();
+        assert_eq!(core.scene.snapshot().len(), 1, "the tiny stroke that could not be copied stays");
+        assert_eq!(core.clipboard.len(), 1);
+    }
+
+    #[test]
+    fn restyle_changes_one_kind_and_not_the_tool() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        core.set_pen_style(0x1E64E8, 3.0);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.set_tool(Tool::Highlight);
+        gesture(&mut core, &[[400.0, 450.0], [600.0, 450.0]]);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 480.0);
+        assert_eq!(core.selection_count(), 2);
+        let before = core.scene.snapshot();
+        core.restyle_selection(false, Some(0xD93025), Some(6.0), false);
+        let after = core.scene.snapshot();
+        assert_eq!(after[0].3, StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 });
+        assert!(after[0].2.iter().all(|p| (p.width - 6.0).abs() < 1e-4));
+        assert_eq!(after[1], before[1], "the highlighter is untouched");
+        core.restyle_selection(true, Some(0x34C759), None, false);
+        assert_eq!(core.scene.snapshot()[1].3.color, 0xFF34_C759);
+        core.restyle_selection(false, None, Some(6.0), false);
+        assert_eq!(core.undo.len(), 4, "a no-op restyle adds no undo step");
+        assert_eq!(core.pen, (0xFF1E_64E8, 3.0), "the pen keeps its own color and width");
+        core.undo();
+        core.undo();
+        assert_eq!(core.scene.snapshot(), before);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 480.0);
+        for (i, width) in [4.0, 5.0, 6.0].into_iter().enumerate() {
+            core.restyle_selection(false, None, Some(width), i > 0);
+        }
+        assert_eq!(core.undo.len(), 3, "a slider drag is one undo step");
+        core.undo();
+        assert_eq!(core.scene.snapshot(), before);
     }
 }

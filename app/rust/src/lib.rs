@@ -9,4 +9,5 @@ pub mod preview;
 pub mod readout;
 mod frb_generated;
 pub mod scene;
+mod select;
 pub mod stroke;
