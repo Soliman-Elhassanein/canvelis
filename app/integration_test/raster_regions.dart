@@ -127,7 +127,14 @@ class RasterRegions extends TilePictures {
       if (!_sameTiles(frame, scaleOnly: true)) {
         _drop();
       } else {
-        _committed = core.FrameOut(tiles: frame.tiles, activeMesh: _empty);
+        _committed = core.FrameOut(
+      tiles: frame.tiles,
+      activeMesh: _empty,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
       }
     } else if (frame.tiles.any((tile) => tile.changedMesh != null)) {
       if (dirty == null || _committed == null || !_sameTiles(frame, scaleOnly: false) ||
@@ -174,7 +181,14 @@ class RasterRegions extends TilePictures {
       tiles[index] = id;
     }
     core.deferMeshes(tiles: tiles);
-    super.update(core.FrameOut(tiles: core.visibleTiles(), activeMesh: _empty));
+    super.update(core.FrameOut(
+      tiles: core.visibleTiles(),
+      activeMesh: _empty,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    ));
   }
 
   ui.Rect get _grid => [
@@ -218,7 +232,14 @@ class RasterRegions extends TilePictures {
       final region = _regionAt(origin);
       if (region.overlaps(rect)) (patches[origin] ??= []).add(rect.intersect(region));
     }
-    _committed = core.FrameOut(tiles: frame.tiles, activeMesh: _empty);
+    _committed = core.FrameOut(
+      tiles: frame.tiles,
+      activeMesh: _empty,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     _baked = [for (final tile in frame.tiles) (tile.id, tile.transform, _rect(tile.bounds))];
     _findPatchTiles();
     final needed = _patchTiles.intersection(deferred);
@@ -352,7 +373,14 @@ class RasterRegions extends TilePictures {
           (y + regionSize).clamp(y, area.bottom)));
       }
     }
-    _committed = core.FrameOut(tiles: frame.tiles, activeMesh: _empty);
+    _committed = core.FrameOut(
+      tiles: frame.tiles,
+      activeMesh: _empty,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     _baked = [for (final tile in frame.tiles) (tile.id, tile.transform, _rect(tile.bounds))];
   }
 
@@ -495,11 +523,25 @@ class RasterRegions extends TilePictures {
       }
       canvas.save();
       canvas.clipPath(unbaked, doAntiAlias: false);
-      super.paint(canvas, core.FrameOut(tiles: frame.tiles, activeMesh: _empty));
+      super.paint(canvas, core.FrameOut(
+        tiles: frame.tiles,
+        activeMesh: _empty,
+        spaceKind: core.SpaceKind.infinite,
+        pages: const [],
+        activePageIndex: 0,
+        pageCount: 0,
+      ));
       canvas.restore();
     }
-    super.paint(canvas, core.FrameOut(tiles: const [],
-      activeMesh: frame.activeMesh, activeTransform: frame.activeTransform));
+    super.paint(canvas, core.FrameOut(
+      tiles: const [],
+      activeMesh: frame.activeMesh,
+      activeTransform: frame.activeTransform,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    ));
   }
 
   /// Draws region images with their patches cut out, then exact vectors inside
@@ -523,8 +565,14 @@ class RasterRegions extends TilePictures {
     if (_patchTiles.any(deferred.contains)) throw StateError('Patched tiles have no source');
     canvas.save();
     canvas.clipPath(_cut(cut, offset), doAntiAlias: false);
-    super.paint(canvas, core.FrameOut(activeMesh: _empty,
-      tiles: [for (final tile in frame.tiles) if (_patchTiles.contains(tile.id)) tile]));
+    super.paint(canvas, core.FrameOut(
+      activeMesh: _empty,
+      tiles: [for (final tile in frame.tiles) if (_patchTiles.contains(tile.id)) tile],
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    ));
     canvas.restore();
   }
 

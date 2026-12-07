@@ -93,7 +93,7 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _settle(tester);
 
-    await _drawStroke(tester, const Offset(280, 320), const Offset(560, 320));
+    await _drawStroke(tester, const Offset(480, 320), const Offset(700, 320));
     expect(core.canUndo(), isTrue);
 
     final surface = find.byKey(const ValueKey('minimap-surface'));

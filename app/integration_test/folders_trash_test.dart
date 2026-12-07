@@ -123,7 +123,7 @@ void main() {
     await _pumpUntilFound(tester, find.text('No canvases here yet'));
     await tester.tap(find.text('New canvas'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    await _drawStroke(tester, const Offset(300, 300), const Offset(500, 360));
+    await _drawStroke(tester, const Offset(480, 300), const Offset(620, 360));
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await _pumpUntilFound(tester, find.text('Untitled canvas'));
@@ -191,7 +191,7 @@ void main() {
     await _pumpUntilFound(tester, find.text('No canvases here yet'));
     await tester.tap(find.text('New canvas'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    await _drawStroke(tester, const Offset(250, 250), const Offset(350, 290));
+    await _drawStroke(tester, const Offset(450, 280), const Offset(580, 320));
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('Untitled canvas'));
 

@@ -56,6 +56,8 @@ class CanvasInput {
     this._penDetected = false,
     this.penQuietTime = defaultPenQuietTime,
     this.onFirstPenLift,
+    this.onPanEnd,
+    this.onPanCancel,
     bool notifyFirstPen = true,
   }) : _notifiedFirstPen = !notifyFirstPen;
 
@@ -69,15 +71,29 @@ class CanvasInput {
   bool lockPan;
   final Duration penQuietTime;
   final void Function()? onFirstPenLift;
+  final void Function()? onPanEnd;
+  final void Function()? onPanCancel;
 
   final Map<int, InputSample> _touches = {};
   InputSample? _drawing;
   InputSample? _panning;
   bool _touchGesture = false;
+  bool _panActive = false;
+  bool _touchPanCancelled = false;
   bool _penDetected;
   bool _penDown = false;
   int? _lastPenUpUs;
   bool _notifiedFirstPen;
+
+  void _finishPan({required bool cancelled}) {
+    if (!_panActive) return;
+    _panActive = false;
+    if (cancelled) {
+      onPanCancel?.call();
+    } else {
+      onPanEnd?.call();
+    }
+  }
 
   bool get penDetected => _penDetected;
 
@@ -119,6 +135,8 @@ class CanvasInput {
     _panning = null;
     _touches.clear();
     _touchGesture = false;
+    _touchPanCancelled = false;
+    _finishPan(cancelled: true);
     _penDown = false;
   }
 
@@ -129,6 +147,8 @@ class CanvasInput {
       _panning = null;
       _touches.clear();
       _touchGesture = false;
+      _touchPanCancelled = false;
+      _finishPan(cancelled: true);
       _penDown = false;
       return;
     }
@@ -143,12 +163,14 @@ class CanvasInput {
         _penDetected = true;
         _penDown = true;
         _touchGesture = false;
+        _touchPanCancelled = false;
         _touches.clear();
         if (_drawing?.device == InputDevice.touch) {
           sink.cancel();
           _drawing = null;
         }
         _panning = null;
+        _finishPan(cancelled: true);
       } else if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
         _penDown = false;
         _lastPenUpUs = sample.timeUs;
@@ -162,8 +184,15 @@ class CanvasInput {
       if (_isTouchSuppressed(sample)) {
         if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
           _touches.remove(sample.pointer);
-          if (_panning?.pointer == sample.pointer) _panning = null;
-          if (_touches.length < 2) _touchGesture = false;
+          if (_panning?.pointer == sample.pointer) {
+            _panning = null;
+            _finishPan(cancelled: true);
+          }
+          if (_touches.length < 2) {
+            _touchGesture = false;
+            _touchPanCancelled = false;
+            _finishPan(cancelled: true);
+          }
         }
         return;
       }
@@ -176,6 +205,7 @@ class CanvasInput {
         if (sample.middleButton || (_penDetected && fingerToPan && sample.device == InputDevice.touch)) {
           if (!lockPan && _panning == null && (_drawing == null || !palmRejection && _drawing!.device == InputDevice.pen)) {
             _panning = sample;
+            _panActive = false;
           }
           return;
         }
@@ -189,7 +219,10 @@ class CanvasInput {
         sink.down(sample);
       case InputKind.move:
         if (_panning?.pointer == sample.pointer) {
-          sink.pan(sample.x - _panning!.x, sample.y - _panning!.y);
+          if (!lockPan) {
+            sink.pan(sample.x - _panning!.x, sample.y - _panning!.y);
+            _panActive = true;
+          }
           _panning = sample;
         } else if (_drawing?.pointer == sample.pointer) {
           _drawing = sample;
@@ -206,6 +239,7 @@ class CanvasInput {
         }
         if (_panning?.pointer == sample.pointer) {
           _panning = null;
+          _finishPan(cancelled: sample.kind == InputKind.cancel);
         }
       case InputKind.wheel:
       case InputKind.finish:
@@ -222,6 +256,8 @@ class CanvasInput {
         _drawing = null;
         _panning = null;
         _touchGesture = true;
+        _touchPanCancelled = false;
+        _panActive = false;
       }
     } else if (sample.kind == InputKind.move && _touches.containsKey(sample.pointer)) {
       final before = _touches.values.take(2).toList();
@@ -234,6 +270,7 @@ class CanvasInput {
         final newY = (after[0].y + after[1].y) / 2;
         if (!lockPan) {
           sink.pan(newX - oldX, newY - oldY);
+          _panActive = true;
         }
         final oldDistance = _distance(before[0], before[1]);
         final newDistance = _distance(after[0], after[1]);
@@ -242,9 +279,15 @@ class CanvasInput {
         }
       }
     } else if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
+      if (_touchGesture && sample.kind == InputKind.cancel) {
+        _touchPanCancelled = true;
+      }
       _touches.remove(sample.pointer);
       if (_touches.isEmpty) {
         _touchGesture = false;
+        final cancelled = _touchPanCancelled;
+        _touchPanCancelled = false;
+        _finishPan(cancelled: cancelled);
       }
     }
   }

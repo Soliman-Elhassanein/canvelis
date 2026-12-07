@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../canvas.dart' show highlighterInk;
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
+import 'paper_painter.dart' show isDarkPaper, pagedDeskColor;
 
 /// Bottom-right colored minimap card with tap/slide navigation, brief grow+bounce animation,
 /// Return chip, and centered Canvas map overlay.
@@ -509,12 +510,42 @@ class _MinimapPainter extends CustomPainter {
   final bool compact;
   final double viewportAspect;
 
+  bool _strokeOnDarkPage(double nx, double ny) {
+    for (final page in snapshot.pageRects) {
+      if (nx >= page.left && nx <= page.right && ny >= page.top && ny <= page.bottom) {
+        return isDarkPaper(page.paperColor);
+      }
+    }
+    return false;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
+
+    if (snapshot.pageRects.isNotEmpty) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = pagedDeskColor);
+      for (final page in snapshot.pageRects) {
+        final rect = Rect.fromLTRB(
+          page.left * size.width,
+          page.top * size.height,
+          page.right * size.width,
+          page.bottom * size.height,
+        );
+        final dark = isDarkPaper(page.paperColor);
+        canvas.drawRect(rect, Paint()..color = Color(page.paperColor));
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..color = dark ? const Color(0xFF475061) : const Color(0xFFCBD5E1)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8,
+        );
+      }
+    }
 
     int? layerGroup;
     void closeLayer() {
@@ -544,6 +575,18 @@ class _MinimapPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
+
+      final dark = stroke.isHighlighter && _strokeOnDarkPage(pts[0], pts[1]);
+      if (dark) {
+        closeLayer();
+        canvas.saveLayer(
+          Offset.zero & size,
+          Paint()..color = Color.fromARGB(highlighterOverlap == HighlighterOverlap.blend ? 96 : 112, 255, 255, 255),
+        );
+        draw(Paint()..color = Color(stroke.color));
+        canvas.restore();
+        continue;
+      }
 
       final stacks = stroke.isHighlighter && highlighterOverlap == HighlighterOverlap.darken;
       if (!stacks || layerGroup != stroke.group) closeLayer();

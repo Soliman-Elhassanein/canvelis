@@ -21,9 +21,13 @@ import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
+import 'screens/image_import.dart';
 import 'screens/minimap.dart';
+import 'screens/new_canvas_screen.dart';
+import 'screens/pages_panel.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -206,6 +210,7 @@ class CanvelisApp extends StatefulWidget {
     this.previewCache,
     this.pickDirectory,
     this.pickCanvasFile,
+    this.pickImageFile,
     this.isFolderReadable,
     this.journalDirectory,
     this.trashStore,
@@ -218,6 +223,7 @@ class CanvelisApp extends StatefulWidget {
   final PreviewCache? previewCache;
   final Future<String?> Function()? pickDirectory;
   final Future<String?> Function()? pickCanvasFile;
+  final Future<String?> Function()? pickImageFile;
   final bool Function(String path)? isFolderReadable;
   final String? journalDirectory;
   final TrashStore? trashStore;
@@ -230,6 +236,7 @@ class CanvelisApp extends StatefulWidget {
 class _CanvelisAppState extends State<CanvelisApp> {
   late final GlobalKey<ScaffoldMessengerState> _messenger =
       widget.messenger ?? GlobalKey<ScaffoldMessengerState>();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late DeviceSettings _settings = widget.initialSettings;
   late DeviceSettings _lastSavedSettings = widget.initialSettings;
   int _settingsSeq = 0;
@@ -401,15 +408,53 @@ class _CanvelisAppState extends State<CanvelisApp> {
   }
 
   Future<void> _createNewCanvas(String folderPath) async {
+    await _createConfiguredCanvas(
+      folderPath,
+      title: null,
+      config: _settings.setupDefaults.toNewCanvasConfig(),
+    );
+  }
+
+  Future<void> _openNewCanvasSetup(String folderPath) async {
+    if (_openingCanvas) return;
+    final navContext = _navigatorKey.currentContext ?? context;
+    final width = MediaQuery.sizeOf(navContext).width;
+    final result = await showNewCanvasScreen(
+      context: navContext,
+      settings: _settings,
+      viewportWidth: width,
+      pickImagePath: widget.pickImageFile,
+    );
+    if (result == null || !mounted) return;
+    try {
+      await _updateSettings(_settings.copyWith(setupDefaults: result.updatedDefaults));
+    } catch (error, stack) {
+      developer.log('Saving setup defaults failed', error: error, stackTrace: stack);
+    }
+    if (!mounted) return;
+    await _createConfiguredCanvas(
+      folderPath,
+      title: result.title,
+      config: result.config,
+    );
+  }
+
+  Future<void> _createConfiguredCanvas(
+    String folderPath, {
+    required String? title,
+    required core.NewCanvasConfig config,
+  }) async {
     if (_openingCanvas) return;
     _openingCanvas = true;
     try {
       await _activeSession?.flush();
       if (_activeSession?.hasUnsavedChanges ?? false) return;
-      final nextPath = await CanvasFolder.nextCanvasPath(folderPath);
+      final baseName =
+          (title != null && CanvasFolder.isValidEntryName(title)) ? title.trim() : 'Untitled canvas';
+      final nextPath = await CanvasFolder.nextCanvasPath(folderPath, base: baseName);
       final session = _newSession();
       await session.createAt(nextPath);
-      core.newCanvas();
+      core.newConfiguredCanvas(config: config);
       session.autosave?.edited();
       await session.flush();
       if (!mounted) return;
@@ -467,6 +512,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onUpdateSettings: _updateSettings,
+        pickImageFile: widget.pickImageFile,
       );
     }
     if (_rootMissing) {
@@ -486,6 +532,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       refreshToken: _refreshToken,
       onOpenCanvas: _openCanvasPath,
       onNewCanvas: _createNewCanvas,
+      onSetupNewCanvas: _openNewCanvasSetup,
       onOpenFile: _openExternalFile,
       onSettingsChanged: _updateSettings,
       onPickFolder: _pickFolder,
@@ -498,6 +545,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Canvelis',
       scaffoldMessengerKey: _messenger,
       theme: ThemeData(
@@ -559,6 +607,7 @@ class CanvasScreen extends StatefulWidget {
     this.settings,
     this.onBack,
     this.onUpdateSettings,
+    this.pickImageFile,
   });
 
   final RunRecords? records;
@@ -570,6 +619,7 @@ class CanvasScreen extends StatefulWidget {
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
+  final Future<String?> Function()? pickImageFile;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -627,21 +677,43 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _minimapExpanded = false;
   core.MinimapSnapshot? _minimapSnap;
   (BigInt, double, double, double)? _minimapSnapKey;
+  final Map<int, ui.Image> _assetImages = {};
+  final Set<int> _loadingAssets = {};
+  core.SpaceKind _spaceKind = core.SpaceKind.infinite;
+  int _activePageIndex = 0;
+  int _pageCount = 0;
+  double? _trackedLastBottomY;
+  double _pullOverscrollPx = 0.0;
 
   @override
   void initState() {
     super.initState();
     core.invalidateTiles();
+    final spaceInfo = core.canvasSpaceInfo();
+    _spaceKind = spaceInfo.spaceKind;
+    _activePageIndex = spaceInfo.activePageIndex;
+    _pageCount = spaceInfo.pageCount;
+    _pictures.pageWidthMm = spaceInfo.pageWidthMm;
+    _pictures.pageHeightMm = spaceInfo.pageHeightMm;
     _records = widget.records ?? RunRecords();
     _ink = InkLayer(_records.nativeSamples);
     _input = CanvasInput(
-      _CanvasInputSink(_ink, onZoom: () => _zoomOccurred = true),
+      _CanvasInputSink(
+        _ink,
+        onZoom: () {
+          _zoomOccurred = true;
+          _pullOverscrollPx = 0.0;
+        },
+        onPan: _handlePanStep,
+      ),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
       lockZoom: _lockZoom,
       lockPan: _lockPan,
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _onFirstPenLift,
+      onPanEnd: _handlePanEnd,
+      onPanCancel: () => _pullOverscrollPx = 0.0,
     );
     core.setTool(tool: _tool);
     core.setSelectMode(mode: _settings.selectMode);
@@ -831,8 +903,85 @@ class _CanvasScreenState extends State<CanvasScreen>
     _ink.clear();
   }
 
+  void _handlePanStep(double dx, double dy) {
+    if (_spaceKind != core.SpaceKind.pages || _lockPan) {
+      _pullOverscrollPx = 0.0;
+      return;
+    }
+    final viewport = _viewport;
+    final prevBottom = _trackedLastBottomY;
+    if (viewport == null || prevBottom == null || !prevBottom.isFinite) {
+      return;
+    }
+    final thresholdY = viewport.height - 24.0;
+    final nextBottom = prevBottom + dy;
+    _trackedLastBottomY = nextBottom;
+    if (dy < 0 && nextBottom <= thresholdY) {
+      final pastDelta = prevBottom > thresholdY ? (thresholdY - nextBottom) : -dy;
+      _pullOverscrollPx = (_pullOverscrollPx + pastDelta).clamp(
+        0.0,
+        PullToAddPageIndicator.triggerThresholdPx * 1.35,
+      );
+    } else if (dy > 0 && _pullOverscrollPx > 0) {
+      _pullOverscrollPx = math.max(0.0, _pullOverscrollPx - dy);
+      if (nextBottom > thresholdY + 4.0) {
+        _pullOverscrollPx = 0.0;
+      }
+    }
+  }
+
+  void _handlePanEnd() {
+    final ready =
+        _spaceKind == core.SpaceKind.pages &&
+        !_lockPan &&
+        _pullOverscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
+    _pullOverscrollPx = 0.0;
+    if (!ready) return;
+    final added = core.addPage(afterActive: false);
+    core.jumpToPage(index: added, fitMode: 0);
+    _autosave?.edited();
+    if (mounted &&
+        SchedulerBinding.instance.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      setState(() {});
+    }
+  }
+
+  void _ensureAssetsDecoded(core.FrameOut frame) {
+    final needed = <int>{
+      ?frame.infinitePaper?.imageAssetId,
+      for (final page in frame.pages) ?page.paper.imageAssetId,
+    };
+    if (frame.spaceKind == core.SpaceKind.pages) {
+      if (core.canvasSpaceInfo().cover.imageAssetId case final coverId?) {
+        needed.add(coverId);
+      }
+    }
+    for (final id in needed) {
+      if (_assetImages.containsKey(id) || _loadingAssets.contains(id)) continue;
+      _loadingAssets.add(id);
+      final bytes = core.imageAssetBytes(assetId: id);
+      if (bytes == null) {
+        _loadingAssets.remove(id);
+        continue;
+      }
+      unawaited(decodeUiImage(bytes).then((img) {
+        _loadingAssets.remove(id);
+        if (img == null) return;
+        if (!mounted) {
+          img.dispose();
+          return;
+        }
+        setState(() {
+          _assetImages[id]?.dispose();
+          _assetImages[id] = img;
+        });
+      }));
+    }
+  }
+
   void _runNavigation(bool Function() action) {
     _endCanvasGesture();
+    _pullOverscrollPx = 0.0;
     if (!action()) return;
     _autosave?.edited();
     setState(_showZoomOverlay);
@@ -847,6 +996,64 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.fitAll();
     return true;
   });
+
+  void _handleFitPage() => _runNavigation(() {
+    if (_spaceKind != core.SpaceKind.pages) return false;
+    return core.jumpToPage(index: _activePageIndex, fitMode: 1);
+  });
+
+  void _handleFitWidth() => _runNavigation(() {
+    if (_spaceKind != core.SpaceKind.pages) return false;
+    return core.jumpToPage(index: _activePageIndex, fitMode: 2);
+  });
+
+  void _stepPage(int delta) => _runNavigation(() {
+    if (_spaceKind != core.SpaceKind.pages || _pageCount <= 1) return false;
+    final target = (_activePageIndex + delta).clamp(0, _pageCount - 1);
+    if (target == _activePageIndex) return false;
+    return core.jumpToPage(index: target, fitMode: 1);
+  });
+
+  void _onSpaceMutated() {
+    _pullOverscrollPx = 0.0;
+    _autosave?.edited();
+    if (mounted) {
+      setState(() {
+        final info = core.canvasSpaceInfo();
+        _spaceKind = info.spaceKind;
+        _activePageIndex = info.activePageIndex;
+        _pageCount = info.pageCount;
+        _pictures.pageWidthMm = info.pageWidthMm;
+        _pictures.pageHeightMm = info.pageHeightMm;
+      });
+    }
+  }
+
+  void _openCanvasOptions() {
+    _closeStyle();
+    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
+    unawaited(showCanvasOptionsSheet(
+      context: context,
+      viewportWidth: width,
+      canvasTitle: widget.title,
+      assetImages: _assetImages,
+      onMutated: _onSpaceMutated,
+      pickImagePath: widget.pickImageFile,
+    ));
+  }
+
+  void _openPagesPanel() {
+    _closeStyle();
+    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
+    unawaited(showPagesPanel(
+      context: context,
+      viewportWidth: width,
+      canvasTitle: widget.title,
+      assetImages: _assetImages,
+      onMutated: _onSpaceMutated,
+      onOpenCanvasOptions: _openCanvasOptions,
+    ));
+  }
 
   void _handleViewBack() => _runNavigation(core.viewBack);
 
@@ -909,6 +1116,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _setLockPan(bool locked) {
     _input.lockPan = locked;
+    if (locked) _pullOverscrollPx = 0.0;
     setState(() => _lockPan = locked);
   }
 
@@ -923,6 +1131,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _beginMinimap(double aspect) {
     _endCanvasGesture();
+    _pullOverscrollPx = 0.0;
     _closeStyle();
     core.minimapBeginNavigation(aspect: aspect);
   }
@@ -1115,6 +1324,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     },
     const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _handleViewBack,
     const SingleActivator(LogicalKeyboardKey.digit0, control: true): _handleFitAll,
+    const SingleActivator(LogicalKeyboardKey.pageUp): () => _stepPage(-1),
+    const SingleActivator(LogicalKeyboardKey.pageDown): () => _stepPage(1),
     const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
     const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),
     const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => _selectionAction(core.cloneSelection),
@@ -1241,6 +1452,10 @@ class _CanvasScreenState extends State<CanvasScreen>
     unawaited(_autosave?.flush());
     _pictures.dispose();
     _recording?.dispose();
+    for (final img in _assetImages.values) {
+      img.dispose();
+    }
+    _assetImages.clear();
     super.dispose();
   }
 
@@ -1290,7 +1505,14 @@ class _CanvasScreenState extends State<CanvasScreen>
         final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
         coreWatch.stop();
+        _spaceKind = frame.spaceKind;
+        _activePageIndex = frame.activePageIndex;
+        _pageCount = frame.pageCount;
+        _trackedLastBottomY = frame.lastPageBottomY;
+        _ensureAssetsDecoded(frame);
         drawWatch.start();
+        _pictures.viewport = viewport;
+        _pictures.assets = _assetImages;
         _pictures.update(frame);
         _recording?.dispose();
         final recorder = ui.PictureRecorder();
@@ -1337,11 +1559,13 @@ class _CanvasScreenState extends State<CanvasScreen>
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
           onUndo: () {
+            _pullOverscrollPx = 0.0;
             setState(core.undo);
             _closeStyle();
             _autosave?.edited();
           },
           onRedo: () {
+            _pullOverscrollPx = 0.0;
             setState(core.redo);
             _closeStyle();
             _autosave?.edited();
@@ -1446,49 +1670,61 @@ class _CanvasScreenState extends State<CanvasScreen>
               onBack: widget.onBack == null ? null : _handleBack,
               onBookmarks: _openBookmarks,
               onHome: _handleHome,
-              onMore: () => showCanvasMoreSheet(
-                context: context,
-                viewportWidth: viewport.width,
-                effectivePosition: toolPosition,
-                hasPositionOverride: _hasPerCanvasOverride,
-                smoothing: _smoothing,
-                prediction: _prediction,
-                showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
-                inkWanted: _inkWanted,
-                canViewBack: core.canViewBack(),
-                minimapVisible: _settings.minimapVisible,
-                lockZoom: _lockZoom,
-                lockPan: _lockPan,
-                bookmarkCount: core.bookmarks().length,
-                onFitAll: _handleFitAll,
-                onViewBack: _handleViewBack,
-                onOpenBookmarks: _openBookmarks,
-                onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
-                onLockZoomChanged: _setLockZoom,
-                onLockPanChanged: _setLockPan,
-                onSelectToolPosition: _setCanvasToolPosition,
-                onResetToolPosition: _resetCanvasToolPosition,
-                onSmoothingChanged: (value) {
-                  core.setSmoothing(strength: value);
-                  setState(() => _smoothing = value);
-                },
-                onPredictionChanged: (value) {
-                  core.setPrediction(on_: value && !_ink.enabled);
-                  _ink.setPrediction(value);
-                  setState(() => _prediction = value);
-                },
-                onInkChanged: (value) {
-                  _inkWanted = value;
-                  _syncInk();
-                },
-                onExport: () async {
-                  try {
-                    await _records.export();
-                  } catch (error, stack) {
-                    developer.log('Record export failed', error: error, stackTrace: stack);
-                  }
-                },
-              ),
+              onMore: () {
+                final info = core.canvasSpaceInfo();
+                final summary = info.spaceKind == core.SpaceKind.pages
+                    ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
+                    : 'Infinite space';
+                showCanvasMoreSheet(
+                  context: context,
+                  viewportWidth: viewport.width,
+                  effectivePosition: toolPosition,
+                  hasPositionOverride: _hasPerCanvasOverride,
+                  smoothing: _smoothing,
+                  prediction: _prediction,
+                  showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
+                  inkWanted: _inkWanted,
+                  canViewBack: core.canViewBack(),
+                  minimapVisible: _settings.minimapVisible,
+                  lockZoom: _lockZoom,
+                  lockPan: _lockPan,
+                  bookmarkCount: core.bookmarks().length,
+                  canvasSummary: summary,
+                  pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
+                  onOpenCanvasOptions: _openCanvasOptions,
+                  onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
+                  onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
+                  onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
+                  onFitAll: _handleFitAll,
+                  onViewBack: _handleViewBack,
+                  onOpenBookmarks: _openBookmarks,
+                  onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+                  onLockZoomChanged: _setLockZoom,
+                  onLockPanChanged: _setLockPan,
+                  onSelectToolPosition: _setCanvasToolPosition,
+                  onResetToolPosition: _resetCanvasToolPosition,
+                  onSmoothingChanged: (value) {
+                    core.setSmoothing(strength: value);
+                    setState(() => _smoothing = value);
+                  },
+                  onPredictionChanged: (value) {
+                    core.setPrediction(on_: value && !_ink.enabled);
+                    _ink.setPrediction(value);
+                    setState(() => _prediction = value);
+                  },
+                  onInkChanged: (value) {
+                    _inkWanted = value;
+                    _syncInk();
+                  },
+                  onExport: () async {
+                    try {
+                      await _records.export();
+                    } catch (error, stack) {
+                      developer.log('Record export failed', error: error, stackTrace: stack);
+                    }
+                  },
+                );
+              },
             ),
           ),
           if (toolPosition == ToolPosition.left)
@@ -1548,6 +1784,58 @@ class _CanvasScreenState extends State<CanvasScreen>
                 onDelete: () => _selectionAction(core.deleteSelection),
               ),
             ),
+          Positioned(
+            top: zoomTop,
+            left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+            right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if ((_spaceKind == core.SpaceKind.pages && _pageCount > 0) ||
+                      _lockZoom ||
+                      _lockPan) ...[
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (_spaceKind == core.SpaceKind.pages && _pageCount > 0)
+                          PageIndicatorPill(
+                            activePageIndex: _activePageIndex,
+                            pageCount: _pageCount,
+                            onPressed: _openPagesPanel,
+                          ),
+                        if (_lockZoom || _lockPan)
+                          ViewLockPill(
+                            lockZoom: _lockZoom,
+                            lockPan: _lockPan,
+                            onUnlock: _unlockView,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
+                ],
+              ),
+            ),
+          ),
+          if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 12 : 16),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: PullToAddPageIndicator(
+                  overscrollPx: _pullOverscrollPx,
+                  reducedMotion: MediaQuery.disableAnimationsOf(context),
+                ),
+              ),
+            ),
           if (popoverOpen)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
@@ -1564,28 +1852,6 @@ class _CanvasScreenState extends State<CanvasScreen>
                 child: _styleRegion(popover),
               ),
             ),
-          Positioned(
-            top: zoomTop,
-            left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-            right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_lockZoom || _lockPan) ...[
-                    ViewLockPill(
-                      lockZoom: _lockZoom,
-                      lockPan: _lockPan,
-                      onUnlock: _unlockView,
-                    ),
-                    const SizedBox(height: 6),
-                  ],
-                  ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
-                ],
-              ),
-            ),
-          ),
           if (minimapSnapshot case final snap?)
             CanvasMinimapOverlay(
               viewportWidth: viewport.width,
@@ -1624,10 +1890,11 @@ class _CanvasScreenState extends State<CanvasScreen>
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._ink, {this.onZoom});
+  _CanvasInputSink(this._ink, {this.onZoom, this.onPan});
 
   final InkLayer _ink;
   final VoidCallback? onZoom;
+  final void Function(double dx, double dy)? onPan;
 
   @override
   void cancel() {
@@ -1653,7 +1920,10 @@ class _CanvasInputSink implements InputSink {
   void finish() => core.finishStroke();
 
   @override
-  void pan(double dx, double dy) => core.pan(dx: dx, dy: dy);
+  void pan(double dx, double dy) {
+    core.pan(dx: dx, dy: dy);
+    onPan?.call(dx, dy);
+  }
 
   @override
   void zoom(double x, double y, double factor) {

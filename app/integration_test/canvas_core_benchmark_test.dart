@@ -434,12 +434,24 @@ void main() {
     expect(cached.tiles.every((tile) => tile.changedMesh == null), isTrue);
     audit.frame(cached, verifyGeometry: true);
     final missingTile = core.FrameOut(
-      tiles: cached.tiles.skip(1).toList(), activeMesh: cached.activeMesh);
+      tiles: cached.tiles.skip(1).toList(),
+      activeMesh: cached.activeMesh,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     expect(() => audit.frame(missingTile, verifyGeometry: true),
       throwsA(isA<StateError>().having((error) => error.message,
         'message', 'A seeded tile disappeared')));
     final reorderedTiles = core.FrameOut(
-      tiles: cached.tiles.reversed.toList(), activeMesh: cached.activeMesh);
+      tiles: cached.tiles.reversed.toList(),
+      activeMesh: cached.activeMesh,
+      spaceKind: core.SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
     expect(() => audit.frame(reorderedTiles, verifyGeometry: true),
       throwsA(isA<StateError>().having((error) => error.message,
         'message', contains('Seeded tile order changed'))));

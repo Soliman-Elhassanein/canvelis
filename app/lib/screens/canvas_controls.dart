@@ -197,7 +197,12 @@ class CanvasToolDock extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Color(color),
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.5),
+                    border: Border.all(
+                      color: Color(color).computeLuminance() > 0.85
+                          ? const Color(0xFF94A3B8)
+                          : Colors.white,
+                      width: 1.5,
+                    ),
                     boxShadow: const [BoxShadow(color: Color(0x2E000000), spreadRadius: 0.5)],
                   ),
                 ),
@@ -355,7 +360,12 @@ class DrawingStylePopover extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: Color(value),
                                 shape: BoxShape.circle,
-                                border: Border.all(color: const Color(0x24000000), width: 1.5),
+                                border: Border.all(
+                                  color: Color(value).computeLuminance() > 0.85
+                                      ? const Color(0xFF94A3B8)
+                                      : const Color(0x24000000),
+                                  width: 1.5,
+                                ),
                                 boxShadow: value == color
                                     ? const [
                                         BoxShadow(color: Colors.white, spreadRadius: 2),
@@ -364,8 +374,14 @@ class DrawingStylePopover extends StatelessWidget {
                                     : null,
                               ),
                               child: value == color
-                                  ? Icon(Icons.check, size: 16,
-                                      color: presets.isHighlighter ? const Color(0xFF1D1D1F) : Colors.white)
+                                  ? Icon(
+                                      Icons.check,
+                                      size: 16,
+                                      color: (presets.isHighlighter ||
+                                              Color(value).computeLuminance() > 0.7)
+                                          ? const Color(0xFF1D1D1F)
+                                          : Colors.white,
+                                    )
                                   : null,
                             ),
                           ),
@@ -406,6 +422,9 @@ class DrawingStylePopover extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: pickedColor == null ? const Color(0xFF1D1D1F) : Color(pickedColor),
                                 shape: BoxShape.circle,
+                                border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
+                                    ? Border.all(color: const Color(0xFF94A3B8), width: 1.0)
+                                    : null,
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -456,6 +475,10 @@ class DrawingStylePopover extends StatelessWidget {
                 child: Container(
                   height: 32,
                   decoration: BoxDecoration(
+                    color: (!presets.isHighlighter &&
+                            Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
+                        ? const Color(0xFF23262E)
+                        : null,
                     border: Border.all(color: const Color(0xFFECECF0)),
                     borderRadius: BorderRadius.circular(7),
                   ),
@@ -661,6 +684,67 @@ class ViewLockPill extends StatelessWidget {
   }
 }
 
+/// Floating pill showing the current page (`1 / N`) on paged canvases and opening the Pages panel.
+class PageIndicatorPill extends StatelessWidget {
+  const PageIndicatorPill({
+    super.key,
+    required this.activePageIndex,
+    required this.pageCount,
+    required this.onPressed,
+  });
+
+  final int activePageIndex;
+  final int pageCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final current = pageCount <= 0 ? 1 : (activePageIndex + 1).clamp(1, pageCount);
+    final total = pageCount <= 0 ? 1 : pageCount;
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Page $current of $total, open pages',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Pages',
+        excludeFromSemantics: true,
+        child: Material(
+          key: const ValueKey('page-indicator-pill'),
+          color: Colors.white,
+          elevation: 2,
+          shape: const StadiumBorder(side: BorderSide(color: Color(0xFFE3E3E6))),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 64, minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.layers_outlined, size: 16, color: Color(0xFF1D1D1F)),
+                    const SizedBox(width: 6),
+                    Text(
+                      '$current / $total',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1D1D1F),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens the More menu containing navigation controls, per-canvas toolbar placement, and tuning.
 Future<void> showCanvasMoreSheet({
   required BuildContext context,
@@ -682,6 +766,12 @@ Future<void> showCanvasMoreSheet({
   bool lockZoom = false,
   bool lockPan = false,
   int bookmarkCount = 0,
+  String? canvasSummary,
+  int? pageCount,
+  VoidCallback? onOpenCanvasOptions,
+  VoidCallback? onOpenPages,
+  VoidCallback? onFitPage,
+  VoidCallback? onFitWidth,
   VoidCallback? onFitAll,
   VoidCallback? onViewBack,
   VoidCallback? onOpenBookmarks,
@@ -707,6 +797,12 @@ Future<void> showCanvasMoreSheet({
     lockZoom: lockZoom,
     lockPan: lockPan,
     bookmarkCount: bookmarkCount,
+    canvasSummary: canvasSummary,
+    pageCount: pageCount,
+    onOpenCanvasOptions: onOpenCanvasOptions,
+    onOpenPages: onOpenPages,
+    onFitPage: onFitPage,
+    onFitWidth: onFitWidth,
     onFitAll: onFitAll,
     onViewBack: onViewBack,
     onOpenBookmarks: onOpenBookmarks,
@@ -768,6 +864,12 @@ class _CanvasMoreBody extends StatefulWidget {
     required this.onMinimapVisibleChanged,
     required this.onLockZoomChanged,
     required this.onLockPanChanged,
+    required this.canvasSummary,
+    required this.pageCount,
+    required this.onOpenCanvasOptions,
+    required this.onOpenPages,
+    required this.onFitPage,
+    required this.onFitWidth,
     required this.onClose,
   });
 
@@ -788,6 +890,12 @@ class _CanvasMoreBody extends StatefulWidget {
   final bool lockZoom;
   final bool lockPan;
   final int bookmarkCount;
+  final String? canvasSummary;
+  final int? pageCount;
+  final VoidCallback? onOpenCanvasOptions;
+  final VoidCallback? onOpenPages;
+  final VoidCallback? onFitPage;
+  final VoidCallback? onFitWidth;
   final VoidCallback? onFitAll;
   final VoidCallback? onViewBack;
   final VoidCallback? onOpenBookmarks;
@@ -860,6 +968,60 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.onOpenCanvasOptions != null) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('more-canvas-options'),
+                      onPressed: () {
+                        widget.onClose();
+                        widget.onOpenCanvasOptions!();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.standard,
+                        minimumSize: const Size(0, 48),
+                        alignment: Alignment.centerLeft,
+                        foregroundColor: const Color(0xFF1D1D1F),
+                        side: const BorderSide(color: Color(0xFFE3E3E6)),
+                      ),
+                      icon: const Icon(Icons.tune, size: 18),
+                      label: Text(
+                        widget.canvasSummary != null
+                            ? 'Canvas options · ${widget.canvasSummary}'
+                            : 'Canvas options',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  if (widget.onOpenPages != null) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('more-pages-button'),
+                        onPressed: () {
+                          widget.onClose();
+                          widget.onOpenPages!();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.standard,
+                          minimumSize: const Size(0, 48),
+                          alignment: Alignment.centerLeft,
+                          foregroundColor: const Color(0xFF1D1D1F),
+                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                        ),
+                        icon: const Icon(Icons.layers_outlined, size: 18),
+                        label: Text(
+                          widget.pageCount != null ? 'Pages (${widget.pageCount})' : 'Pages',
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  const SizedBox(height: 10),
+                ],
                 if (_hasNavigationSection) ...[
                   Row(
                     children: [
@@ -932,6 +1094,51 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                           ),
                       ],
                     ),
+                  if (widget.onFitPage != null || widget.onFitWidth != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        if (widget.onFitPage != null)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('more-fit-page'),
+                              onPressed: () {
+                                widget.onFitPage!();
+                                widget.onClose();
+                              },
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.standard,
+                                minimumSize: const Size(0, 48),
+                                foregroundColor: const Color(0xFF1D1D1F),
+                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                              ),
+                              icon: const Icon(Icons.crop_portrait, size: 18),
+                              label: const Text('Fit page', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        if (widget.onFitPage != null && widget.onFitWidth != null)
+                          const SizedBox(width: 8),
+                        if (widget.onFitWidth != null)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('more-fit-width'),
+                              onPressed: () {
+                                widget.onFitWidth!();
+                                widget.onClose();
+                              },
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.standard,
+                                minimumSize: const Size(0, 48),
+                                foregroundColor: const Color(0xFF1D1D1F),
+                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                              ),
+                              icon: const Icon(Icons.swap_horiz, size: 18),
+                              label: const Text('Fit width', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   for (final (label, value, handler, assign) in [
                     (
                       'Show minimap',

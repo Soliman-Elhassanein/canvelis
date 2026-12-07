@@ -1,0 +1,561 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../settings.dart';
+import '../src/rust/api.dart' as core;
+import 'cover_painter.dart';
+import 'paper_painter.dart';
+
+/// Reusable paper color, ruling, custom-pattern, and image background picker controls.
+class PaperPickerControls extends StatelessWidget {
+  const PaperPickerControls({
+    super.key,
+    required this.spec,
+    required this.allowImageBackground,
+    required this.allowMargin,
+    required this.onChanged,
+    this.onPickImage,
+    this.imageError,
+    this.pickingImage = false,
+    this.importedFileName,
+  });
+
+  final core.PaperSpecOut spec;
+  final bool allowImageBackground;
+  final bool allowMargin;
+  final ValueChanged<core.PaperSpecOut> onChanged;
+  final Future<void> Function()? onPickImage;
+  final String? imageError;
+  final bool pickingImage;
+  final String? importedFileName;
+
+  static const List<core.PaperPattern> _builtInPatterns = [
+    core.PaperPattern.blank,
+    core.PaperPattern.lined,
+    core.PaperPattern.grid,
+    core.PaperPattern.dotted,
+    core.PaperPattern.cornell,
+    core.PaperPattern.music,
+    core.PaperPattern.customPattern,
+  ];
+
+  core.PaperSpecOut _withPattern(core.PaperPattern next) => core.PaperSpecOut(
+    pattern: next,
+    paperColor: spec.paperColor,
+    basePattern: spec.basePattern,
+    spacingMm: spec.spacingMm,
+    marginEnabled: spec.marginEnabled,
+    marginMm: spec.marginMm,
+    lineColor: spec.lineColor,
+    imageAssetId: spec.imageAssetId,
+    imageCoverFit: spec.imageCoverFit,
+  );
+
+  core.PaperSpecOut _with({
+    int? paperColor,
+    core.PaperPattern? basePattern,
+    double? spacingMm,
+    bool? marginEnabled,
+    double? marginMm,
+    int? lineColor,
+    bool? imageCoverFit,
+  }) => core.PaperSpecOut(
+    pattern: spec.pattern,
+    paperColor: paperColor ?? spec.paperColor,
+    basePattern: basePattern ?? spec.basePattern,
+    spacingMm: spacingMm ?? spec.spacingMm,
+    marginEnabled: marginEnabled ?? spec.marginEnabled,
+    marginMm: marginMm ?? spec.marginMm,
+    lineColor: lineColor ?? spec.lineColor,
+    imageAssetId: spec.imageAssetId,
+    imageCoverFit: imageCoverFit ?? spec.imageCoverFit,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final patterns = [
+      ..._builtInPatterns,
+      if (allowImageBackground) core.PaperPattern.customImage,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Paper color',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            for (final (name, argb) in PaperPalette.colors)
+              _ColorSwatchTarget(
+                name: name,
+                semanticLabel: 'Paper color $name',
+                argb: argb,
+                selected: spec.paperColor == argb,
+                onTap: () => onChanged(_with(paperColor: argb)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'Paper style',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final pattern in patterns)
+              _ChoicePill(
+                label: paperPatternLabel(pattern),
+                selected: spec.pattern == pattern,
+                onTap: () {
+                  if (pattern == core.PaperPattern.customImage &&
+                      spec.imageAssetId == null &&
+                      onPickImage != null) {
+                    onPickImage!();
+                  } else {
+                    onChanged(_withPattern(pattern));
+                  }
+                },
+              ),
+          ],
+        ),
+        if (spec.pattern == core.PaperPattern.customPattern) ...[
+          const SizedBox(height: 14),
+          const Text(
+            'Custom pattern',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (base, label) in const [
+                (core.PaperPattern.lined, 'Lines'),
+                (core.PaperPattern.grid, 'Grid'),
+                (core.PaperPattern.dotted, 'Dots'),
+              ])
+                _ChoicePill(
+                  label: label,
+                  selected: spec.basePattern == base,
+                  onTap: () => onChanged(_with(basePattern: base)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Spacing',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+                ),
+              ),
+              Text(
+                '${spec.spacingMm.clamp(3.0, 25.0).toStringAsFixed(1)} mm',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF5F6368),
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: spec.spacingMm.clamp(3.0, 25.0),
+            min: 3.0,
+            max: 25.0,
+            divisions: 44,
+            activeColor: const Color(0xFF3F51B5),
+            onChanged: (value) => onChanged(_with(spacingMm: (value * 2).roundToDouble() / 2)),
+          ),
+          if (allowMargin) ...[
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Margin line'),
+              activeThumbColor: const Color(0xFF3F51B5),
+              value: spec.marginEnabled,
+              onChanged: (value) => onChanged(_with(marginEnabled: value)),
+            ),
+            if (spec.marginEnabled) ...[
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Margin offset',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+                    ),
+                  ),
+                  Text(
+                    '${spec.marginMm.clamp(10.0, 60.0).round()} mm',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF5F6368),
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: spec.marginMm.clamp(10.0, 60.0),
+                min: 10.0,
+                max: 60.0,
+                divisions: 50,
+                activeColor: const Color(0xFF3F51B5),
+                onChanged: (value) => onChanged(_with(marginMm: value.roundToDouble())),
+              ),
+            ],
+          ],
+          const SizedBox(height: 6),
+          const Text(
+            'Line color',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final (name, argb) in PaperPalette.lineColors)
+                _ColorSwatchTarget(
+                  name: name,
+                  semanticLabel: 'Line color $name',
+                  argb: argb,
+                  selected: spec.lineColor == argb,
+                  onTap: () => onChanged(_with(lineColor: argb)),
+                ),
+            ],
+          ),
+        ],
+        if (allowImageBackground && spec.pattern == core.PaperPattern.customImage) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const ValueKey('paper-import-image-button'),
+            onPressed: pickingImage ? null : onPickImage,
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              minimumSize: const Size(160, 48),
+              foregroundColor: const Color(0xFF1D1D1F),
+              side: const BorderSide(color: Color(0xFFE3E3E6)),
+            ),
+            icon: const Icon(Icons.image_outlined, size: 18),
+            label: Text(
+              pickingImage
+                  ? 'Importing image...'
+                  : (importedFileName != null ? 'Image: $importedFileName' : 'Import image background'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _ChoicePill(
+                label: 'Contain',
+                selected: !spec.imageCoverFit,
+                onTap: () => onChanged(_with(imageCoverFit: false)),
+              ),
+              _ChoicePill(
+                label: 'Cover',
+                selected: spec.imageCoverFit,
+                onTap: () => onChanged(_with(imageCoverFit: true)),
+              ),
+            ],
+          ),
+        ],
+        if (imageError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            imageError!,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Reusable cover picker showing None, built-in cover designs, and local image import.
+class CoverPickerControls extends StatelessWidget {
+  const CoverPickerControls({
+    super.key,
+    required this.cover,
+    required this.title,
+    required this.coverImage,
+    required this.onChanged,
+    this.onPickImage,
+    this.imageError,
+    this.pickingImage = false,
+  });
+
+  final core.CoverSpecOut cover;
+  final String? title;
+  final ui.Image? coverImage;
+  final ValueChanged<core.CoverSpecOut> onChanged;
+  final Future<void> Function()? onPickImage;
+  final String? imageError;
+  final bool pickingImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final noneSelected = !cover.hasCover;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Cover design',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _CoverOptionTile(
+              label: 'None',
+              selected: noneSelected,
+              onTap: () => onChanged(PaperPalette.noCover),
+              child: const Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.not_interested, size: 20, color: Color(0xFF5F6368)),
+                  SizedBox(height: 4),
+                  Text(
+                    'None',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF5F6368)),
+                  ),
+                ],
+              ),
+            ),
+            for (final meta in builtInCovers)
+              _CoverOptionTile(
+                label: meta.name,
+                selected: cover.hasCover &&
+                    cover.imageAssetId == null &&
+                    cover.builtInDesign == meta.id,
+                onTap: () => onChanged(
+                  core.CoverSpecOut(
+                    hasCover: true,
+                    builtInDesign: meta.id,
+                    showTitle: cover.showTitle,
+                  ),
+                ),
+                child: CoverPreviewCard(
+                  cover: core.CoverSpecOut(
+                    hasCover: true,
+                    builtInDesign: meta.id,
+                    showTitle: false,
+                  ),
+                  title: title,
+                ),
+              ),
+            if (cover.hasCover && cover.imageAssetId != null)
+              _CoverOptionTile(
+                label: 'Imported cover',
+                selected: true,
+                onTap: () {},
+                child: CoverPreviewCard(
+                  cover: cover,
+                  title: title,
+                  coverImage: coverImage,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const ValueKey('cover-import-image-button'),
+          onPressed: pickingImage ? null : onPickImage,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.standard,
+            minimumSize: const Size(160, 48),
+            foregroundColor: const Color(0xFF1D1D1F),
+            side: const BorderSide(color: Color(0xFFE3E3E6)),
+          ),
+          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+          label: Text(pickingImage ? 'Importing cover...' : 'Import cover image'),
+        ),
+        if (imageError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            imageError!,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+          ),
+        ],
+        if (cover.hasCover) ...[
+          const SizedBox(height: 6),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Show title on cover'),
+            activeThumbColor: const Color(0xFF3F51B5),
+            value: cover.showTitle,
+            onChanged: (value) => onChanged(
+              core.CoverSpecOut(
+                hasCover: cover.hasCover,
+                builtInDesign: cover.builtInDesign,
+                showTitle: value,
+                imageAssetId: cover.imageAssetId,
+                pdfPageIndex: cover.pdfPageIndex,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _CoverOptionTile extends StatelessWidget {
+  const _CoverOptionTile({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Cover $label',
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: 64,
+            height: 84,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+                width: selected ? 2.2 : 1.0,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorSwatchTarget extends StatelessWidget {
+  const _ColorSwatchTarget({
+    required this.name,
+    required this.semanticLabel,
+    required this.argb,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String name;
+  final String semanticLabel;
+  final int argb;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Color(argb);
+    final light = color.computeLuminance() > 0.6;
+    return Tooltip(
+      message: name,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: semanticLabel,
+        excludeSemantics: true,
+        child: InkResponse(
+          radius: 24,
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 48,
+            child: Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: light ? const Color(0xFF94A3B8) : const Color(0x33000000),
+                    width: 1.5,
+                  ),
+                  boxShadow: selected
+                      ? const [
+                          BoxShadow(color: Colors.white, spreadRadius: 2),
+                          BoxShadow(color: Color(0xFF3F51B5), spreadRadius: 3.5),
+                        ]
+                      : null,
+                ),
+                child: selected
+                    ? Icon(
+                        Icons.check,
+                        size: 16,
+                        color: light ? const Color(0xFF1D1D1F) : Colors.white,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChoicePill extends StatelessWidget {
+  const _ChoicePill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.standard,
+        minimumSize: const Size(56, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        backgroundColor: selected ? const Color(0xFFE8EAF6) : Colors.white,
+        foregroundColor: selected ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+        side: BorderSide(
+          color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+          width: selected ? 1.5 : 1.0,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}

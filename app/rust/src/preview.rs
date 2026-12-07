@@ -1,5 +1,9 @@
-use crate::coords::cell_scale;
-use crate::document::{self, DocumentClass, DocumentStroke, ParsedDocument};
+use crate::api::{CoverSpecOut, PaperSpecOut, SpaceKind};
+use crate::coords::{cell_scale, CanvasPos};
+use crate::document::{
+    self, CoverKind, DocumentClass, DocumentStroke, DocumentTile, ImageAsset, ParsedDocument,
+    PX_PER_MM,
+};
 use crate::stroke::BrushKind;
 
 const REF_WIDTH: f64 = 1000.0;
@@ -27,8 +31,13 @@ struct Candidate {
 
 impl Candidate {
     fn preview(&self, points: Vec<f32>) -> PreviewStroke {
-        PreviewStroke { points, color: self.color, is_highlighter: self.is_highlighter,
-            width_norm: self.width_norm, group: self.group }
+        PreviewStroke {
+            points,
+            color: self.color,
+            is_highlighter: self.is_highlighter,
+            width_norm: self.width_norm,
+            group: self.group,
+        }
     }
 }
 
@@ -38,51 +47,48 @@ pub struct PreviewOut {
     pub newer_version: bool,
     pub strokes: Vec<PreviewStroke>,
     pub message: Option<String>,
+    pub space_kind: SpaceKind,
+    pub page_count: u32,
+    pub page_width_mm: f64,
+    pub page_height_mm: f64,
+    pub paper: PaperSpecOut,
+    pub cover: CoverSpecOut,
+    pub cover_image_bytes: Option<Vec<u8>>,
+    pub paper_image_bytes: Option<Vec<u8>>,
 }
 
-/// Extracts strokes visible at the document's saved view without touching the global Core.
-pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
-    match document::classify(bytes) {
-        DocumentClass::NewerVersion => {
-            return PreviewOut {
-                ok: false,
-                newer_version: true,
-                strokes: Vec::new(),
-                message: Some("made by a newer version".into()),
-            };
-        }
-        DocumentClass::Corrupt => {
-            return PreviewOut {
-                ok: false,
-                newer_version: false,
-                strokes: Vec::new(),
-                message: Some("corrupt canvas".into()),
-            };
-        }
-        DocumentClass::Readable => {}
+fn error_preview(newer_version: bool, message: &str) -> PreviewOut {
+    PreviewOut {
+        ok: false,
+        newer_version,
+        strokes: Vec::new(),
+        message: Some(message.to_string()),
+        space_kind: SpaceKind::Infinite,
+        page_count: 0,
+        page_width_mm: 210.0,
+        page_height_mm: 297.0,
+        paper: PaperSpecOut::default(),
+        cover: CoverSpecOut::none(),
+        cover_image_bytes: None,
+        paper_image_bytes: None,
     }
+}
 
-    let Ok(ParsedDocument { camera, tiles, .. }) = document::parse(bytes) else {
-        return PreviewOut {
-            ok: false,
-            newer_version: false,
-            strokes: Vec::new(),
-            message: Some("corrupt canvas".into()),
-        };
-    };
+fn asset_bytes(assets: &[ImageAsset], id: Option<u32>) -> Option<Vec<u8>> {
+    let target = id?;
+    assets.iter().find(|a| a.id == target).map(|a| a.bytes.clone())
+}
 
-    let budget = max_points as usize;
-    if budget == 0 {
-        return PreviewOut { ok: true, newer_version: false, strokes: Vec::new(), message: None };
-    }
-    let mut candidates: Vec<Candidate> = Vec::new();
-    for tile in &tiles {
-        let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
-        if !scale.is_finite() || scale <= 0.0 {
-            continue;
-        }
-        let origin = camera.canvas_to_screen(&tile.origin, REF_WIDTH, REF_HEIGHT);
-        if !origin[0].is_finite() || !origin[1].is_finite() {
+fn collect_candidates(
+    tiles: &[DocumentTile],
+    ref_w: f64,
+    ref_h: f64,
+    project_tile: impl Fn(&DocumentTile) -> (f64, [f64; 2]),
+) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    for tile in tiles {
+        let (scale, origin) = project_tile(tile);
+        if !scale.is_finite() || scale <= 0.0 || !origin[0].is_finite() || !origin[1].is_finite() {
             continue;
         }
         for DocumentStroke { style, group, offset, points: pts } in &tile.strokes {
@@ -95,8 +101,8 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             let mut max_y = f32::NEG_INFINITY;
             let mut mapped = Vec::with_capacity(pts.len());
             for p in pts.iter() {
-                let nx = (((f64::from(p.x) + f64::from(offset[0])) * scale + origin[0]) / REF_WIDTH) as f32;
-                let ny = (((f64::from(p.y) + f64::from(offset[1])) * scale + origin[1]) / REF_HEIGHT) as f32;
+                let nx = (((f64::from(p.x) + f64::from(offset[0])) * scale + origin[0]) / ref_w) as f32;
+                let ny = (((f64::from(p.y) + f64::from(offset[1])) * scale + origin[1]) / ref_h) as f32;
                 if !nx.is_finite() || !ny.is_finite() {
                     continue;
                 }
@@ -109,17 +115,25 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             if mapped.is_empty() {
                 continue;
             }
-            let visible = max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05;
-            if visible {
+            if max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05 {
                 let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
                 candidates.push(Candidate {
-                    points: mapped, color: style.color, is_highlighter: style.kind == BrushKind::Highlight,
-                    width_norm: (mean_width * scale / REF_WIDTH) as f32, group: *group,
+                    points: mapped,
+                    color: style.color,
+                    is_highlighter: style.kind == BrushKind::Highlight,
+                    width_norm: (mean_width * scale / ref_w) as f32,
+                    group: *group,
                 });
             }
         }
     }
+    candidates
+}
 
+fn decimate_candidates(candidates: Vec<Candidate>, budget: usize) -> Vec<PreviewStroke> {
+    if budget == 0 {
+        return Vec::new();
+    }
     let total: usize = candidates.iter().map(|c| c.points.len()).sum();
     let mut strokes = Vec::new();
     let mut used = 0usize;
@@ -128,41 +142,119 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             let flat = candidate.points.iter().flatten().copied().collect();
             strokes.push(candidate.preview(flat));
         }
-    } else {
-        for candidate in candidates {
-            let pts = &candidate.points;
-            let remaining_budget = budget.saturating_sub(used);
-            if remaining_budget == 0 {
-                break;
-            }
-            let share = ((pts.len() * budget) / total.max(1)).max(if pts.len() == 1 { 1 } else { 2 });
-            let keep = share.min(remaining_budget).min(pts.len());
-            if keep == 0 {
-                continue;
-            }
-            let mut flat = Vec::with_capacity(keep * 2);
-            if keep == 1 || pts.len() == 1 {
-                flat.push(pts[0][0]);
-                flat.push(pts[0][1]);
-            } else {
-                for i in 0..keep {
-                    let idx = i * (pts.len() - 1) / (keep - 1);
-                    flat.push(pts[idx][0]);
-                    flat.push(pts[idx][1]);
-                }
-            }
-            used += flat.len() / 2;
-            strokes.push(candidate.preview(flat));
+        return strokes;
+    }
+    for candidate in candidates {
+        let pts = &candidate.points;
+        let remaining_budget = budget.saturating_sub(used);
+        if remaining_budget == 0 {
+            break;
         }
+        let share = ((pts.len() * budget) / total.max(1)).max(if pts.len() == 1 { 1 } else { 2 });
+        let keep = share.min(remaining_budget).min(pts.len());
+        if keep == 0 {
+            continue;
+        }
+        let mut flat = Vec::with_capacity(keep * 2);
+        if keep == 1 || pts.len() == 1 {
+            flat.push(pts[0][0]);
+            flat.push(pts[0][1]);
+        } else {
+            for i in 0..keep {
+                let idx = i * (pts.len() - 1) / (keep - 1);
+                flat.push(pts[idx][0]);
+                flat.push(pts[idx][1]);
+            }
+        }
+        used += flat.len() / 2;
+        strokes.push(candidate.preview(flat));
+    }
+    strokes
+}
+
+/// Extracts strokes visible at the document's saved view without touching the global Core.
+pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
+    match document::classify(bytes) {
+        DocumentClass::NewerVersion => return error_preview(true, "made by a newer version"),
+        DocumentClass::Corrupt => return error_preview(false, "corrupt canvas"),
+        DocumentClass::Readable => {}
     }
 
-    PreviewOut { ok: true, newer_version: false, strokes, message: None }
+    let Ok(ParsedDocument { camera, tiles, meta, .. }) = document::parse(bytes) else {
+        return error_preview(false, "corrupt canvas");
+    };
+
+    let budget = max_points as usize;
+    match meta.space_kind {
+        SpaceKind::Infinite => {
+            let candidates = if budget == 0 {
+                Vec::new()
+            } else {
+                collect_candidates(&tiles, REF_WIDTH, REF_HEIGHT, |tile| {
+                    (
+                        cell_scale(tile.origin.level, camera.view_level, camera.zoom),
+                        camera.canvas_to_screen(&tile.origin, REF_WIDTH, REF_HEIGHT),
+                    )
+                })
+            };
+            PreviewOut {
+                ok: true,
+                newer_version: false,
+                strokes: decimate_candidates(candidates, budget),
+                message: None,
+                space_kind: SpaceKind::Infinite,
+                page_count: 0,
+                page_width_mm: meta.page_width_mm,
+                page_height_mm: meta.page_height_mm,
+                paper: meta.default_paper,
+                cover: CoverSpecOut::none(),
+                cover_image_bytes: None,
+                paper_image_bytes: None,
+            }
+        }
+        SpaceKind::Pages => {
+            let first = &meta.pages[0];
+            let page_w_px = (first.width_mm * PX_PER_MM).max(1.0);
+            let page_h_px = (first.height_mm * PX_PER_MM).max(1.0);
+            let origin_zero = CanvasPos::default();
+            let candidates = if budget == 0 {
+                Vec::new()
+            } else {
+                collect_candidates(&first.tiles, page_w_px, page_h_px, |tile| {
+                    (
+                        cell_scale(tile.origin.level, 0, 1.0),
+                        tile.origin.relative_to(&origin_zero, 0, 1.0),
+                    )
+                })
+            };
+            let cover_asset = match meta.cover {
+                CoverKind::Image { asset_id } => Some(asset_id),
+                _ => None,
+            };
+            let paper_image_bytes = asset_bytes(&meta.assets, first.paper.image_asset_id);
+            let cover_image_bytes = asset_bytes(&meta.assets, cover_asset);
+            PreviewOut {
+                ok: true,
+                newer_version: false,
+                strokes: decimate_candidates(candidates, budget),
+                message: None,
+                space_kind: SpaceKind::Pages,
+                page_count: meta.pages.len() as u32,
+                page_width_mm: first.width_mm,
+                page_height_mm: first.height_mm,
+                paper: first.paper.clone(),
+                cover: meta.cover.to_out(),
+                cover_image_bytes,
+                paper_image_bytes,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Core, Tool};
+    use crate::api::{Core, ImageAssetIn, NewCanvasConfig, PaperPattern, Tool};
 
     #[test]
     fn preview_is_deterministic_handles_errors_and_leaves_core_untouched() {
@@ -193,6 +285,8 @@ mod tests {
         let a = preview_strokes(&bytes, 30);
         let b = preview_strokes(&bytes, 30);
         assert!(a.ok && !a.newer_version);
+        assert_eq!(a.space_kind, SpaceKind::Infinite);
+        assert_eq!(a.page_count, 0);
         assert_eq!(a, b);
         assert!(!a.strokes.is_empty());
         let total_pts: usize = a.strokes.iter().map(|s| s.points.len() / 2).sum();
@@ -228,5 +322,56 @@ mod tests {
         assert_eq!(styles, [(0xFFD9_3025, false), (0xFF38_BDF8, true)]);
         assert!((out.strokes[0].width_norm - 0.008).abs() < 1e-4, "{}", out.strokes[0].width_norm);
         assert!((out.strokes[1].width_norm - 0.04).abs() < 1e-4, "{}", out.strokes[1].width_norm);
+    }
+
+    #[test]
+    fn paged_preview_extracts_page1_strokes_paper_cover_and_page_count() {
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1];
+        let mut core = Core::default();
+        core.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Pages,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            default_paper: PaperSpecOut {
+                pattern: PaperPattern::Grid,
+                paper_color: 0xFFFD_F6E3,
+                ..PaperSpecOut::default()
+            },
+            cover: CoverSpecOut {
+                has_cover: true,
+                built_in_design: None,
+                show_title: false,
+                image_asset_id: Some(1),
+                pdf_page_index: None,
+            },
+            assets: vec![ImageAssetIn {
+                id: 1,
+                mime_is_jpeg: false,
+                width_px: 100,
+                height_px: 140,
+                bytes: png.clone(),
+            }],
+        });
+        let frame = core.frame(1000.0, 1200.0, 16_667);
+        let rect = &frame.pages[0].rect_screen;
+        core.pointer_down(1, f64::from((rect[0] + rect[2]) * 0.5), f64::from((rect[1] + rect[3]) * 0.5), None, 0);
+        core.pointer_move(1, f64::from(rect[2]) - 10.0, f64::from((rect[1] + rect[3]) * 0.5), None, 5_000);
+        core.pointer_up(1, 10_000);
+        core.add_page(true);
+
+        let bytes = core.save_document(&[2u8; 16]).unwrap();
+        let out = preview_strokes(&bytes, 100);
+        assert!(out.ok);
+        assert_eq!(out.space_kind, SpaceKind::Pages);
+        assert_eq!(out.page_count, 2);
+        assert_eq!(out.page_width_mm, 210.0);
+        assert_eq!(out.page_height_mm, 297.0);
+        assert_eq!(out.paper.pattern, PaperPattern::Grid);
+        assert_eq!(out.paper.paper_color, 0xFFFD_F6E3);
+        assert!(out.cover.has_cover);
+        assert_eq!(out.cover_image_bytes.as_deref(), Some(png.as_slice()));
+        assert!(!out.strokes.is_empty());
+        assert!((out.strokes[0].points[0] - 0.5).abs() < 0.05);
     }
 }
