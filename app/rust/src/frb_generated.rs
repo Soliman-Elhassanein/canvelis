@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1839810208;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -359699551;
 
 // Section: executor
 
@@ -2477,6 +2477,38 @@ fn wire__crate__api__zoom_at_impl(
         },
     )
 }
+fn wire__crate__api__zoom_gauge_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "zoom_gauge",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::zoom_gauge())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__zoom_readout_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2900,6 +2932,18 @@ impl SseDecode for Vec<f32> {
     }
 }
 
+impl SseDecode for Vec<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<f64>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3158,6 +3202,17 @@ impl SseDecode for Option<f32> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<f32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<f64>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3636,6 +3691,24 @@ impl SseDecode for crate::scene::VisibleTile {
     }
 }
 
+impl SseDecode for crate::api::ZoomGaugeOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_currentLog10 = <f64>::sse_decode(deserializer);
+        let mut var_minLog10 = <Option<f64>>::sse_decode(deserializer);
+        let mut var_maxLog10 = <Option<f64>>::sse_decode(deserializer);
+        let mut var_atMin = <bool>::sse_decode(deserializer);
+        let mut var_bookmarkLog10 = <Vec<f64>>::sse_decode(deserializer);
+        return crate::api::ZoomGaugeOut {
+            current_log10: var_currentLog10,
+            min_log10: var_minLog10,
+            max_log10: var_maxLog10,
+            at_min: var_atMin,
+            bookmark_log10: var_bookmarkLog10,
+        };
+    }
+}
+
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -3660,6 +3733,7 @@ fn pde_ffi_dispatcher_primary_impl(
         55 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
         59 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__zoom_gauge_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3733,7 +3807,7 @@ fn pde_ffi_dispatcher_sync_impl(
         74 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
         75 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
         76 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4533,6 +4607,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::scene::VisibleTile> for crate::sce
         self
     }
 }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ZoomGaugeOut {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.current_log10.into_into_dart().into_dart(),
+            self.min_log10.into_into_dart().into_dart(),
+            self.max_log10.into_into_dart().into_dart(),
+            self.at_min.into_into_dart().into_dart(),
+            self.bookmark_log10.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ZoomGaugeOut {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ZoomGaugeOut> for crate::api::ZoomGaugeOut {
+    fn into_into_dart(self) -> crate::api::ZoomGaugeOut {
+        self
+    }
+}
 
 impl SseEncode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -4835,6 +4928,16 @@ impl SseEncode for Vec<f32> {
     }
 }
 
+impl SseEncode for Vec<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <f64>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5035,6 +5138,16 @@ impl SseEncode for Option<f32> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <f32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<f64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <f64>::sse_encode(value, serializer);
         }
     }
 }
@@ -5428,6 +5541,17 @@ impl SseEncode for crate::scene::VisibleTile {
         <Option<crate::stroke::Mesh>>::sse_encode(self.changed_mesh, serializer);
         <Option<Vec<crate::scene::StyleRun>>>::sse_encode(self.changed_styles, serializer);
         <Vec<f32>>::sse_encode(self.bounds, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ZoomGaugeOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.current_log10, serializer);
+        <Option<f64>>::sse_encode(self.min_log10, serializer);
+        <Option<f64>>::sse_encode(self.max_log10, serializer);
+        <bool>::sse_encode(self.at_min, serializer);
+        <Vec<f64>>::sse_encode(self.bookmark_log10, serializer);
     }
 }
 

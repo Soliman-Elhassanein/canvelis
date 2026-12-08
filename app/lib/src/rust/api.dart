@@ -12,8 +12,8 @@ import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_readout`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -157,6 +157,8 @@ bool jumpToBookmark({required int index}) =>
 void newCanvas() => RustLib.instance.api.crateApiNewCanvas();
 
 String zoomReadout() => RustLib.instance.api.crateApiZoomReadout();
+
+Future<ZoomGaugeOut> zoomGauge() => RustLib.instance.api.crateApiZoomGauge();
 
 void setPrediction({required bool on_}) =>
     RustLib.instance.api.crateApiSetPrediction(on_: on_);
@@ -1070,3 +1072,39 @@ class SelectionOut {
 enum SpaceKind { infinite, pages }
 
 enum Tool { draw, highlight, erasePart, eraseStroke, select }
+
+/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
+class ZoomGaugeOut {
+  final double currentLog10;
+  final double? minLog10;
+  final double? maxLog10;
+  final bool atMin;
+  final Float64List bookmarkLog10;
+
+  const ZoomGaugeOut({
+    required this.currentLog10,
+    this.minLog10,
+    this.maxLog10,
+    required this.atMin,
+    required this.bookmarkLog10,
+  });
+
+  @override
+  int get hashCode =>
+      currentLog10.hashCode ^
+      minLog10.hashCode ^
+      maxLog10.hashCode ^
+      atMin.hashCode ^
+      bookmarkLog10.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ZoomGaugeOut &&
+          runtimeType == other.runtimeType &&
+          currentLog10 == other.currentLog10 &&
+          minLog10 == other.minLog10 &&
+          maxLog10 == other.maxLog10 &&
+          atMin == other.atMin &&
+          bookmarkLog10 == other.bookmarkLog10;
+}

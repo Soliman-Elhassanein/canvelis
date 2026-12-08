@@ -31,6 +31,7 @@ import 'screens/pages_panel.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'theme/brand.dart';
 import 'trash_store.dart';
 
 String? launchCanvasPath(List<String> args) =>
@@ -548,15 +549,13 @@ class _CanvelisAppState extends State<CanvelisApp> {
       navigatorKey: _navigatorKey,
       title: 'Canvelis',
       scaffoldMessengerKey: _messenger,
-      theme: ThemeData(
-        visualDensity: VisualDensity.standard,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3F51B5),
-          surface: Colors.white,
-        ),
-        scaffoldBackgroundColor: Colors.white,
-        useMaterial3: true,
-      ),
+      theme: CanvelisTheme.light(),
+      darkTheme: CanvelisTheme.dark(),
+      themeMode: switch (_settings.themeChoice) {
+        ThemeChoice.system => ThemeMode.system,
+        ThemeChoice.light => ThemeMode.light,
+        ThemeChoice.dark => ThemeMode.dark,
+      },
       home: _buildHome(),
     );
   }
@@ -579,14 +578,8 @@ class SpikeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     scaffoldMessengerKey: messenger,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF3F51B5),
-        surface: Colors.white,
-      ),
-      scaffoldBackgroundColor: Colors.white,
-      useMaterial3: true,
-    ),
+    theme: CanvelisTheme.light(),
+    darkTheme: CanvelisTheme.dark(),
     home: CanvasScreen(
       autosave: autosave,
       title: title,

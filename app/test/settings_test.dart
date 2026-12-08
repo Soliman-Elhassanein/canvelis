@@ -26,8 +26,11 @@ void main() {
     expect(initial.fingerToPan, isTrue);
     expect(initial.penPopupShown, isFalse);
     expect(initial.effectiveDefaultPosition(375), ToolPosition.bottom);
-    expect(initial.effectiveDefaultPosition(820), ToolPosition.left);
-    expect(initial.effectiveDefaultPosition(1440), ToolPosition.left);
+    expect(initial.effectiveDefaultPosition(820), ToolPosition.bottom);
+    expect(initial.effectiveDefaultPosition(1440), ToolPosition.bottom);
+    expect(initial.themeChoice, ThemeChoice.system);
+    expect(initial.recent, isEmpty);
+    expect(initial.seenHints, isEmpty);
 
     const idHex = '00112233445566778899aabbccddeeff';
     final updated = initial.copyWith(
@@ -181,5 +184,57 @@ void main() {
     expect(loaded.defaultToolPosition, ToolPosition.right);
     expect(loaded.palmRejection, isFalse);
     expect(loaded.fingerToPan, isFalse);
+  });
+
+  test('settings files without theme, recent or hints load unchanged', () async {
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
+      'canvasFolder': '/tmp/Canvases',
+      'palmRejection': false,
+    }));
+    final loaded = await SettingsStore(directory: root.path).load();
+    expect(loaded.canvasFolder, '/tmp/Canvases');
+    expect(loaded.palmRejection, isFalse);
+    expect(loaded.themeChoice, ThemeChoice.system);
+    expect(loaded.recent, isEmpty);
+    expect(loaded.seenHints, isEmpty);
+  });
+
+  test('theme, recent and hints survive a restart; bad values fall back', () async {
+    final store = SettingsStore(directory: root.path);
+    var settings = (await store.load()).copyWith(
+      themeChoice: ThemeChoice.dark,
+      seenHints: const {'inkRing'},
+    );
+    for (var i = 0; i < 10; i++) {
+      settings = settings.withRecent(RecentCanvas(id: 'id$i', path: 'c$i.cnvl'));
+    }
+    settings = settings.withRecent(const RecentCanvas(id: 'id5', path: 'moved/c5.cnvl'));
+    expect(settings.recent.length, RecentCanvas.maxEntries);
+    expect(settings.recent.first, const RecentCanvas(id: 'id5', path: 'moved/c5.cnvl'));
+    expect(settings.recent.map((r) => r.id).toSet().length, RecentCanvas.maxEntries);
+    expect(settings.recent.map((r) => r.id), isNot(contains('id0')));
+    await store.save(settings);
+
+    final reopened = await SettingsStore(directory: root.path).load();
+    expect(reopened.themeChoice, ThemeChoice.dark);
+    expect(reopened.seenHints, {'inkRing'});
+    expect(reopened.recent, settings.recent);
+
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
+      'themeMode': 'sepia',
+      'recent': [
+        {'id': 'a', 'path': 'a.cnvl'},
+        {'id': 'a', 'path': 'dup.cnvl'},
+        {'id': '', 'path': 'x.cnvl'},
+        'junk',
+        for (var i = 0; i < 12; i++) {'id': 'n$i', 'path': 'n$i.cnvl'},
+      ],
+      'seenHints': ['pinchExit', 3],
+    }));
+    final bad = await SettingsStore(directory: root.path).load();
+    expect(bad.themeChoice, ThemeChoice.system);
+    expect(bad.recent.first, const RecentCanvas(id: 'a', path: 'a.cnvl'));
+    expect(bad.recent.length, RecentCanvas.maxEntries);
+    expect(bad.seenHints, {'pinchExit'});
   });
 }

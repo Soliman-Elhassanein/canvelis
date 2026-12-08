@@ -792,7 +792,7 @@ void main() {
       await _pumpFrames(tester);
 
       for (final dockPos in [
-        if (size.width < 600) ToolPosition.bottom else ToolPosition.left,
+        ToolPosition.bottom,
         ToolPosition.right,
       ]) {
         await tester.runAsync(() => store.save(settings.copyWith(defaultToolPosition: dockPos)));

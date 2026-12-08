@@ -8,6 +8,35 @@ import 'src/rust/canvas_file.dart';
 
 enum ToolPosition { left, right, top, bottom }
 
+/// The app theme the user picked. [system] follows the device.
+enum ThemeChoice { system, light, dark }
+
+/// A canvas in the Desk's Recent row: its canvas ID and its path relative to the canvas folder.
+class RecentCanvas {
+  const RecentCanvas({required this.id, required this.path});
+
+  final String id;
+  final String path;
+
+  static const maxEntries = 8;
+
+  Map<String, Object?> toJson() => {'id': id, 'path': path};
+
+  static RecentCanvas? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final path = raw['path'];
+    if (id is! String || id.isEmpty || path is! String || path.isEmpty) return null;
+    return RecentCanvas(id: id, path: path);
+  }
+
+  @override
+  bool operator ==(Object other) => other is RecentCanvas && other.id == id && other.path == path;
+
+  @override
+  int get hashCode => Object.hash(id, path);
+}
+
 /// What happens where highlighter strokes overlap: they blend into one even tint, or each
 /// stroke adds its own tint, like real markers. One stroke never darkens itself.
 enum HighlighterOverlap {
@@ -454,6 +483,9 @@ class DeviceSettings {
     this.selectMode = core.SelectMode.lasso,
     this.minimapVisible = true,
     this.setupDefaults = const CanvasSetupDefaults(),
+    this.themeChoice = ThemeChoice.system,
+    this.recent = const [],
+    this.seenHints = const {},
   });
 
   final String? canvasFolder;
@@ -470,9 +502,21 @@ class DeviceSettings {
   final core.SelectMode selectMode;
   final bool minimapVisible;
   final CanvasSetupDefaults setupDefaults;
+  final ThemeChoice themeChoice;
 
-  static ToolPosition defaultPositionForWidth(double width) =>
-      width < 600.0 ? ToolPosition.bottom : ToolPosition.left;
+  /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID.
+  final List<RecentCanvas> recent;
+
+  /// One-time hints the user has already dismissed, such as `inkRing` and `pinchExit`.
+  final Set<String> seenHints;
+
+  static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
+
+  /// Moves or inserts [entry] at the front of [recent], dropping the oldest past the cap.
+  DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
+    entry,
+    ...recent.where((r) => r.id != entry.id),
+  ].take(RecentCanvas.maxEntries)));
 
   ToolPosition effectiveDefaultPosition(double width) =>
       defaultToolPosition ?? defaultPositionForWidth(width);
@@ -502,6 +546,9 @@ class DeviceSettings {
     core.SelectMode? selectMode,
     bool? minimapVisible,
     CanvasSetupDefaults? setupDefaults,
+    ThemeChoice? themeChoice,
+    List<RecentCanvas>? recent,
+    Set<String>? seenHints,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -519,6 +566,9 @@ class DeviceSettings {
     selectMode: selectMode ?? this.selectMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
     setupDefaults: setupDefaults ?? this.setupDefaults,
+    themeChoice: themeChoice ?? this.themeChoice,
+    recent: recent ?? this.recent,
+    seenHints: seenHints ?? this.seenHints,
   );
 
   Map<String, Object?> toJson() => {
@@ -538,6 +588,9 @@ class DeviceSettings {
     'selectMode': selectMode.name,
     'minimapVisible': minimapVisible,
     'setupDefaults': setupDefaults.toJson(),
+    'themeMode': themeChoice.name,
+    'recent': [for (final entry in recent) entry.toJson()],
+    'seenHints': [...seenHints],
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -546,6 +599,19 @@ class DeviceSettings {
       if (pos.name == raw) return pos;
     }
     return null;
+  }
+
+  static List<RecentCanvas> _parseRecent(Object? raw) {
+    if (raw is! List) return const [];
+    final seen = <String>{};
+    final out = <RecentCanvas>[];
+    for (final item in raw) {
+      final entry = RecentCanvas.fromJson(item);
+      if (entry == null || !seen.add(entry.id)) continue;
+      out.add(entry);
+      if (out.length == RecentCanvas.maxEntries) break;
+    }
+    return List.unmodifiable(out);
   }
 
   factory DeviceSettings.fromJson(Map<String, Object?> json) {
@@ -576,6 +642,11 @@ class DeviceSettings {
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
+      themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,
+      recent: _parseRecent(json['recent']),
+      seenHints: json['seenHints'] is List
+          ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
     );
   }
 }
