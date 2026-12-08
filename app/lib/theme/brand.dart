@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 const _instrumentSans = 'InstrumentSans';
+
+/// The selection outline, box and handles. It's drawn on paper, which doesn't change with the
+/// theme, so it's the same in light and dark.
+const selectionColor = Color(0xFF3F51B5);
 const _instrumentSerif = 'InstrumentSerif';
 
 /// The Canvelis brand colors. Screens read them through [BrandTokens.of]; user content colors

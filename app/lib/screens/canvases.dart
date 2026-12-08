@@ -12,6 +12,7 @@ import '../trash_store.dart';
 import 'folder_picker.dart';
 import 'settings_sheet.dart';
 import 'trash.dart';
+import '../theme/brand.dart';
 
 /// Lists folders and canvases inside the chosen canvas folder.
 class CanvasesScreen extends StatefulWidget {
@@ -525,15 +526,15 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: BrandTokens.of(ctx).surface,
+        surfaceTintColor: Colors.transparent,
         title: Text(heading),
         content: Text(message),
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF3F51B5),
+              backgroundColor: BrandTokens.of(ctx).ink,
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
@@ -560,7 +561,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       child: FocusScope(
         autofocus: true,
         child: Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: BrandTokens.of(context).surface,
           appBar: _searching
               ? _buildSearchAppBar()
               : _buildBrowseAppBar(width, parent, currentLabel),
@@ -568,7 +569,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
             top: false,
             child: Column(
               children: [
-                const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                Divider(height: 1, color: BrandTokens.of(context).line),
                 if (_searching)
                   _buildSearchScopeBar(parent != null, currentLabel)
                 else
@@ -576,7 +577,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                     breadcrumbs: breadcrumbs,
                     onTapBreadcrumb: _openFolder,
                   ),
-                const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                Divider(height: 1, color: BrandTokens.of(context).line),
                 Expanded(
                   child: Center(
                     child: ConstrainedBox(
@@ -607,9 +608,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     final trashSemantic = _trashCount > 0 ? 'Trash ($_trashCount)' : 'Trash';
 
     return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      foregroundColor: const Color(0xFF1D1D1F),
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: BrandTokens.of(context).ink,
       elevation: 0,
       scrolledUnderElevation: 1,
       leading: parent == null
@@ -668,8 +669,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         ] else
           PopupMenuButton<_PhoneOverflowAction>(
             tooltip: 'More options',
-            color: Colors.white,
-            surfaceTintColor: Colors.white,
+            color: BrandTokens.of(context).surface,
+            surfaceTintColor: Colors.transparent,
             style: IconButton.styleFrom(
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(48, 48),
@@ -708,9 +709,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   PreferredSizeWidget _buildSearchAppBar() {
     return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      foregroundColor: const Color(0xFF1D1D1F),
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: BrandTokens.of(context).ink,
       elevation: 0,
       scrolledUnderElevation: 1,
       leading: IconButton(
@@ -762,7 +763,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
     return Container(
       width: double.infinity,
-      color: const Color(0xFFF4F4F6),
+      color: BrandTokens.of(context).desk,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 960),
@@ -775,7 +776,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                     scopeText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
                   ),
                 ),
                 if (inSubfolder)
@@ -796,12 +797,12 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               const SizedBox(width: 8),
-                              const Text(
+                              Text(
                                 'Search all',
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w500,
-                                  color: Color(0xFF1D1D1F),
+                                  color: BrandTokens.of(context).ink,
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -836,23 +837,23 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.search, size: 40, color: Color(0xFF5F6368)),
+              Icon(Icons.search, size: 40, color: BrandTokens.of(context).graphite),
               const SizedBox(height: 12),
               Text(
                 inSubfolder && !_searchAll
                     ? 'Search inside $currentLabel'
                     : 'Search canvases and folders',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF1D1D1F),
+                  color: BrandTokens.of(context).ink,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Type part of a folder or canvas name. Items in Trash are not shown.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
               ),
             ],
           ),
@@ -871,23 +872,23 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.search_off, size: 40, color: Color(0xFF5F6368)),
+              Icon(Icons.search_off, size: 40, color: BrandTokens.of(context).graphite),
               const SizedBox(height: 12),
               Text(
                 inSubfolder && !_searchAll
                     ? 'No matches in $currentLabel'
                     : 'No matching canvases or folders',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF1D1D1F),
+                  color: BrandTokens.of(context).ink,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Check the spelling or clear search to return.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
               ),
               if (inSubfolder && !_searchAll) ...[
                 const SizedBox(height: 14),
@@ -949,27 +950,27 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_entries.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.draw_outlined, size: 40, color: Color(0xFF5F6368)),
+              Icon(Icons.draw_outlined, size: 40, color: BrandTokens.of(context).graphite),
               SizedBox(height: 12),
               Text(
                 'No canvases here yet',
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF1D1D1F),
+                  color: BrandTokens.of(context).ink,
                 ),
               ),
               SizedBox(height: 6),
               Text(
                 'Tap New canvas to start drawing.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
               ),
             ],
           ),
@@ -1046,7 +1047,7 @@ class _HeaderAction extends StatelessWidget {
           child: TextButton.icon(
             onPressed: onPressed,
             style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF1D1D1F),
+              foregroundColor: BrandTokens.of(context).ink,
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(48, 48),
             ),
@@ -1080,7 +1081,7 @@ class CanvasBreadcrumbBar extends StatelessWidget {
         children: [
           for (var i = 0; i < breadcrumbs.length; i++) ...[
             if (i > 0)
-              const Icon(Icons.chevron_right, size: 18, color: Color(0xFF5F6368)),
+              Icon(Icons.chevron_right, size: 18, color: BrandTokens.of(context).graphite),
             Semantics(
               button: true,
               label: 'Open folder ${breadcrumbs[i].label}',
@@ -1103,8 +1104,8 @@ class CanvasBreadcrumbBar extends StatelessWidget {
                             ? FontWeight.w600
                             : FontWeight.w500,
                         color: i == breadcrumbs.length - 1
-                            ? const Color(0xFF1D1D1F)
-                            : const Color(0xFF3F51B5),
+                            ? BrandTokens.of(context).ink
+                            : BrandTokens.of(context).ink,
                       ),
                     ),
                   ),
@@ -1118,7 +1119,7 @@ class CanvasBreadcrumbBar extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      color: const Color(0xFFF4F4F6),
+      color: BrandTokens.of(context).desk,
       child: constrainedWidth
           ? Center(
               child: ConstrainedBox(
@@ -1150,10 +1151,10 @@ class _FolderRow extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       child: Material(
-        color: const Color(0xFFF4F4F6),
+        color: BrandTokens.of(context).desk,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: Color(0xFFE3E3E6)),
+          side: BorderSide(color: BrandTokens.of(context).line),
         ),
         child: Row(
           children: [
@@ -1174,7 +1175,7 @@ class _FolderRow extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
                         child: Row(
                           children: [
-                            const Icon(Icons.folder_outlined, color: Color(0xFF3F51B5), size: 24),
+                            Icon(Icons.folder_outlined, color: BrandTokens.of(context).ink, size: 24),
                             const SizedBox(width: 14),
                             Expanded(
                               child: Column(
@@ -1185,10 +1186,10 @@ class _FolderRow extends StatelessWidget {
                                     entry.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600,
-                                      color: Color(0xFF1D1D1F),
+                                      color: BrandTokens.of(context).ink,
                                     ),
                                   ),
                                   if (locationSubtitle != null) ...[
@@ -1197,16 +1198,16 @@ class _FolderRow extends StatelessWidget {
                                       locationSubtitle!,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 13,
-                                        color: Color(0xFF5F6368),
+                                        color: BrandTokens.of(context).graphite,
                                       ),
                                     ),
                                   ],
                                 ],
                               ),
                             ),
-                            const Icon(Icons.chevron_right, color: Color(0xFF5F6368)),
+                            Icon(Icons.chevron_right, color: BrandTokens.of(context).graphite),
                           ],
                         ),
                       ),
@@ -1279,11 +1280,11 @@ class _CanvasRow extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       child: Material(
-        color: Colors.white,
+        color: BrandTokens.of(context).surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
-            color: isError ? const Color(0xFFEBC3C0) : const Color(0xFFE3E3E6),
+            color: isError ? BrandTokens.of(context).danger : BrandTokens.of(context).line,
           ),
         ),
         child: Row(
@@ -1314,10 +1315,10 @@ class _CanvasRow extends StatelessWidget {
                                     title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600,
-                                      color: Color(0xFF1D1D1F),
+                                      color: BrandTokens.of(context).ink,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -1329,8 +1330,8 @@ class _CanvasRow extends StatelessWidget {
                                       fontSize: 13,
                                       fontWeight: isError ? FontWeight.w600 : FontWeight.w400,
                                       color: isError
-                                          ? const Color(0xFF8C1D18)
-                                          : const Color(0xFF5F6368),
+                                          ? BrandTokens.of(context).danger
+                                          : BrandTokens.of(context).graphite,
                                     ),
                                   ),
                                 ],
@@ -1377,15 +1378,15 @@ class _EntryPopupMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<_EntryMenuAction>(
       tooltip: 'More actions for $title',
-      color: Colors.white,
-      surfaceTintColor: Colors.white,
+      color: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       style: IconButton.styleFrom(
         visualDensity: VisualDensity.standard,
         minimumSize: const Size(48, 48),
       ),
       icon: Icon(
         Icons.more_vert,
-        color: const Color(0xFF5F6368),
+        color: BrandTokens.of(context).graphite,
         semanticLabel: 'More actions for $title',
       ),
       constraints: const BoxConstraints(minWidth: 168),
@@ -1396,9 +1397,9 @@ class _EntryPopupMenu extends StatelessWidget {
         const PopupMenuItem(value: _EntryMenuAction.move, child: Text('Move')),
         const PopupMenuItem(value: _EntryMenuAction.copy, child: Text('Copy')),
         const PopupMenuDivider(),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _EntryMenuAction.delete,
-          child: Text('Delete', style: TextStyle(color: Color(0xFFB3261E))),
+          child: Text('Delete', style: TextStyle(color: BrandTokens.of(context).danger)),
         ),
       ],
     );
@@ -1417,14 +1418,14 @@ class CanvasPreviewTile extends StatelessWidget {
     final Color bg;
     final Widget child;
     if (kind == FolderEntryKind.corrupt || status == PreviewStatus.corrupt) {
-      bg = const Color(0xFFFCEEEE);
-      child = const Icon(Icons.broken_image_outlined, size: 22, color: Color(0xFFB3261E));
+      bg = BrandTokens.of(context).desk;
+      child = Icon(Icons.broken_image_outlined, size: 22, color: BrandTokens.of(context).danger);
     } else if (kind == FolderEntryKind.cantAccess || status == PreviewStatus.cantAccess) {
-      bg = const Color(0xFFFCEEEE);
-      child = const Icon(Icons.lock_outline, size: 22, color: Color(0xFFB3261E));
+      bg = BrandTokens.of(context).desk;
+      child = Icon(Icons.lock_outline, size: 22, color: BrandTokens.of(context).danger);
     } else if (kind == FolderEntryKind.newerVersion || status == PreviewStatus.newerVersion) {
-      bg = const Color(0xFFF4F4F6);
-      child = const Icon(Icons.update, size: 22, color: Color(0xFF5F6368));
+      bg = BrandTokens.of(context).desk;
+      child = Icon(Icons.update, size: 22, color: BrandTokens.of(context).graphite);
     } else if (status == PreviewStatus.ready && preview?.pngBytes != null) {
       bg = Colors.white;
       child = Image.memory(
@@ -1448,7 +1449,7 @@ class CanvasPreviewTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFFE3E3E6)),
+        border: Border.all(color: BrandTokens.of(context).line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -1467,33 +1468,33 @@ class CanvasPreviewTile extends StatelessWidget {
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 decoration: BoxDecoration(
-                  color: const Color(0xE6FFFFFF),
+                  color: BrandTokens.of(context).surface.withValues(alpha: 0.9),
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: const Color(0xFFD5DAE2), width: 0.75),
+                  border: Border.all(color: BrandTokens.of(context).line, width: 0.75),
                 ),
                 child: preview!.spaceKind == core.SpaceKind.pages
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.description_outlined, size: 9, color: Color(0xFF1D1D1F)),
+                          Icon(Icons.description_outlined, size: 9, color: BrandTokens.of(context).ink),
                           const SizedBox(width: 2),
                           Text(
                             '${preview!.pageCount}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF1D1D1F),
+                              color: BrandTokens.of(context).ink,
                               height: 1.1,
                             ),
                           ),
                         ],
                       )
-                    : const Text(
+                    : Text(
                         '∞',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF1D1D1F),
+                          color: BrandTokens.of(context).ink,
                           height: 1.0,
                         ),
                       ),
@@ -1521,7 +1522,7 @@ class _SplitCreateFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: const Color(0xFF3F51B5),
+      color: BrandTokens.of(context).ink,
       elevation: 4,
       shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
@@ -1543,16 +1544,16 @@ class _SplitCreateFab extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.add, color: Colors.white, size: 20),
+                        Icon(Icons.add, color: BrandTokens.of(context).onInk, size: 20),
                         const SizedBox(width: 8),
                         Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'New canvas',
                               style: TextStyle(
-                                color: Colors.white,
+                                color: BrandTokens.of(context).onInk,
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
                                 height: 1.15,
@@ -1562,8 +1563,8 @@ class _SplitCreateFab extends StatelessWidget {
                               summary,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xE6FFFFFF),
+                              style: TextStyle(
+                                color: BrandTokens.of(context).onInk.withValues(alpha: 0.9),
                                 fontSize: 11,
                                 height: 1.15,
                               ),
@@ -1577,7 +1578,7 @@ class _SplitCreateFab extends StatelessWidget {
               ),
             ),
           ),
-          Container(width: 1, height: 30, color: const Color(0x47FFFFFF)),
+          Container(width: 1, height: 30, color: BrandTokens.of(context).onInk.withValues(alpha: 0.28)),
           Tooltip(
             message: 'New canvas setup',
             child: Semantics(
@@ -1589,7 +1590,7 @@ class _SplitCreateFab extends StatelessWidget {
                 onTap: disabled ? null : onSetup,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 68, minHeight: 52),
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1597,13 +1598,13 @@ class _SplitCreateFab extends StatelessWidget {
                         Text(
                           'Setup',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: BrandTokens.of(context).onInk,
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         SizedBox(width: 2),
-                        Icon(Icons.chevron_right, color: Colors.white, size: 18),
+                        Icon(Icons.chevron_right, color: BrandTokens.of(context).onInk, size: 18),
                       ],
                     ),
                   ),
@@ -1673,8 +1674,8 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1704,7 +1705,7 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
         FilledButton(
           onPressed: _saving ? null : _submit,
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF3F51B5),
+            backgroundColor: BrandTokens.of(context).ink,
             visualDensity: VisualDensity.standard,
             minimumSize: const Size(76, 48),
           ),

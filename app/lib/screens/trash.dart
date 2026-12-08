@@ -7,6 +7,7 @@ import '../previews.dart';
 import '../settings.dart';
 import '../trash_store.dart';
 import 'canvases.dart';
+import '../theme/brand.dart';
 
 class TrashScreen extends StatefulWidget {
   const TrashScreen({
@@ -165,8 +166,8 @@ class _TrashScreenState extends State<TrashScreen> {
     final choice = await showDialog<_RowTapChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: BrandTokens.of(ctx).surface,
+        surfaceTintColor: Colors.transparent,
         title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: Text(
           item.kind == TrashItemKind.canvas
@@ -185,7 +186,7 @@ class _TrashScreenState extends State<TrashScreen> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
             style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFB3261E),
+              foregroundColor: BrandTokens.of(ctx).danger,
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
@@ -194,7 +195,7 @@ class _TrashScreenState extends State<TrashScreen> {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.restore),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF3F51B5),
+              backgroundColor: BrandTokens.of(ctx).ink,
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
@@ -222,11 +223,11 @@ class _TrashScreenState extends State<TrashScreen> {
         if (!didPop) Navigator.of(context).pop(_changed);
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: BrandTokens.of(context).surface,
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          foregroundColor: const Color(0xFF1D1D1F),
+          backgroundColor: BrandTokens.of(context).surface,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: BrandTokens.of(context).ink,
           elevation: 0,
           scrolledUnderElevation: 1,
           leading: IconButton(
@@ -250,11 +251,11 @@ class _TrashScreenState extends State<TrashScreen> {
                   child: OutlinedButton.icon(
                     onPressed: _items.isEmpty || _busy ? null : _confirmEmptyTrash,
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFB3261E),
+                      foregroundColor: BrandTokens.of(context).danger,
                       side: BorderSide(
                         color: _items.isEmpty
-                            ? const Color(0xFFE3E3E6)
-                            : const Color(0xFFEBC3C0),
+                            ? BrandTokens.of(context).line
+                            : BrandTokens.of(context).danger,
                       ),
                       visualDensity: VisualDensity.standard,
                       minimumSize: const Size(48, 48),
@@ -271,7 +272,7 @@ class _TrashScreenState extends State<TrashScreen> {
           top: false,
           child: Column(
             children: [
-              const Divider(height: 1, color: Color(0xFFE3E3E6)),
+              Divider(height: 1, color: BrandTokens.of(context).line),
               Expanded(
                 child: Center(
                   child: ConstrainedBox(
@@ -292,27 +293,27 @@ class _TrashScreenState extends State<TrashScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_items.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.delete_outline, size: 42, color: Color(0xFF5F6368)),
+              Icon(Icons.delete_outline, size: 42, color: BrandTokens.of(context).graphite),
               SizedBox(height: 12),
               Text(
                 'Trash is empty',
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF1D1D1F),
+                  color: BrandTokens.of(context).ink,
                 ),
               ),
               SizedBox(height: 6),
               Text(
                 'Deleted folders and canvases stay here for 30 days before permanent removal.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
               ),
             ],
           ),
@@ -329,13 +330,13 @@ class _TrashScreenState extends State<TrashScreen> {
           return Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF4F4F6),
+              color: BrandTokens.of(context).desk,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE3E3E6)),
+              border: Border.all(color: BrandTokens.of(context).line),
             ),
-            child: const Text(
+            child: Text(
               'Items in Trash stay here for 30 days, then are removed permanently.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+              style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
             ),
           );
         }
@@ -383,10 +384,10 @@ class _TrashRow extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       child: Material(
-        color: Colors.white,
+        color: BrandTokens.of(context).surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: Color(0xFFE3E3E6)),
+          side: BorderSide(color: BrandTokens.of(context).line),
         ),
         child: Row(
           children: [
@@ -409,15 +410,15 @@ class _TrashRow extends StatelessWidget {
                               width: 50,
                               height: 64,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF4F4F6),
+                                color: BrandTokens.of(context).desk,
                                 borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFE3E3E6)),
+                                border: Border.all(color: BrandTokens.of(context).line),
                               ),
                               alignment: Alignment.center,
-                              child: const Icon(
+                              child: Icon(
                                 Icons.folder_outlined,
                                 size: 24,
-                                color: Color(0xFF3F51B5),
+                                color: BrandTokens.of(context).ink,
                               ),
                             )
                           else
@@ -432,10 +433,10 @@ class _TrashRow extends StatelessWidget {
                                   item.displayName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF1D1D1F),
+                                    color: BrandTokens.of(context).ink,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -443,9 +444,9 @@ class _TrashRow extends StatelessWidget {
                                   '$kindLabel · From ${item.originalLocationLabel}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13,
-                                    color: Color(0xFF5F6368),
+                                    color: BrandTokens.of(context).graphite,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
@@ -457,8 +458,8 @@ class _TrashRow extends StatelessWidget {
                                     fontSize: 13,
                                     fontWeight: expiresSoon ? FontWeight.w600 : FontWeight.w400,
                                     color: expiresSoon
-                                        ? const Color(0xFF8C1D18)
-                                        : const Color(0xFF5F6368),
+                                        ? BrandTokens.of(context).danger
+                                        : BrandTokens.of(context).graphite,
                                   ),
                                 ),
                               ],
@@ -475,7 +476,7 @@ class _TrashRow extends StatelessWidget {
               IconButton(
                 tooltip: 'Restore ${item.displayName}',
                 style: IconButton.styleFrom(
-                  foregroundColor: const Color(0xFF3F51B5),
+                  foregroundColor: BrandTokens.of(context).ink,
                   visualDensity: VisualDensity.standard,
                   minimumSize: const Size(48, 48),
                 ),
@@ -493,8 +494,8 @@ class _TrashRow extends StatelessWidget {
                     child: OutlinedButton.icon(
                       onPressed: disabled ? null : onRestore,
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF1D1D1F),
-                        side: const BorderSide(color: Color(0xFFE3E3E6)),
+                        foregroundColor: BrandTokens.of(context).ink,
+                        side: BorderSide(color: BrandTokens.of(context).line),
                         visualDensity: VisualDensity.standard,
                         minimumSize: const Size(48, 48),
                       ),
@@ -509,7 +510,7 @@ class _TrashRow extends StatelessWidget {
               child: IconButton(
                 tooltip: 'Delete ${item.displayName} permanently',
                 style: IconButton.styleFrom(
-                  foregroundColor: const Color(0xFFB3261E),
+                  foregroundColor: BrandTokens.of(context).danger,
                   visualDensity: VisualDensity.standard,
                   minimumSize: const Size(48, 48),
                 ),
@@ -541,8 +542,8 @@ class _PermanentDeleteDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       title: Text(title),
       content: Text(body),
       actions: [
@@ -557,7 +558,7 @@ class _PermanentDeleteDialog extends StatelessWidget {
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFB3261E),
+            backgroundColor: BrandTokens.of(context).danger,
             visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),

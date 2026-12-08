@@ -7,7 +7,9 @@ import '../src/rust/api.dart' as core;
 import '../src/rust/scene.dart' show InfinitePatternFrame;
 
 /// Neutral backdrop color painted behind fixed pages.
-const ui.Color pagedDeskColor = ui.Color(0xFFEEF0F5);
+/// The thin edge drawn around a page sheet: darker on light paper, lighter on dark paper.
+ui.Color pageEdgeColor({required bool darkPaper}) =>
+    darkPaper ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2);
 
 /// Whether paper background luminance falls below light-mode contrast threshold.
 bool isDarkPaper(int argb) => ui.Color(argb).computeLuminance() < 0.35;

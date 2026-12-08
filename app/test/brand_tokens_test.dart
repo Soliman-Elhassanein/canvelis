@@ -37,7 +37,7 @@ void main() {
       }
     }
     expect(offenders, isEmpty, reason: 'Use BrandTokens instead of color literals:\n${offenders.join('\n')}');
-  }, skip: 'until T020 moves every screen to BrandTokens');
+  });
 
   for (final (name, t) in [('light', BrandTokens.light), ('dark', BrandTokens.dark)]) {
     group('$name theme contrast (WCAG 2.2 AA)', () {

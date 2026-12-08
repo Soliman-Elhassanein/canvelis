@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <title>Canvelis</title>
+  <defs><clipPath id="tile"><rect width="100" height="100" rx="22"/></clipPath></defs>
+  <g clip-path="url(#tile)">
+    <rect width="100" height="100" fill="#1B2340"/>
+    <g transform="translate(50 50)">
+      <g fill="none" stroke="#F6F2E9">
+        <rect x="-39" y="-39" width="78" height="78" rx="7" stroke-width="9" transform="rotate(0)"/>
+        <rect x="-22.62" y="-22.62" width="45.24" height="45.24" rx="4.06" stroke-width="5.22" transform="rotate(14)"/>
+        <rect x="-13.1196" y="-13.1196" width="26.2392" height="26.2392" rx="2.3548" stroke-width="3.0276" transform="rotate(28)"/>
+      </g>
+    </g>
+    <circle cx="50" cy="50" r="8.5" fill="#E4532F"/>
+  </g>
+</svg>

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../src/rust/api.dart' as core;
+import '../theme/brand.dart';
 
 /// Opens the Bookmarks sheet/dialog with quick navigation actions and named canvas views.
 Future<void> showBookmarksSheet({
@@ -46,7 +47,7 @@ Future<void> showBookmarksSheet({
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -57,8 +58,8 @@ Future<void> showBookmarksSheet({
   return showDialog<void>(
     context: context,
     builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(dialogContext).surface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420, maxHeight: 620),
@@ -138,8 +139,8 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
           }
 
           return AlertDialog(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
+            backgroundColor: BrandTokens.of(dialogContext).surface,
+            surfaceTintColor: Colors.transparent,
             title: const Text('Rename bookmark'),
             content: TextField(
               controller: nameController,
@@ -161,7 +162,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
               FilledButton(
                 onPressed: submit,
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF3F51B5),
+                  backgroundColor: BrandTokens.of(dialogContext).ink,
                   minimumSize: const Size(64, 48),
                 ),
                 child: const Text('Save'),
@@ -192,13 +193,13 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
             padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Bookmarks',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF1D1D1F),
+                      color: BrandTokens.of(context).ink,
                     ),
                   ),
                 ),
@@ -208,9 +209,9 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                     visualDensity: VisualDensity.standard,
                     minimumSize: const Size(48, 48),
                   ),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.close,
-                    color: Color(0xFF1D1D1F),
+                    color: BrandTokens.of(context).ink,
                     semanticLabel: 'Close bookmarks',
                   ),
                   onPressed: widget.onClose,
@@ -218,7 +219,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
               ],
             ),
           ),
-          const Divider(height: 1, color: Color(0xFFE3E3E6)),
+          Divider(height: 1, color: BrandTokens.of(context).line),
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
@@ -234,8 +235,8 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(88, 48),
-                          foregroundColor: const Color(0xFF1D1D1F),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          foregroundColor: BrandTokens.of(context).ink,
+                          side: BorderSide(color: BrandTokens.of(context).line),
                         ),
                         icon: const Icon(Icons.fit_screen_outlined, size: 18),
                         label: const Text('Fit all'),
@@ -245,8 +246,8 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(88, 48),
-                          foregroundColor: const Color(0xFF1D1D1F),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          foregroundColor: BrandTokens.of(context).ink,
+                          side: BorderSide(color: BrandTokens.of(context).line),
                         ),
                         icon: const Icon(Icons.u_turn_left, size: 18),
                         label: const Text('Previous'),
@@ -256,8 +257,8 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(80, 48),
-                          foregroundColor: const Color(0xFF1D1D1F),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          foregroundColor: BrandTokens.of(context).ink,
+                          side: BorderSide(color: BrandTokens.of(context).line),
                         ),
                         icon: const Icon(Icons.center_focus_strong, size: 18),
                         label: const Text('Home'),
@@ -287,7 +288,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         key: const ValueKey('bookmark-save-button'),
                         onPressed: _handleSave,
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF3F51B5),
+                          backgroundColor: BrandTokens.of(context).ink,
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(76, 48),
                         ),
@@ -297,12 +298,12 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                   ),
                   const SizedBox(height: 8),
                   if (_items.isEmpty)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
                       child: Text(
                         'No bookmarks yet.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+                        style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
                       ),
                     )
                   else
@@ -310,10 +311,10 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                       Card(
                         elevation: 0,
                         margin: const EdgeInsets.only(bottom: 8),
-                        color: Colors.white,
+                        color: BrandTokens.of(context).surface,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          side: BorderSide(color: BrandTokens.of(context).line),
                         ),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(10),
@@ -329,10 +330,10 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                       item.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w600,
-                                        color: Color(0xFF1D1D1F),
+                                        color: BrandTokens.of(context).ink,
                                       ),
                                     ),
                                   ),
@@ -340,15 +341,15 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFE8EAF6),
+                                      color: BrandTokens.of(context).desk,
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
                                       item.zoomLabel,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w600,
-                                        color: Color(0xFF283593),
+                                        color: BrandTokens.of(context).ink,
                                       ),
                                     ),
                                   ),
@@ -362,7 +363,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                     icon: Icon(
                                       Icons.edit_outlined,
                                       size: 20,
-                                      color: const Color(0xFF1D1D1F),
+                                      color: BrandTokens.of(context).ink,
                                       semanticLabel: 'Rename ${item.name}',
                                     ),
                                   ),
@@ -382,7 +383,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                     icon: Icon(
                                       Icons.delete_outline,
                                       size: 20,
-                                      color: const Color(0xFF1D1D1F),
+                                      color: BrandTokens.of(context).ink,
                                       semanticLabel: 'Delete ${item.name}',
                                     ),
                                   ),

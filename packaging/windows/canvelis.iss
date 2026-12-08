@@ -20,6 +20,7 @@ OutputBaseFilename=canvelis-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\..\app\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\canvelis.exe
 
 [Files]

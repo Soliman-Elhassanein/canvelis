@@ -7,7 +7,8 @@ import 'package:flutter/material.dart';
 import '../canvas.dart' show highlighterInk;
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
-import 'paper_painter.dart' show isDarkPaper, pagedDeskColor;
+import 'paper_painter.dart' show isDarkPaper, pageEdgeColor;
+import '../theme/brand.dart';
 
 /// Bottom-right colored minimap card with tap/slide navigation, brief grow+bounce animation,
 /// Return chip, and centered Canvas map overlay.
@@ -178,6 +179,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
         onPointerCancel: (e) => _handlePointerDone(e, animateBounce: animateBounce),
         child: CustomPaint(
           painter: _MinimapPainter(
+            tokens: BrandTokens.of(context),
             snapshot: widget.snapshot,
             highlighterOverlap: widget.highlighterOverlap,
             drawPins: drawPins,
@@ -212,29 +214,29 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 excludeSemantics: true,
                 child: Material(
                   key: const ValueKey('minimap-return-chip'),
-                  color: Colors.white,
+                  color: BrandTokens.of(context).surface,
                   elevation: 2,
-                  shape: const StadiumBorder(
-                    side: BorderSide(color: Color(0xFFE3E3E6)),
+                  shape: StadiumBorder(
+                    side: BorderSide(color: BrandTokens.of(context).line),
                   ),
                   child: InkWell(
                     customBorder: const StadiumBorder(),
                     onTap: widget.onViewBack,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.u_turn_left, size: 18, color: Color(0xFF1D1D1F)),
+                            Icon(Icons.u_turn_left, size: 18, color: BrandTokens.of(context).ink),
                             SizedBox(width: 6),
                             Text(
                               'Return',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF1D1D1F),
+                                color: BrandTokens.of(context).ink,
                               ),
                             ),
                           ],
@@ -259,12 +261,12 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 width: cardSize.width,
                 height: cardSize.height,
                 decoration: BoxDecoration(
-                  color: const Color(0xEBFFFFFF),
+                  color: BrandTokens.of(context).surface.withValues(alpha: 0.92),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFD5DAE2), width: 1.0),
-                  boxShadow: const [
+                  border: Border.all(color: BrandTokens.of(context).line, width: 1.0),
+                  boxShadow: [
                     BoxShadow(
-                      color: Color(0x1F000000),
+                      color: Colors.black.withValues(alpha: 0.12),
                       blurRadius: 10,
                       offset: Offset(0, 3),
                     ),
@@ -298,14 +300,14 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           width: 26,
                           height: 26,
                           decoration: BoxDecoration(
-                            color: const Color(0xF0FFFFFF),
+                            color: BrandTokens.of(context).surface.withValues(alpha: 0.94),
                             borderRadius: BorderRadius.circular(7),
-                            border: Border.all(color: const Color(0xFFE3E3E6)),
+                            border: Border.all(color: BrandTokens.of(context).line),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.open_in_full,
                             size: 15,
-                            color: Color(0xFF1D1D1F),
+                            color: BrandTokens.of(context).ink,
                             semanticLabel: 'Expand canvas map',
                           ),
                         ),
@@ -340,17 +342,17 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
               key: const ValueKey('minimap-scrim'),
               behavior: HitTestBehavior.opaque,
               onTap: widget.onCollapse,
-              child: const ColoredBox(color: Color(0x47101218)),
+              child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
             ),
           ),
           Material(
             key: const ValueKey('minimap-expanded-card'),
-            color: Colors.white,
-            surfaceTintColor: Colors.white,
+            color: BrandTokens.of(context).surface,
+            surfaceTintColor: Colors.transparent,
             elevation: 8,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
-              side: const BorderSide(color: Color(0xFFE3E3E6)),
+              side: BorderSide(color: BrandTokens.of(context).line),
             ),
             clipBehavior: Clip.antiAlias,
             child: SizedBox(
@@ -364,7 +366,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                       padding: const EdgeInsets.only(left: 16, right: 6),
                       child: Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
                               'Canvas map',
                               maxLines: 1,
@@ -372,7 +374,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF1D1D1F),
+                                color: BrandTokens.of(context).ink,
                               ),
                             ),
                           ),
@@ -381,7 +383,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
-                              foregroundColor: const Color(0xFF1D1D1F),
+                              foregroundColor: BrandTokens.of(context).ink,
                             ),
                             child: const Text('Fit all'),
                           ),
@@ -390,7 +392,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
-                              foregroundColor: const Color(0xFF1D1D1F),
+                              foregroundColor: BrandTokens.of(context).ink,
                             ),
                             child: const Text('Home'),
                           ),
@@ -402,9 +404,9 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                               minimumSize: const Size(48, 48),
                             ),
                             onPressed: widget.onCollapse,
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.close_fullscreen,
-                              color: Color(0xFF1D1D1F),
+                              color: BrandTokens.of(context).ink,
                               semanticLabel: 'Collapse canvas map',
                             ),
                           ),
@@ -412,10 +414,10 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                       ),
                     ),
                   ),
-                  const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  Divider(height: 1, color: BrandTokens.of(context).line),
                   Expanded(
                     child: ColoredBox(
-                      color: const Color(0xFFFAFBFE),
+                      color: BrandTokens.of(context).surface,
                       child: Stack(
                         children: [
                           Positioned.fill(
@@ -454,11 +456,11 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                                             vertical: 5,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFF3F51B5),
+                                            color: BrandTokens.of(context).ink,
                                             borderRadius: BorderRadius.circular(999),
-                                            boxShadow: const [
+                                            boxShadow: [
                                               BoxShadow(
-                                                color: Color(0x333F51B5),
+                                                color: BrandTokens.of(context).ink.withValues(alpha: 0.2),
                                                 blurRadius: 6,
                                                 offset: Offset(0, 2),
                                               ),
@@ -468,10 +470,10 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                                             pin.name,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
-                                              color: Colors.white,
+                                              color: BrandTokens.of(context).onInk,
                                             ),
                                           ),
                                         ),
@@ -502,6 +504,7 @@ class _MinimapPainter extends CustomPainter {
     required this.drawPins,
     required this.compact,
     required this.viewportAspect,
+    required this.tokens,
   });
 
   final core.MinimapSnapshot snapshot;
@@ -509,6 +512,7 @@ class _MinimapPainter extends CustomPainter {
   final bool drawPins;
   final bool compact;
   final double viewportAspect;
+  final BrandTokens tokens;
 
   bool _strokeOnDarkPage(double nx, double ny) {
     for (final page in snapshot.pageRects) {
@@ -527,7 +531,7 @@ class _MinimapPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
 
     if (snapshot.pageRects.isNotEmpty) {
-      canvas.drawRect(Offset.zero & size, Paint()..color = pagedDeskColor);
+      canvas.drawRect(Offset.zero & size, Paint()..color = tokens.desk);
       for (final page in snapshot.pageRects) {
         final rect = Rect.fromLTRB(
           page.left * size.width,
@@ -540,7 +544,7 @@ class _MinimapPainter extends CustomPainter {
         canvas.drawRect(
           rect,
           Paint()
-            ..color = dark ? const Color(0xFF475061) : const Color(0xFFCBD5E1)
+            ..color = pageEdgeColor(darkPaper: dark)
             ..style = PaintingStyle.stroke
             ..strokeWidth = 0.8,
         );
@@ -605,7 +609,7 @@ class _MinimapPainter extends CustomPainter {
     closeLayer();
 
     if (drawPins) {
-      final dotFill = Paint()..color = const Color(0xFF3F51B5);
+      final dotFill = Paint()..color = tokens.ink;
       final dotRing = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
@@ -648,14 +652,14 @@ class _MinimapPainter extends CustomPainter {
     );
     canvas.drawRect(
       vpRect,
-      Paint()..color = const Color(0x143F51B5),
+      Paint()..color = tokens.ink.withValues(alpha: 0.08),
     );
     canvas.drawRect(
       vpRect,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..color = const Color(0xFF3F51B5),
+        ..color = tokens.ink,
     );
     canvas.restore();
   }
@@ -665,6 +669,7 @@ class _MinimapPainter extends CustomPainter {
       oldDelegate.snapshot.rev != snapshot.rev ||
       oldDelegate.highlighterOverlap != highlighterOverlap ||
       oldDelegate.drawPins != drawPins ||
+      oldDelegate.tokens != tokens ||
       oldDelegate.compact != compact ||
       oldDelegate.viewportAspect != viewportAspect;
 }

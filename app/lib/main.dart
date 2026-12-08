@@ -855,8 +855,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       final action = await showDialog<_UnsavedLeaveAction>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: BrandTokens.of(ctx).surface,
+          surfaceTintColor: Colors.transparent,
           title: const Text('Unsaved ink'),
           content: const Text(
             "Your latest changes couldn't be saved. Leaving now will lose them.",
@@ -870,7 +870,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.retry),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF3F51B5),
+                backgroundColor: BrandTokens.of(ctx).ink,
                 minimumSize: const Size(80, 48),
               ),
               child: const Text('Try again'),
@@ -1455,7 +1455,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   Widget build(BuildContext context) {
     final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(autofocus: true, child: Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final cutoffUs = _records.nowUs();
         final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
@@ -1506,6 +1506,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         drawWatch.start();
         _pictures.viewport = viewport;
         _pictures.assets = _assetImages;
+        _pictures.deskColor = BrandTokens.of(context).desk;
         _pictures.update(frame);
         _recording?.dispose();
         final recorder = ui.PictureRecorder();

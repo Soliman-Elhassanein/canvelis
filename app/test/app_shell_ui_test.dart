@@ -142,7 +142,7 @@ void main() {
     await tester.pump();
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
-    await tester.tap(find.text('Choose canvas folder'));
+    await tester.tap(find.byTooltip('Choose canvas folder'));
     await _pumpRealIo(tester);
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
@@ -157,7 +157,7 @@ void main() {
     await tester.pump();
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
-    await tester.tap(find.text('Choose canvas folder'));
+    await tester.tap(find.byTooltip('Choose canvas folder'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
     final saved = await tester.runAsync(store.load);

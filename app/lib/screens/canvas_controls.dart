@@ -4,6 +4,7 @@ import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'settings_sheet.dart';
+import '../theme/brand.dart';
 
 /// Compact canvas top card showing navigation, title, Home, and More actions.
 class CanvasTopBar extends StatelessWidget {
@@ -32,12 +33,12 @@ class CanvasTopBar extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 480),
         child: Material(
           key: cardKey,
-          color: Colors.white,
-          surfaceTintColor: Colors.white,
+          color: BrandTokens.of(context).surface,
+          surfaceTintColor: Colors.transparent,
           elevation: 2,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFFE3E3E6)),
+            side: BorderSide(color: BrandTokens.of(context).line),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -51,9 +52,9 @@ class CanvasTopBar extends StatelessWidget {
   visualDensity: VisualDensity.standard,
   minimumSize: const Size(48, 48),
 ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.arrow_back,
-                      color: Color(0xFF1D1D1F),
+                      color: BrandTokens.of(context).ink,
                       semanticLabel: 'Back to canvases',
                     ),
                     onPressed: onBack,
@@ -65,10 +66,10 @@ class CanvasTopBar extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF1D1D1F),
+                        color: BrandTokens.of(context).ink,
                       ),
                     ),
                   ),
@@ -80,9 +81,9 @@ class CanvasTopBar extends StatelessWidget {
                       visualDensity: VisualDensity.standard,
                       minimumSize: const Size(48, 48),
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.bookmark_outline,
-                      color: Color(0xFF1D1D1F),
+                      color: BrandTokens.of(context).ink,
                       semanticLabel: 'Bookmarks',
                     ),
                     onPressed: onBookmarks,
@@ -93,9 +94,9 @@ class CanvasTopBar extends StatelessWidget {
   visualDensity: VisualDensity.standard,
   minimumSize: const Size(48, 48),
 ),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.center_focus_strong,
-                    color: Color(0xFF1D1D1F),
+                    color: BrandTokens.of(context).ink,
                     semanticLabel: 'Home, reset view to 1x',
                   ),
                   onPressed: onHome,
@@ -106,9 +107,9 @@ class CanvasTopBar extends StatelessWidget {
   visualDensity: VisualDensity.standard,
   minimumSize: const Size(48, 48),
 ),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.more_horiz,
-                    color: Color(0xFF1D1D1F),
+                    color: BrandTokens.of(context).ink,
                     semanticLabel: 'More options',
                   ),
                   onPressed: onMore,
@@ -156,17 +157,17 @@ class CanvasToolDock extends StatelessWidget {
   bool get _isVertical =>
       position == ToolPosition.left || position == ToolPosition.right;
 
-  Widget _toolButton(core.Tool tool, IconData icon, String tooltip, String semanticLabel) => IconButton(
+  Widget _toolButton(BuildContext context, core.Tool tool, IconData icon, String tooltip, String semanticLabel) => IconButton(
     isSelected: selectedTool == tool,
-    selectedIcon: Icon(icon, color: const Color(0xFF283593), semanticLabel: semanticLabel),
+    selectedIcon: Icon(icon, color: BrandTokens.of(context).ink, semanticLabel: semanticLabel),
     style: IconButton.styleFrom(
       visualDensity: VisualDensity.standard,
       minimumSize: const Size(48, 48),
-      backgroundColor: selectedTool == tool ? const Color(0xFFE8EAF6) : null,
+      backgroundColor: selectedTool == tool ? BrandTokens.of(context).desk : null,
     ),
     icon: Icon(
       icon,
-      color: selectedTool == tool ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+      color: BrandTokens.of(context).ink,
       semanticLabel: semanticLabel,
     ),
     tooltip: tooltip,
@@ -184,7 +185,7 @@ class CanvasToolDock extends StatelessWidget {
       ])
         if (brush case (final presets, (final color, final width)))
           Stack(children: [
-            _toolButton(tool, icon, label,
+            _toolButton(context, tool, icon, label,
               '$label, ${presets.colorName(color)}, ${_px(width)} px'
                 '${selectedTool == tool ? ', tap again for color and size' : ''}'),
             Positioned(
@@ -199,24 +200,24 @@ class CanvasToolDock extends StatelessWidget {
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: Color(color).computeLuminance() > 0.85
-                          ? const Color(0xFF94A3B8)
+                          ? BrandTokens.light.graphite
                           : Colors.white,
                       width: 1.5,
                     ),
-                    boxShadow: const [BoxShadow(color: Color(0x2E000000), spreadRadius: 0.5)],
+                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), spreadRadius: 0.5)],
                   ),
                 ),
               ),
             ),
           ])
         else
-          _toolButton(tool, icon, label, label),
-      _toolButton(core.Tool.select,
+          _toolButton(context, tool, icon, label, label),
+      _toolButton(context, core.Tool.select,
         selectMode == core.SelectMode.lasso ? Icons.gesture : Icons.crop_free, 'Select',
         'Select, ${selectMode.name}, tap again to choose lasso or rectangle'),
       _isVertical
-          ? const SizedBox(width: 28, child: Divider(height: 8, color: Color(0xFFE3E3E6)))
-          : const SizedBox(height: 28, child: VerticalDivider(width: 8, color: Color(0xFFE3E3E6))),
+          ? SizedBox(width: 28, child: Divider(height: 8, color: BrandTokens.of(context).line))
+          : SizedBox(height: 28, child: VerticalDivider(width: 8, color: BrandTokens.of(context).line)),
       IconButton(
         style: IconButton.styleFrom(
   visualDensity: VisualDensity.standard,
@@ -224,7 +225,7 @@ class CanvasToolDock extends StatelessWidget {
 ),
         icon: Icon(
           Icons.undo,
-          color: canUndo ? const Color(0xFF1D1D1F) : const Color(0xFFB0B0B6),
+          color: canUndo ? BrandTokens.of(context).ink : BrandTokens.of(context).graphite.withValues(alpha: 0.5),
           semanticLabel: 'Undo',
         ),
         tooltip: 'Undo',
@@ -237,7 +238,7 @@ class CanvasToolDock extends StatelessWidget {
 ),
         icon: Icon(
           Icons.redo,
-          color: canRedo ? const Color(0xFF1D1D1F) : const Color(0xFFB0B0B6),
+          color: canRedo ? BrandTokens.of(context).ink : BrandTokens.of(context).graphite.withValues(alpha: 0.5),
           semanticLabel: 'Redo',
         ),
         tooltip: 'Redo',
@@ -247,12 +248,12 @@ class CanvasToolDock extends StatelessWidget {
 
     return Material(
       key: dockKey,
-      color: Colors.white,
-      surfaceTintColor: Colors.white,
+      color: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       elevation: 2,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE3E3E6)),
+        side: BorderSide(color: BrandTokens.of(context).line),
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
@@ -303,7 +304,8 @@ class DrawingStylePopover extends StatelessWidget {
   final HighlighterOverlap overlap;
   final ValueChanged<HighlighterOverlap> onOverlapChanged;
 
-  static const _label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F));
+  static TextStyle _label(BuildContext context) =>
+      TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink);
 
   @override
   Widget build(BuildContext context) {
@@ -311,12 +313,12 @@ class DrawingStylePopover extends StatelessWidget {
     final colorName = pickedColor == null ? null : presets.colorName(pickedColor);
     final toolName = presets.name;
     return Material(
-      color: Colors.white,
-      surfaceTintColor: Colors.white,
+      color: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       elevation: 6,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE3E3E6)),
+        side: BorderSide(color: BrandTokens.of(context).line),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 308),
@@ -328,15 +330,15 @@ class DrawingStylePopover extends StatelessWidget {
             children: [
               Row(children: [
                 Expanded(child: Text(
-                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color', style: _label)),
+                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color', style: _label(context))),
                 if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor))) Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8EAF6),
+                    color: BrandTokens.of(context).desk,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(colorName!,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF283593))),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink)),
                 ),
               ]),
               Wrap(children: [
@@ -362,14 +364,14 @@ class DrawingStylePopover extends StatelessWidget {
                                 shape: BoxShape.circle,
                                 border: Border.all(
                                   color: Color(value).computeLuminance() > 0.85
-                                      ? const Color(0xFF94A3B8)
-                                      : const Color(0x24000000),
+                                      ? BrandTokens.of(context).graphite
+                                      : Colors.black.withValues(alpha: 0.14),
                                   width: 1.5,
                                 ),
                                 boxShadow: value == color
-                                    ? const [
+                                    ? [
                                         BoxShadow(color: Colors.white, spreadRadius: 2),
-                                        BoxShadow(color: Color(0xFF283593), spreadRadius: 3.5),
+                                        BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
                                       ]
                                     : null,
                               ),
@@ -379,7 +381,7 @@ class DrawingStylePopover extends StatelessWidget {
                                       size: 16,
                                       color: (presets.isHighlighter ||
                                               Color(value).computeLuminance() > 0.7)
-                                          ? const Color(0xFF1D1D1F)
+                                          ? BrandTokens.light.ink
                                           : Colors.white,
                                     )
                                   : null,
@@ -391,7 +393,7 @@ class DrawingStylePopover extends StatelessWidget {
                   ),
               ]),
               const SizedBox(height: 4),
-              const Text('Size', style: _label),
+              Text('Size', style: _label(context)),
               const SizedBox(height: 4),
               Row(children: [
                 for (final (index, size) in presets.sizes.indexed) ...[
@@ -409,10 +411,10 @@ class DrawingStylePopover extends StatelessWidget {
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(48, 48),
                             padding: EdgeInsets.zero,
-                            backgroundColor: size == width ? const Color(0xFFE8EAF6) : const Color(0xFFF9F9FB),
-                            foregroundColor: size == width ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+                            backgroundColor: size == width ? BrandTokens.of(context).desk : BrandTokens.of(context).desk,
+                            foregroundColor: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
                             side: BorderSide(
-                              color: size == width ? const Color(0xFF3F51B5) : const Color(0xFFE3E3E6)),
+                              color: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -420,10 +422,10 @@ class DrawingStylePopover extends StatelessWidget {
                               width: (size / presets.sizes.last * 14).clamp(4, 14),
                               height: (size / presets.sizes.last * 14).clamp(4, 14),
                               decoration: BoxDecoration(
-                                color: pickedColor == null ? const Color(0xFF1D1D1F) : Color(pickedColor),
+                                color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
                                 shape: BoxShape.circle,
                                 border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
-                                    ? Border.all(color: const Color(0xFF94A3B8), width: 1.0)
+                                    ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
                                     : null,
                               ),
                             ),
@@ -442,7 +444,7 @@ class DrawingStylePopover extends StatelessWidget {
                     value: width.clamp(presets.minWidth, presets.maxWidth),
                     min: presets.minWidth,
                     max: presets.maxWidth,
-                    activeColor: const Color(0xFF3F51B5),
+                    activeColor: BrandTokens.of(context).ink,
                     semanticFormatterCallback: (value) => '${_px(value)} px',
                     label: '$toolName size',
                     onChanged: (value) => _width((value * 2).roundToDouble() / 2),
@@ -451,16 +453,16 @@ class DrawingStylePopover extends StatelessWidget {
                 SizedBox(
                   width: 44,
                   child: Text('${_px(width)} px', textAlign: TextAlign.right,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF5F6368))),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite)),
                 ),
               ]),
               if (presets.isHighlighter && !forSelection) ...[
                 const SizedBox(height: 4),
-                const Text('When highlighters overlap', style: _label),
+                Text('When highlighters overlap', style: _label(context)),
                 DropdownButton<HighlighterOverlap>(
                   value: overlap,
                   isExpanded: true,
-                  underline: const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  underline: Divider(height: 1, color: BrandTokens.of(context).line),
                   items: [
                     for (final option in HighlighterOverlap.values)
                       DropdownMenuItem(value: option, child: Text(option.label)),
@@ -477,9 +479,9 @@ class DrawingStylePopover extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: (!presets.isHighlighter &&
                             Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
-                        ? const Color(0xFF23262E)
+                        ? const Color(PaperPalette.darkCharcoal)
                         : null,
-                    border: Border.all(color: const Color(0xFFECECF0)),
+                    border: Border.all(color: BrandTokens.of(context).desk),
                     borderRadius: BorderRadius.circular(7),
                   ),
                   child: ClipRRect(
@@ -570,15 +572,15 @@ class ZoomReadoutOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (base, exponent) = splitSuperscript(text);
-    const baseStyle = TextStyle(
-      color: Colors.white,
+    final baseStyle = TextStyle(
+      color: BrandTokens.of(context).onInk,
       fontSize: 13,
       fontWeight: FontWeight.w600,
       height: 1.2,
       fontFeatures: [FontFeature.tabularFigures()],
     );
-    const expStyle = TextStyle(
-      color: Colors.white,
+    final expStyle = TextStyle(
+      color: BrandTokens.of(context).onInk,
       fontSize: 9.5,
       fontWeight: FontWeight.w600,
       height: 1.0,
@@ -596,7 +598,7 @@ class ZoomReadoutOverlay extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFF1D1D1F),
+              color: BrandTokens.of(context).ink,
               borderRadius: BorderRadius.circular(999),
             ),
             child: exponent == null
@@ -645,25 +647,25 @@ class ViewLockPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       key: const ValueKey('view-lock-pill'),
-      color: const Color(0xFFFFF8E1),
+      color: BrandTokens.of(context).desk,
       elevation: 2,
-      shape: const StadiumBorder(side: BorderSide(color: Color(0xFFFFE082))),
+      shape: StadiumBorder(side: BorderSide(color: BrandTokens.of(context).line)),
       child: Padding(
         padding: const EdgeInsets.only(left: 12, right: 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.lock_outline, size: 16, color: Color(0xFF5D4037)),
+            Icon(Icons.lock_outline, size: 16, color: BrandTokens.of(context).ink),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
                 _label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF5D4037),
+                  color: BrandTokens.of(context).ink,
                 ),
               ),
             ),
@@ -673,7 +675,7 @@ class ViewLockPill extends StatelessWidget {
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.standard,
                 minimumSize: const Size(64, 48),
-                foregroundColor: const Color(0xFF5D4037),
+                foregroundColor: BrandTokens.of(context).ink,
               ),
               child: const Text('Unlock'),
             ),
@@ -711,9 +713,9 @@ class PageIndicatorPill extends StatelessWidget {
         excludeFromSemantics: true,
         child: Material(
           key: const ValueKey('page-indicator-pill'),
-          color: Colors.white,
+          color: BrandTokens.of(context).surface,
           elevation: 2,
-          shape: const StadiumBorder(side: BorderSide(color: Color(0xFFE3E3E6))),
+          shape: StadiumBorder(side: BorderSide(color: BrandTokens.of(context).line)),
           child: InkWell(
             customBorder: const StadiumBorder(),
             onTap: onPressed,
@@ -724,14 +726,14 @@ class PageIndicatorPill extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.layers_outlined, size: 16, color: Color(0xFF1D1D1F)),
+                    Icon(Icons.layers_outlined, size: 16, color: BrandTokens.of(context).ink),
                     const SizedBox(width: 6),
                     Text(
                       '$current / $total',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF1D1D1F),
+                        color: BrandTokens.of(context).ink,
                       ),
                     ),
                   ],
@@ -817,7 +819,7 @@ Future<void> showCanvasMoreSheet({
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -828,8 +830,8 @@ Future<void> showCanvasMoreSheet({
   return showDialog<void>(
     context: context,
     builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(dialogContext).surface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400, maxHeight: 620),
@@ -935,13 +937,13 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
           padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Options',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF1D1D1F),
+                    color: BrandTokens.of(context).ink,
                   ),
                 ),
               ),
@@ -951,9 +953,9 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
   visualDensity: VisualDensity.standard,
   minimumSize: const Size(48, 48),
 ),
-                icon: const Icon(
+                icon: Icon(
                   Icons.close,
-                  color: Color(0xFF1D1D1F),
+                  color: BrandTokens.of(context).ink,
                   semanticLabel: 'Close options',
                 ),
                 onPressed: widget.onClose,
@@ -961,7 +963,7 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
             ],
           ),
         ),
-        const Divider(height: 1, color: Color(0xFFE3E3E6)),
+        Divider(height: 1, color: BrandTokens.of(context).line),
         Flexible(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -981,8 +983,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                         visualDensity: VisualDensity.standard,
                         minimumSize: const Size(0, 48),
                         alignment: Alignment.centerLeft,
-                        foregroundColor: const Color(0xFF1D1D1F),
-                        side: const BorderSide(color: Color(0xFFE3E3E6)),
+                        foregroundColor: BrandTokens.of(context).ink,
+                        side: BorderSide(color: BrandTokens.of(context).line),
                       ),
                       icon: const Icon(Icons.tune, size: 18),
                       label: Text(
@@ -1008,8 +1010,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                           visualDensity: VisualDensity.standard,
                           minimumSize: const Size(0, 48),
                           alignment: Alignment.centerLeft,
-                          foregroundColor: const Color(0xFF1D1D1F),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          foregroundColor: BrandTokens.of(context).ink,
+                          side: BorderSide(color: BrandTokens.of(context).line),
                         ),
                         icon: const Icon(Icons.layers_outlined, size: 18),
                         label: Text(
@@ -1019,19 +1021,19 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                     ),
                   ],
                   const SizedBox(height: 10),
-                  const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  Divider(height: 1, color: BrandTokens.of(context).line),
                   const SizedBox(height: 10),
                 ],
                 if (_hasNavigationSection) ...[
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Navigation',
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF1D1D1F),
+                            color: BrandTokens.of(context).ink,
                           ),
                         ),
                       ),
@@ -1044,7 +1046,7 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.standard,
                             minimumSize: const Size(64, 48),
-                            foregroundColor: const Color(0xFF283593),
+                            foregroundColor: BrandTokens.of(context).ink,
                           ),
                           icon: const Icon(Icons.bookmark_outline, size: 18),
                           label: Text('Bookmarks (${widget.bookmarkCount})'),
@@ -1064,8 +1066,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
                                 minimumSize: const Size(0, 48),
-                                foregroundColor: const Color(0xFF1D1D1F),
-                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                                foregroundColor: BrandTokens.of(context).ink,
+                                side: BorderSide(color: BrandTokens.of(context).line),
                               ),
                               icon: const Icon(Icons.fit_screen_outlined, size: 18),
                               label: const Text('Fit everything', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1085,8 +1087,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
                                 minimumSize: const Size(0, 48),
-                                foregroundColor: const Color(0xFF1D1D1F),
-                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                                foregroundColor: BrandTokens.of(context).ink,
+                                side: BorderSide(color: BrandTokens.of(context).line),
                               ),
                               icon: const Icon(Icons.u_turn_left, size: 18),
                               label: const Text('Previous view', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1109,8 +1111,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
                                 minimumSize: const Size(0, 48),
-                                foregroundColor: const Color(0xFF1D1D1F),
-                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                                foregroundColor: BrandTokens.of(context).ink,
+                                side: BorderSide(color: BrandTokens.of(context).line),
                               ),
                               icon: const Icon(Icons.crop_portrait, size: 18),
                               label: const Text('Fit page', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1129,8 +1131,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
                                 minimumSize: const Size(0, 48),
-                                foregroundColor: const Color(0xFF1D1D1F),
-                                side: const BorderSide(color: Color(0xFFE3E3E6)),
+                                foregroundColor: BrandTokens.of(context).ink,
+                                side: BorderSide(color: BrandTokens.of(context).line),
                               ),
                               icon: const Icon(Icons.swap_horiz, size: 18),
                               label: const Text('Fit width', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1165,25 +1167,25 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                         visualDensity: VisualDensity.compact,
                         contentPadding: EdgeInsets.zero,
                         title: Text(label),
-                        activeThumbColor: const Color(0xFF3F51B5),
+                        activeThumbColor: BrandTokens.of(context).ink,
                         value: value,
                         onChanged: (next) {
                           setState(() => assign(next));
                           handler(next);
                         },
                       ),
-                  const Divider(height: 12, color: Color(0xFFE3E3E6)),
+                  Divider(height: 12, color: BrandTokens.of(context).line),
                 ],
                 if (widget.onSelectToolPosition != null) ...[
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Tools for this canvas',
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF1D1D1F),
+                            color: BrandTokens.of(context).ink,
                           ),
                         ),
                       ),
@@ -1213,20 +1215,20 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                     },
                   ),
                   const SizedBox(height: 16),
-                  const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                  Divider(height: 1, color: BrandTokens.of(context).line),
                   const SizedBox(height: 12),
                 ],
-                const Text(
+                Text(
                   'Smoothing',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF1D1D1F),
+                    color: BrandTokens.of(context).ink,
                   ),
                 ),
                 Slider(
                   value: _smoothing,
-                  activeColor: const Color(0xFF3F51B5),
+                  activeColor: BrandTokens.of(context).ink,
                   onChanged: (value) {
                     setState(() => _smoothing = value);
                     widget.onSmoothingChanged(value);
@@ -1235,7 +1237,7 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Prediction'),
-                  activeThumbColor: const Color(0xFF3F51B5),
+                  activeThumbColor: BrandTokens.of(context).ink,
                   value: _prediction,
                   onChanged: (value) {
                     setState(() => _prediction = value);
@@ -1246,7 +1248,7 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Ink layer'),
-                    activeThumbColor: const Color(0xFF3F51B5),
+                    activeThumbColor: BrandTokens.of(context).ink,
                     value: _inkWanted,
                     onChanged: (value) {
                       setState(() => _inkWanted = value);
@@ -1265,8 +1267,8 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                         onPressed: widget.onExport,
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.standard,
-                          foregroundColor: const Color(0xFF1D1D1F),
-                          side: const BorderSide(color: Color(0xFFE3E3E6)),
+                          foregroundColor: BrandTokens.of(context).ink,
+                          side: BorderSide(color: BrandTokens.of(context).line),
                           minimumSize: const Size(120, 48),
                         ),
                         icon: const Icon(Icons.upload_file_outlined),
@@ -1325,8 +1327,8 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -1342,35 +1344,35 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE8EAF6),
+                      color: BrandTokens.of(context).desk,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.edit, color: Color(0xFF3F51B5), size: 20),
+                    child: Icon(Icons.edit, color: BrandTokens.of(context).ink, size: 20),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Pen detected',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF1D1D1F),
+                        color: BrandTokens.of(context).ink,
                       ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Tune how touch behaves while you draw. You can change these anytime in Settings.',
-                style: TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF5F6368)),
+                style: TextStyle(fontSize: 13, height: 1.4, color: BrandTokens.of(context).graphite),
               ),
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Palm rejection'),
                 subtitle: const Text('Ignore touch while your pen is active'),
-                activeThumbColor: const Color(0xFF3F51B5),
+                activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
                 onChanged: (value) async {
                   setState(() => _palmRejection = value);
@@ -1384,7 +1386,7 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Finger to pan'),
                 subtitle: const Text('Drag with one finger to pan the canvas'),
-                activeThumbColor: const Color(0xFF3F51B5),
+                activeThumbColor: BrandTokens.of(context).ink,
                 value: _fingerToPan,
                 onChanged: (value) async {
                   setState(() => _fingerToPan = value);
@@ -1406,7 +1408,7 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                       onPressed: () => Navigator.of(context).pop(),
                       style: FilledButton.styleFrom(
                         visualDensity: VisualDensity.standard,
-                        backgroundColor: const Color(0xFF3F51B5),
+                        backgroundColor: BrandTokens.of(context).ink,
                         minimumSize: const Size(88, 48),
                       ),
                       child: const Text('Done'),
@@ -1431,17 +1433,17 @@ class SelectModePopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    surfaceTintColor: Colors.white,
+    color: BrandTokens.of(context).surface,
+    surfaceTintColor: Colors.transparent,
     elevation: 6,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: Color(0xFFE3E3E6)),
+      side: BorderSide(color: BrandTokens.of(context).line),
     ),
     child: Padding(
       padding: const EdgeInsets.all(10),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Select with', style: DrawingStylePopover._label),
+        Text('Select with', style: DrawingStylePopover._label(context)),
         const SizedBox(height: 6),
         Row(mainAxisSize: MainAxisSize.min, children: [
           for (final (option, icon, label) in [
@@ -1461,9 +1463,9 @@ class SelectModePopover extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.standard,
                   minimumSize: const Size(48, 48),
-                  backgroundColor: option == mode ? const Color(0xFFE8EAF6) : null,
-                  foregroundColor: option == mode ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
-                  side: BorderSide(color: option == mode ? const Color(0xFF3F51B5) : const Color(0xFFE3E3E6)),
+                  backgroundColor: option == mode ? BrandTokens.of(context).desk : null,
+                  foregroundColor: option == mode ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
+                  side: BorderSide(color: option == mode ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
               ),
@@ -1495,31 +1497,31 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onDelete;
 
-  Widget _button(IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
+  Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
     style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
-    icon: Icon(icon, color: color ?? const Color(0xFF1D1D1F), semanticLabel: label),
+    icon: Icon(icon, color: color ?? BrandTokens.of(context).ink, semanticLabel: label),
     tooltip: tooltip,
     onPressed: onPressed,
   );
 
   @override
   Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    surfaceTintColor: Colors.white,
+    color: BrandTokens.of(context).surface,
+    surfaceTintColor: Colors.transparent,
     elevation: 6,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: Color(0xFFE3E3E6)),
+      side: BorderSide(color: BrandTokens.of(context).line),
     ),
     child: Padding(
       padding: const EdgeInsets.all(4),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        _button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone),
-        _button(Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut),
-        _button(Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy),
-        const SizedBox(height: 32, child: VerticalDivider(width: 9, color: Color(0xFFE3E3E6))),
-        _button(Icons.delete, 'Delete (Del)', 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
-          color: const Color(0xFFD93025)),
+        _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone),
+        _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut),
+        _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy),
+        SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line)),
+        _button(context, Icons.delete, 'Delete (Del)', 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
+          color: BrandTokens.of(context).danger),
       ]),
     ),
   );

@@ -178,13 +178,15 @@ String describePageDimensions(double widthMm, double heightMm) {
 }
 
 abstract final class PaperPalette {
+  static const darkCharcoal = 0xFF23262E;
+
   static const List<(String, int)> colors = [
     ('White', 0xFFFFFFFF),
     ('Warm cream', 0xFFFDF6E3),
     ('Soft gray', 0xFFF2F4F7),
     ('Pale blue', 0xFFEEF4FF),
     ('Pale green', 0xFFEEF7EE),
-    ('Dark charcoal', 0xFF23262E),
+    ('Dark charcoal', darkCharcoal),
   ];
 
   static const List<(String, int)> lineColors = [

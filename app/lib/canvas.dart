@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart' show IconData, Icons;
+import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
 import 'screens/paper_painter.dart';
@@ -11,6 +11,7 @@ import 'settings.dart';
 import 'src/rust/api.dart';
 import 'src/rust/scene.dart' as core;
 import 'src/rust/stroke.dart';
+import 'theme/brand.dart';
 
 class TilePictures {
   final Map<BigInt, ui.Picture> _pictures = {};
@@ -21,6 +22,9 @@ class TilePictures {
 
   /// Current viewport bounds in logical pixels, synced before [paint].
   ui.Size viewport = ui.Size.zero;
+
+  /// The theme's desk color, shown behind page sheets.
+  ui.Color deskColor = BrandTokens.light.desk;
 
   /// Physical page size in millimeters for fixed-page rulings.
   double pageWidthMm = 210.0;
@@ -150,14 +154,14 @@ class TilePictures {
 
     // Pass 1: neutral desk backdrop.
     if (viewportRect != null) {
-      canvas.drawRect(viewportRect, ui.Paint()..color = pagedDeskColor);
+      canvas.drawRect(viewportRect, ui.Paint()..color = deskColor);
     }
 
     // Pass 2: faint (~32%) ink overflow layer for pages that extend outside page edges.
     for (final page in frame.pages) {
       if (!page.hasOverflow && page.activeTransform == null) continue;
       final dark = isDarkPaper(page.paper.paperColor);
-      canvas.saveLayer(viewportRect, ui.Paint()..color = const ui.Color(0x52FFFFFF));
+      canvas.saveLayer(viewportRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
       _paintTiles(canvas, page.tiles);
       _paintActive(
         canvas,
@@ -177,8 +181,8 @@ class TilePictures {
       if (rect.isEmpty) continue;
       final dark = isDarkPaper(page.paper.paperColor);
 
-      canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = const ui.Color(0x120F172A));
-      canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = const ui.Color(0x0D0F172A));
+      canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07));
+      canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
 
       canvas.save();
       canvas.clipRect(rect);
@@ -204,7 +208,7 @@ class TilePictures {
       canvas.drawRect(
         rect,
         ui.Paint()
-          ..color = dark ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2)
+          ..color = pageEdgeColor(darkPaper: dark)
           ..style = ui.PaintingStyle.stroke
           ..strokeWidth = 1.0,
       );
@@ -222,7 +226,7 @@ class TilePictures {
         path.lineTo(outline[i], outline[i + 1]);
       }
       path.close();
-      canvas.drawPath(path, ui.Paint()..color = const ui.Color(0x0D3F51B5));
+      canvas.drawPath(path, ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
       _dashed(canvas, path);
     }
     final b = selection.bounds;
@@ -264,7 +268,7 @@ class TilePictures {
   static final _icons = <IconData, TextPainter>{};
 
   static void _handle(ui.Canvas canvas, ui.Offset at, double radius, IconData? icon) {
-    canvas.drawCircle(at, radius, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+    canvas.drawCircle(at, radius, ui.Paint()..color = Colors.white);
     canvas.drawCircle(at, radius, ui.Paint()
       ..color = selectionColor
       ..style = ui.PaintingStyle.stroke
@@ -273,7 +277,7 @@ class TilePictures {
     final text = _icons.putIfAbsent(icon, () => TextPainter(
       text: TextSpan(text: String.fromCharCode(icon.codePoint),
         style: TextStyle(fontFamily: icon.fontFamily, package: icon.fontPackage, fontSize: 18,
-          color: const ui.Color(0xFF283593))),
+          color: selectionColor)),
       textDirection: TextDirection.ltr,
     )..layout());
     text.paint(canvas, at - ui.Offset(text.width / 2, text.height / 2));
@@ -297,8 +301,6 @@ class TilePictures {
   }
 }
 
-/// The app's selected-state indigo, used for the selection outline, box and handles.
-const selectionColor = ui.Color(0xFF3F51B5);
 
 /// How far above the selection box the rotate handle sits; the core's `ROTATE_HANDLE_PX`.
 const selectionRotateHandle = 40.0;

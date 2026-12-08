@@ -21,6 +21,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/theme/brand.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;
@@ -294,7 +295,7 @@ void main() {
     final data = await _rasterize(128, 96, (canvas) => pictures.paint(canvas, frame));
     expect(_rgbAt(data, 128, 40, 40), DrawingPresets.darkInk & 0xFFFFFF, reason: 'interior ink 100%');
     final gapPixel = _rgbAt(data, 128, 62, 40);
-    final deskPixel = pagedDeskColor.toARGB32() & 0xFFFFFF;
+    final deskPixel = BrandTokens.light.desk.toARGB32() & 0xFFFFFF;
     expect(gapPixel, isNot(deskPixel), reason: 'overflow shows in desk gap');
     expect(gapPixel & 0xFF, greaterThan(0x60), reason: 'overflow is faded rather than full dark ink');
     expect(gapPixel & 0xFF, lessThan(deskPixel & 0xFF), reason: 'overflow darkens desk backdrop');

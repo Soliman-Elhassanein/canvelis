@@ -1,6 +1,13 @@
-# Canvelis
+<p align="center">
+  <img src="brand/logo-animated.svg" width="120" alt="">
+</p>
 
-**Handwriting and drawing on a canvas with no edges, that you can zoom into forever.**
+<h1 align="center"><img src="brand/wordmark.svg" height="56" alt="Canvelis"></h1>
+
+<p align="center"><em><strong>Write past the edge.</strong></em><br>
+Every page has room around it, and every canvas goes deeper.</p>
+
+Handwriting and drawing on pages or on a canvas with no edges, that you can zoom into forever.
 
 [Download](https://github.com/Soliman-Elhassanein/canvelis/releases/latest) ·
 [Report a problem](https://github.com/Soliman-Elhassanein/canvelis/issues) ·
