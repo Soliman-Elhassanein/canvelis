@@ -363,14 +363,12 @@ class DrawingStylePopover extends StatelessWidget {
                                 color: Color(value),
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: Color(value).computeLuminance() > 0.85
-                                      ? BrandTokens.of(context).graphite
-                                      : Colors.black.withValues(alpha: 0.14),
+                                  color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
                                   width: 1.5,
                                 ),
                                 boxShadow: value == color
                                     ? [
-                                        BoxShadow(color: Colors.white, spreadRadius: 2),
+                                        BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
                                         BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
                                       ]
                                     : null,

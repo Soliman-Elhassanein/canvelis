@@ -500,12 +500,12 @@ class _ColorSwatchTarget extends StatelessWidget {
                   color: color,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: light ? BrandTokens.of(context).graphite : Colors.black.withValues(alpha: 0.2),
+                    color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
                     width: 1.5,
                   ),
                   boxShadow: selected
                       ? [
-                          BoxShadow(color: Colors.white, spreadRadius: 2),
+                          BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
                           BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
                         ]
                       : null,
