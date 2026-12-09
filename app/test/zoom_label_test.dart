@@ -4,9 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 // Every readout shape from the table test in app/rust/src/readout.rs.
 const _readouts = [
-  '1×', '-1×', '1.1×', '-1.1×', '2×', '-2×', '12.3×', '-12.3×', '999×', '-999.9×', '1000×',
-  '-1000×', '1×10³', '-1×10³', '2.5×10³', '-2.5×10³', '1×10⁴', '-1×10⁴', '1×10¹⁰⁰', '-1×10¹⁰⁰',
-  '3×10⁴⁸¹⁶', '-3×10⁴⁸¹⁶',
+  '1×', '1.1×', '1/1.1×', '2×', '1/2×', '12.3×', '1/12.3×', '999×', '1/999.9×', '1000×',
+  '1×10³', '1×10⁻³', '2.5×10³', '4×10⁻⁴', '1×10⁴', '1×10⁻⁴', '1×10¹⁰⁰', '1×10⁻¹⁰⁰',
+  '3×10⁴⁸¹⁶', '3.3×10⁻⁴⁸¹⁷',
 ];
 
 final _superscript = RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]');
@@ -14,8 +14,8 @@ final _superscript = RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]');
 void main() {
   test('splits base and exponent', () {
     expect(splitZoomReadout('2.5×10³'), ('2.5×10', '3'));
-    expect(splitZoomReadout('-3×10⁴⁸¹⁶'), ('-3×10', '4816'));
-    expect(splitZoomReadout('-12.3×'), ('-12.3×', ''));
+    expect(splitZoomReadout('3.3×10⁻⁴⁸¹⁷'), ('3.3×10', '-4817'));
+    expect(splitZoomReadout('1/12.3×'), ('1/12.3×', ''));
   });
 
   testWidgets('no superscript code point reaches the text engine', (tester) async {

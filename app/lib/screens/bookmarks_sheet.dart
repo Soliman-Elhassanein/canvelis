@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api.dart' as core;
 import '../theme/brand.dart';
+import '../theme/zoom_label.dart';
 
 /// The bookmarks list in the inspector's View section: save, rename, delete and jump.
 Widget bookmarksSection({
@@ -274,7 +275,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                       color: BrandTokens.of(context).desk,
                                       borderRadius: BorderRadius.circular(6),
                                     ),
-                                    child: Text(
+                                    child: ZoomLabel(
                                       item.zoomLabel,
                                       style: TextStyle(
                                         fontSize: 11,

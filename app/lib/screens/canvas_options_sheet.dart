@@ -312,7 +312,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
                   ),
                   subtitle: Text(
-                    'Off uses -10× to 16× zoom. On unlocks unlimited zoom.',
+                    'Off uses 1/10× to 16× zoom. On unlocks unlimited zoom.',
                     style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
                   ),
                   activeThumbColor: BrandTokens.of(context).ink,

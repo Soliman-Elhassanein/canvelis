@@ -10,10 +10,10 @@ core.ZoomGaugeOut _gauge(double current, {double? min, double? max, List<double>
     core.ZoomGaugeOut(currentLog10: current, minLog10: min, maxLog10: max, atMin: false,
       bookmarkLog10: Float64List.fromList(flags));
 
-Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, core.ZoomGaugeOut? gauge}) async {
+Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, core.ZoomGaugeOut? gauge, Size size = const Size(800, 700), String readout = '4.2×'}) async {
   final calls = <Object>[];
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(800, 700);
+  tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     theme: CanvelisTheme.light(),
@@ -21,7 +21,7 @@ Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, cor
       alignment: Alignment.centerRight,
       child: DepthGauge(
         height: 460,
-        readout: '4.2×',
+        readout: readout,
         gauge: gauge ?? _gauge(0.62, flags: [0.2, 6.0]),
         bookmarkNames: const ['Near', 'Deep'],
         pageCount: pages,
@@ -42,7 +42,7 @@ Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, cor
 
 void main() {
   test('tick labels use the readout notation', () {
-    expect(DepthGauge.tickLabel(-1), '-10×');
+    expect(DepthGauge.tickLabel(-1), '1/10×');
     expect(DepthGauge.tickLabel(0), '1×');
     expect(DepthGauge.tickLabel(1.2041), '16×');
     expect(DepthGauge.tickLabel(6), '1×10⁶');
@@ -72,6 +72,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
     await tester.tap(find.byKey(const ValueKey('gauge-minimap-handle')));
     expect(calls, ['flag 1', 'add', 'minimap']);
+  });
+
+  testWidgets('zoom-out labels fit phone, tablet and desktop widths', (tester) async {
+    for (final size in [const Size(375, 740), const Size(820, 1180), const Size(1440, 900)]) {
+      await _pump(tester, size: size, gauge: _gauge(-4816.48), readout: '3.3×10⁻⁴⁸¹⁷');
+      expect(find.text('1/10×'), findsOneWidget);
+      expect(find.text('-4817'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('on Pages the marker reads current / N, numbers jump, and dragging steps pages', (tester) async {
