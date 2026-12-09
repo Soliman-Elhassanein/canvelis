@@ -798,11 +798,12 @@ void main() {
         ToolPosition.bottom,
         ToolPosition.right,
       ]) {
-        await tester.runAsync(() => store.save(settings.copyWith(defaultToolPosition: dockPos)));
+        final dockStore = SettingsStore(directory: settingsDir.path);
+        await tester.runAsync(() => dockStore.save(settings.copyWith(defaultToolPosition: dockPos)));
         await tester.pumpWidget(CanvelisApp(
           key: UniqueKey(),
           initialSettings: settings.copyWith(defaultToolPosition: dockPos),
-          settingsStore: store,
+          settingsStore: dockStore,
           previewCache: PreviewCache(cacheDirectory: cacheDir.path),
           trashStore: TrashStore(),
           journalDirectory: journalDir.path,
