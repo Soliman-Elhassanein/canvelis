@@ -131,12 +131,17 @@ class UpdateService {
     if (kind == InstallKind.development) return _set(const UpdateNotAvailableHere());
     if (_busy) return status.value;
     _busy = true;
+    final previous = status.value;
     _set(const UpdateChecking());
     try {
       final result = await _fetchLatest().timeout(checkBudget);
       if (!manual) {
         final state = stateStore.loadSync();
         stateStore.saveSync(state.copyWith(lastCheck: _clock(), checkCount: state.checkCount + 1));
+      }
+      if (!manual && result is UpdateAvailable && result.skippedAfterFailure) {
+        _set(previous);
+        return result;
       }
       return _set(result);
     } on TimeoutException {
@@ -164,7 +169,8 @@ class UpdateService {
       _latest = list;
       if (compareVersions(list.version, runningVersion) <= 0) return const UpdateUpToDate();
       final ready = stateStore.loadSync().ready;
-      if (ready != null && ready.version == list.version && File(ready.path).existsSync()) {
+      if (ready != null && ready.package == kind.package?.wireName &&
+          ready.version == list.version && File(ready.path).existsSync()) {
         return UpdateReady(list.version, list.notesUrl, ready.path);
       }
       final skipped = stateStore.loadSync().rolledBack.contains(list.version);
@@ -209,8 +215,12 @@ class UpdateService {
     if (latest == null || file == null) return status.value;
     if (_busy) return status.value;
     _busy = true;
-    final name = Uri.decodeComponent(file.url.pathSegments.last);
-    final finalPath = '$downloadFolder/$name.download';
+    final name = file.url.pathSegments.last;
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$').hasMatch(name)) {
+      _busy = false;
+      return _set(const UpdateFailed(UpdateProblem.unverified));
+    }
+    final finalPath = '$downloadFolder/$name${kind.selfUpdating ? '.download' : ''}';
     final part = File('$finalPath.part');
     try {
       Directory(downloadFolder).createSync(recursive: true);

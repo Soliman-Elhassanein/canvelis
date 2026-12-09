@@ -103,6 +103,7 @@ class UpdateInstaller {
   }
 
   Future<bool> _apply(ReadyUpdate ready, {required bool relaunch}) async {
+    if (ready.package != kind.package?.wireName) return false;
     if (!File(ready.path).existsSync() && !Directory(ready.path).existsSync()) {
       stateStore.saveSync(stateStore.loadSync().copyWith(clearReady: true));
       return false;

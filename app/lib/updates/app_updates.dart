@@ -6,15 +6,17 @@ import 'package:flutter/foundation.dart';
 import '../local_store_web.dart' if (dart.library.io) '../local_store_io.dart' as platform;
 import 'install_kind.dart';
 import 'update_installer.dart';
+import 'update_platform.dart';
 import 'update_service.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
 
 /// The app's one entry point to updates: start-up checks, the daily check, install on close.
 class AppUpdates {
-  AppUpdates._(this.kind, this.service, this.installer);
+  AppUpdates(this.service, this.installer, {this.androidInstaller});
 
-  final InstallKind kind;
+  InstallKind get kind => service.kind;
+  final String? androidInstaller;
   final UpdateService service;
   final UpdateInstaller installer;
 
@@ -29,7 +31,13 @@ class AppUpdates {
   /// Call first in `main()`. Returns null when this build has nowhere to keep update state, and
   /// `exitNow` when an update or a rollback just took over and this process must end.
   static Future<(AppUpdates?, StartAction)> start() async {
-    final data = platform.dataDirectory();
+    final androidPaths = Platform.isAndroid
+        ? await androidUpdates.invokeMapMethod<String, String>('directories')
+        : null;
+    final androidInstaller = Platform.isAndroid
+        ? await androidUpdates.invokeMethod<String>('installSource')
+        : null;
+    final data = androidPaths?['data'] ?? platform.dataDirectory();
     if (data == null) return (null, StartAction.carryOn);
     final paths = InstallPaths.current();
     final kind = detectInstallKind(InstallFacts(
@@ -37,15 +45,24 @@ class AppUpdates {
       executablePath: paths.executable,
       isDevelopmentBuild: source.isDevelopmentBuild,
       appImagePath: paths.appImage,
+      androidInstaller: androidInstaller,
       localAppData: Platform.environment['LOCALAPPDATA'],
       canWrite: _canWrite,
     ));
     final store = UpdateStateStore('$data/updates');
     final installer = UpdateInstaller(kind: kind, stateStore: store, paths: paths);
     final action = await installer.onStart();
-    final downloads = kind == InstallKind.linuxAppImage ? File(paths.appImage!).parent.path : store.folder;
+    final home = Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
+    final downloads = switch (kind) {
+      InstallKind.androidGithub => '${androidPaths!['cache']}/updates',
+      InstallKind.linuxAppImage => File(paths.appImage!).parent.path,
+      InstallKind.linuxDeb || InstallKind.linuxReadOnly ||
+      InstallKind.windowsMachine || InstallKind.windowsPortable when home != null =>
+        '$home/Downloads/Canvelis',
+      _ => store.folder,
+    };
     final service = UpdateService(kind: kind, stateStore: store, downloadFolder: downloads);
-    return (AppUpdates._(kind, service, installer), action);
+    return (AppUpdates(service, installer, androidInstaller: androidInstaller), action);
   }
 
   static bool _canWrite(String folder) {
@@ -80,11 +97,37 @@ class AppUpdates {
     await installer.onCleanExit();
   }
 
-  /// One-time notes for the Desk; each is cleared once read.
-  ({String? updatedTo, String? rolledBackFrom}) takeNotes() {
+  Future<void> checkManually() async {
+    final result = await service.check(manual: true);
+    if (autoUpdate && service.shouldInstallAutomatically(result)) {
+      await service.download();
+    }
+  }
+
+  Future<bool> installAvailable() async {
+    if (kind == InstallKind.store) {
+      final url = androidInstaller == 'com.huawei.appmarket'
+          ? 'appmarket://details?id=com.canvelis.canvelis'
+          : 'market://details?id=com.canvelis.canvelis';
+      return openUpdateTarget(url);
+    }
+    final result = await service.download();
+    if (result is! UpdateReady || kind.selfUpdating) return true;
+    return openDownloadedUpdate(kind, result.path);
+  }
+
+  String? takeUpdatedVersion() {
     final state = stateStore.loadSync();
-    if (state.justUpdatedTo == null && state.rolledBackFrom == null) return (updatedTo: null, rolledBackFrom: null);
-    stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true, clearRolledBackFrom: true));
-    return (updatedTo: state.justUpdatedTo, rolledBackFrom: state.rolledBackFrom);
+    if (state.justUpdatedTo == null) return null;
+    stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true));
+    return state.justUpdatedTo;
+  }
+
+  bool takeAvailabilityNotice(UpdateAvailable available) {
+    if (autoUpdate || !kind.selfUpdating || available.skippedAfterFailure) return false;
+    final state = stateStore.loadSync();
+    if (state.noticeShownFor == available.version) return false;
+    stateStore.saveSync(state.copyWith(noticeShownFor: available.version));
+    return true;
   }
 }

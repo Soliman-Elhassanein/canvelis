@@ -42,6 +42,7 @@ import 'theme/zoom_route.dart';
 import 'trash_store.dart';
 import 'updates/app_updates.dart';
 import 'updates/update_installer.dart' show StartAction;
+import 'updates/update_source.dart' show failUpdateTestStart;
 
 String? launchCanvasPath(List<String> args) =>
     args.isNotEmpty && args.first.isNotEmpty ? args.first : null;
@@ -50,6 +51,7 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
+  if (failUpdateTestStart) exit(1);
   await RustLib.init();
   final path = launchCanvasPath(args);
   if (path != null) {
@@ -570,6 +572,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       rootPath: folder,
       initialFolder: _currentFolder ?? folder,
       settings: _settings,
+      updates: widget.updates,
       previewCache: widget.previewCache,
       trashStore: widget.trashStore,
       refreshToken: _refreshToken,

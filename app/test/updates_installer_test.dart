@@ -55,6 +55,20 @@ void main() {
       expect(launched, isEmpty, reason: 'the user closed the app on purpose; it does not reopen itself');
     });
 
+    test('an update downloaded by another install type cannot replace the AppImage', () async {
+      const version = '0.3.0';
+      store.saveSync(UpdateState(
+        ready: ReadyUpdate(version: version, package: 'linux-deb', path: '$appImage.download', sha256: 'x'),
+      ));
+      final current = installer(InstallKind.linuxAppImage, paths, '0.2.0');
+      expect(await current.onStart(), StartAction.carryOn);
+      await current.onCleanExit();
+      expect(File(appImage).readAsStringSync(), 'version A');
+      expect(File('$appImage.prev').existsSync(), isFalse);
+      expect(store.loadSync().pending, isNull);
+      expect(launched, isEmpty);
+    });
+
     test('the first frame proves the update: the old copy goes and the note is set', () async {
       await installer(InstallKind.linuxAppImage, paths, '0.2.0').onCleanExit();
       final next = installer(InstallKind.linuxAppImage, paths, '0.3.0');

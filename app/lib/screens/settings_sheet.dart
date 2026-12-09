@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 import '../theme/wordmark.dart';
+import '../updates/app_updates.dart';
+import '../updates/install_kind.dart';
+import '../updates/update_platform.dart';
+import '../updates/update_service.dart';
+import '../updates/update_source.dart' show isTestUpdateSource;
 import 'first_run.dart';
 
 /// Opens Settings as a full-screen dialog on phones (< 600 px) and a centered dialog on wider screens.
@@ -12,9 +17,11 @@ Future<void> showSettingsSheet({
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
+  AppUpdates? updates,
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
+    updates: updates,
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
@@ -49,6 +56,7 @@ class SettingsSheetContent extends StatefulWidget {
   const SettingsSheetContent({
     super.key,
     required this.initialSettings,
+    this.updates,
     required this.viewportWidth,
     required this.onSettingsChanged,
     required this.onPickFolder,
@@ -56,6 +64,7 @@ class SettingsSheetContent extends StatefulWidget {
   });
 
   final DeviceSettings initialSettings;
+  final AppUpdates? updates;
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
@@ -71,6 +80,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   int _saveSeq = 0;
   bool _busy = false;
   String? _error;
+  String? _updateError;
 
   Future<void> _save(DeviceSettings next) async {
     final seq = ++_saveSeq;
@@ -279,10 +289,156 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                   'Every page has room around it, and every canvas goes deeper.',
                   style: TextStyle(fontSize: 13, height: 1.45, color: t.graphite),
                 ),
+                if (widget.updates case final updates?) ...[
+                  const SizedBox(height: 20),
+                  ValueListenableBuilder(
+                    valueListenable: updates.status,
+                    builder: (context, status, _) => _buildUpdates(updates, status),
+                  ),
+                ],
               ],
             ),
           ),
         ),
+      ],
+    );
+  }
+
+  Future<void> _installUpdate(AppUpdates updates) async {
+    setState(() => _updateError = null);
+    final opened = await updates.installAvailable();
+    if (!mounted || opened) return;
+    final status = updates.status.value;
+    setState(() {
+      _updateError = switch (status) {
+        UpdateReady(:final path) when updates.kind == InstallKind.linuxDeb =>
+          'Open the downloaded file at $path, or run ${_debInstallCommand(path)}.',
+        UpdateReady() when updates.kind == InstallKind.androidGithub =>
+          'Allow installs from Canvelis, then tap Update again.',
+        UpdateReady(:final path) => 'Open the downloaded file at $path.',
+        _ => "Couldn’t open the update.",
+      };
+    });
+  }
+
+  String _debInstallCommand(String path) {
+    final quoted = path.replaceAll("'", "'\\''");
+    return "sudo apt install '$quoted'";
+  }
+
+  Widget _buildUpdates(AppUpdates updates, UpdateStatus status) {
+    final kind = updates.kind;
+    final development = kind == InstallKind.development;
+    final checking = status is UpdateChecking;
+    final busy = checking || status is UpdateDownloading;
+    final notes = switch (status) {
+      UpdateAvailable(skippedAfterFailure: false, :final notesUrl) => notesUrl,
+      UpdateReady(:final notesUrl) => notesUrl,
+      _ => null,
+    };
+    final message = _updateError ?? switch (status) {
+      _ when development => 'Updates aren’t available for development builds.',
+      UpdateUpToDate() => 'Canvelis is up to date.',
+      UpdateAvailable(:final version, skippedAfterFailure: true) =>
+        'Version $version was skipped because it couldn’t start.',
+      UpdateAvailable(:final version) => 'Version $version is available.',
+      UpdateReady(:final version) when kind.selfUpdating =>
+        'Version $version is ready. It installs when Canvelis closes.',
+      UpdateReady(:final version) => 'Version $version is ready to open.',
+      UpdateDownloading(:final version, :final fraction) =>
+        'Downloading $version… ${(fraction * 100).round()}%',
+      UpdateFailed(:final problem, :final neededBytes) => switch (problem) {
+        UpdateProblem.offline => 'Couldn’t check for updates. You’re offline.',
+        UpdateProblem.unavailable => 'Couldn’t check for updates. Try again later.',
+        UpdateProblem.unverified => 'Couldn’t verify the update, so it wasn’t installed.',
+        UpdateProblem.noSpace =>
+          'Not enough space for the update (needs ${((neededBytes ?? 0) / 1000000).ceil()} MB).',
+      },
+      _ => '',
+    };
+    final actionLabel = switch (status) {
+      UpdateAvailable(skippedAfterFailure: true) => 'Try again',
+      UpdateAvailable() when kind.selfUpdating => 'Install when Canvelis closes',
+      UpdateAvailable() when kind == InstallKind.store => 'Open store',
+      UpdateAvailable() when kind == InstallKind.androidGithub => 'Update',
+      UpdateReady() when kind == InstallKind.androidGithub => 'Update',
+      UpdateAvailable() => 'Download update',
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          development ? 'Development build' : 'Version ${updates.service.runningVersion}',
+          key: const Key('settings-version'),
+        ),
+        if (isTestUpdateSource) const Text('Test update source'),
+        if (message.isNotEmpty)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(message, key: const Key('settings-update-status')),
+            ),
+          ),
+        if (status case UpdateDownloading(:final fraction))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: LinearProgressIndicator(value: fraction),
+          ),
+        if (notes != null)
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: () async {
+              final opened = await openUpdateTarget(notes.toString());
+              if (mounted && !opened) setState(() => _updateError = 'Couldn’t open the release notes.');
+            },
+            child: const Text("What's new"),
+          ),
+        if (!development)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (actionLabel != null)
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                  onPressed: () => _installUpdate(updates),
+                  child: Text(actionLabel),
+                ),
+              OutlinedButton(
+                key: const Key('settings-check-updates'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                onPressed: busy ? null : () {
+                  setState(() => _updateError = null);
+                  updates.checkManually();
+                },
+                child: checking
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                          SizedBox(width: 8),
+                          Text('Checking…'),
+                        ],
+                      )
+                    : const Text('Check for updates'),
+              ),
+            ],
+          ),
+        if (kind.selfUpdating) ...[
+          const SizedBox(height: 12),
+          SwitchListTile(
+            key: const Key('settings-auto-update'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Install updates automatically'),
+            subtitle: const Text('Updates download in the background and install when Canvelis closes.'),
+            value: _settings.autoUpdate,
+            onChanged: (value) => _save(_settings.copyWith(autoUpdate: value)),
+          ),
+        ],
+        if (kind == InstallKind.androidGithub && status is UpdateAvailable)
+          const Text('Android will ask you to confirm the update.'),
       ],
     );
   }

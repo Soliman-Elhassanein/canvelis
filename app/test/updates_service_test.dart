@@ -158,9 +158,13 @@ void main() {
 
     test('a rolled-back version is offered, but never installed automatically', () async {
       store.saveSync(const UpdateState(rolledBack: ['0.3.0']));
-      final result = await service().check();
+      final updater = service();
+      final result = await updater.check();
       expect((result as UpdateAvailable).skippedAfterFailure, isTrue);
-      expect(service().shouldInstallAutomatically(result), isFalse);
+      expect(updater.status.value, isA<UpdateIdle>());
+      expect(updater.shouldInstallAutomatically(result), isFalse);
+      await updater.check(manual: true);
+      expect((updater.status.value as UpdateAvailable).skippedAfterFailure, isTrue);
     });
 
     test('copies that cannot update themselves are never installed automatically', () async {

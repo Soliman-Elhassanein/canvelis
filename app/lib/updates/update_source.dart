@@ -6,6 +6,8 @@ const appVersion = String.fromEnvironment('CANVELIS_VERSION');
 bool get isDevelopmentBuild => appVersion.isEmpty;
 
 const _testBuild = String.fromEnvironment('CANVELIS_UPDATE_TEST') == '1';
+const failUpdateTestStart =
+    _testBuild && String.fromEnvironment('CANVELIS_UPDATE_TEST_FAIL_START') == '1';
 const _testUrl = String.fromEnvironment('CANVELIS_UPDATE_URL');
 const _testPublicKey = String.fromEnvironment('CANVELIS_UPDATE_PUBKEY');
 

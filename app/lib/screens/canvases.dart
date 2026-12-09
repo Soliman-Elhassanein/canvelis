@@ -9,6 +9,9 @@ import '../previews.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import '../trash_store.dart';
+import '../updates/app_updates.dart';
+import '../updates/update_platform.dart';
+import '../updates/update_service.dart';
 import 'command_bar.dart';
 import 'folder_picker.dart';
 import 'settings_sheet.dart';
@@ -30,6 +33,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.onSettingsChanged,
     required this.onPickFolder,
     required this.onRootMissing,
+    this.updates,
     this.previewCache,
     this.trashStore,
     this.initialFolder,
@@ -46,6 +50,7 @@ class CanvasesScreen extends StatefulWidget {
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
   final VoidCallback onRootMissing;
+  final AppUpdates? updates;
   final PreviewCache? previewCache;
   final TrashStore? trashStore;
   final String? initialFolder;
@@ -87,13 +92,19 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _deskFocus.requestFocus();
+      if (!mounted) return;
+      _deskFocus.requestFocus();
+      scheduleMicrotask(() {
+        if (mounted) _showUpdateNotice();
+      });
     });
+    widget.updates?.status.addListener(_showUpdateNotice);
     unawaited(_loadCurrentFolder(showSpinner: true));
   }
 
   @override
   void dispose() {
+    widget.updates?.status.removeListener(_showUpdateNotice);
     _searchController.dispose();
     _searchFocusNode.dispose();
     _deskFocus.dispose();
@@ -219,6 +230,34 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
+  void _showUpdateNotice() {
+    final updates = widget.updates;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (updates == null || messenger == null || ModalRoute.of(context)?.isCurrent != true) return;
+    final version = updates.takeUpdatedVersion();
+    if (version != null) {
+      messenger.showSnackBar(SnackBar(
+        key: const Key('update-done-note'),
+        content: Text('Updated to $version'),
+        action: SnackBarAction(
+          label: "What's new",
+          onPressed: () => openUpdateTarget(releaseNotes(version).toString()),
+        ),
+      ));
+    }
+    final status = updates.status.value;
+    if (status is UpdateAvailable && updates.takeAvailabilityNotice(status)) {
+      messenger.showSnackBar(SnackBar(
+        key: const Key('update-available-note'),
+        content: Text('Canvelis ${status.version} is available'),
+        action: SnackBarAction(
+          label: 'Update',
+          onPressed: () => updates.installAvailable(),
+        ),
+      ));
+    }
+  }
+
   Future<void> _openSettings(double width) async {
     await showSettingsSheet(
       context: context,
@@ -226,7 +265,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       viewportWidth: width,
       onSettingsChanged: widget.onSettingsChanged,
       onPickFolder: widget.onPickFolder,
+      updates: widget.updates,
     );
+    if (mounted) _showUpdateNotice();
   }
 
   Future<void> _promptNewFolder() async {

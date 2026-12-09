@@ -1,5 +1,11 @@
 package com.canvelis.canvelis
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -44,6 +50,58 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/updates")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "installSource" -> {
+                            val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                packageManager.getInstallSourceInfo(packageName).installingPackageName
+                            } else {
+                                installerBeforeAndroid11()
+                            }
+                            result.success(installer)
+                        }
+                        "directories" -> result.success(mapOf(
+                            "data" to filesDir.path,
+                            "cache" to cacheDir.path,
+                        ))
+                        "canInstall" -> result.success(canInstallUpdates())
+                        "openInstallSettings" -> {
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.fromParts("package", packageName, null)))
+                            result.success(null)
+                        }
+                        "installApk" -> {
+                            check(canInstallUpdates())
+                            val file = File(call.arguments as String).canonicalFile
+                            require(file.parentFile == File(cacheDir, "updates").canonicalFile)
+                            require(file.extension == "apk" && file.isFile)
+                            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                            result.success(null)
+                        }
+                        "openUrl" -> {
+                            val uri = Uri.parse(call.arguments as String)
+                            val intent = Intent(Intent.ACTION_VIEW, uri)
+                            when (uri.scheme) {
+                                "market" -> intent.setPackage("com.android.vending")
+                                "appmarket" -> intent.setPackage("com.huawei.appmarket")
+                                "https" -> Unit
+                                else -> error("Unsupported update link")
+                            }
+                            startActivity(intent)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("update_platform", error.message, null)
+                }
+            }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ink_layer")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -70,6 +128,13 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun installerBeforeAndroid11(): String? =
+        packageManager.getInstallerPackageName(packageName)
+
+    private fun canInstallUpdates(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
