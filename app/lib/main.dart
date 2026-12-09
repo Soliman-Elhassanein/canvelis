@@ -40,12 +40,18 @@ import 'src/rust/frb_generated.dart';
 import 'theme/brand.dart';
 import 'theme/zoom_route.dart';
 import 'trash_store.dart';
+import 'updates/app_updates.dart';
+import 'updates/update_installer.dart' show StartAction;
+import 'updates/update_source.dart' show failUpdateTestStart;
 
 String? launchCanvasPath(List<String> args) =>
     args.isNotEmpty && args.first.isNotEmpty ? args.first : null;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final (updates, startAction) = await AppUpdates.start();
+  if (startAction == StartAction.exitNow) exit(0);
+  if (failUpdateTestStart) exit(1);
   await RustLib.init();
   final path = launchCanvasPath(args);
   if (path != null) {
@@ -54,11 +60,13 @@ Future<void> main(List<String> args) async {
   }
   final store = SettingsStore();
   final settings = await store.load();
+  updates?.autoUpdate = settings.autoUpdate;
   final messenger = GlobalKey<ScaffoldMessengerState>();
   runApp(CanvelisApp(
     initialSettings: settings,
     settingsStore: store,
     messenger: messenger,
+    updates: updates,
   ));
 }
 
@@ -223,6 +231,7 @@ class CanvelisApp extends StatefulWidget {
     this.journalDirectory,
     this.trashStore,
     this.inkLayer = true,
+    this.updates,
   });
 
   final DeviceSettings initialSettings;
@@ -236,6 +245,9 @@ class CanvelisApp extends StatefulWidget {
   final String? journalDirectory;
   final TrashStore? trashStore;
   final bool inkLayer;
+
+  /// Checks for and installs updates; null in tests and builds that keep no app data.
+  final AppUpdates? updates;
 
   @override
   State<CanvelisApp> createState() => _CanvelisAppState();
@@ -260,6 +272,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
   /// Where the open canvas came from on the Desk, so it can zoom out of and back into that sheet.
   Rect? _zoomOrigin;
 
+  AppLifecycleListener? _exitListener;
+
   @override
   void initState() {
     super.initState();
@@ -267,6 +281,20 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (folder != null && folder.isNotEmpty) {
       _rootMissing = !_isFolderReadable(folder);
     }
+    final updates = widget.updates;
+    if (updates != null) {
+      _exitListener = AppLifecycleListener(onExitRequested: () async {
+        await updates.onExit();
+        return ui.AppExitResponse.exit;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => updates.onFirstFrame());
+    }
+  }
+
+  @override
+  void dispose() {
+    _exitListener?.dispose();
+    super.dispose();
   }
 
   Future<String?> _pickFolder() {
@@ -338,6 +366,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         setState(() {
           final rootChanged = updated.canvasFolder != _settings.canvasFolder;
           _settings = updated;
+          widget.updates?.autoUpdate = updated.autoUpdate;
           if (rootChanged) {
             _currentFolder = updated.canvasFolder;
             _rootMissing = false;
@@ -543,6 +572,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       rootPath: folder,
       initialFolder: _currentFolder ?? folder,
       settings: _settings,
+      updates: widget.updates,
       previewCache: widget.previewCache,
       trashStore: widget.trashStore,
       refreshToken: _refreshToken,

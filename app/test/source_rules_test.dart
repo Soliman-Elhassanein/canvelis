@@ -49,4 +49,25 @@ void main() {
             'Navigator and size are the only ones in reach. A caller context used inside a builder is '
             'deactivated once the caller rebuilds.');
   });
+
+  test('update test hooks stay out of release builds', () {
+    final hits = <String>[];
+    for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
+      if (!file.path.endsWith('.dart') || file.path.contains('/src/rust/')) continue;
+      if (file.path.endsWith('lib/updates/update_source.dart')) continue;
+      for (final (i, line) in file.readAsLinesSync().indexed) {
+        if (line.contains('CANVELIS_UPDATE_PUBKEY') || line.contains('updateVerifySignatureWithKey')) {
+          hits.add('${file.path}:${i + 1}: ${line.trim()}');
+        }
+      }
+    }
+    expect(hits, isEmpty,
+        reason: 'Only lib/updates/update_source.dart may reach the test signing key; '
+            'everything else checks signatures through verifyReleaseSignature.');
+    final release = File('../.github/workflows/release.yml').readAsStringSync();
+    expect(release, isNot(contains('CANVELIS_UPDATE_TEST')),
+        reason: 'Release builds must never turn on the update test source or its test key.');
+    expect(release, isNot(contains('update-test')),
+        reason: 'Release builds must never build the core with the update-test feature.');
+  });
 }

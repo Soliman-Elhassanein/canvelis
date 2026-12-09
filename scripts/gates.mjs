@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 // The gate every change must pass. The pre-push hook and the Gates workflow on GitHub both run it.
 // When the app gets a new build, lint or test command, add it to STEPS.
 const STEPS = [
-  { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs"' },
+  { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs" "packaging/**/*.test.mjs"' },
   { name: 'rust core', cmd: 'cargo test --manifest-path app/rust/Cargo.toml' },
   { name: 'rust lint', cmd: 'cargo clippy --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
   { name: 'flutter analyze', cmd: 'cd app && flutter analyze' },

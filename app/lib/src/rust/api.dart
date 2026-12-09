@@ -272,6 +272,38 @@ Future<RenameFileOut> canvasFileRename({
   newName: newName,
 );
 
+/// True when `signature` (a `.minisig` file's text) signs exactly `data` with the release key.
+bool updateVerifySignature({
+  required List<int> data,
+  required String signature,
+}) => RustLib.instance.api.crateApiUpdateVerifySignature(
+  data: data,
+  signature: signature,
+);
+
+/// Test builds only: verify with another key. Always false unless the core is built with the
+/// `update-test` feature, which release builds never enable.
+bool updateVerifySignatureWithKey({
+  required String publicKey,
+  required List<int> data,
+  required String signature,
+}) => RustLib.instance.api.crateApiUpdateVerifySignatureWithKey(
+  publicKey: publicKey,
+  data: data,
+  signature: signature,
+);
+
+/// True when the file at `path` has exactly `size` bytes and SHA-256 `sha256`. Runs off the UI thread.
+Future<bool> updateVerifyFile({
+  required String path,
+  required BigInt size,
+  required String sha256,
+}) => RustLib.instance.api.crateApiUpdateVerifyFile(
+  path: path,
+  size: size,
+  sha256: sha256,
+);
+
 Future<List<String>> canvasFileRecover({required String journalDir}) =>
     RustLib.instance.api.crateApiCanvasFileRecover(journalDir: journalDir);
 

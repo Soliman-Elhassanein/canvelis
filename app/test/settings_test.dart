@@ -197,6 +197,15 @@ void main() {
     expect(loaded.themeChoice, ThemeChoice.system);
     expect(loaded.recent, isEmpty);
     expect(loaded.seenHints, isEmpty);
+    expect(loaded.autoUpdate, isTrue, reason: 'files from before the update switch turn updates on');
+  });
+
+  test('the update switch survives a restart; a bad value means on', () async {
+    final store = SettingsStore(directory: root.path);
+    await store.save((await store.load()).copyWith(autoUpdate: false));
+    expect((await SettingsStore(directory: root.path).load()).autoUpdate, isFalse);
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({'autoUpdate': 'no'}));
+    expect((await SettingsStore(directory: root.path).load()).autoUpdate, isTrue);
   });
 
   test('theme, recent and hints survive a restart; bad values fall back', () async {

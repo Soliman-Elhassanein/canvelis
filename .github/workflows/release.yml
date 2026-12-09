@@ -32,13 +32,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
       - uses: jdx/mise-action@v2
-      - run: cd app && flutter build linux --release --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+      - run: cd app && flutter build linux --release --build-name="$VERSION" --build-number="$BUILD_NUMBER" --dart-define=CANVELIS_VERSION="$VERSION"
       - name: Package
         run: |
           bundle=app/build/linux/x64/release/bundle
           mkdir -p dist
           tar -C "$bundle" -czf "dist/canvelis-$VERSION-linux-x64.tar.gz" .
           sh packaging/linux/build-deb.sh "$VERSION" "$bundle" dist
+          sh packaging/linux/appimage/build-appimage.sh "$bundle" dist
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -61,7 +62,7 @@ jobs:
       - shell: bash
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - shell: bash
-        run: cd app && flutter build windows --release --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+        run: cd app && flutter build windows --release --build-name="$VERSION" --build-number="$BUILD_NUMBER" --dart-define=CANVELIS_VERSION="$VERSION"
       - name: Package
         shell: pwsh
         run: |
@@ -94,6 +95,9 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/canvelis-upload.p12"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/canvelis-upload.p12" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "A release APK needs the signing key, or it cannot update installed copies. Fix: set ANDROID_KEYSTORE_BASE64."
+            exit 1
           else
             echo "No signing key here, so this APK uses the debug key and is not for release."
           fi
@@ -101,7 +105,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: cd app && flutter build apk --release --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+        run: cd app && flutter build apk --release --build-name="$VERSION" --build-number="$BUILD_NUMBER" --dart-define=CANVELIS_VERSION="$VERSION"
       - run: mkdir -p dist && cp app/build/app/outputs/flutter-apk/app-release.apk "dist/canvelis-$VERSION-android.apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -120,10 +124,22 @@ jobs:
         run: |
           echo "This run is on $GITHUB_REF. Fix: run the Release workflow on production."
           exit 1
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Write and sign the release list
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y minisign
+          node packaging/release/make-latest.mjs "$VERSION" dist
+          key="$RUNNER_TEMP/release.key"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m dist/latest.json -t "canvelis $VERSION"
+          rm -f "$key"
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
