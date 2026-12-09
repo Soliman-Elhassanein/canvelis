@@ -27,6 +27,7 @@ import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
 import 'screens/image_import.dart';
+import 'screens/inspector.dart';
 import 'screens/ink_ring.dart';
 import 'screens/minimap.dart';
 import 'screens/new_canvas_screen.dart';
@@ -653,6 +654,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _pressAt;
   final _stackKey = GlobalKey();
 
+  /// The open inspector section, or null when it's closed.
+  InspectorSection? _inspector;
+  final _bookmarksKey = GlobalKey();
+
   /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
   final _quiet = ValueNotifier<bool>(false);
   Timer? _quietTimer;
@@ -1027,71 +1032,135 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  void _openCanvasOptions() {
+  void _openInspector(InspectorSection section) {
     _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showCanvasOptionsSheet(
-      context: context,
-      viewportWidth: width,
-      canvasTitle: widget.title,
-      assetImages: _assetImages,
-      onMutated: _onSpaceMutated,
-      pickImagePath: widget.pickImageFile,
-    ));
+    _closeInkRing();
+    setState(() => _inspector = section);
   }
 
-  void _openPagesPanel() {
-    _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showPagesPanel(
-      context: context,
-      viewportWidth: width,
-      canvasTitle: widget.title,
-      assetImages: _assetImages,
-      onMutated: _onSpaceMutated,
-      onOpenCanvasOptions: _openCanvasOptions,
-    ));
+  void _closeInspector() {
+    if (_inspector != null) setState(() => _inspector = null);
   }
+
+  Widget _inspectorBody(InspectorSection section, ToolPosition toolPosition) {
+    switch (section) {
+      case InspectorSection.paper || InspectorSection.cover:
+        return canvasOptionsSection(
+          canvasTitle: widget.title,
+          assetImages: _assetImages,
+          onMutated: _onSpaceMutated,
+          pickImagePath: widget.pickImageFile,
+          cover: section == InspectorSection.cover,
+        );
+      case InspectorSection.pages:
+        return pagesSection(
+          canvasTitle: widget.title,
+          assetImages: _assetImages,
+          onMutated: _onSpaceMutated,
+          onOpenCanvasOptions: () => _openInspector(InspectorSection.paper),
+        );
+      case InspectorSection.view:
+        final info = core.canvasSpaceInfo();
+        final summary = info.spaceKind == core.SpaceKind.pages
+            ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
+            : 'Infinite space';
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          canvasViewSection(
+            effectivePosition: toolPosition,
+            hasPositionOverride: _hasPerCanvasOverride,
+            smoothing: _smoothing,
+            prediction: _prediction,
+            showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
+            inkWanted: _inkWanted,
+            canViewBack: core.canViewBack(),
+            minimapVisible: _settings.minimapVisible,
+            lockZoom: _lockZoom,
+            lockPan: _lockPan,
+            bookmarkCount: core.bookmarks().length,
+            canvasSummary: summary,
+            pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
+            onOpenCanvasOptions: _openCanvasOptions,
+            onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
+            onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
+            onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
+            onFitAll: _handleFitAll,
+            onViewBack: _handleViewBack,
+            onOpenBookmarks: () => _openInspector(InspectorSection.view),
+            onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+            onLockZoomChanged: _setLockZoom,
+            onLockPanChanged: _setLockPan,
+            onSelectToolPosition: _setCanvasToolPosition,
+            onResetToolPosition: _resetCanvasToolPosition,
+            onSmoothingChanged: (value) {
+              core.setSmoothing(strength: value);
+              setState(() => _smoothing = value);
+            },
+            onPredictionChanged: (value) {
+              core.setPrediction(on_: value && !_ink.enabled);
+              _ink.setPrediction(value);
+              setState(() => _prediction = value);
+            },
+            onInkChanged: (value) {
+              _inkWanted = value;
+              _syncInk();
+            },
+            onExport: () async {
+              try {
+                await _records.export();
+              } catch (error, stack) {
+                developer.log('Record export failed', error: error, stackTrace: stack);
+              }
+            },
+          ),
+          Divider(height: 1, color: BrandTokens.of(context).line),
+          KeyedSubtree(key: _bookmarksKey, child: bookmarksSection(
+            canViewBack: core.canViewBack(),
+            loadBookmarks: core.bookmarks,
+            onSaveBookmark: (name) {
+              final error = core.saveBookmark(name: name);
+              if (error == null) {
+                _autosave?.edited();
+                if (mounted) setState(() {});
+              }
+              return error;
+            },
+            onRenameBookmark: (index, newName) {
+              final error = core.renameBookmark(index: index, newName: newName);
+              if (error == null) {
+                _autosave?.edited();
+                if (mounted) setState(() {});
+              }
+              return error;
+            },
+            onDeleteBookmark: (index) {
+              if (core.deleteBookmark(index: index)) {
+                _autosave?.edited();
+                if (mounted) setState(() {});
+              }
+            },
+            onJumpBookmark: _jumpBookmark,
+            onFitAll: _handleFitAll,
+            onViewBack: _handleViewBack,
+            onHome: _handleHome,
+          )),
+        ]);
+    }
+  }
+
+  void _openCanvasOptions() => _openInspector(InspectorSection.paper);
+
+  void _openPagesPanel() => _openInspector(InspectorSection.pages);
 
   void _handleViewBack() => _runNavigation(core.viewBack);
 
   void _jumpBookmark(int index) => _runNavigation(() => core.jumpToBookmark(index: index));
 
   void _openBookmarks() {
-    _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showBookmarksSheet(
-      context: context,
-      viewportWidth: width,
-      canViewBack: core.canViewBack(),
-      loadBookmarks: core.bookmarks,
-      onSaveBookmark: (name) {
-        final error = core.saveBookmark(name: name);
-        if (error == null) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-        return error;
-      },
-      onRenameBookmark: (index, newName) {
-        final error = core.renameBookmark(index: index, newName: newName);
-        if (error == null) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-        return error;
-      },
-      onDeleteBookmark: (index) {
-        if (core.deleteBookmark(index: index)) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-      },
-      onJumpBookmark: _jumpBookmark,
-      onFitAll: _handleFitAll,
-      onViewBack: _handleViewBack,
-      onHome: _handleHome,
-    ));
+    _openInspector(InspectorSection.view);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _bookmarksKey.currentContext;
+      if (target != null && target.mounted) unawaited(Scrollable.ensureVisible(target));
+    });
   }
 
   Future<void> _setMinimapVisible(bool visible) async {
@@ -1316,6 +1385,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     const SingleActivator(LogicalKeyboardKey.escape): () {
       if (_ringAt != null) {
         _closeInkRing();
+      } else if (_inspector != null) {
+        _closeInspector();
       } else if (_minimapExpanded) {
         setState(() => _minimapExpanded = false);
       } else {
@@ -1791,61 +1862,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
-              onMore: () {
-                final info = core.canvasSpaceInfo();
-                final summary = info.spaceKind == core.SpaceKind.pages
-                    ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
-                    : 'Infinite space';
-                showCanvasMoreSheet(
-                  context: context,
-                  viewportWidth: viewport.width,
-                  effectivePosition: toolPosition,
-                  hasPositionOverride: _hasPerCanvasOverride,
-                  smoothing: _smoothing,
-                  prediction: _prediction,
-                  showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
-                  inkWanted: _inkWanted,
-                  canViewBack: core.canViewBack(),
-                  minimapVisible: _settings.minimapVisible,
-                  lockZoom: _lockZoom,
-                  lockPan: _lockPan,
-                  bookmarkCount: core.bookmarks().length,
-                  canvasSummary: summary,
-                  pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
-                  onOpenCanvasOptions: _openCanvasOptions,
-                  onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
-                  onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
-                  onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
-                  onFitAll: _handleFitAll,
-                  onViewBack: _handleViewBack,
-                  onOpenBookmarks: _openBookmarks,
-                  onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
-                  onLockZoomChanged: _setLockZoom,
-                  onLockPanChanged: _setLockPan,
-                  onSelectToolPosition: _setCanvasToolPosition,
-                  onResetToolPosition: _resetCanvasToolPosition,
-                  onSmoothingChanged: (value) {
-                    core.setSmoothing(strength: value);
-                    setState(() => _smoothing = value);
-                  },
-                  onPredictionChanged: (value) {
-                    core.setPrediction(on_: value && !_ink.enabled);
-                    _ink.setPrediction(value);
-                    setState(() => _prediction = value);
-                  },
-                  onInkChanged: (value) {
-                    _inkWanted = value;
-                    _syncInk();
-                  },
-                  onExport: () async {
-                    try {
-                      await _records.export();
-                    } catch (error, stack) {
-                      developer.log('Record export failed', error: error, stackTrace: stack);
-                    }
-                  },
-                );
-              },
+              onMore: () => _openInspector(InspectorSection.view),
             )),
           ),
           if (toolPosition == ToolPosition.left)
@@ -1982,29 +1999,6 @@ class _CanvasScreenState extends State<CanvasScreen>
                 child: _styleRegion(popover),
               ),
             ),
-          if (_inkRingHint && _brushTool && _ringAt == null)
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: _quietLayer(InkRingHint(onDismiss: _dismissInkRingHint)),
-              ),
-            ),
-          if (_ringAt case final at?)
-            Positioned.fill(
-              child: InkRing(
-                center: at,
-                presets: _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen,
-                color: _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor,
-                width: _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth,
-                hover: _ringHover,
-                onColor: (color) => _pickInkRing(InkRingItem.color(color)),
-                onWidth: (width) => _pickInkRing(InkRingItem.size(width)),
-                onClose: _closeInkRing,
-              ),
-            ),
           if (minimapSnapshot case final snap?)
             CanvasMinimapOverlay(
               viewportWidth: viewport.width,
@@ -2026,6 +2020,44 @@ class _CanvasScreenState extends State<CanvasScreen>
               onFitAll: _handleFitAll,
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,
+            ),
+          if (_inkRingHint && _brushTool && _ringAt == null)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: _quietLayer(InkRingHint(onDismiss: _dismissInkRingHint)),
+              ),
+            ),
+          if (_inspector case final section?)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              left: viewport.width >= 720 ? null : 0,
+              child: Inspector(
+                section: section,
+                isPages: _spaceKind == core.SpaceKind.pages,
+                wide: viewport.width >= 720,
+                onSection: (next) => setState(() => _inspector = next),
+                onClose: _closeInspector,
+                builder: (s) => _inspectorBody(s, toolPosition),
+              ),
+            ),
+          if (_ringAt case final at?)
+            Positioned.fill(
+              child: InkRing(
+                center: at,
+                presets: _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen,
+                color: _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor,
+                width: _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth,
+                hover: _ringHover,
+                onColor: (color) => _pickInkRing(InkRingItem.color(color)),
+                onWidth: (width) => _pickInkRing(InkRingItem.size(width)),
+                onClose: _closeInkRing,
+              ),
             ),
         ]);
       }),

@@ -8,51 +8,20 @@ import 'cover_painter.dart';
 import 'paper_painter.dart';
 import '../theme/brand.dart';
 
-/// Opens the Pages navigation and editing sheet/dialog for a paged canvas.
-Future<void> showPagesPanel({
-  required BuildContext context,
-  required double viewportWidth,
+/// The Pages section of the inspector: add, move, copy and delete pages.
+Widget pagesSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
   VoidCallback? onOpenCanvasOptions,
-}) {
-  Widget body(BuildContext sheetContext) => _PagesPanelBody(
+}) => _PagesPanelBody(
     canvasTitle: canvasTitle,
     assetImages: assetImages,
     onMutated: onMutated,
     onOpenCanvasOptions: onOpenCanvasOptions,
-    onClose: () => Navigator.of(sheetContext).pop(),
+    onClose: () {},
+    embedded: true,
   );
-
-  if (viewportWidth < 600) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
-      backgroundColor: BrandTokens.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: body,
-    );
-  }
-
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: BrandTokens.of(dialogContext).surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 680),
-        child: body(dialogContext),
-      ),
-    ),
-  );
-}
 
 enum _PageMenuAction { addAfter, duplicate, moveUp, moveDown, delete }
 
@@ -63,6 +32,7 @@ class _PagesPanelBody extends StatefulWidget {
     required this.onMutated,
     required this.onClose,
     this.onOpenCanvasOptions,
+    this.embedded = false,
   });
 
   final String canvasTitle;
@@ -70,6 +40,8 @@ class _PagesPanelBody extends StatefulWidget {
   final VoidCallback onMutated;
   final VoidCallback onClose;
   final VoidCallback? onOpenCanvasOptions;
+
+  final bool embedded;
 
   @override
   State<_PagesPanelBody> createState() => _PagesPanelBodyState();
@@ -152,33 +124,35 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Pages ($count)',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: BrandTokens.of(context).ink,
+        if (!widget.embedded) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Pages ($count)',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: BrandTokens.of(context).ink,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                style: IconButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
+                IconButton(
+                  tooltip: 'Close',
+                  style: IconButton.styleFrom(
+                    visualDensity: VisualDensity.standard,
+                    minimumSize: const Size(48, 48),
+                  ),
+                  icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Close pages'),
+                  onPressed: widget.onClose,
                 ),
-                icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Close pages'),
-                onPressed: widget.onClose,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Divider(height: 1, color: BrandTokens.of(context).line),
+          Divider(height: 1, color: BrandTokens.of(context).line),
+        ],
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Column(
@@ -272,10 +246,12 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
           ),
         ),
         Divider(height: 1, color: BrandTokens.of(context).line),
-        Flexible(
-          child: ListView(
+        _listArea(
+          widget.embedded,
+          ListView(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             shrinkWrap: true,
+            physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
             children: [
               if (_info.cover.hasCover) ...[
                 Container(
@@ -654,3 +630,5 @@ class _PullProgressPainter extends CustomPainter {
   bool shouldRepaint(_PullProgressPainter oldDelegate) =>
       oldDelegate.progress != progress || oldDelegate.ready != ready || oldDelegate.tokens != tokens;
 }
+
+Widget _listArea(bool embedded, Widget list) => embedded ? list : Flexible(child: list);

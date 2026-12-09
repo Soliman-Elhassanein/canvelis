@@ -825,7 +825,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   key: const ValueKey('setup-tab-pages'),
                   onPressed: () => setState(() => _tab = _SetupTab.pages),
                   style: _modeButtonStyle(_tab == _SetupTab.pages),
-                  child: const Text('Pages'),
+                  child: const Text('Paper'),
                 ),
               ),
               const SizedBox(width: 8),

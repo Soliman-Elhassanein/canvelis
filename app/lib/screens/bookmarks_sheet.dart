@@ -3,10 +3,8 @@ import 'package:flutter/material.dart';
 import '../src/rust/api.dart' as core;
 import '../theme/brand.dart';
 
-/// Opens the Bookmarks sheet/dialog with quick navigation actions and named canvas views.
-Future<void> showBookmarksSheet({
-  required BuildContext context,
-  required double viewportWidth,
+/// The bookmarks list in the inspector's View section: save, rename, delete and jump.
+Widget bookmarksSection({
   required bool canViewBack,
   required List<core.BookmarkOut> Function() loadBookmarks,
   required String? Function(String name) onSaveBookmark,
@@ -16,58 +14,19 @@ Future<void> showBookmarksSheet({
   required VoidCallback onFitAll,
   required VoidCallback onViewBack,
   required VoidCallback onHome,
-}) {
-  Widget body(BuildContext sheetContext) => _BookmarksBody(
+}) => _BookmarksBody(
     initialCanViewBack: canViewBack,
     loadBookmarks: loadBookmarks,
     onSaveBookmark: onSaveBookmark,
     onRenameBookmark: onRenameBookmark,
     onDeleteBookmark: onDeleteBookmark,
-    onJumpBookmark: (idx) {
-      onJumpBookmark(idx);
-      Navigator.of(sheetContext).pop();
-    },
-    onFitAll: () {
-      onFitAll();
-      Navigator.of(sheetContext).pop();
-    },
-    onViewBack: () {
-      onViewBack();
-      Navigator.of(sheetContext).pop();
-    },
-    onHome: () {
-      onHome();
-      Navigator.of(sheetContext).pop();
-    },
-    onClose: () => Navigator.of(sheetContext).pop(),
+    onJumpBookmark: onJumpBookmark,
+    onFitAll: onFitAll,
+    onViewBack: onViewBack,
+    onHome: onHome,
+    onClose: () {},
+    embedded: true,
   );
-
-  if (viewportWidth < 600) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: BrandTokens.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: body,
-    );
-  }
-
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: BrandTokens.of(dialogContext).surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 620),
-        child: body(dialogContext),
-      ),
-    ),
-  );
-}
 
 class _BookmarksBody extends StatefulWidget {
   const _BookmarksBody({
@@ -81,6 +40,7 @@ class _BookmarksBody extends StatefulWidget {
     required this.onViewBack,
     required this.onHome,
     required this.onClose,
+    this.embedded = false,
   });
 
   final bool initialCanViewBack;
@@ -93,6 +53,8 @@ class _BookmarksBody extends StatefulWidget {
   final VoidCallback onViewBack;
   final VoidCallback onHome;
   final VoidCallback onClose;
+
+  final bool embedded;
 
   @override
   State<_BookmarksBody> createState() => _BookmarksBodyState();
@@ -189,41 +151,43 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Bookmarks',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: BrandTokens.of(context).ink,
+          if (!widget.embedded) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Bookmarks',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: BrandTokens.of(context).ink,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  style: IconButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    minimumSize: const Size(48, 48),
+                  IconButton(
+                    tooltip: 'Close',
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: Icon(
+                      Icons.close,
+                      color: BrandTokens.of(context).ink,
+                      semanticLabel: 'Close bookmarks',
+                    ),
+                    onPressed: widget.onClose,
                   ),
-                  icon: Icon(
-                    Icons.close,
-                    color: BrandTokens.of(context).ink,
-                    semanticLabel: 'Close bookmarks',
-                  ),
-                  onPressed: widget.onClose,
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          Divider(height: 1, color: BrandTokens.of(context).line),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
+            Divider(height: 1, color: BrandTokens.of(context).line),
+          ],
+          _scrollable(
+            widget.embedded,
+            const EdgeInsets.all(16),
+            Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Wrap(
@@ -396,10 +360,14 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                     ],
                 ],
               ),
-            ),
           ),
         ],
       ),
     );
   }
 }
+
+/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
+Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
+    ? Padding(padding: padding, child: child)
+    : Flexible(child: SingleChildScrollView(padding: padding, child: child));

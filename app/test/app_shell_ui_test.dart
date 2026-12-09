@@ -572,7 +572,9 @@ void main() {
 
         if (vp.size.width >= 1200) {
           expect(topCard.width, lessThanOrEqualTo(720));
-          expect((topCard.center.dx - vp.size.width / 2).abs(), lessThanOrEqualTo(1.5));
+          expect(topCard.left, lessThanOrEqualTo(24), reason: 'the title chip sits at the top-left');
+          final settingsChip = tester.getRect(find.byKey(const ValueKey('inspector-button')));
+          expect(vp.size.width - settingsChip.right, lessThanOrEqualTo(32), reason: 'settings sit at the top-right');
         }
 
         final viewportArea = vp.size.width * vp.size.height;

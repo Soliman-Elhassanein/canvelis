@@ -8,59 +8,36 @@ import 'image_import.dart';
 import 'paper_cover_controls.dart';
 import '../theme/brand.dart';
 
-/// Opens per-canvas settings (locked space/size, switchable Infinite zoom, paper, and cover).
-Future<void> showCanvasOptionsSheet({
-  required BuildContext context,
-  required double viewportWidth,
+/// The Paper or Cover section of the inspector: the same controls as Canvas options, without a header.
+Widget canvasOptionsSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
+  required bool cover,
   Future<String?> Function()? pickImagePath,
-}) {
-  Widget body(BuildContext sheetContext) => _CanvasOptionsBody(
-    canvasTitle: canvasTitle,
-    assetImages: assetImages,
-    onMutated: onMutated,
-    pickImagePath: pickImagePath,
-    onClose: () => Navigator.of(sheetContext).pop(),
-  );
-
-  if (viewportWidth < 600) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
-      backgroundColor: BrandTokens.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: body,
-    );
-  }
-
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: BrandTokens.of(dialogContext).surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 680),
-        child: body(dialogContext),
-      ),
-    ),
-  );
-}
+}) => _CanvasOptionsBody(
+  key: ValueKey(cover ? 'cover-section' : 'paper-section'),
+  canvasTitle: canvasTitle,
+  assetImages: assetImages,
+  onMutated: onMutated,
+  onClose: () {},
+  pickImagePath: pickImagePath,
+  embedded: true,
+  showPaper: !cover,
+  showCover: cover,
+);
 
 class _CanvasOptionsBody extends StatefulWidget {
   const _CanvasOptionsBody({
+    super.key,
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
     required this.onClose,
     this.pickImagePath,
+    this.embedded = false,
+    this.showPaper = true,
+    this.showCover = true,
   });
 
   final String canvasTitle;
@@ -68,6 +45,9 @@ class _CanvasOptionsBody extends StatefulWidget {
   final VoidCallback onMutated;
   final VoidCallback onClose;
   final Future<String?> Function()? pickImagePath;
+  final bool embedded;
+  final bool showPaper;
+  final bool showCover;
 
   @override
   State<_CanvasOptionsBody> createState() => _CanvasOptionsBodyState();
@@ -265,43 +245,46 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Canvas options',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: BrandTokens.of(context).ink,
+        if (!widget.embedded) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Canvas options',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: BrandTokens.of(context).ink,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                style: IconButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
+                IconButton(
+                  tooltip: 'Close',
+                  style: IconButton.styleFrom(
+                    visualDensity: VisualDensity.standard,
+                    minimumSize: const Size(48, 48),
+                  ),
+                  icon: Icon(
+                    Icons.close,
+                    color: BrandTokens.of(context).ink,
+                    semanticLabel: 'Close canvas options',
+                  ),
+                  onPressed: widget.onClose,
                 ),
-                icon: Icon(
-                  Icons.close,
-                  color: BrandTokens.of(context).ink,
-                  semanticLabel: 'Close canvas options',
-                ),
-                onPressed: widget.onClose,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Divider(height: 1, color: BrandTokens.of(context).line),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Column(
+          Divider(height: 1, color: BrandTokens.of(context).line),
+        ],
+        _scrollable(
+          widget.embedded,
+          const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.showPaper) ...[
                 Container(
                   key: const ValueKey('locked-structure-card'),
                   padding: const EdgeInsets.all(12),
@@ -421,8 +404,9 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                   pickingImage: _pickingPaperImage,
                   importedFileName: _paperFileName,
                 ),
-                if (isPages) ...[
-                  Divider(height: 24, color: BrandTokens.of(context).line),
+                ],
+                if (isPages && widget.showCover) ...[
+                  if (widget.showPaper) Divider(height: 24, color: BrandTokens.of(context).line),
                   CoverPickerControls(
                     cover: _info.cover,
                     title: widget.canvasTitle,
@@ -435,7 +419,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                 ],
               ],
             ),
-          ),
         ),
       ],
     );
@@ -454,3 +437,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
   );
 }
+
+/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
+Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
+    ? Padding(padding: padding, child: child)
+    : Flexible(child: SingleChildScrollView(padding: padding, child: child));

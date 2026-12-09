@@ -138,13 +138,13 @@ void main() {
     expect(core.bookmarks().map((b) => b.name), ['Lecture 1']);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.text('Options'));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector')));
     await tester.tap(find.text('Lock zoom'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.text('Lock pan'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.text('Options'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     expect(find.text('View locked'), findsOneWidget);
     await tester.tap(find.text('Unlock'));

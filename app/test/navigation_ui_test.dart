@@ -307,6 +307,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Add bookmark'));
     await tester.pump();
+    await tester.pump();
     expect(find.text('No bookmarks yet.'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
@@ -375,8 +376,8 @@ void main() {
     await tester.tap(find.byTooltip('More'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Options'), findsOneWidget);
-    expect(find.text('Canvas options'), findsNothing);
+    expect(find.byKey(const ValueKey('inspector')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inspector-body-view')), findsOneWidget);
 
     await tester.tap(find.text('Lock zoom'));
     await tester.pump();

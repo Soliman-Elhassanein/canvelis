@@ -6,7 +6,7 @@ import '../src/rust/api.dart' as core;
 import 'settings_sheet.dart';
 import '../theme/brand.dart';
 
-/// Compact canvas top card showing Back, the title and More.
+/// The canvas's top chips: Back and the title on the left, canvas settings on the right.
 class CanvasTopBar extends StatelessWidget {
   const CanvasTopBar({
     super.key,
@@ -23,71 +23,62 @@ class CanvasTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Material(
-          key: cardKey,
-          color: BrandTokens.of(context).surface,
-          surfaceTintColor: Colors.transparent,
-          elevation: 2,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: BrandTokens.of(context).line),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+    final t = BrandTokens.of(context);
+    Widget chip({Key? key, required Widget child}) => Material(
+      key: key,
+      color: t.surface.withValues(alpha: 0.96),
+      surfaceTintColor: Colors.transparent,
+      elevation: 2,
+      shadowColor: Colors.black.withValues(alpha: 0.3),
+      shape: StadiumBorder(side: BorderSide(color: t.line)),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: child),
+    );
+    final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48));
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: chip(
+              key: cardKey,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (onBack != null)
                   IconButton(
                     tooltip: 'Back',
-                    style: IconButton.styleFrom(
-  visualDensity: VisualDensity.standard,
-  minimumSize: const Size(48, 48),
-),
-                    icon: Icon(
-                      Icons.arrow_back,
-                      color: BrandTokens.of(context).ink,
-                      semanticLabel: 'Back to canvases',
-                    ),
+                    style: buttonStyle,
+                    icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to canvases'),
                     onPressed: onBack,
                   ),
                 Flexible(
                   child: Padding(
-                    padding: EdgeInsets.only(left: onBack == null ? 12 : 4, right: 4),
+                    padding: EdgeInsets.only(left: onBack == null ? 16 : 2, right: 16),
                     child: Text(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: BrandTokens.of(context).ink,
-                      ),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'More',
-                  style: IconButton.styleFrom(
-  visualDensity: VisualDensity.standard,
-  minimumSize: const Size(48, 48),
-),
-                  icon: Icon(
-                    Icons.more_horiz,
-                    color: BrandTokens.of(context).ink,
-                    semanticLabel: 'More options',
-                  ),
-                  onPressed: onMore,
-                ),
-              ],
+              ]),
             ),
           ),
+          ),
         ),
-      ),
+        const SizedBox(width: 12),
+        chip(
+          child: IconButton(
+            key: const ValueKey('inspector-button'),
+            tooltip: 'More',
+            style: buttonStyle,
+            icon: Icon(Icons.tune, color: t.ink, semanticLabel: 'Canvas settings'),
+            onPressed: onMore,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -414,10 +405,8 @@ class ViewLockPill extends StatelessWidget {
   }
 }
 
-/// Opens the More menu containing navigation controls, per-canvas toolbar placement, and tuning.
-Future<void> showCanvasMoreSheet({
-  required BuildContext context,
-  required double viewportWidth,
+/// The View section of the inspector: navigation, minimap, locks, tool position and tuning.
+Widget canvasViewSection({
   required ToolPosition effectivePosition,
   required bool hasPositionOverride,
   required double smoothing,
@@ -447,8 +436,7 @@ Future<void> showCanvasMoreSheet({
   ValueChanged<bool>? onMinimapVisibleChanged,
   ValueChanged<bool>? onLockZoomChanged,
   ValueChanged<bool>? onLockPanChanged,
-}) {
-  Widget body(BuildContext sheetContext) => _CanvasMoreBody(
+}) => _CanvasMoreBody(
     effectivePosition: effectivePosition,
     hasPositionOverride: hasPositionOverride,
     smoothing: smoothing,
@@ -478,35 +466,9 @@ Future<void> showCanvasMoreSheet({
     onMinimapVisibleChanged: onMinimapVisibleChanged,
     onLockZoomChanged: onLockZoomChanged,
     onLockPanChanged: onLockPanChanged,
-    onClose: () => Navigator.of(sheetContext).pop(),
+    onClose: () {},
+    embedded: true,
   );
-
-  if (viewportWidth < 600) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: BrandTokens.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: body,
-    );
-  }
-
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: BrandTokens.of(dialogContext).surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400, maxHeight: 620),
-        child: body(dialogContext),
-      ),
-    ),
-  );
-}
 
 class _CanvasMoreBody extends StatefulWidget {
   const _CanvasMoreBody({
@@ -540,6 +502,7 @@ class _CanvasMoreBody extends StatefulWidget {
     required this.onFitPage,
     required this.onFitWidth,
     required this.onClose,
+    this.embedded = false,
   });
 
   final ToolPosition effectivePosition;
@@ -573,6 +536,8 @@ class _CanvasMoreBody extends StatefulWidget {
   final ValueChanged<bool>? onLockPanChanged;
   final VoidCallback onClose;
 
+  final bool embedded;
+
   @override
   State<_CanvasMoreBody> createState() => _CanvasMoreBodyState();
 }
@@ -600,41 +565,43 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Options',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: BrandTokens.of(context).ink,
+        if (!widget.embedded) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Options',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: BrandTokens.of(context).ink,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                style: IconButton.styleFrom(
-  visualDensity: VisualDensity.standard,
-  minimumSize: const Size(48, 48),
-),
-                icon: Icon(
-                  Icons.close,
-                  color: BrandTokens.of(context).ink,
-                  semanticLabel: 'Close options',
+                IconButton(
+                  tooltip: 'Close',
+                  style: IconButton.styleFrom(
+    visualDensity: VisualDensity.standard,
+    minimumSize: const Size(48, 48),
+  ),
+                  icon: Icon(
+                    Icons.close,
+                    color: BrandTokens.of(context).ink,
+                    semanticLabel: 'Close options',
+                  ),
+                  onPressed: widget.onClose,
                 ),
-                onPressed: widget.onClose,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Divider(height: 1, color: BrandTokens.of(context).line),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Column(
+          Divider(height: 1, color: BrandTokens.of(context).line),
+        ],
+        _scrollable(
+          widget.embedded,
+          const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (widget.onOpenCanvasOptions != null) ...[
@@ -946,7 +913,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                 ),
               ],
             ),
-          ),
         ),
       ],
     );
@@ -1193,3 +1159,8 @@ class SelectionActionBar extends StatelessWidget {
     ),
   );
 }
+
+/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
+Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
+    ? Padding(padding: padding, child: child)
+    : Flexible(child: SingleChildScrollView(padding: padding, child: child));
