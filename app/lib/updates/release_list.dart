@@ -40,8 +40,9 @@ final _version = RegExp(r'^\d+\.\d+\.\d+$');
 final _sha256 = RegExp(r'^[0-9a-f]{64}$');
 
 /// Reads `latest.json` bytes whose signature has already been checked. Returns null when any rule in
-/// the release-list contract fails, so a bad list is ignored whole.
-ReleaseList? parseReleaseList(List<int> verifiedBytes) {
+/// the release-list contract fails, so a bad list is ignored whole. Downloads must sit under the
+/// release's own GitHub folder, or under [testDownloadBase] in a test build.
+ReleaseList? parseReleaseList(List<int> verifiedBytes, {String? testDownloadBase}) {
   final Object? json;
   try {
     json = jsonDecode(utf8.decode(verifiedBytes));
@@ -55,7 +56,7 @@ ReleaseList? parseReleaseList(List<int> verifiedBytes) {
   if (notes != '$_repo/releases/tag/v$version') return null;
   final rawFiles = json['files'];
   if (rawFiles is! Map<String, Object?> || rawFiles.isEmpty) return null;
-  final prefix = '$_repo/releases/download/v$version/';
+  final prefix = testDownloadBase ?? '$_repo/releases/download/v$version/';
   final byWireName = {for (final key in PackageKey.values) key.wireName: key};
   final files = <PackageKey, ReleaseDownload>{};
   for (final MapEntry(:key, :value) in rawFiles.entries) {

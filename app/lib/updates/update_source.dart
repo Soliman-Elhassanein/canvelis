@@ -20,6 +20,9 @@ Uri get releaseListUrl => isTestUpdateSource
 
 Uri get releaseSignatureUrl => releaseListUrl.replace(path: '${releaseListUrl.path}.minisig');
 
+/// In a test build, downloads may come from the test source's folder instead of GitHub.
+String? get testDownloadBase => isTestUpdateSource ? releaseListUrl.resolve('.').toString() : null;
+
 /// True when [signature] signs exactly [data] with the release key (or, in a test build, the test key).
 bool verifyReleaseSignature(List<int> data, String signature) => _testBuild && _testPublicKey != ''
     ? core.updateVerifySignatureWithKey(publicKey: _testPublicKey, data: data, signature: signature)

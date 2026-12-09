@@ -67,6 +67,14 @@ void main() {
     expect(parseReleaseList([0xff, 0xfe]), isNull);
   });
 
+  test('a test build may download from its own test folder, and only from there', () {
+    final local = _withFile('linux-deb', {'url': 'http://127.0.0.1:8787/x.deb', 'size': 1, 'sha256': _sha});
+    expect(_parse(local), isNull, reason: 'release builds only take GitHub links');
+    expect(parseReleaseList(utf8.encode(jsonEncode(local)), testDownloadBase: 'http://127.0.0.1:8787/'), isNotNull);
+    expect(parseReleaseList(utf8.encode(jsonEncode(_good())), testDownloadBase: 'http://127.0.0.1:8787/'), isNull,
+        reason: 'a test build does not also accept GitHub links');
+  });
+
   test('versions compare by number, not by text', () {
     expect(compareVersions('0.10.0', '0.9.9'), 1);
     expect(compareVersions('1.0.0', '1.0.0'), 0);

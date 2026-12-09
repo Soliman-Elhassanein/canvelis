@@ -12,7 +12,6 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
@@ -35,3 +34,31 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Run]
 Filename: "{app}\canvelis.exe"; Description: "Open Canvelis"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\canvelis.exe"; Flags: nowait; Check: StartedWithRelaunch
+
+[Code]
+// The app's updater starts this installer silently as Canvelis closes. Wait until no copy of the
+// app still holds its mutex, so files are never replaced under a running copy.
+function InitializeSetup(): Boolean;
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes('CanvelisAppMutex') and (Waited < 30000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  Result := True;
+end;
+
+// /RELAUNCH reopens Canvelis after a silent install the updater started on its own (an update that
+// was ready when the app last stopped, or a rollback).
+function StartedWithRelaunch(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then Result := True;
+end;
