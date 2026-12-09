@@ -252,7 +252,10 @@ class CanvasFolder {
   static String _trashRoot(String realRoot) =>
       '${realRoot == '/' ? '' : realRoot}/.canvelis-trash';
 
-  static Future<List<FolderEntry>> list(String rootPath, String currentPath) async {
+  static Future<(List<FolderEntry>, List<(String, String)>)> _visibleChildren(
+    String rootPath,
+    String currentPath,
+  ) async {
     final rootDir = Directory(rootPath);
     final currentDir = Directory(currentPath);
     final realRoot = normalizeDir(await rootDir.resolveSymbolicLinks());
@@ -305,6 +308,24 @@ class CanvasFolder {
       }
     }
 
+    return (folders, canvasFiles);
+  }
+
+  static Future<({int folders, int canvases, List<String> samples})> previewFolder(
+    String rootPath,
+    String folderPath,
+  ) async {
+    final (folders, canvases) = await _visibleChildren(rootPath, folderPath);
+    canvases.sort((a, b) => a.$2.compareTo(b.$2));
+    return (
+      folders: folders.length,
+      canvases: canvases.length,
+      samples: [for (final (path, _) in canvases.take(3)) path],
+    );
+  }
+
+  static Future<List<FolderEntry>> list(String rootPath, String currentPath) async {
+    final (folders, canvasFiles) = await _visibleChildren(rootPath, currentPath);
     final files = await _inspectInBatches(canvasFiles);
 
     folders.sort((a, b) {
