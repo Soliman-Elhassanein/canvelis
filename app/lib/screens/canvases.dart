@@ -1178,6 +1178,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                   return _DeskStack(
                     key: ValueKey('desk-folder-${entry.name}'),
                     entry: entry,
+                    rootPath: widget.rootPath,
+                    generation: _generation,
+                    previews: _previews,
+                    overlap: widget.settings.highlighterOverlap,
                     onOpen: () => _openFolder(entry.path),
                     onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
                   );
@@ -2135,17 +2139,79 @@ class _SpaceBadge extends StatelessWidget {
 }
 
 /// A folder on the Desk, drawn as a stack of sheets with its name on a tab.
-class _DeskStack extends StatelessWidget {
-  const _DeskStack({super.key, required this.entry, required this.onOpen, required this.onMenuAction});
+class _DeskStack extends StatefulWidget {
+  const _DeskStack({
+    super.key,
+    required this.entry,
+    required this.rootPath,
+    required this.generation,
+    required this.previews,
+    required this.overlap,
+    required this.onOpen,
+    required this.onMenuAction,
+  });
 
   final FolderEntry entry;
+  final String rootPath;
+  final int generation;
+  final PreviewCache previews;
+  final HighlighterOverlap overlap;
   final VoidCallback onOpen;
   final ValueChanged<_EntryMenuAction> onMenuAction;
 
   static const cellAspect = 0.9;
 
   @override
+  State<_DeskStack> createState() => _DeskStackState();
+}
+
+typedef _FolderCardContents = ({int folders, int canvases, List<PreviewResult> samples});
+
+class _DeskStackState extends State<_DeskStack> {
+  late Future<_FolderCardContents> _contents = _loadContents();
+
+  @override
+  void didUpdateWidget(covariant _DeskStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.entry.path != oldWidget.entry.path ||
+        widget.rootPath != oldWidget.rootPath ||
+        widget.generation != oldWidget.generation ||
+        widget.overlap != oldWidget.overlap) {
+      _contents = _loadContents();
+    }
+  }
+
+  Future<_FolderCardContents> _loadContents() async {
+    final previews = widget.previews;
+    final overlap = widget.overlap;
+    final contents = await CanvasFolder.previewFolder(widget.rootPath, widget.entry.path);
+    return (
+      folders: contents.folders,
+      canvases: contents.canvases,
+      samples: [
+        for (final path in contents.samples)
+          if (mounted) await previews.getPreview(path, overlap: overlap),
+      ],
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: _contents,
+      builder: (context, snapshot) => _buildCard(
+        context,
+        snapshot.connectionState == ConnectionState.done ? snapshot.data : null,
+      ),
+    );
+  }
+
+  Widget _buildCard(BuildContext context, _FolderCardContents? contents) {
+    final entry = widget.entry;
+    final counts = contents == null ? null : [
+      if (contents.canvases > 0) '${contents.canvases} ${contents.canvases == 1 ? 'canvas' : 'canvases'}',
+      if (contents.folders > 0) '${contents.folders} ${contents.folders == 1 ? 'folder' : 'folders'}',
+    ].join(' · ');
     final t = BrandTokens.of(context);
     Widget sheet(double turn, Offset shift) => Positioned.fill(
       child: Transform.translate(
@@ -2175,11 +2241,48 @@ class _DeskStack extends StatelessWidget {
               child: Tooltip(
                 message: 'Open folder ${entry.name}',
                 child: GestureDetector(
-                  onTap: onOpen,
+                  onTap: widget.onOpen,
                   child: Stack(clipBehavior: Clip.none, children: [
                     sheet(-0.06, const Offset(-4, 3)),
                     sheet(0.045, const Offset(3, 1)),
                     sheet(0, Offset.zero),
+                    if (contents != null)
+                      Positioned(
+                        left: 6,
+                        right: 6,
+                        top: 34,
+                        bottom: 52,
+                        child: contents.samples.isEmpty
+                            ? Center(
+                                child: contents.folders > 0
+                                    ? Icon(Icons.folder_outlined, color: t.onSheet)
+                                    : Text(
+                                        'Empty folder',
+                                        style: TextStyle(color: t.onSheet, fontSize: 11),
+                                      ),
+                              )
+                            : Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (final preview in contents.samples)
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(3),
+                                          child: ColoredBox(
+                                            color: Colors.white,
+                                            child: _DeskSheetFace(
+                                              kind: FolderEntryKind.canvas,
+                                              preview: preview,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                      ),
                     Positioned(
                       left: -6,
                       bottom: 12,
@@ -2191,11 +2294,23 @@ class _DeskStack extends StatelessWidget {
                           Icon(Icons.folder_outlined, size: 14, color: t.onInk),
                           const SizedBox(width: 6),
                           Expanded(
-                            child: Text(
-                              entry.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.onInk),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  entry.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.onInk),
+                                ),
+                                if (counts != null && counts.isNotEmpty)
+                                  Text(
+                                    counts,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 10, color: t.onInk),
+                                  ),
+                              ],
                             ),
                           ),
                         ]),
@@ -2218,7 +2333,7 @@ class _DeskStack extends StatelessWidget {
               title: entry.name,
               renameLabel: 'Rename folder',
               showOpen: true,
-              onSelected: onMenuAction,
+              onSelected: widget.onMenuAction,
             ),
           ),
         ),

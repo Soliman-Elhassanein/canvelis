@@ -100,6 +100,34 @@ void main() {
     }
   });
 
+  testWidgets('folder cards preview up to three direct canvases and count visible contents', (tester) async {
+    final notes = Directory('${folder.path}/Notes')..createSync();
+    Directory('${folder.path}/Empty').createSync();
+    Directory('${notes.path}/Nested').createSync();
+    Directory('${notes.path}/.hidden').createSync();
+    Link('${notes.path}/Outside.cnvl').createSync('${root.path}/Outside.cnvl');
+    await tester.runAsync(() async {
+      for (var i = 0; i < 4; i++) {
+        await _writeCanvas('${notes.path}/Canvas $i.cnvl');
+      }
+      await _writeCanvas('${root.path}/Outside.cnvl');
+      await _writeCanvas('${notes.path}/.hidden/Secret.cnvl');
+    });
+
+    for (final size in [const Size(375, 740), const Size(820, 1180), const Size(1440, 900)]) {
+      await openDesk(tester, size, DeviceSettings(canvasFolder: folder.path));
+      final card = find.byKey(const ValueKey('desk-folder-Notes'));
+      final count = find.descendant(of: card, matching: find.text('4 canvases · 1 folder'));
+      await _pumpUntil(tester, count);
+      expect(count, findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byType(Image)), findsNWidgets(3));
+      final empty = find.byKey(const ValueKey('desk-folder-Empty'));
+      expect(find.descendant(of: empty, matching: find.text('Empty folder')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   testWidgets('Recent lists existing canvases, newest first, and skips missing ones', (tester) async {
     await tester.runAsync(() async {
       await _writeCanvas('${folder.path}/Alpha.cnvl');
