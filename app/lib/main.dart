@@ -25,6 +25,7 @@ import 'screens/canvas_dock.dart';
 import 'screens/depth_gauge.dart';
 import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
+import 'screens/command_bar.dart';
 import 'screens/first_run.dart';
 import 'screens/image_import.dart';
 import 'screens/inspector.dart';
@@ -524,6 +525,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onUpdateSettings: _updateSettings,
+        onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
       );
     }
@@ -628,6 +630,7 @@ class CanvasScreen extends StatefulWidget {
     this.settings,
     this.onBack,
     this.onUpdateSettings,
+    this.onOpenPath,
     this.pickImageFile,
   });
 
@@ -640,6 +643,9 @@ class CanvasScreen extends StatefulWidget {
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
+
+  /// Opens another canvas by path, from the command bar.
+  final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
 
   @override
@@ -1177,6 +1183,92 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
+  void _setPaperPattern(core.PaperPattern pattern) {
+    final pages = _spaceKind == core.SpaceKind.pages;
+    final info = core.canvasSpaceInfo();
+    final current = pages && info.pageCount > 0
+        ? core.listPages()[info.activePageIndex.clamp(0, info.pageCount - 1)].paper
+        : info.defaultPaper;
+    final next = core.PaperSpecOut(
+      pattern: pattern,
+      paperColor: current.paperColor,
+      basePattern: current.basePattern,
+      spacingMm: current.spacingMm,
+      marginEnabled: current.marginEnabled,
+      marginMm: current.marginMm,
+      lineColor: current.lineColor,
+      imageAssetId: current.imageAssetId,
+      imageCoverFit: current.imageCoverFit,
+    );
+    if (core.setPaper(spec: next, allPages: !pages) == null) _onSpaceMutated();
+  }
+
+  void _openCommandBar() {
+    _closeStyle();
+    final pages = _spaceKind == core.SpaceKind.pages;
+    final folder = _settings.canvasFolder;
+    final open = widget.onOpenPath;
+    unawaited(showCommandBar(
+      context: context,
+      items: [
+        for (final (i, b) in core.bookmarks().indexed)
+          CommandItem(kind: CommandKind.bookmark, label: b.name, detail: b.zoomLabel, run: () => _jumpBookmark(i)),
+        for (final (pattern, label) in const [
+          (core.PaperPattern.blank, 'Blank'),
+          (core.PaperPattern.lined, 'Lined'),
+          (core.PaperPattern.grid, 'Grid'),
+          (core.PaperPattern.dotted, 'Dotted'),
+          (core.PaperPattern.cornell, 'Cornell'),
+          (core.PaperPattern.music, 'Music'),
+        ])
+          CommandItem(kind: CommandKind.command, label: 'Paper: $label', keywords: [label, 'paper', 'style'],
+            run: () => _setPaperPattern(pattern)),
+        CommandItem(kind: CommandKind.command, label: 'Fit everything', keywords: const ['fit', 'all'], run: _handleFitAll),
+        if (pages) ...[
+          CommandItem(kind: CommandKind.command, label: 'Fit page', keywords: const ['fit'], run: _handleFitPage),
+          CommandItem(kind: CommandKind.command, label: 'Fit width', keywords: const ['fit'], run: _handleFitWidth),
+          CommandItem(kind: CommandKind.command, label: 'Add page', keywords: const ['page', 'new'], run: () {
+            final added = core.addPage(afterActive: false);
+            core.jumpToPage(index: added, fitMode: 0);
+            _onSpaceMutated();
+          }),
+        ],
+        CommandItem(kind: CommandKind.command, label: 'Previous view', keywords: const ['back'], run: _handleViewBack),
+        CommandItem(kind: CommandKind.command, label: 'Home', keywords: const ['reset'], run: _handleHome),
+        CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _openBookmarks),
+        CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
+          run: () => unawaited(_setMinimapVisible(!_settings.minimapVisible))),
+        CommandItem(kind: CommandKind.command, label: 'Toggle Infinite zoom', keywords: const ['zoom', 'infinite', 'deep'],
+          run: () {
+            final error = core.setInfiniteZoom(enable: !core.canvasSpaceInfo().infiniteZoom);
+            if (error != null) {
+              _openInspector(InspectorSection.paper);
+            } else {
+              _onSpaceMutated();
+            }
+          }),
+        CommandItem(kind: CommandKind.command, label: 'Lock zoom', keywords: const ['lock'], run: () => _setLockZoom(!_lockZoom)),
+        CommandItem(kind: CommandKind.command, label: 'Lock pan', keywords: const ['lock'], run: () => _setLockPan(!_lockPan)),
+        CommandItem(kind: CommandKind.command, label: 'Canvas settings', keywords: const ['inspector', 'options'],
+          run: () => _openInspector(InspectorSection.paper)),
+      ],
+      search: folder == null || open == null
+          ? null
+          : (query) async {
+              final matches = await CanvasFolder.search(folder, folder, query, searchAll: true);
+              return [
+                for (final m in matches.where((m) => !m.isFolder))
+                  CommandItem(
+                    kind: CommandKind.canvas,
+                    label: CanvasFolder.stripCanvasExtension(m.name),
+                    detail: m.relativeParent.isEmpty ? null : m.relativeParent,
+                    run: () => unawaited(open(m.path)),
+                  ),
+              ];
+            },
+    ));
+  }
+
   void _openCanvasOptions() => _openInspector(InspectorSection.paper);
 
   void _openPagesPanel() => _openInspector(InspectorSection.pages);
@@ -1426,6 +1518,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _handleViewBack,
     const SingleActivator(LogicalKeyboardKey.digit0, control: true): _handleFitAll,
     const SingleActivator(LogicalKeyboardKey.pageUp): () => _stepPage(-1),
+    const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandBar,
+    const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandBar,
     const SingleActivator(LogicalKeyboardKey.pageDown): () => _stepPage(1),
     const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
     const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),

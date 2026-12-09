@@ -9,6 +9,7 @@ import '../previews.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import '../trash_store.dart';
+import 'command_bar.dart';
 import 'folder_picker.dart';
 import 'settings_sheet.dart';
 import 'trash.dart';
@@ -570,6 +571,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): _enterSearch,
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _enterSearch,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandBar,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandBar,
         if (_searching) const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
       },
       child: FocusScope(
@@ -965,6 +968,48 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         );
       },
     );
+  }
+
+  void _openCommandBar() {
+    final width = MediaQuery.sizeOf(context).width;
+    final recentPaths = [for (final r in _recentEntries()) r.path];
+    unawaited(showCommandBar(
+      context: context,
+      items: [
+        CommandItem(kind: CommandKind.command, label: 'New canvas', keywords: const ['create'],
+          detail: widget.settings.setupDefaults.shortSummary(), run: () => unawaited(_createCanvas())),
+        CommandItem(kind: CommandKind.command, label: 'New canvas setup', keywords: const ['paper', 'setup'],
+          run: () => unawaited(_setupCanvas())),
+        CommandItem(kind: CommandKind.command, label: 'New folder', keywords: const ['folder'],
+          run: () => unawaited(_promptNewFolder())),
+        CommandItem(kind: CommandKind.command, label: 'Open file', keywords: const ['import'],
+          run: () => unawaited(widget.onOpenFile())),
+        CommandItem(kind: CommandKind.command, label: 'Trash', keywords: const ['deleted'],
+          run: () => unawaited(_openTrash())),
+        CommandItem(kind: CommandKind.command, label: 'Settings', keywords: const ['preferences', 'theme'],
+          run: () => unawaited(_openSettings(width))),
+      ],
+      search: (query) async {
+        final matches = await CanvasFolder.search(widget.rootPath, widget.rootPath, query, searchAll: true);
+        return [
+          for (final m in matches)
+            CommandItem(
+              kind: m.isFolder ? CommandKind.folder : CommandKind.canvas,
+              label: m.isFolder ? m.name : CanvasFolder.stripCanvasExtension(m.name),
+              detail: m.relativeParent.isEmpty ? null : m.relativeParent,
+              recentRank: recentPaths.contains(m.path) ? recentPaths.indexOf(m.path) : null,
+              run: () {
+                if (m.isFolder) {
+                  unawaited(_openFolder(m.path));
+                } else {
+                  final entry = FolderEntry(name: m.name, path: m.path, kind: FolderEntryKind.canvas, modified: m.modified);
+                  unawaited(_openCanvasOrShowInfo(entry, _previewByPath[m.path]));
+                }
+              },
+            ),
+        ];
+      },
+    ));
   }
 
   /// Recent canvases that still exist, most recent first. Only shown at the top folder.
