@@ -108,13 +108,17 @@ void main() {
 
     final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path);
     expect(result.status, PreviewStatus.ready);
-    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v3_'));
+    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v4_'));
     final codec = await ui.instantiateImageCodec(result.pngBytes!);
     final image = (await codec.getNextFrame()).image;
     final data = (await image.toByteData())!;
+    expect(result.aspect, PreviewCache.infiniteAspect);
+    final (widthPx, heightPx) = PreviewCache.sizeFor(result.aspect);
+    expect((image.width, image.height), (widthPx, heightPx));
+    expect(heightPx, PreviewCache.longSidePx);
     int rgb(double x, double y) {
-      final i = ((y / 1292 * PreviewCache.heightPx).round() * PreviewCache.widthPx
-        + (x / 1000 * PreviewCache.widthPx).round()) * 4;
+      final i = ((y / 1292 * heightPx).round() * widthPx
+        + (x / 1000 * widthPx).round()) * 4;
       return data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
     }
     expect(rgb(500, 300), 0xD93025, reason: 'red pen');
@@ -128,7 +132,7 @@ void main() {
     final darker = await PreviewCache(cacheDirectory: cacheDir.path)
       .getPreview(path, overlap: HighlighterOverlap.darken);
     expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).map((file) => file.uri.pathSegments.last.split('_').take(2).join('_')).toSet(),
-      {'v3_blend', 'v3_darken'}, reason: 'each overlap choice has its own thumbnail');
+      {'v4_blend', 'v4_darken'}, reason: 'each overlap choice has its own thumbnail');
     expect(darker.pngBytes, isNot(result.pngBytes));
   });
 
@@ -153,7 +157,7 @@ void main() {
       final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path, overlap: overlap);
       final image = (await (await ui.instantiateImageCodec(result.pngBytes!)).getNextFrame()).image;
       final data = (await image.toByteData())!;
-      final i = (60 * PreviewCache.widthPx + 48) * 4;
+      final i = ((60 / 124 * image.height).round() * image.width + (48 / 96 * image.width).round()) * 4;
       final crossing = data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
       image.dispose();
       if (overlap == HighlighterOverlap.blend) {

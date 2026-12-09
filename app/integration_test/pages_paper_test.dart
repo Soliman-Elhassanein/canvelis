@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
@@ -484,7 +485,7 @@ void main() {
       final topBarRect = tester.getRect(
         find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
       );
-      final dockRect = tester.getRect(find.byType(CanvasToolDock));
+      final dockRect = tester.getRect(find.byType(CanvasDock));
       final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
       expect(pillRect.overlaps(topBarRect), isFalse, reason: 'Pill vs TopBar at $size');
       expect(pillRect.overlaps(dockRect), isFalse, reason: 'Pill vs Dock at $size');

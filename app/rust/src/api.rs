@@ -263,6 +263,16 @@ pub struct MinimapSnapshot {
     pub page_rects: Vec<MinimapPageRect>,
 }
 
+/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZoomGaugeOut {
+    pub current_log10: f64,
+    pub min_log10: Option<f64>,
+    pub max_log10: Option<f64>,
+    pub at_min: bool,
+    pub bookmark_log10: Vec<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookmarkOut {
     pub index: u32,
@@ -2128,6 +2138,33 @@ impl Core {
         readout::zoom_readout(&self.camera)
     }
 
+    pub fn zoom_gauge(&self) -> ZoomGaugeOut {
+        let current_log10 = self.magnification_log10();
+        let (min_log10, max_log10) = if self.infinite_zoom {
+            (None, None)
+        } else {
+            let (min_mag, max_mag) = self.normal_zoom_bounds();
+            (Some(min_mag.log10()), Some(max_mag.log10()))
+        };
+        ZoomGaugeOut {
+            current_log10,
+            min_log10,
+            max_log10,
+            at_min: min_log10.is_some_and(|min| current_log10 <= min + 1e-6),
+            bookmark_log10: self
+                .bookmarks
+                .iter()
+                .map(|b| {
+                    readout::magnification_log10(&Camera {
+                        pos: b.pos.clone(),
+                        view_level: b.view_level,
+                        zoom: b.zoom,
+                    })
+                })
+                .collect(),
+        }
+    }
+
     pub fn set_prediction(&mut self, on: bool) {
         self.prediction = on;
     }
@@ -3091,6 +3128,8 @@ pub fn jump_to_bookmark(index: u32) -> bool { core().lock().unwrap().jump_to_boo
 pub fn new_canvas() { core().lock().unwrap().new_canvas(); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_readout() -> String { core().lock().unwrap().zoom_readout() }
+#[flutter_rust_bridge::frb(sync)]
+pub fn zoom_gauge() -> ZoomGaugeOut { core().lock().unwrap().zoom_gauge() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
@@ -4838,6 +4877,37 @@ mod pages_paper_tests {
         assert!(!phone.canvas_space_info().infinite_zoom);
         let clamped = cell_scale(0, phone.camera.view_level, phone.camera.zoom);
         assert!(clamped <= 16.0 + 1e-6);
+    }
+
+    #[test]
+    fn zoom_gauge_reports_bounds_floor_and_bookmarks_without_moving() {
+        let mut core = a4_pages_core(false);
+        core.frame(375.0, 740.0, 16_667);
+        let rev = core.navigation_revision();
+        let gauge = core.zoom_gauge();
+        assert_eq!(core.navigation_revision(), rev, "zoom_gauge is read-only");
+        let (min_mag, max_mag) = core.normal_zoom_bounds();
+        assert_eq!(gauge.min_log10, Some(min_mag.log10()));
+        assert_eq!(gauge.max_log10, Some(max_mag.log10()));
+        assert!((gauge.current_log10 - core.magnification_log10()).abs() < 1e-12);
+
+        core.zoom_at(187.5, 370.0, 1e-6);
+        assert!(core.zoom_gauge().at_min, "at_min once zoom_at clamps to the floor");
+        core.zoom_at(187.5, 370.0, 1.01);
+        assert!(!core.zoom_gauge().at_min, "just above the floor is not at_min");
+
+        assert!(core.save_bookmark("Near".to_string()).is_none());
+        core.zoom_at(187.5, 370.0, 8.0);
+        assert!(core.save_bookmark("Close".to_string()).is_none());
+        let gauge = core.zoom_gauge();
+        assert_eq!(gauge.bookmark_log10.len(), core.bookmarks().len());
+        assert!(gauge.bookmark_log10[1] > gauge.bookmark_log10[0]);
+
+        assert!(core.set_infinite_zoom(true).is_none());
+        let open = core.zoom_gauge();
+        assert_eq!(open.min_log10, None);
+        assert_eq!(open.max_log10, None);
+        assert!(!open.at_min);
     }
 
     #[test]

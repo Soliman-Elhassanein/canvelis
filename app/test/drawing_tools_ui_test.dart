@@ -8,6 +8,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 /// Color and brush of every committed run, in draw order.
 List<(int, bool)> committedRuns(Size size) {
@@ -209,7 +210,7 @@ void main() {
           final where = '$size ${position.name} $tool';
           expect(tester.takeException(), isNull, reason: where);
           final box = tester.getRect(popover);
-          final dock = tester.getRect(find.byType(CanvasToolDock));
+          final dock = tester.getRect(find.byType(CanvasDock));
           final top = tester.getRect(
             find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first);
           expect(Offset.zero & size, _contains(box), reason: '$where popover $box');

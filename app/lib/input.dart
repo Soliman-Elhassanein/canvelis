@@ -58,8 +58,15 @@ class CanvasInput {
     this.onFirstPenLift,
     this.onPanEnd,
     this.onPanCancel,
+    this.onPinch,
     bool notifyFirstPen = true,
   }) : _notifiedFirstPen = !notifyFirstPen;
+
+  /// Called on every two-finger step with the finger distance before and after, in logical px.
+  final void Function(double oldDistance, double newDistance)? onPinch;
+
+  /// Whether any finger is on the screen.
+  bool get touching => _touches.isNotEmpty;
 
   /// Touch stays suppressed this long after a pen lifts when Palm rejection is on.
   static const Duration defaultPenQuietTime = Duration(milliseconds: 250);
@@ -275,6 +282,7 @@ class CanvasInput {
         final oldDistance = _distance(before[0], before[1]);
         final newDistance = _distance(after[0], after[1]);
         if (!lockZoom && oldDistance > 0 && newDistance > 0) {
+          onPinch?.call(oldDistance, newDistance);
           sink.zoom(newX, newY, newDistance / oldDistance);
         }
       }

@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 List<(int, bool)> committedRuns(Size size) {
   core.invalidateTiles();
@@ -67,7 +68,7 @@ void main() {
     await path(tester, [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft.translate(0, 1)]);
   }
 
-  const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left);
+  const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'inkRing', 'pinchExit'});
   const desktop = Size(1440, 900);
 
   testWidgets('Select button chooses lasso or rectangle and remembers it', (tester) => onLinux(() async {
@@ -94,7 +95,7 @@ void main() {
   testWidgets('the action bar stays on screen and clear of the top card and dock', (tester) => onLinux(() async {
     for (final size in const [Size(375, 740), Size(820, 1180), Size(1180, 820), desktop]) {
       for (final position in ToolPosition.values) {
-        await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position));
+        await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: const {'inkRing', 'pinchExit'}));
         final c = size.center(Offset.zero);
         for (final y in [150.0, c.dy, size.height - 170]) {
           if (y != 150) {
@@ -109,7 +110,7 @@ void main() {
           final rect = tester.getRect(bar);
           expect(Offset.zero & size, _contains(rect), reason: why);
           expect(rect.overlaps(tester.getRect(find.byType(CanvasTopBar))), isFalse, reason: why);
-          expect(rect.overlaps(tester.getRect(find.byType(CanvasToolDock))), isFalse, reason: why);
+          expect(rect.overlaps(tester.getRect(find.byType(CanvasDock))), isFalse, reason: why);
           for (final button in tester.widgetList<IconButton>(find.descendant(of: bar, matching: find.byType(IconButton)))) {
             expect(button.tooltip, isNotNull);
           }
@@ -221,7 +222,7 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
     expect(core.selectionCount(), 1);
-    expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.gesture)).isSelected, isTrue,
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool, core.Tool.select,
       reason: 'paste switched to the Select tool');
     await tester.pumpWidget(const SizedBox.shrink());
   }));

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
 import 'canvases.dart';
+import '../theme/brand.dart';
 
 Future<String?> showFolderPickerDialog({
   required BuildContext context,
@@ -126,8 +127,8 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
     final confirmDisabled = _isSameAsCurrentParent || _isInsideBlocked;
 
     return AlertDialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       content: ConstrainedBox(
@@ -140,9 +141,9 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF4F4F6),
+                  color: BrandTokens.of(context).desk,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFE3E3E6)),
+                  border: Border.all(color: BrandTokens.of(context).line),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: CanvasBreadcrumbBar(
@@ -157,9 +158,9 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
               ),
               if (_isSameAsCurrentParent) ...[
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Already in this folder. Pick another folder or Canvases.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+                  style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
                 ),
               ],
             ],
@@ -178,7 +179,7 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
         FilledButton(
           onPressed: confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF3F51B5),
+            backgroundColor: BrandTokens.of(context).ink,
             visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),
@@ -198,16 +199,16 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
     if (_error != null) {
       return Padding(
         padding: const EdgeInsets.all(16),
-        child: Text(_error!, style: const TextStyle(color: Color(0xFFB3261E))),
+        child: Text(_error!, style: TextStyle(color: BrandTokens.of(context).danger)),
       );
     }
     if (_subfolders.isEmpty) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 24, horizontal: 12),
         child: Text(
           'No subfolders inside this folder.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 14, color: Color(0xFF5F6368)),
+          style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
         ),
       );
     }
@@ -228,10 +229,10 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
             child: Opacity(
               opacity: blocked ? 0.52 : 1.0,
               child: Material(
-                color: const Color(0xFFF4F4F6),
+                color: BrandTokens.of(context).desk,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
-                  side: const BorderSide(color: Color(0xFFE3E3E6)),
+                  side: BorderSide(color: BrandTokens.of(context).line),
                 ),
                 child: InkWell(
                   onTap: blocked ? null : () => _openFolder(folder.path),
@@ -244,7 +245,7 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
                         children: [
                           Icon(
                             Icons.folder_outlined,
-                            color: blocked ? const Color(0xFF5F6368) : const Color(0xFF3F51B5),
+                            color: blocked ? BrandTokens.of(context).graphite : BrandTokens.of(context).ink,
                             size: 22,
                           ),
                           const SizedBox(width: 12),
@@ -257,21 +258,21 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
                                   folder.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF1D1D1F),
+                                    color: BrandTokens.of(context).ink,
                                   ),
                                 ),
                                 if (blocked)
-                                  const Text(
+                                  Text(
                                     "Can't move into itself",
-                                    style: TextStyle(fontSize: 12, color: Color(0xFF5F6368)),
+                                    style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
                                   ),
                               ],
                             ),
                           ),
-                          if (!blocked) const Icon(Icons.chevron_right, color: Color(0xFF5F6368)),
+                          if (!blocked) Icon(Icons.chevron_right, color: BrandTokens.of(context).graphite),
                         ],
                       ),
                     ),

@@ -4,7 +4,6 @@ import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/input.dart';
 import 'package:canvelis/local_store.dart';
 import 'package:canvelis/main.dart';
-import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -13,6 +12,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 class _RecordingSink implements InputSink {
   int draws = 0;
@@ -305,7 +305,8 @@ void main() {
     core.zoomAt(x: 720, y: 450, factor: 2.5);
     core.pan(dx: -180, dy: 90);
 
-    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.tap(find.byTooltip('Add bookmark'));
+    await tester.pump();
     await tester.pump();
     expect(find.text('No bookmarks yet.'), findsOneWidget);
 
@@ -375,8 +376,8 @@ void main() {
     await tester.tap(find.byTooltip('More'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Options'), findsOneWidget);
-    expect(find.text('Canvas options'), findsNothing);
+    expect(find.byKey(const ValueKey('inspector')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inspector-body-view')), findsOneWidget);
 
     await tester.tap(find.text('Lock zoom'));
     await tester.pump();
@@ -444,7 +445,7 @@ void main() {
           await tester.pump();
           expect(tester.takeException(), isNull, reason: '$size $pos initial render');
 
-          final dockRect = tester.getRect(find.byType(CanvasToolDock));
+          final dockRect = tester.getRect(find.byType(CanvasDock));
           final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
           final retRect = tester.getRect(find.byKey(const ValueKey('minimap-return-chip')));
           expect(mmRect.overlaps(dockRect), isFalse, reason: '$size $pos minimap overlaps dock');
@@ -469,7 +470,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
           await tester.pump();
 
-          await tester.tap(find.byTooltip('Bookmarks'));
+          await tester.tap(find.byTooltip('Add bookmark'));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
           expect(tester.takeException(), isNull, reason: '$size Bookmarks sheet');

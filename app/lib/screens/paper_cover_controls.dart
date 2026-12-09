@@ -6,8 +6,23 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'cover_painter.dart';
 import 'paper_painter.dart';
+import '../theme/brand.dart';
 
 /// Reusable paper color, ruling, custom-pattern, and image background picker controls.
+/// [spec] switched to [pattern]. Only image paper keeps its image; the core rejects an image on
+/// any other paper.
+core.PaperSpecOut paperWithPattern(core.PaperSpecOut spec, core.PaperPattern pattern) => core.PaperSpecOut(
+  pattern: pattern,
+  paperColor: spec.paperColor,
+  basePattern: spec.basePattern,
+  spacingMm: spec.spacingMm,
+  marginEnabled: spec.marginEnabled,
+  marginMm: spec.marginMm,
+  lineColor: spec.lineColor,
+  imageAssetId: pattern == core.PaperPattern.customImage ? spec.imageAssetId : null,
+  imageCoverFit: spec.imageCoverFit,
+);
+
 class PaperPickerControls extends StatelessWidget {
   const PaperPickerControls({
     super.key,
@@ -40,18 +55,6 @@ class PaperPickerControls extends StatelessWidget {
     core.PaperPattern.customPattern,
   ];
 
-  core.PaperSpecOut _withPattern(core.PaperPattern next) => core.PaperSpecOut(
-    pattern: next,
-    paperColor: spec.paperColor,
-    basePattern: spec.basePattern,
-    spacingMm: spec.spacingMm,
-    marginEnabled: spec.marginEnabled,
-    marginMm: spec.marginMm,
-    lineColor: spec.lineColor,
-    imageAssetId: spec.imageAssetId,
-    imageCoverFit: spec.imageCoverFit,
-  );
-
   core.PaperSpecOut _with({
     int? paperColor,
     core.PaperPattern? basePattern,
@@ -82,9 +85,9 @@ class PaperPickerControls extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Paper color',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
         ),
         const SizedBox(height: 4),
         Wrap(
@@ -102,9 +105,9 @@ class PaperPickerControls extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'Paper style',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -112,8 +115,10 @@ class PaperPickerControls extends StatelessWidget {
           runSpacing: 8,
           children: [
             for (final pattern in patterns)
-              _ChoicePill(
+              _PaperCard(
+                key: ValueKey('paper-card-${pattern.name}'),
                 label: paperPatternLabel(pattern),
+                spec: paperWithPattern(spec, pattern),
                 selected: spec.pattern == pattern,
                 onTap: () {
                   if (pattern == core.PaperPattern.customImage &&
@@ -121,7 +126,7 @@ class PaperPickerControls extends StatelessWidget {
                       onPickImage != null) {
                     onPickImage!();
                   } else {
-                    onChanged(_withPattern(pattern));
+                    onChanged(paperWithPattern(spec, pattern));
                   }
                 },
               ),
@@ -129,9 +134,9 @@ class PaperPickerControls extends StatelessWidget {
         ),
         if (spec.pattern == core.PaperPattern.customPattern) ...[
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'Custom pattern',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           const SizedBox(height: 6),
           Wrap(
@@ -153,18 +158,18 @@ class PaperPickerControls extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Spacing',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+                  style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
                 ),
               ),
               Text(
                 '${spec.spacingMm.clamp(3.0, 25.0).toStringAsFixed(1)} mm',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF5F6368),
+                  color: BrandTokens.of(context).graphite,
                 ),
               ),
             ],
@@ -174,7 +179,7 @@ class PaperPickerControls extends StatelessWidget {
             min: 3.0,
             max: 25.0,
             divisions: 44,
-            activeColor: const Color(0xFF3F51B5),
+            activeColor: BrandTokens.of(context).ink,
             onChanged: (value) => onChanged(_with(spacingMm: (value * 2).roundToDouble() / 2)),
           ),
           if (allowMargin) ...[
@@ -182,25 +187,25 @@ class PaperPickerControls extends StatelessWidget {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: const Text('Margin line'),
-              activeThumbColor: const Color(0xFF3F51B5),
+              activeThumbColor: BrandTokens.of(context).ink,
               value: spec.marginEnabled,
               onChanged: (value) => onChanged(_with(marginEnabled: value)),
             ),
             if (spec.marginEnabled) ...[
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Margin offset',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+                      style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
                     ),
                   ),
                   Text(
                     '${spec.marginMm.clamp(10.0, 60.0).round()} mm',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF5F6368),
+                      color: BrandTokens.of(context).graphite,
                     ),
                   ),
                 ],
@@ -210,15 +215,15 @@ class PaperPickerControls extends StatelessWidget {
                 min: 10.0,
                 max: 60.0,
                 divisions: 50,
-                activeColor: const Color(0xFF3F51B5),
+                activeColor: BrandTokens.of(context).ink,
                 onChanged: (value) => onChanged(_with(marginMm: value.roundToDouble())),
               ),
             ],
           ],
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Line color',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           const SizedBox(height: 4),
           Wrap(
@@ -244,8 +249,8 @@ class PaperPickerControls extends StatelessWidget {
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(160, 48),
-              foregroundColor: const Color(0xFF1D1D1F),
-              side: const BorderSide(color: Color(0xFFE3E3E6)),
+              foregroundColor: BrandTokens.of(context).ink,
+              side: BorderSide(color: BrandTokens.of(context).line),
             ),
             icon: const Icon(Icons.image_outlined, size: 18),
             label: Text(
@@ -276,7 +281,7 @@ class PaperPickerControls extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             imageError!,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+            style: TextStyle(fontSize: 13, color: BrandTokens.of(context).danger),
           ),
         ],
       ],
@@ -311,9 +316,9 @@ class CoverPickerControls extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Cover design',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -324,14 +329,14 @@ class CoverPickerControls extends StatelessWidget {
               label: 'None',
               selected: noneSelected,
               onTap: () => onChanged(PaperPalette.noCover),
-              child: const Column(
+              child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.not_interested, size: 20, color: Color(0xFF5F6368)),
+                  Icon(Icons.not_interested, size: 20, color: BrandTokens.of(context).graphite),
                   SizedBox(height: 4),
                   Text(
                     'None',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite),
                   ),
                 ],
               ),
@@ -378,8 +383,8 @@ class CoverPickerControls extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             visualDensity: VisualDensity.standard,
             minimumSize: const Size(160, 48),
-            foregroundColor: const Color(0xFF1D1D1F),
-            side: const BorderSide(color: Color(0xFFE3E3E6)),
+            foregroundColor: BrandTokens.of(context).ink,
+            side: BorderSide(color: BrandTokens.of(context).line),
           ),
           icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
           label: Text(pickingImage ? 'Importing cover...' : 'Import cover image'),
@@ -388,7 +393,7 @@ class CoverPickerControls extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             imageError!,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+            style: TextStyle(fontSize: 13, color: BrandTokens.of(context).danger),
           ),
         ],
         if (cover.hasCover) ...[
@@ -397,7 +402,7 @@ class CoverPickerControls extends StatelessWidget {
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: const Text('Show title on cover'),
-            activeThumbColor: const Color(0xFF3F51B5),
+            activeThumbColor: BrandTokens.of(context).ink,
             value: cover.showTitle,
             onChanged: (value) => onChanged(
               core.CoverSpecOut(
@@ -444,10 +449,10 @@ class _CoverOptionTile extends StatelessWidget {
             width: 64,
             height: 84,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: BrandTokens.of(context).surface,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+                color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
                 width: selected ? 2.2 : 1.0,
               ),
             ),
@@ -499,13 +504,13 @@ class _ColorSwatchTarget extends StatelessWidget {
                   color: color,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: light ? const Color(0xFF94A3B8) : const Color(0x33000000),
+                    color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
                     width: 1.5,
                   ),
                   boxShadow: selected
-                      ? const [
-                          BoxShadow(color: Colors.white, spreadRadius: 2),
-                          BoxShadow(color: Color(0xFF3F51B5), spreadRadius: 3.5),
+                      ? [
+                          BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
+                          BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
                         ]
                       : null,
                 ),
@@ -513,12 +518,75 @@ class _ColorSwatchTarget extends StatelessWidget {
                     ? Icon(
                         Icons.check,
                         size: 16,
-                        color: light ? const Color(0xFF1D1D1F) : Colors.white,
+                        color: light ? BrandTokens.light.ink : Colors.white,
                       )
                     : null,
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A paper style shown as a small sheet drawn with that pattern and color, named underneath.
+class _PaperCard extends StatelessWidget {
+  const _PaperCard({
+    super.key,
+    required this.label,
+    required this.spec,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final core.PaperSpecOut spec;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final icon = switch (spec.pattern) {
+      core.PaperPattern.customImage => Icons.image_outlined,
+      core.PaperPattern.customPattern => Icons.tune,
+      _ => null,
+    };
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Paper style $label',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 64,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 56,
+              height: 72,
+              margin: const EdgeInsets.only(top: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: selected ? t.ink : t.line, width: selected ? 2.5 : 1),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1))],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(fit: StackFit.expand, children: [
+                PaperPreviewCard(spec: spec, pageWidthMm: 105, pageHeightMm: 135),
+                if (icon != null) Center(child: Icon(icon, size: 20, color: BrandTokens.light.graphite)),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: t.ink),
+            ),
+          ]),
         ),
       ),
     );
@@ -544,10 +612,10 @@ class _ChoicePill extends StatelessWidget {
         visualDensity: VisualDensity.standard,
         minimumSize: const Size(56, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        backgroundColor: selected ? const Color(0xFFE8EAF6) : Colors.white,
-        foregroundColor: selected ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+        backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
+        foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
         side: BorderSide(
-          color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+          color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
           width: selected ? 1.5 : 1.0,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),

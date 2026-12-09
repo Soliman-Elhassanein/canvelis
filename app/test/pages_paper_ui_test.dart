@@ -21,6 +21,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;
@@ -120,6 +123,7 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
   }
+  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
@@ -294,7 +298,7 @@ void main() {
     final data = await _rasterize(128, 96, (canvas) => pictures.paint(canvas, frame));
     expect(_rgbAt(data, 128, 40, 40), DrawingPresets.darkInk & 0xFFFFFF, reason: 'interior ink 100%');
     final gapPixel = _rgbAt(data, 128, 62, 40);
-    final deskPixel = pagedDeskColor.toARGB32() & 0xFFFFFF;
+    final deskPixel = BrandTokens.light.desk.toARGB32() & 0xFFFFFF;
     expect(gapPixel, isNot(deskPixel), reason: 'overflow shows in desk gap');
     expect(gapPixel & 0xFF, greaterThan(0x60), reason: 'overflow is faded rather than full dark ink');
     expect(gapPixel & 0xFF, lessThan(deskPixel & 0xFF), reason: 'overflow darkens desk backdrop');
@@ -436,7 +440,7 @@ void main() {
     var nextPickedPath = invalidImg.path;
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     Future<void> pumpApp(DeviceSettings loaded) async {
@@ -466,7 +470,7 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('tile-page-badge')));
-    expect(find.byKey(const ValueKey('tile-page-badge')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tile-page-badge')), findsWidgets);
 
     await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
@@ -483,10 +487,9 @@ void main() {
       expect(find.byKey(const ValueKey('setup-custom-error')), findsOneWidget, reason: 'rejects $bad');
     }
 
-    await tester.tap(find.byKey(const ValueKey('setup-size-dropdown')));
+    await tester.ensureVisible(find.byKey(const ValueKey('setup-size-chip-a3')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('A3 (297 × 420 mm)').last);
+    await tester.tap(find.byKey(const ValueKey('setup-size-chip-a3')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('setup-orient-landscape')));
@@ -546,7 +549,7 @@ void main() {
     });
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(CanvelisApp(
@@ -758,7 +761,7 @@ void main() {
     for (final size in sizes) {
       tester.view.physicalSize = size;
       final store = SettingsStore(directory: settingsDir.path);
-      final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+      final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
       await tester.runAsync(() => store.save(settings));
 
       await tester.pumpWidget(CanvelisApp(
@@ -792,14 +795,15 @@ void main() {
       await _pumpFrames(tester);
 
       for (final dockPos in [
-        if (size.width < 600) ToolPosition.bottom else ToolPosition.left,
+        ToolPosition.bottom,
         ToolPosition.right,
       ]) {
-        await tester.runAsync(() => store.save(settings.copyWith(defaultToolPosition: dockPos)));
+        final dockStore = SettingsStore(directory: settingsDir.path);
+        await tester.runAsync(() => dockStore.save(settings.copyWith(defaultToolPosition: dockPos)));
         await tester.pumpWidget(CanvelisApp(
           key: UniqueKey(),
           initialSettings: settings.copyWith(defaultToolPosition: dockPos),
-          settingsStore: store,
+          settingsStore: dockStore,
           previewCache: PreviewCache(cacheDirectory: cacheDir.path),
           trashStore: TrashStore(),
           journalDirectory: journalDir.path,
@@ -824,7 +828,7 @@ void main() {
         final topBarRect = tester.getRect(
           find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
         );
-        final dockRect = tester.getRect(find.byType(CanvasToolDock));
+        final dockRect = tester.getRect(find.byType(CanvasDock));
         final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
         expect(pillRect.overlaps(topBarRect), isFalse, reason: 'Pill vs TopBar $size $dockPos');
         expect(pillRect.overlaps(dockRect), isFalse, reason: 'Pill vs Dock $size $dockPos');

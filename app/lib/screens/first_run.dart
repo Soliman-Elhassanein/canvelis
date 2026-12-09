@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../theme/brand.dart';
+import '../theme/endless_sheet.dart';
+import '../theme/wordmark.dart';
+
 /// Shown on first run until the user picks a folder for their canvases.
 class FirstRunScreen extends StatefulWidget {
   const FirstRunScreen({
@@ -10,6 +14,8 @@ class FirstRunScreen extends StatefulWidget {
 
   final Future<void> Function() onChooseFolder;
   final String? errorMessage;
+
+  static const slogan = 'Write past the edge.';
 
   @override
   State<FirstRunScreen> createState() => _FirstRunScreenState();
@@ -30,46 +36,63 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return _CenteredShellMessage(
-      icon: Icons.folder_outlined,
-      iconBackground: const Color(0xFFE8EAF6),
-      iconColor: const Color(0xFF3F51B5),
-      title: 'Choose a folder for your canvases',
-      body: const [
+    final t = BrandTokens.of(context);
+    return Scaffold(
+      backgroundColor: t.night,
+      body: _CenteredColumn(children: [
+        const EndlessSheet(key: ValueKey('first-run-logo'), size: 120, animate: true),
+        const SizedBox(height: 28),
+        Wordmark(size: 44, color: t.onNight),
+        const SizedBox(height: 8),
         Text(
-          'Your drawings stay as plain .cnvl files in the folder you pick.',
+          FirstRunScreen.slogan,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 15, height: 1.45, color: Color(0xFF5F6368)),
+          style: TextStyle(
+            fontFamily: 'InstrumentSerif',
+            fontStyle: FontStyle.italic,
+            fontSize: 24,
+            color: t.onNight.withValues(alpha: 0.85),
+          ),
         ),
-      ],
-      errorMessage: widget.errorMessage,
-      actions: [
+        const SizedBox(height: 36),
+        Text(
+          'Pick a folder for your canvases. They stay there as plain .cnvl files you can copy, '
+          'sync and back up.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 15, height: 1.5, color: t.onNight.withValues(alpha: 0.75)),
+        ),
+        if (widget.errorMessage != null) ...[
+          const SizedBox(height: 16),
+          _ErrorNote(message: widget.errorMessage!, onDark: true),
+        ],
+        const SizedBox(height: 28),
         Semantics(
           button: true,
           label: 'Choose canvas folder',
+          excludeSemantics: true,
           child: Tooltip(
             message: 'Choose canvas folder',
             child: FilledButton.icon(
               onPressed: _busy ? null : _pick,
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.standard,
-                backgroundColor: const Color(0xFF3F51B5),
-                foregroundColor: Colors.white,
-                minimumSize: const Size(200, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                backgroundColor: t.onNight,
+                foregroundColor: t.night,
+                minimumSize: const Size(double.infinity, 52),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               ),
               icon: _busy
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: t.night),
                     )
                   : const Icon(Icons.folder_open),
-              label: const Text('Choose canvas folder'),
+              label: const Text('Choose a folder'),
             ),
           ),
         ),
-      ],
+      ]),
     );
   }
 }
@@ -108,35 +131,48 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return _CenteredShellMessage(
-      icon: Icons.folder_off_outlined,
-      iconBackground: const Color(0xFFFCEEEE),
-      iconColor: const Color(0xFFB3261E),
-      title: "Can't reach your canvas folder",
-      body: [
-        const Text(
+    final t = BrandTokens.of(context);
+    return Scaffold(
+      backgroundColor: t.desk,
+      body: _CenteredColumn(children: [
+        Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16)),
+          child: Icon(Icons.folder_off_outlined, size: 28, color: t.danger),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          "Can't reach your canvas folder",
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink),
+        ),
+        const SizedBox(height: 12),
+        Text(
           'Canvelis could not open this folder. Your files were not changed.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 15, height: 1.45, color: Color(0xFF5F6368)),
+          style: TextStyle(fontSize: 15, height: 1.45, color: t.graphite),
         ),
         const SizedBox(height: 12),
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFFF4F4F6),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFE3E3E6)),
+            color: t.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: t.line),
           ),
           child: Text(
             widget.folderPath,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+            style: TextStyle(fontSize: 13, color: t.ink),
           ),
         ),
-      ],
-      errorMessage: widget.errorMessage,
-      actions: [
+        if (widget.errorMessage != null) ...[
+          const SizedBox(height: 16),
+          _ErrorNote(message: widget.errorMessage!),
+        ],
+        const SizedBox(height: 24),
         Semantics(
           button: true,
           label: 'Choose another folder',
@@ -146,8 +182,6 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
               onPressed: _busy ? null : () => _run(widget.onChooseFolder),
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.standard,
-                backgroundColor: const Color(0xFF3F51B5),
-                foregroundColor: Colors.white,
                 minimumSize: const Size(200, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
@@ -165,101 +199,65 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
               message: 'Try again',
               child: OutlinedButton(
                 onPressed: _busy ? null : () => _run(widget.onRetry!),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  foregroundColor: const Color(0xFF1D1D1F),
-                  side: const BorderSide(color: Color(0xFFE3E3E6)),
-                  minimumSize: const Size(160, 48),
-                ),
+                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(160, 48)),
                 child: const Text('Try again'),
               ),
             ),
           ),
         ],
-      ],
+      ]),
     );
   }
 }
 
-class _CenteredShellMessage extends StatelessWidget {
-  const _CenteredShellMessage({
-    required this.icon,
-    required this.iconBackground,
-    required this.iconColor,
-    required this.title,
-    required this.body,
-    required this.actions,
-    this.errorMessage,
-  });
+class _ErrorNote extends StatelessWidget {
+  const _ErrorNote({required this.message, this.onDark = false});
 
-  final IconData icon;
-  final Color iconBackground;
-  final Color iconColor;
-  final String title;
-  final List<Widget> body;
-  final List<Widget> actions;
-  final String? errorMessage;
+  final String message;
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: (constraints.maxHeight - 48).clamp(0, double.infinity),
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: iconBackground,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Icon(icon, size: 28, color: iconColor),
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1D1D1F),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ...body,
-                      if (errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFCEEEE),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            errorMessage!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 24),
-                      ...actions,
-                    ],
-                  ),
-                ),
+    final t = BrandTokens.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: onDark ? t.onNight.withValues(alpha: 0.08) : t.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: onDark ? t.onNight.withValues(alpha: 0.2) : t.line),
+      ),
+      child: Row(children: [
+        Icon(Icons.error_outline, size: 18, color: onDark ? t.onNight : t.danger),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            message,
+            style: TextStyle(fontSize: 13, color: onDark ? t.onNight : t.ink),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _CenteredColumn extends StatelessWidget {
+  const _CenteredColumn({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: (constraints.maxHeight - 48).clamp(0, double.infinity)),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(mainAxisSize: MainAxisSize.min, children: children),
               ),
             ),
           ),

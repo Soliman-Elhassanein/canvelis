@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
-import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -11,6 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
@@ -113,7 +113,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
     await _settle(tester);
 
-    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.tap(find.byTooltip('Add bookmark'));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('bookmark-name-field')));
     await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Lecture 1');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
@@ -138,13 +138,13 @@ void main() {
     expect(core.bookmarks().map((b) => b.name), ['Lecture 1']);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.text('Options'));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector')));
     await tester.tap(find.text('Lock zoom'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.text('Lock pan'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.text('Options'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     expect(find.text('View locked'), findsOneWidget);
     await tester.tap(find.text('Unlock'));
@@ -160,7 +160,7 @@ void main() {
       await _settle(tester);
       expect(tester.takeException(), isNull, reason: 'Canvas at $size');
 
-      final dockRect = tester.getRect(find.byType(CanvasToolDock));
+      final dockRect = tester.getRect(find.byType(CanvasDock));
       final mmCardRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
       expect(mmCardRect.overlaps(dockRect), isFalse, reason: 'Overlap at $size');
       expect(mmCardRect.right <= size.width && mmCardRect.bottom <= size.height, isTrue);

@@ -6,7 +6,9 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/first_run.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -15,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('chmod', [mode, path]);
@@ -26,6 +29,7 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
   }
+  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
@@ -142,7 +146,7 @@ void main() {
     await tester.pump();
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
-    await tester.tap(find.text('Choose canvas folder'));
+    await tester.tap(find.byTooltip('Choose canvas folder'));
     await _pumpRealIo(tester);
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
@@ -157,7 +161,7 @@ void main() {
     await tester.pump();
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
-    await tester.tap(find.text('Choose canvas folder'));
+    await tester.tap(find.byTooltip('Choose canvas folder'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
     final saved = await tester.runAsync(store.load);
@@ -344,7 +348,7 @@ void main() {
     // Open CanvasA, set per-canvas dock to Bottom in More.
     await tester.tap(find.text('CanvasA'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
+    expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
 
     await tester.tap(find.byTooltip('More'));
     await _pumpRealIo(tester);
@@ -352,26 +356,26 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     // CanvasA keeps Bottom override across reopen; CanvasB still uses Right default.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasB'));
     await tester.tap(find.text('CanvasB'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, lessThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, lessThan(450));
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasA'));
-    await tester.tap(find.text('CanvasA'));
+    await tester.tap(find.text('CanvasA').last);
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
-  testWidgets('zoom readout shows during zoom and on Home then hides after 1s', (tester) => _onLinux(() async {
+  testWidgets('the depth gauge follows the zoom, and Home from its menu returns to 1×', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(() {
@@ -382,12 +386,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
     await tester.pump();
 
-    ZoomReadoutOverlay overlay() => tester.widget<ZoomReadoutOverlay>(
-      find.byType(ZoomReadoutOverlay),
-    );
-    expect(overlay().visible, isFalse);
+    String marker() => tester.widget<DepthGauge>(find.byType(DepthGauge)).readout;
+    expect(marker(), '1×');
 
-    // Wheel zoom in updates readout and shows it.
     final center = tester.getCenter(find.byType(CanvasScreen));
     tester.binding.handlePointerEvent(PointerScrollEvent(
       position: center,
@@ -395,53 +396,18 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump(const Duration(milliseconds: 20));
-    expect(overlay().visible, isTrue);
-    expect(overlay().text, core.zoomReadout());
-    expect(overlay().text, isNot('1×'));
+    expect(marker(), core.zoomReadout());
+    expect(marker(), isNot('1×'));
 
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(overlay().visible, isTrue);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(overlay().visible, isFalse);
-
-    // Home resets view to 1× and shows readout for 1 second.
-    await tester.tap(find.byTooltip('Home'));
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Home'));
     await tester.pump(const Duration(milliseconds: 20));
-    expect(overlay().visible, isTrue);
-    expect(overlay().text, '1×');
     expect(core.zoomReadout(), '1×');
-
-    await tester.pump(const Duration(milliseconds: 1100));
-    expect(overlay().visible, isFalse);
+    expect(marker(), '1×');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
-
-  testWidgets('ZoomReadoutOverlay splits superscripts into uniform ASCII exponent digits', (tester) async {
-    expect(ZoomReadoutOverlay.splitSuperscript('7.5×10¹⁰'), ('7.5×10', '10'));
-    expect(ZoomReadoutOverlay.splitSuperscript('1×10⁴⁰'), ('1×10', '40'));
-    expect(ZoomReadoutOverlay.splitSuperscript('-3.2×10⁵⁰'), ('-3.2×10', '50'));
-    expect(ZoomReadoutOverlay.splitSuperscript('1×'), ('1×', null));
-
-    final superscriptPattern = RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹]');
-    for (final (raw, base, exp) in const [
-      ('7.5×10¹⁰', '7.5×10', '10'),
-      ('1×10⁴⁰', '1×10', '40'),
-      ('-3.2×10⁵⁰', '-3.2×10', '50'),
-    ]) {
-      await tester.pumpWidget(MaterialApp(
-        home: Center(child: ZoomReadoutOverlay(text: raw, visible: true)),
-      ));
-      await tester.pump();
-      expect(find.text(base), findsOneWidget);
-      expect(find.text(exp), findsOneWidget);
-      for (final element in find.byType(Text).evaluate()) {
-        final data = (element.widget as Text).data ?? '';
-        expect(superscriptPattern.hasMatch(data), isFalse);
-      }
-      expect(tester.takeException(), isNull);
-    }
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
 
   testWidgets('pen popup appears once after first pen stroke lifts, never on finger-only', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
@@ -559,7 +525,7 @@ void main() {
           rootPath: folder.path,
           settings: DeviceSettings(canvasFolder: folder.path),
           previewCache: PreviewCache(cacheDirectory: cacheDir.path),
-          onOpenCanvas: (_) async {},
+          onOpenCanvas: (_, {origin}) async {},
           onNewCanvas: (_) async {},
           onOpenFile: () async {},
           onSettingsChanged: (s) async => s,
@@ -590,7 +556,7 @@ void main() {
         final topCard = tester.getRect(
           find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
         );
-        final dockRect = tester.getRect(find.byType(CanvasToolDock));
+        final dockRect = tester.getRect(find.byType(CanvasDock));
 
         expect(topCard.left, greaterThanOrEqualTo(0));
         expect(topCard.top, greaterThanOrEqualTo(0));
@@ -608,7 +574,9 @@ void main() {
 
         if (vp.size.width >= 1200) {
           expect(topCard.width, lessThanOrEqualTo(720));
-          expect((topCard.center.dx - vp.size.width / 2).abs(), lessThanOrEqualTo(1.5));
+          expect(topCard.left, lessThanOrEqualTo(24), reason: 'the title chip sits at the top-left');
+          final settingsChip = tester.getRect(find.byKey(const ValueKey('inspector-button')));
+          expect(vp.size.width - settingsChip.right, lessThanOrEqualTo(32), reason: 'settings sit at the top-right');
         }
 
         final viewportArea = vp.size.width * vp.size.height;
@@ -862,7 +830,7 @@ void main() {
         settings: settings,
         previewCache: PreviewCache(cacheDirectory: cacheDir.path),
         refreshToken: 0,
-        onOpenCanvas: (_) async {},
+        onOpenCanvas: (_, {origin}) async {},
         onNewCanvas: (_) async {},
         onOpenFile: () async {},
         onSettingsChanged: (s) async => s,

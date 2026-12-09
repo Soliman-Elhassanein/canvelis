@@ -21,16 +21,24 @@ import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/canvas_dock.dart';
+import 'screens/depth_gauge.dart';
 import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
+import 'screens/command_bar.dart';
 import 'screens/first_run.dart';
 import 'screens/image_import.dart';
+import 'screens/inspector.dart';
+import 'screens/ink_ring.dart';
 import 'screens/minimap.dart';
 import 'screens/new_canvas_screen.dart';
 import 'screens/pages_panel.dart';
+import 'screens/paper_cover_controls.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'theme/brand.dart';
+import 'theme/zoom_route.dart';
 import 'trash_store.dart';
 
 String? launchCanvasPath(List<String> args) =>
@@ -249,6 +257,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
   String? _activeCanvasIdHex;
   int _refreshToken = 0;
 
+  /// Where the open canvas came from on the Desk, so it can zoom out of and back into that sheet.
+  Rect? _zoomOrigin;
+
   @override
   void initState() {
     super.initState();
@@ -376,7 +387,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<void> _openCanvasPath(String path) async {
+  Future<void> _openCanvasPath(String path, {Rect? origin}) async {
     if (_openingCanvas) return;
     _openingCanvas = true;
     try {
@@ -393,6 +404,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       final root = _settings.canvasFolder;
       setState(() {
         _activeSession = session;
+        _zoomOrigin = origin;
         _activeTitle = CanvasFolder.stripCanvasExtension(
           path.split(Platform.pathSeparator).last,
         );
@@ -402,6 +414,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
           _currentFolder = parentDir;
         }
       });
+      _rememberRecent(path, _activeCanvasIdHex);
     } finally {
       _openingCanvas = false;
     }
@@ -470,7 +483,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         _currentFolder = folderPath;
+        _zoomOrigin = null;
       });
+      _rememberRecent(nextPath, _activeCanvasIdHex);
     } on Exception catch (error) {
       if (mounted) _showMessage("Couldn't create a new canvas: $error");
     } finally {
@@ -512,6 +527,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onUpdateSettings: _updateSettings,
+        onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
       );
     }
@@ -542,22 +558,37 @@ class _CanvelisAppState extends State<CanvelisApp> {
     );
   }
 
+  /// Puts an opened canvas at the front of the Desk's Recent row.
+  void _rememberRecent(String path, String? idHex) {
+    final root = _settings.canvasFolder;
+    if (root == null || idHex == null) return;
+    final prefix = root.endsWith(Platform.pathSeparator) ? root : '$root${Platform.pathSeparator}';
+    if (!path.startsWith(prefix) || path.length == prefix.length) return;
+    final relative = path.substring(prefix.length);
+    final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
+    unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {
+      developer.log('Saving the recent list failed', error: error, stackTrace: stack);
+    }));
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Canvelis',
       scaffoldMessengerKey: _messenger,
-      theme: ThemeData(
-        visualDensity: VisualDensity.standard,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3F51B5),
-          surface: Colors.white,
-        ),
-        scaffoldBackgroundColor: Colors.white,
-        useMaterial3: true,
+      theme: CanvelisTheme.light(),
+      darkTheme: CanvelisTheme.dark(),
+      themeMode: switch (_settings.themeChoice) {
+        ThemeChoice.system => ThemeMode.system,
+        ThemeChoice.light => ThemeMode.light,
+        ThemeChoice.dark => ThemeMode.dark,
+      },
+      home: ZoomSwitcher(
+        origin: _zoomOrigin,
+        zooms: (screen) => screen is CanvasScreen,
+        child: _buildHome(),
       ),
-      home: _buildHome(),
     );
   }
 }
@@ -579,14 +610,8 @@ class SpikeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     scaffoldMessengerKey: messenger,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF3F51B5),
-        surface: Colors.white,
-      ),
-      scaffoldBackgroundColor: Colors.white,
-      useMaterial3: true,
-    ),
+    theme: CanvelisTheme.light(),
+    darkTheme: CanvelisTheme.dark(),
     home: CanvasScreen(
       autosave: autosave,
       title: title,
@@ -607,6 +632,7 @@ class CanvasScreen extends StatefulWidget {
     this.settings,
     this.onBack,
     this.onUpdateSettings,
+    this.onOpenPath,
     this.pickImageFile,
   });
 
@@ -619,6 +645,9 @@ class CanvasScreen extends StatefulWidget {
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
+
+  /// Opens another canvas by path, from the command bar.
+  final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
 
   @override
@@ -655,6 +684,25 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _selectModeOpen = false;
   Timer? _longPress;
   Offset? _pressAt;
+  final _stackKey = GlobalKey();
+  final _screenFocus = FocusNode(debugLabel: 'canvas');
+  final _bookmarkNameFocus = FocusNode(debugLabel: 'bookmark name');
+
+  /// The open inspector section, or null when it's closed.
+  InspectorSection? _inspector;
+  final _bookmarksKey = GlobalKey();
+
+  /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
+  final _quiet = ValueNotifier<bool>(false);
+  Timer? _quietTimer;
+  int? _quietPointer;
+
+  /// The ink ring, opened by holding the dock tip or holding the stylus still.
+  Offset? _ringAt;
+  Timer? _ringHold;
+  Offset? _ringPressAt;
+  int? _ringPointer;
+  InkRingItem? _ringHover;
   Offset? _lastPointer;
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
@@ -665,10 +713,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   Size? _viewport;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
-  Timer? _zoomHideTimer;
-  String _zoomText = '';
-  bool _zoomVisible = false;
-  bool _zoomOccurred = false;
   bool _penPopupRequested = false;
   bool _leaving = false;
   ToolPosition? _localToolPosition;
@@ -682,12 +726,23 @@ class _CanvasScreenState extends State<CanvasScreen>
   core.SpaceKind _spaceKind = core.SpaceKind.infinite;
   int _activePageIndex = 0;
   int _pageCount = 0;
+
+  /// Bumps whenever pages, paper or the active page may have changed, so open inspector
+  /// sections reread the core.
+  int _spaceRevision = 0;
   double? _trackedLastBottomY;
   double _pullOverscrollPx = 0.0;
+
+  void _claimKeyboardFocusAfterFirstFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _screenFocus.requestFocus();
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _claimKeyboardFocusAfterFirstFrame();
     core.invalidateTiles();
     final spaceInfo = core.canvasSpaceInfo();
     _spaceKind = spaceInfo.spaceKind;
@@ -701,7 +756,6 @@ class _CanvasScreenState extends State<CanvasScreen>
       _CanvasInputSink(
         _ink,
         onZoom: () {
-          _zoomOccurred = true;
           _pullOverscrollPx = 0.0;
         },
         onPan: _handlePanStep,
@@ -713,6 +767,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _onFirstPenLift,
       onPanEnd: _handlePanEnd,
+      onPinch: _trackPinchExit,
       onPanCancel: () => _pullOverscrollPx = 0.0,
     );
     core.setTool(tool: _tool);
@@ -824,14 +879,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  void _showZoomOverlay() {
-    _zoomText = core.zoomReadout();
-    _zoomVisible = true;
-    _zoomHideTimer?.cancel();
-    _zoomHideTimer = Timer(const Duration(seconds: 1), () {
-      if (mounted) setState(() => _zoomVisible = false);
-    });
-  }
+
 
   Future<void> _handleBack() async {
     final onBack = widget.onBack;
@@ -862,8 +910,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       final action = await showDialog<_UnsavedLeaveAction>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: BrandTokens.of(ctx).surface,
+          surfaceTintColor: Colors.transparent,
           title: const Text('Unsaved ink'),
           content: const Text(
             "Your latest changes couldn't be saved. Leaving now will lose them.",
@@ -877,7 +925,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.retry),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF3F51B5),
+                backgroundColor: BrandTokens.of(ctx).ink,
                 minimumSize: const Size(80, 48),
               ),
               child: const Text('Try again'),
@@ -984,7 +1032,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pullOverscrollPx = 0.0;
     if (!action()) return;
     _autosave?.edited();
-    setState(_showZoomOverlay);
+    setState(() {});
   }
 
   void _handleHome() => _runNavigation(() {
@@ -1016,9 +1064,11 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _onSpaceMutated() {
     _pullOverscrollPx = 0.0;
+    _bookmarkNames = _readBookmarkNames();
     _autosave?.edited();
     if (mounted) {
       setState(() {
+        _spaceRevision++;
         final info = core.canvasSpaceInfo();
         _spaceKind = info.spaceKind;
         _activePageIndex = info.activePageIndex;
@@ -1029,71 +1079,222 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  void _openCanvasOptions() {
+  void _openInspector(InspectorSection section) {
     _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showCanvasOptionsSheet(
+    _closeInkRing();
+    setState(() => _inspector = section);
+  }
+
+  void _closeInspector() {
+    if (_inspector != null) setState(() => _inspector = null);
+  }
+
+  Widget _inspectorBody(InspectorSection section, ToolPosition toolPosition) {
+    switch (section) {
+      case InspectorSection.paper || InspectorSection.cover:
+        return canvasOptionsSection(
+          canvasTitle: widget.title,
+          assetImages: _assetImages,
+          onMutated: _onSpaceMutated,
+          revision: _spaceRevision,
+          pickImagePath: widget.pickImageFile,
+          cover: section == InspectorSection.cover,
+        );
+      case InspectorSection.pages:
+        return pagesSection(
+          canvasTitle: widget.title,
+          assetImages: _assetImages,
+          onMutated: _onSpaceMutated,
+          revision: _spaceRevision,
+          onOpenCanvasOptions: () => _openInspector(InspectorSection.paper),
+        );
+      case InspectorSection.view:
+        final info = core.canvasSpaceInfo();
+        final summary = info.spaceKind == core.SpaceKind.pages
+            ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
+            : 'Infinite space';
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          canvasViewSection(
+            effectivePosition: toolPosition,
+            hasPositionOverride: _hasPerCanvasOverride,
+            smoothing: _smoothing,
+            prediction: _prediction,
+            showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
+            inkWanted: _inkWanted,
+            canViewBack: core.canViewBack(),
+            minimapVisible: _settings.minimapVisible,
+            lockZoom: _lockZoom,
+            lockPan: _lockPan,
+            bookmarkCount: core.bookmarks().length,
+            canvasSummary: summary,
+            pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
+            onOpenCanvasOptions: _openCanvasOptions,
+            onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
+            onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
+            onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
+            onFitAll: _handleFitAll,
+            onViewBack: _handleViewBack,
+            onOpenBookmarks: () => _openInspector(InspectorSection.view),
+            onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+            onLockZoomChanged: _setLockZoom,
+            onLockPanChanged: _setLockPan,
+            onSelectToolPosition: _setCanvasToolPosition,
+            onResetToolPosition: _resetCanvasToolPosition,
+            onSmoothingChanged: (value) {
+              core.setSmoothing(strength: value);
+              setState(() => _smoothing = value);
+            },
+            onPredictionChanged: (value) {
+              core.setPrediction(on_: value && !_ink.enabled);
+              _ink.setPrediction(value);
+              setState(() => _prediction = value);
+            },
+            onInkChanged: (value) {
+              _inkWanted = value;
+              _syncInk();
+            },
+            onExport: () async {
+              try {
+                await _records.export();
+              } catch (error, stack) {
+                developer.log('Record export failed', error: error, stackTrace: stack);
+              }
+            },
+          ),
+          Divider(height: 1, color: BrandTokens.of(context).line),
+          KeyedSubtree(key: _bookmarksKey, child: bookmarksSection(
+            canViewBack: core.canViewBack(),
+            loadBookmarks: core.bookmarks,
+            nameFocus: _bookmarkNameFocus,
+            onSaveBookmark: (name) {
+              final error = core.saveBookmark(name: name);
+              if (error == null) {
+                _autosave?.edited();
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+              }
+              return error;
+            },
+            onRenameBookmark: (index, newName) {
+              final error = core.renameBookmark(index: index, newName: newName);
+              if (error == null) {
+                _autosave?.edited();
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+              }
+              return error;
+            },
+            onDeleteBookmark: (index) {
+              if (core.deleteBookmark(index: index)) {
+                _autosave?.edited();
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+              }
+            },
+            onJumpBookmark: _jumpBookmark,
+            onFitAll: _handleFitAll,
+            onViewBack: _handleViewBack,
+            onHome: _handleHome,
+          )),
+        ]);
+    }
+  }
+
+  void _setPaperPattern(core.PaperPattern pattern) {
+    final pages = _spaceKind == core.SpaceKind.pages;
+    final info = core.canvasSpaceInfo();
+    final current = pages && info.pageCount > 0
+        ? core.listPages()[info.activePageIndex.clamp(0, info.pageCount - 1)].paper
+        : info.defaultPaper;
+    final next = paperWithPattern(current, pattern);
+    final error = core.setPaper(spec: next, allPages: !pages);
+    if (error == null) {
+      _onSpaceMutated();
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
+  void _openCommandBar() {
+    _closeStyle();
+    final pages = _spaceKind == core.SpaceKind.pages;
+    final folder = _settings.canvasFolder;
+    final open = widget.onOpenPath;
+    unawaited(showCommandBar(
       context: context,
-      viewportWidth: width,
-      canvasTitle: widget.title,
-      assetImages: _assetImages,
-      onMutated: _onSpaceMutated,
-      pickImagePath: widget.pickImageFile,
+      items: [
+        for (final (i, b) in core.bookmarks().indexed)
+          CommandItem(kind: CommandKind.bookmark, label: b.name, detail: b.zoomLabel, run: () => _jumpBookmark(i)),
+        for (final (pattern, label) in const [
+          (core.PaperPattern.blank, 'Blank'),
+          (core.PaperPattern.lined, 'Lined'),
+          (core.PaperPattern.grid, 'Grid'),
+          (core.PaperPattern.dotted, 'Dotted'),
+          (core.PaperPattern.cornell, 'Cornell'),
+          (core.PaperPattern.music, 'Music'),
+        ])
+          CommandItem(kind: CommandKind.command, label: 'Paper: $label', keywords: [label, 'paper', 'style'],
+            run: () => _setPaperPattern(pattern)),
+        CommandItem(kind: CommandKind.command, label: 'Fit everything', keywords: const ['fit', 'all'], run: _handleFitAll),
+        if (pages) ...[
+          CommandItem(kind: CommandKind.command, label: 'Fit page', keywords: const ['fit'], run: _handleFitPage),
+          CommandItem(kind: CommandKind.command, label: 'Fit width', keywords: const ['fit'], run: _handleFitWidth),
+          CommandItem(kind: CommandKind.command, label: 'Add page', keywords: const ['page', 'new'], run: () {
+            final added = core.addPage(afterActive: false);
+            core.jumpToPage(index: added, fitMode: 0);
+            _onSpaceMutated();
+          }),
+        ],
+        CommandItem(kind: CommandKind.command, label: 'Previous view', keywords: const ['back'], run: _handleViewBack),
+        CommandItem(kind: CommandKind.command, label: 'Home', keywords: const ['reset'], run: _handleHome),
+        CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _addBookmark),
+        CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
+          run: () => unawaited(_setMinimapVisible(!_settings.minimapVisible))),
+        CommandItem(kind: CommandKind.command, label: 'Toggle Infinite zoom', keywords: const ['zoom', 'infinite', 'deep'],
+          run: () {
+            final error = core.setInfiniteZoom(enable: !core.canvasSpaceInfo().infiniteZoom);
+            if (error != null) {
+              _openInspector(InspectorSection.paper);
+            } else {
+              _onSpaceMutated();
+            }
+          }),
+        CommandItem(kind: CommandKind.command, label: 'Lock zoom', keywords: const ['lock'], run: () => _setLockZoom(!_lockZoom)),
+        CommandItem(kind: CommandKind.command, label: 'Lock pan', keywords: const ['lock'], run: () => _setLockPan(!_lockPan)),
+        CommandItem(kind: CommandKind.command, label: 'Canvas settings', keywords: const ['inspector', 'options'],
+          run: () => _openInspector(InspectorSection.paper)),
+      ],
+      search: folder == null || open == null
+          ? null
+          : (query) async {
+              final matches = await CanvasFolder.search(folder, folder, query, searchAll: true);
+              return [
+                for (final m in matches.where((m) => !m.isFolder))
+                  CommandItem(
+                    kind: CommandKind.canvas,
+                    label: CanvasFolder.stripCanvasExtension(m.name),
+                    detail: m.relativeParent.isEmpty ? null : m.relativeParent,
+                    run: () => unawaited(open(m.path)),
+                  ),
+              ];
+            },
     ));
   }
 
-  void _openPagesPanel() {
-    _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showPagesPanel(
-      context: context,
-      viewportWidth: width,
-      canvasTitle: widget.title,
-      assetImages: _assetImages,
-      onMutated: _onSpaceMutated,
-      onOpenCanvasOptions: _openCanvasOptions,
-    ));
-  }
+  void _openCanvasOptions() => _openInspector(InspectorSection.paper);
+
+  void _openPagesPanel() => _openInspector(InspectorSection.pages);
 
   void _handleViewBack() => _runNavigation(core.viewBack);
 
   void _jumpBookmark(int index) => _runNavigation(() => core.jumpToBookmark(index: index));
 
-  void _openBookmarks() {
-    _closeStyle();
-    final width = _viewport?.width ?? MediaQuery.sizeOf(context).width;
-    unawaited(showBookmarksSheet(
-      context: context,
-      viewportWidth: width,
-      canViewBack: core.canViewBack(),
-      loadBookmarks: core.bookmarks,
-      onSaveBookmark: (name) {
-        final error = core.saveBookmark(name: name);
-        if (error == null) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-        return error;
-      },
-      onRenameBookmark: (index, newName) {
-        final error = core.renameBookmark(index: index, newName: newName);
-        if (error == null) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-        return error;
-      },
-      onDeleteBookmark: (index) {
-        if (core.deleteBookmark(index: index)) {
-          _autosave?.edited();
-          if (mounted) setState(() {});
-        }
-      },
-      onJumpBookmark: _jumpBookmark,
-      onFitAll: _handleFitAll,
-      onViewBack: _handleViewBack,
-      onHome: _handleHome,
-    ));
+  void _addBookmark() => _showBookmarks(focusName: true);
+
+  void _showBookmarks({bool focusName = false}) {
+    _openInspector(InspectorSection.view);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _bookmarksKey.currentContext;
+      if (target != null && target.mounted) unawaited(Scrollable.ensureVisible(target));
+      if (focusName) _bookmarkNameFocus.requestFocus();
+    });
   }
 
   Future<void> _setMinimapVisible(bool visible) async {
@@ -1289,8 +1490,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pressAt = at;
     _longPress = Timer(const Duration(milliseconds: 500), () async {
       if (!mounted) return;
-      _queue.takeCutoff();
-      _input.cancel();
+      _cancelInput();
       final paste = await showMenu<bool>(
         context: context,
         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -1316,7 +1516,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.escape): () {
-      if (_minimapExpanded) {
+      if (_ringAt != null) {
+        _closeInkRing();
+      } else if (_inspector != null) {
+        _closeInspector();
+      } else if (_minimapExpanded) {
         setState(() => _minimapExpanded = false);
       } else {
         setState(core.clearSelection);
@@ -1325,6 +1529,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _handleViewBack,
     const SingleActivator(LogicalKeyboardKey.digit0, control: true): _handleFitAll,
     const SingleActivator(LogicalKeyboardKey.pageUp): () => _stepPage(-1),
+    const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandBar,
+    const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandBar,
     const SingleActivator(LogicalKeyboardKey.pageDown): () => _stepPage(1),
     const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
     const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),
@@ -1434,10 +1640,169 @@ class _CanvasScreenState extends State<CanvasScreen>
     return ui.AppExitResponse.exit;
   }
 
+  Widget _quietLayer(Widget child) => ValueListenableBuilder<bool>(
+    valueListenable: _quiet,
+    builder: (context, quiet, child) => AnimatedOpacity(
+      opacity: quiet ? 0 : 1,
+      duration: Duration(milliseconds: quiet ? 120 : 200),
+      child: IgnorePointer(ignoring: quiet, child: child),
+    ),
+    child: child,
+  );
+
+  void _trackQuiet(List<InputSample> samples, Map<int, String> gestures) {
+    for (final sample in samples) {
+      if (sample.kind == InputKind.down && gestures[sample.id] == 'draw' && _quietPointer == null) {
+        _quietPointer = sample.pointer;
+        _quietTimer?.cancel();
+        _quietTimer = Timer(const Duration(milliseconds: 150), () {
+          if (mounted && _quietPointer != null) _quiet.value = true;
+        });
+      } else if ((sample.kind == InputKind.up || sample.kind == InputKind.cancel ||
+          sample.kind == InputKind.finish) && sample.pointer == _quietPointer) {
+        _endQuiet();
+      }
+    }
+  }
+
+  void _endQuiet() {
+    _quietTimer?.cancel();
+    _quietPointer = null;
+    _quiet.value = false;
+  }
+
+  /// Drops queued input and the stroke in progress, as if every pointer had lifted.
+  void _cancelInput() {
+    _queue.takeCutoff();
+    _input.cancel();
+    _endQuiet();
+  }
+
+  /// Extra pinch-out travel past the lowest zoom; at [_pinchExitTravelPx], letting go returns to the Desk.
+  double _exitOverscrollPx = 0;
+  static const _pinchExitTravelPx = 96.0;
+
+  /// Bookmark names for the gauge's flags, refreshed when bookmarks change rather than every frame.
+  late List<String> _bookmarkNames = _readBookmarkNames();
+
+  List<String> _readBookmarkNames() => [for (final b in core.bookmarks()) b.name];
+
+  bool _pinchExitAllowedFor(core.ZoomGaugeOut gauge) =>
+      widget.onBack != null && !_lockZoom && gauge.minLog10 != null;
+
+  void _trackPinchExit(double oldDistance, double newDistance) {
+    final gauge = core.zoomGauge();
+    if (!_pinchExitAllowedFor(gauge)) return;
+    final shrink = oldDistance - newDistance;
+    if (shrink > 0 && gauge.atMin) {
+      _exitOverscrollPx += shrink;
+    } else if (shrink < 0 && _exitOverscrollPx > 0) {
+      _exitOverscrollPx = math.max(0, _exitOverscrollPx + shrink);
+    }
+  }
+
+  void _finishPinchExit(List<InputSample> samples) {
+    if (_exitOverscrollPx <= 0 || _input.touching) return;
+    if (!samples.any((s) => s.device == InputDevice.touch &&
+        (s.kind == InputKind.up || s.kind == InputKind.cancel))) {
+      return;
+    }
+    final leave = _exitOverscrollPx >= _pinchExitTravelPx;
+    _exitOverscrollPx = 0;
+    if (leave) {
+      _dismissHint('pinchExit');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_handleBack());
+      });
+    }
+  }
+
+  /// A one-time hint shows until the user dismisses it or uses what it explains.
+  bool _hintOpen(String id) => widget.onUpdateSettings != null && !_settings.seenHints.contains(id);
+
+  void _dismissHint(String id) {
+    if (!_hintOpen(id)) return;
+    final next = _settings.copyWith(seenHints: {..._settings.seenHints, id});
+    setState(() => _settings = next);
+    unawaited(_persistSettings(next));
+  }
+
+  bool get _brushTool => _tool == core.Tool.draw || _tool == core.Tool.highlight;
+
+  void _openInkRing(Offset at, {int? stylusPointer}) {
+    _closeStyle();
+    setState(() {
+      _ringAt = at;
+      _ringPointer = stylusPointer;
+      _ringHover = null;
+    });
+    _dismissHint('inkRing');
+  }
+
+  void _closeInkRing() {
+    if (_ringAt == null) return;
+    setState(() {
+      _ringAt = null;
+      _ringPointer = null;
+      _ringHover = null;
+    });
+  }
+
+  void _pickInkRing(InkRingItem item) {
+    final highlight = _tool == core.Tool.highlight;
+    final color = item.color ?? (highlight ? _settings.highlighterColor : _settings.penColor);
+    final width = item.width ?? (highlight ? _settings.highlighterWidth : _settings.penWidth);
+    _setBrush(color, width);
+    _closeInkRing();
+  }
+
+  void _startInkRingHold(PointerDownEvent event) {
+    _ringHold?.cancel();
+    if (!_brushTool || event.kind != PointerDeviceKind.stylus || _ringAt != null) return;
+    final at = event.localPosition;
+    _ringPressAt = at;
+    _ringHold = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      _cancelInput();
+      _openInkRing(at, stylusPointer: event.pointer);
+    });
+  }
+
+  void _trackInkRingHold(PointerEvent event) {
+    final at = _ringPressAt;
+    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance > 8)) {
+      _ringHold?.cancel();
+      _ringPressAt = null;
+    }
+  }
+
+  /// Stylus events after the ring opened from a stylus hold: moving highlights, lifting picks.
+  void _ringStylusEvent(PointerEvent event) {
+    final center = _ringAt;
+    if (center == null) return;
+    final fitted = InkRing.fit(center, _viewport ?? MediaQuery.sizeOf(context));
+    final presets = _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen;
+    final item = InkRing.itemAt(event.localPosition, fitted, presets);
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (item != null && event is PointerUpEvent) {
+        _pickInkRing(item);
+      } else {
+        setState(() => _ringPointer = null);
+      }
+      return;
+    }
+    if (item != _ringHover) setState(() => _ringHover = item);
+  }
+
+
   @override
   void dispose() {
-    _zoomHideTimer?.cancel();
     _longPress?.cancel();
+    _quietTimer?.cancel();
+    _ringHold?.cancel();
+    _quiet.dispose();
+    _screenFocus.dispose();
+    _bookmarkNameFocus.dispose();
     if (_brushSaveTimer?.isActive ?? false) {
       _brushSaveTimer!.cancel();
       _saveBrushes();
@@ -1461,8 +1826,8 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   Widget build(BuildContext context) {
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(autofocus: true, child: Scaffold(
-      backgroundColor: Colors.white,
+    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _screenFocus, autofocus: true, child: Scaffold(
+      backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final cutoffUs = _records.nowUs();
         final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
@@ -1491,20 +1856,18 @@ class _CanvasScreenState extends State<CanvasScreen>
         }
         final inputWatch = Stopwatch()..start();
         final gestures = <int, String>{};
-        _zoomOccurred = false;
         for (final sample in samples) {
           if (sample.kind != InputKind.finish) gestures[sample.id] = _input.gestureFor(sample);
           _input.consume(sample);
         }
         inputWatch.stop();
-        if (_zoomOccurred) {
-          _zoomOccurred = false;
-          _showZoomOverlay();
-        }
+        _trackQuiet(samples, gestures);
+        _finishPinchExit(samples);
         coreWatch.start();
         final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
         coreWatch.stop();
+        if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
         _activePageIndex = frame.activePageIndex;
         _pageCount = frame.pageCount;
@@ -1513,6 +1876,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         drawWatch.start();
         _pictures.viewport = viewport;
         _pictures.assets = _assetImages;
+        _pictures.deskColor = BrandTokens.of(context).desk;
         _pictures.update(frame);
         _recording?.dispose();
         final recorder = ui.PictureRecorder();
@@ -1549,7 +1913,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final toolPosition = _effectiveToolPosition(viewport.width);
         final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
-        final dock = _styleRegion(CanvasToolDock(
+        final dock = _quietLayer(_styleRegion(CanvasDock(
           position: toolPosition,
           selectedTool: _tool,
           selectMode: _settings.selectMode,
@@ -1558,19 +1922,31 @@ class _CanvasScreenState extends State<CanvasScreen>
           pen: (_settings.penColor, _settings.penWidth),
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
+          onHoldTool: (tool, global) {
+            final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+            if (box != null) _openInkRing(box.globalToLocal(global));
+          },
           onUndo: () {
             _pullOverscrollPx = 0.0;
-            setState(core.undo);
+            setState(() {
+              core.undo();
+              _spaceRevision++;
+              _bookmarkNames = _readBookmarkNames();
+            });
             _closeStyle();
             _autosave?.edited();
           },
           onRedo: () {
             _pullOverscrollPx = 0.0;
-            setState(core.redo);
+            setState(() {
+              core.redo();
+              _spaceRevision++;
+              _bookmarkNames = _readBookmarkNames();
+            });
             _closeStyle();
             _autosave?.edited();
           },
-        ));
+        )));
         const dockReach = 64.0;
         final minimapAspect = CanvasMinimapOverlay.aspectForViewport(
           viewport.width,
@@ -1586,6 +1962,15 @@ class _CanvasScreenState extends State<CanvasScreen>
           }
           minimapSnapshot = _minimapSnap;
         }
+        final gauge = core.zoomGauge();
+        final gaugeOnLeft = Directionality.of(context) == TextDirection.rtl;
+        final gaugeTopLimit = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
+        final gaugeBottomLimit = viewport.height - bottomSafe -
+          (toolPosition == ToolPosition.bottom ? dockReach : 0) - (_settings.minimapVisible ? 200 : 8);
+        final gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, gaugeBottomLimit - gaugeTopLimit)));
+        final gaugeTop = math.max(gaugeTopLimit, (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2);
+        final gaugeInset = (gaugeOnLeft ? leftSafe : rightSafe) +
+          (toolPosition == (gaugeOnLeft ? ToolPosition.left : ToolPosition.right) ? dockReach : 0);
         final minimapRightInset = rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0);
         final minimapBottomInset = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
         final selected = core.selectionCount();
@@ -1625,7 +2010,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             y.clamp(minY, math.max(minY, maxY)));
         }
 
-        return Stack(children: [
+        return Stack(key: _stackKey, children: [
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
@@ -1633,23 +2018,30 @@ class _CanvasScreenState extends State<CanvasScreen>
               _enqueue(event, InputKind.down, arrival);
               _lastPointer = event.localPosition;
               _startLongPress(event);
+              _startInkRingHold(event);
             },
             onPointerMove: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.move, arrival);
               _lastPointer = event.localPosition;
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.up, arrival);
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerCancel: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.cancel, arrival);
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerSignal: (event) {
               final arrival = _records.nowUs();
@@ -1664,68 +2056,12 @@ class _CanvasScreenState extends State<CanvasScreen>
             top: topSafe,
             left: leftSafe,
             right: rightSafe,
-            child: CanvasTopBar(
+            child: _quietLayer(CanvasTopBar(
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
-              onBookmarks: _openBookmarks,
-              onHome: _handleHome,
-              onMore: () {
-                final info = core.canvasSpaceInfo();
-                final summary = info.spaceKind == core.SpaceKind.pages
-                    ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
-                    : 'Infinite space';
-                showCanvasMoreSheet(
-                  context: context,
-                  viewportWidth: viewport.width,
-                  effectivePosition: toolPosition,
-                  hasPositionOverride: _hasPerCanvasOverride,
-                  smoothing: _smoothing,
-                  prediction: _prediction,
-                  showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
-                  inkWanted: _inkWanted,
-                  canViewBack: core.canViewBack(),
-                  minimapVisible: _settings.minimapVisible,
-                  lockZoom: _lockZoom,
-                  lockPan: _lockPan,
-                  bookmarkCount: core.bookmarks().length,
-                  canvasSummary: summary,
-                  pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
-                  onOpenCanvasOptions: _openCanvasOptions,
-                  onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
-                  onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
-                  onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
-                  onFitAll: _handleFitAll,
-                  onViewBack: _handleViewBack,
-                  onOpenBookmarks: _openBookmarks,
-                  onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
-                  onLockZoomChanged: _setLockZoom,
-                  onLockPanChanged: _setLockPan,
-                  onSelectToolPosition: _setCanvasToolPosition,
-                  onResetToolPosition: _resetCanvasToolPosition,
-                  onSmoothingChanged: (value) {
-                    core.setSmoothing(strength: value);
-                    setState(() => _smoothing = value);
-                  },
-                  onPredictionChanged: (value) {
-                    core.setPrediction(on_: value && !_ink.enabled);
-                    _ink.setPrediction(value);
-                    setState(() => _prediction = value);
-                  },
-                  onInkChanged: (value) {
-                    _inkWanted = value;
-                    _syncInk();
-                  },
-                  onExport: () async {
-                    try {
-                      await _records.export();
-                    } catch (error, stack) {
-                      developer.log('Record export failed', error: error, stackTrace: stack);
-                    }
-                  },
-                );
-              },
-            ),
+              onMore: () => _openInspector(InspectorSection.view),
+            )),
           ),
           if (toolPosition == ToolPosition.left)
             Positioned(
@@ -1793,36 +2129,72 @@ class _CanvasScreenState extends State<CanvasScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if ((_spaceKind == core.SpaceKind.pages && _pageCount > 0) ||
-                      _lockZoom ||
-                      _lockPan) ...[
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (_spaceKind == core.SpaceKind.pages && _pageCount > 0)
-                          PageIndicatorPill(
-                            activePageIndex: _activePageIndex,
-                            pageCount: _pageCount,
-                            onPressed: _openPagesPanel,
-                          ),
-                        if (_lockZoom || _lockPan)
-                          ViewLockPill(
-                            lockZoom: _lockZoom,
-                            lockPan: _lockPan,
-                            onUnlock: _unlockView,
-                          ),
-                      ],
+                  if (_lockZoom || _lockPan)
+                    ViewLockPill(
+                      lockZoom: _lockZoom,
+                      lockPan: _lockPan,
+                      onUnlock: _unlockView,
                     ),
-                    const SizedBox(height: 6),
-                  ],
-                  ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
                 ],
               ),
             ),
           ),
+          if (gaugeHeight >= 4 * DepthGauge.width) Positioned(
+            top: gaugeTop,
+            left: gaugeOnLeft ? gaugeInset : null,
+            right: gaugeOnLeft ? null : gaugeInset,
+            child: _quietLayer(DepthGauge(
+              height: gaugeHeight,
+              readout: core.zoomReadout(),
+              gauge: gauge,
+              bookmarkNames: _bookmarkNames,
+              pageCount: _spaceKind == core.SpaceKind.pages && _pageCount > 0 ? _pageCount : null,
+              activePage: _activePageIndex,
+              canViewBack: core.canViewBack(),
+              minimapOpen: _settings.minimapVisible,
+              labelsOnLeft: !gaugeOnLeft,
+              onJumpBookmark: _jumpBookmark,
+              onPage: (page) => _runNavigation(() => core.jumpToPage(index: page, fitMode: 0)),
+              onPageMarker: _openPagesPanel,
+              onAddBookmark: _addBookmark,
+              onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
+              onAction: (action) => switch (action) {
+                GaugeAction.home => _handleHome(),
+                GaugeAction.fitAll => _handleFitAll(),
+                GaugeAction.viewBack => _handleViewBack(),
+                GaugeAction.fitPage => _handleFitPage(),
+                GaugeAction.fitWidth => _handleFitWidth(),
+                GaugeAction.bookmarks => _showBookmarks(),
+              },
+            )),
+          ),
+          if (_exitOverscrollPx > 2.0)
+            Positioned.fill(
+              child: Center(
+                child: PullToAddPageIndicator(
+                  overscrollPx: _exitOverscrollPx * PullToAddPageIndicator.triggerThresholdPx / _pinchExitTravelPx,
+                  reducedMotion: MediaQuery.disableAnimationsOf(context),
+                  pullLabel: 'Keep pinching to return to the Desk',
+                  readyLabel: 'Let go to return to the Desk',
+                  pullSemantics: 'Pinch out to return to the Desk',
+                  icon: Icons.grid_view,
+                  semanticsKey: const ValueKey('pinch-exit-indicator'),
+                ),
+              ),
+            ),
+          if (_hintOpen('pinchExit') && _pinchExitAllowedFor(gauge) && gauge.atMin && _exitOverscrollPx <= 2.0)
+            Positioned(
+              top: topDockTop + 8,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: _quietLayer(OneTimeHint(
+                  key: const ValueKey('pinch-exit-hint'),
+                  text: 'Pinch out to go back to the Desk',
+                  onDismiss: () => _dismissHint('pinchExit'),
+                )),
+              ),
+            ),
           if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
@@ -1873,6 +2245,46 @@ class _CanvasScreenState extends State<CanvasScreen>
               onFitAll: _handleFitAll,
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,
+            ),
+          if (_hintOpen('inkRing') && _brushTool && _ringAt == null)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: _quietLayer(InkRingHint(onDismiss: () => _dismissHint('inkRing'))),
+              ),
+            ),
+          if (_inspector case final section?)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: gaugeOnLeft && viewport.width >= 720 ? null : 0,
+              left: !gaugeOnLeft && viewport.width >= 720 ? null : 0,
+              child: DefaultTextEditingShortcuts(
+                child: Inspector(
+                  section: section,
+                  isPages: _spaceKind == core.SpaceKind.pages,
+                  wide: viewport.width >= 720,
+                  onSection: (next) => setState(() => _inspector = next),
+                  onClose: _closeInspector,
+                  builder: (s) => _inspectorBody(s, toolPosition),
+                ),
+              ),
+            ),
+          if (_ringAt case final at?)
+            Positioned.fill(
+              child: InkRing(
+                center: at,
+                presets: _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen,
+                color: _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor,
+                width: _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth,
+                hover: _ringHover,
+                onColor: (color) => _pickInkRing(InkRingItem.color(color)),
+                onWidth: (width) => _pickInkRing(InkRingItem.size(width)),
+                onClose: _closeInkRing,
+              ),
             ),
         ]);
       }),

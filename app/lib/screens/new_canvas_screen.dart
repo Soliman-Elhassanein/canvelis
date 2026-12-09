@@ -10,6 +10,7 @@ import 'cover_painter.dart';
 import 'image_import.dart';
 import 'paper_cover_controls.dart';
 import 'paper_painter.dart';
+import '../theme/brand.dart';
 
 /// Result returned when the user finishes configuring a new canvas.
 class NewCanvasResult {
@@ -36,15 +37,15 @@ Future<NewCanvasResult?> showNewCanvasScreen({
     return Navigator.of(context).push<NewCanvasResult>(
       MaterialPageRoute<NewCanvasResult>(
         fullscreenDialog: true,
-        builder: (routeContext) => Scaffold(
-          backgroundColor: Colors.white,
+        builder: (context) => Scaffold(
+          backgroundColor: BrandTokens.of(context).surface,
           body: SafeArea(
             child: _NewCanvasSetupBody(
               initialDefaults: settings.setupDefaults,
               pickImagePath: pickImagePath,
               compact: true,
-              onCancel: () => Navigator.of(routeContext).pop(),
-              onConfirm: (res) => Navigator.of(routeContext).pop(res),
+              onCancel: () => Navigator.of(context).pop(),
+              onConfirm: (res) => Navigator.of(context).pop(res),
             ),
           ),
         ),
@@ -54,9 +55,9 @@ Future<NewCanvasResult?> showNewCanvasScreen({
 
   return showDialog<NewCanvasResult>(
     context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+    builder: (context) => Dialog(
+      backgroundColor: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -65,8 +66,8 @@ Future<NewCanvasResult?> showNewCanvasScreen({
           initialDefaults: settings.setupDefaults,
           pickImagePath: pickImagePath,
           compact: false,
-          onCancel: () => Navigator.of(dialogContext).pop(),
-          onConfirm: (res) => Navigator.of(dialogContext).pop(res),
+          onCancel: () => Navigator.of(context).pop(),
+          onConfirm: (res) => Navigator.of(context).pop(res),
         ),
       ),
     ),
@@ -432,7 +433,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               visualDensity: VisualDensity.standard,
               minimumSize: const Size(48, 48),
             ),
-            icon: const Icon(Icons.close, color: Color(0xFF1D1D1F), semanticLabel: 'Cancel setup'),
+            icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Cancel setup'),
             onPressed: widget.onCancel,
           ),
           const SizedBox(width: 4),
@@ -447,7 +448,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Color(0xFFD5DAE2)),
+                  borderSide: BorderSide(color: BrandTokens.of(context).line),
                 ),
                 errorText: _titleError,
               ),
@@ -462,7 +463,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               onPressed: _canCreate ? _confirm : null,
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.standard,
-                backgroundColor: const Color(0xFF3F51B5),
+                backgroundColor: BrandTokens.of(context).ink,
                 minimumSize: const Size(76, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
@@ -487,9 +488,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFFF6F7FA),
+          color: BrandTokens.of(context).desk,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE3E3E6)),
+          border: Border.all(color: BrandTokens.of(context).line),
         ),
         child: Row(
           children: [
@@ -498,24 +499,24 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               height: 112,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFD5DAE2)),
+                border: Border.all(color: BrandTokens.of(context).line),
               ),
               clipBehavior: Clip.antiAlias,
               child: PaperPreviewCard(spec: _paper, infinite: true),
             ),
             const SizedBox(width: 14),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Infinite space',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
                   ),
                   SizedBox(height: 4),
                   Text(
                     'Endless pan in every direction with adaptive paper rulings.',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
                   ),
                 ],
               ),
@@ -528,9 +529,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: pagedDeskColor,
+        color: BrandTokens.of(context).desk,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE3E3E6)),
+        border: Border.all(color: BrandTokens.of(context).line),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -549,12 +550,12 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                       width: fitWidth,
                       height: fitHeight,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: BrandTokens.of(context).surface,
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                           color: _tab == _SetupTab.cover
-                              ? const Color(0xFF3F51B5)
-                              : const Color(0xFFD5DAE2),
+                              ? BrandTokens.of(context).ink
+                              : BrandTokens.of(context).line,
                           width: _tab == _SetupTab.cover ? 2.0 : 1.0,
                         ),
                       ),
@@ -565,15 +566,15 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                               title: previewTitle,
                               coverImage: _coverPreviewImage,
                             )
-                          : const Center(
+                          : Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.add, size: 18, color: Color(0xFF5F6368)),
+                                  Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite),
                                   SizedBox(height: 2),
                                   Text(
                                     'No cover',
-                                    style: TextStyle(fontSize: 11, color: Color(0xFF5F6368)),
+                                    style: TextStyle(fontSize: 11, color: BrandTokens.of(context).graphite),
                                   ),
                                 ],
                               ),
@@ -581,9 +582,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Cover',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: BrandTokens.of(context).graphite),
                   ),
                 ],
               ),
@@ -600,8 +601,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                           color: _tab == _SetupTab.pages
-                              ? const Color(0xFF3F51B5)
-                              : const Color(0xFFD5DAE2),
+                              ? BrandTokens.of(context).ink
+                              : BrandTokens.of(context).line,
                           width: _tab == _SetupTab.pages ? 2.0 : 1.0,
                         ),
                       ),
@@ -615,9 +616,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Page 1',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: BrandTokens.of(context).graphite),
                   ),
                 ],
               ),
@@ -632,41 +633,73 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Space mode (locked after creation)',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
         ),
         const SizedBox(height: 6),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: _SpaceCard(
                 key: const ValueKey('setup-space-pages'),
-                onPressed: () => setState(() => _spaceKind = core.SpaceKind.pages),
-                style: _modeButtonStyle(_spaceKind == core.SpaceKind.pages),
-                icon: const Icon(Icons.layers_outlined, size: 18),
-                label: const Text('Pages'),
+                label: 'Pages',
+                caption: 'Sheets in order',
+                selected: _spaceKind == core.SpaceKind.pages,
+                picture: const _SpacePicture(pages: true),
+                onTap: () => setState(() => _spaceKind = core.SpaceKind.pages),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             Expanded(
-              child: OutlinedButton.icon(
+              child: _SpaceCard(
                 key: const ValueKey('setup-space-infinite'),
-                onPressed: () => setState(() => _spaceKind = core.SpaceKind.infinite),
-                style: _modeButtonStyle(_spaceKind == core.SpaceKind.infinite),
-                icon: const Icon(Icons.all_inclusive, size: 18),
-                label: const Text('Infinite'),
+                label: 'Infinite',
+                caption: 'One space, no edges',
+                selected: _spaceKind == core.SpaceKind.infinite,
+                picture: const _SpacePicture(pages: false),
+                onTap: () => setState(() => _spaceKind = core.SpaceKind.infinite),
               ),
             ),
           ],
         ),
         if (_spaceKind == core.SpaceKind.pages) ...[
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'Page size & orientation (locked)',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in const [
+                PageSizePreset.a5,
+                PageSizePreset.a4,
+                PageSizePreset.a3,
+                PageSizePreset.letter,
+                PageSizePreset.slide16x9,
+              ])
+                ChoiceChip(
+                  key: ValueKey('setup-size-chip-${p.name}'),
+                  label: Text(p == PageSizePreset.slide16x9 ? '16:9' : p.label),
+                  selected: _preset == p,
+                  showCheckmark: false,
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  selectedColor: BrandTokens.of(context).ink,
+                  backgroundColor: BrandTokens.of(context).surface,
+                  side: BorderSide(color: _preset == p ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
+                  labelStyle: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: _preset == p ? BrandTokens.of(context).onInk : BrandTokens.of(context).ink,
+                  ),
+                  onSelected: (_) => _selectPreset(p),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -675,7 +708,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Color(0xFFD5DAE2)),
+                      borderSide: BorderSide(color: BrandTokens.of(context).line),
                     ),
                   ),
                   child: DropdownButtonHideUnderline(
@@ -775,7 +808,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.standard,
                     minimumSize: const Size(52, 48),
-                    foregroundColor: const Color(0xFF1D1D1F),
+                    foregroundColor: BrandTokens.of(context).ink,
                   ),
                   child: Text(_unit == _DimensionUnit.mm ? 'mm' : 'in'),
                 ),
@@ -786,7 +819,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               Text(
                 _customError!,
                 key: const ValueKey('setup-custom-error'),
-                style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+                style: TextStyle(fontSize: 13, color: BrandTokens.of(context).danger),
               ),
             ],
           ],
@@ -796,15 +829,15 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           key: const ValueKey('setup-infinite-zoom-switch'),
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text(
+          title: Text(
             'Infinite zoom',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
-          subtitle: const Text(
+          subtitle: Text(
             'Off uses -10× to 16× zoom. Switch anytime in Canvas options.',
-            style: TextStyle(fontSize: 12, color: Color(0xFF5F6368)),
+            style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
           ),
-          activeThumbColor: const Color(0xFF3F51B5),
+          activeThumbColor: BrandTokens.of(context).ink,
           value: _infiniteZoom,
           onChanged: (value) => setState(() => _infiniteZoom = value),
         ),
@@ -824,7 +857,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   key: const ValueKey('setup-tab-pages'),
                   onPressed: () => setState(() => _tab = _SetupTab.pages),
                   style: _modeButtonStyle(_tab == _SetupTab.pages),
-                  child: const Text('Pages'),
+                  child: const Text('Paper'),
                 ),
               ),
               const SizedBox(width: 8),
@@ -876,10 +909,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   ButtonStyle _modeButtonStyle(bool selected) => OutlinedButton.styleFrom(
     visualDensity: VisualDensity.standard,
     minimumSize: const Size(0, 48),
-    backgroundColor: selected ? const Color(0xFFE8EAF6) : Colors.white,
-    foregroundColor: selected ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
+    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
     side: BorderSide(
-      color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
       width: selected ? 1.5 : 1.0,
     ),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -888,10 +921,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   ButtonStyle _orientButtonStyle(bool selected) => IconButton.styleFrom(
     visualDensity: VisualDensity.standard,
     minimumSize: const Size(48, 48),
-    backgroundColor: selected ? const Color(0xFFE8EAF6) : Colors.white,
-    foregroundColor: selected ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
+    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
     side: BorderSide(
-      color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
       width: selected ? 1.5 : 1.0,
     ),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -902,7 +935,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     return Column(
       children: [
         _buildHeader(),
-        const Divider(height: 1, color: Color(0xFFE3E3E6)),
+        Divider(height: 1, color: BrandTokens.of(context).line),
         Expanded(
           child: widget.compact
               ? SingleChildScrollView(
@@ -914,7 +947,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                       const SizedBox(height: 16),
                       _buildStructureControls(),
                       const SizedBox(height: 12),
-                      const Divider(height: 1, color: Color(0xFFE3E3E6)),
+                      Divider(height: 1, color: BrandTokens.of(context).line),
                       const SizedBox(height: 12),
                       _buildStylingControls(),
                     ],
@@ -937,7 +970,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                         ),
                       ),
                     ),
-                    const VerticalDivider(width: 1, color: Color(0xFFE3E3E6)),
+                    VerticalDivider(width: 1, color: BrandTokens.of(context).line),
                     Expanded(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.all(16),
@@ -950,4 +983,100 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       ],
     );
   }
+}
+
+/// Pages or Infinite, chosen by its picture.
+class _SpaceCard extends StatelessWidget {
+  const _SpaceCard({
+    super.key,
+    required this.label,
+    required this.caption,
+    required this.selected,
+    required this.picture,
+    required this.onTap,
+  });
+
+  final String label;
+  final String caption;
+  final bool selected;
+  final Widget picture;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label, $caption',
+      excludeSemantics: true,
+      child: Material(
+        color: t.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 2 : 1),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(height: 40, child: picture),
+              const SizedBox(height: 6),
+              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
+              Text(caption, style: TextStyle(fontSize: 11.5, color: t.graphite)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpacePicture extends StatelessWidget {
+  const _SpacePicture({required this.pages});
+
+  final bool pages;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: const Size(double.infinity, 40),
+    painter: _SpacePicturePainter(pages: pages, tokens: BrandTokens.of(context)),
+  );
+}
+
+class _SpacePicturePainter extends CustomPainter {
+  const _SpacePicturePainter({required this.pages, required this.tokens});
+
+  final bool pages;
+  final BrandTokens tokens;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sheet = Paint()..color = tokens.sheetPlain;
+    final edge = Paint()
+      ..color = tokens.line
+      ..style = PaintingStyle.stroke;
+    if (pages) {
+      for (var i = 0; i < 3; i++) {
+        final r = Rect.fromLTWH(i * 22.0, 6 - i * 3.0, 20, 30);
+        canvas.drawRect(r, sheet);
+        canvas.drawRect(r, edge);
+      }
+      return;
+    }
+    final dot = Paint()..color = tokens.graphite;
+    for (var x = 4.0; x < size.width; x += 8) {
+      for (var y = 4.0; y < size.height; y += 8) {
+        final fade = 1 - ((Offset(x, y) - Offset(size.width * 0.35, size.height / 2)).distance / (size.width * 0.6));
+        if (fade <= 0) continue;
+        dot.color = tokens.graphite.withValues(alpha: fade.clamp(0.0, 1.0) * 0.8);
+        canvas.drawCircle(Offset(x, y), 1.1, dot);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpacePicturePainter old) => old.pages != pages || old.tokens != tokens;
 }

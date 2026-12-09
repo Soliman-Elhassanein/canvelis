@@ -7,12 +7,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 
-mkdir -p "$root/DEBIAN" "$root/opt/canvelis" "$root/usr/bin" "$root/usr/share/applications" \
-  "$root/usr/share/icons/hicolor/512x512/apps"
+mkdir -p "$root/DEBIAN" "$root/opt/canvelis" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons"
 cp -r "$bundle"/. "$root/opt/canvelis/"
 ln -s /opt/canvelis/canvelis "$root/usr/bin/canvelis"
 cp "$here/canvelis.desktop" "$root/usr/share/applications/canvelis.desktop"
-cp "$here/../../app/web/icons/Icon-512.png" "$root/usr/share/icons/hicolor/512x512/apps/canvelis.png"
+cp -r "$here/icons/hicolor" "$root/usr/share/icons/"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: canvelis
 Version: $version

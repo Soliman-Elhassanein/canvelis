@@ -262,7 +262,7 @@ class CanvasFolder {
     }
 
     final folders = <FolderEntry>[];
-    final files = <FolderEntry>[];
+    final canvasFiles = <(String, String)>[];
 
     await for (final entity in Directory(realCurrent).list(followLinks: false)) {
       final base = basename(entity.path);
@@ -287,7 +287,7 @@ class CanvasFolder {
             modified: stat.modified,
           ));
         } else if (targetType == FileSystemEntityType.file && isCanvasFileName(base)) {
-          files.add(await _inspectFile(entity.path, base));
+          canvasFiles.add((entity.path, base));
         }
         continue;
       }
@@ -301,9 +301,11 @@ class CanvasFolder {
           modified: stat.modified,
         ));
       } else if (entity is File && isCanvasFileName(base)) {
-        files.add(await _inspectFile(entity.path, base));
+        canvasFiles.add((entity.path, base));
       }
     }
+
+    final files = await _inspectInBatches(canvasFiles);
 
     folders.sort((a, b) {
       final ci = a.name.toLowerCase().compareTo(b.name.toLowerCase());
@@ -344,6 +346,18 @@ class CanvasFolder {
       return ci != 0 ? ci : a.name.compareTo(b.name);
     });
     return folders;
+  }
+
+  static const _maxConcurrentInspects = 32;
+
+  static Future<List<FolderEntry>> _inspectInBatches(List<(String, String)> canvasFiles) async {
+    final files = <FolderEntry>[];
+    for (var i = 0; i < canvasFiles.length; i += _maxConcurrentInspects) {
+      files.addAll(await Future.wait([
+        for (final (path, base) in canvasFiles.skip(i).take(_maxConcurrentInspects)) _inspectFile(path, base),
+      ]));
+    }
+    return files;
   }
 
   static Future<FolderEntry> _inspectFile(String path, String base) async {

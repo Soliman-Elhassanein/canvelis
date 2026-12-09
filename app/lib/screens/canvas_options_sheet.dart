@@ -6,67 +6,48 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'image_import.dart';
 import 'paper_cover_controls.dart';
+import '../theme/brand.dart';
 
-/// Opens per-canvas settings (locked space/size, switchable Infinite zoom, paper, and cover).
-Future<void> showCanvasOptionsSheet({
-  required BuildContext context,
-  required double viewportWidth,
+/// The Paper or Cover section of the inspector: the same controls as Canvas options, without a header.
+Widget canvasOptionsSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
+  required int revision,
+  required bool cover,
   Future<String?> Function()? pickImagePath,
-}) {
-  Widget body(BuildContext sheetContext) => _CanvasOptionsBody(
-    canvasTitle: canvasTitle,
-    assetImages: assetImages,
-    onMutated: onMutated,
-    pickImagePath: pickImagePath,
-    onClose: () => Navigator.of(sheetContext).pop(),
-  );
-
-  if (viewportWidth < 600) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: body,
-    );
-  }
-
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 680),
-        child: body(dialogContext),
-      ),
-    ),
-  );
-}
+}) => _CanvasOptionsBody(
+  key: ValueKey(cover ? 'cover-section' : 'paper-section'),
+  canvasTitle: canvasTitle,
+  assetImages: assetImages,
+  onMutated: onMutated,
+  revision: revision,
+  pickImagePath: pickImagePath,
+  showPaper: !cover,
+  showCover: cover,
+);
 
 class _CanvasOptionsBody extends StatefulWidget {
   const _CanvasOptionsBody({
+    super.key,
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
-    required this.onClose,
+    required this.revision,
     this.pickImagePath,
+    this.showPaper = true,
+    this.showCover = true,
   });
 
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
   final VoidCallback onMutated;
-  final VoidCallback onClose;
+
+  /// Changes when the paper or cover may have changed outside this section.
+  final int revision;
   final Future<String?> Function()? pickImagePath;
+  final bool showPaper;
+  final bool showCover;
 
   @override
   State<_CanvasOptionsBody> createState() => _CanvasOptionsBodyState();
@@ -94,6 +75,12 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   void dispose() {
     _localCoverPreview?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_CanvasOptionsBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _syncFromCore();
   }
 
   void _syncFromCore() {
@@ -265,56 +252,25 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Canvas options',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1D1D1F),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                style: IconButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
-                ),
-                icon: const Icon(
-                  Icons.close,
-                  color: Color(0xFF1D1D1F),
-                  semanticLabel: 'Close canvas options',
-                ),
-                onPressed: widget.onClose,
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1, color: Color(0xFFE3E3E6)),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Column(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.showPaper) ...[
                 Container(
                   key: const ValueKey('locked-structure-card'),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF6F7FA),
+                    color: BrandTokens.of(context).desk,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE3E3E6)),
+                    border: Border.all(color: BrandTokens.of(context).line),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.only(top: 2),
-                        child: Icon(Icons.lock_outline, size: 18, color: Color(0xFF5F6368)),
+                        child: Icon(Icons.lock_outline, size: 18, color: BrandTokens.of(context).graphite),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -323,23 +279,23 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                           children: [
                             Text(
                               isPages ? 'Space: Pages' : 'Space: Infinite space',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF1D1D1F),
+                                color: BrandTokens.of(context).ink,
                               ),
                             ),
                             if (isPages) ...[
                               const SizedBox(height: 2),
                               Text(
                                 'Size: ${describePageDimensions(_info.pageWidthMm, _info.pageHeightMm)}',
-                                style: const TextStyle(fontSize: 13, color: Color(0xFF1D1D1F)),
+                                style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
                               ),
                             ],
                             const SizedBox(height: 2),
-                            const Text(
+                            Text(
                               'Fixed when this canvas was created.',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF5F6368)),
+                              style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
                             ),
                           ],
                         ),
@@ -351,15 +307,15 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                 SwitchListTile(
                   key: const ValueKey('infinite-zoom-switch'),
                   contentPadding: EdgeInsets.zero,
-                  title: const Text(
+                  title: Text(
                     'Infinite zoom',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1D1D1F)),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Off uses -10× to 16× zoom. On unlocks unlimited zoom.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF5F6368)),
+                    style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
                   ),
-                  activeThumbColor: const Color(0xFF3F51B5),
+                  activeThumbColor: BrandTokens.of(context).ink,
                   value: _info.infiniteZoom,
                   onChanged: _toggleInfiniteZoom,
                 ),
@@ -369,27 +325,27 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                     padding: const EdgeInsets.all(10),
                     margin: const EdgeInsets.only(bottom: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFCEEEE),
+                      color: BrandTokens.of(context).desk,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFEBC3C0)),
+                      border: Border.all(color: BrandTokens.of(context).danger),
                     ),
                     child: Text(
                       _infiniteZoomError!,
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF8C1D18)),
+                      style: TextStyle(fontSize: 13, color: BrandTokens.of(context).danger),
                     ),
                   ),
                 ],
-                const Divider(height: 20, color: Color(0xFFE3E3E6)),
+                Divider(height: 20, color: BrandTokens.of(context).line),
                 if (isPages && _info.pageCount > 1) ...[
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Apply paper to',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF1D1D1F),
+                            color: BrandTokens.of(context).ink,
                           ),
                         ),
                       ),
@@ -420,8 +376,9 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                   pickingImage: _pickingPaperImage,
                   importedFileName: _paperFileName,
                 ),
-                if (isPages) ...[
-                  const Divider(height: 24, color: Color(0xFFE3E3E6)),
+                ],
+                if (isPages && widget.showCover) ...[
+                  if (widget.showPaper) Divider(height: 24, color: BrandTokens.of(context).line),
                   CoverPickerControls(
                     cover: _info.cover,
                     title: widget.canvasTitle,
@@ -434,7 +391,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                 ],
               ],
             ),
-          ),
         ),
       ],
     );
@@ -444,12 +400,13 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     visualDensity: VisualDensity.standard,
     minimumSize: const Size(64, 48),
     padding: const EdgeInsets.symmetric(horizontal: 10),
-    backgroundColor: selected ? const Color(0xFFE8EAF6) : Colors.white,
-    foregroundColor: selected ? const Color(0xFF283593) : const Color(0xFF1D1D1F),
+    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
+    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
     side: BorderSide(
-      color: selected ? const Color(0xFF3F51B5) : const Color(0xFFD5DAE2),
+      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
       width: selected ? 1.5 : 1.0,
     ),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
   );
 }
+
