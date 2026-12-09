@@ -19,8 +19,11 @@ impl Default for CanvasPos {
 pub(crate) fn scaled_integer(value: &BigInt, exponent: f64) -> f64 {
     if value.bits() == 0 { return 0.0; }
     let shift = value.bits().saturating_sub(53) as usize;
-    let head = (value >> shift).to_f64().unwrap();
-    head * (exponent + shift as f64).exp2()
+    let head = (value.magnitude() >> shift).to_f64().unwrap();
+    let head_exponent = (value.bits() - 1 - shift as u64) as f64;
+    let scaled = (head / head_exponent.exp2()) *
+        (exponent + shift as f64 + head_exponent).exp2();
+    if value.sign() == num_bigint::Sign::Minus { -scaled } else { scaled }
 }
 
 pub fn cell_scale(level: i64, view_level: i64, zoom: f64) -> f64 {
@@ -68,20 +71,47 @@ impl CanvasPos {
         b.refine(level);
         let exponent = 16.0 * (view_level as i128 - level as i128) as f64 + zoom.log2();
         std::array::from_fn(|axis| {
-            scaled_integer(&(&a.cell[axis] - &b.cell[axis]), exponent)
-                + (a.offset[axis] as f64 - b.offset[axis] as f64) * exponent.exp2()
+            let whole = &a.cell[axis] - &b.cell[axis];
+            let fraction = f64::from(a.offset[axis]) - f64::from(b.offset[axis]);
+            if let Some(value) = whole.to_i64().filter(|value| value.abs_diff(0) < (1 << 20)) {
+                let local = value as f64 + fraction;
+                if local == 0.0 { return 0.0; }
+                let power = local.abs().log2().floor();
+                return (local / power.exp2()) * (exponent + power).exp2();
+            }
+            let shifted = scaled_integer(&whole, exponent);
+            if !shifted.is_finite() || fraction == 0.0 { return shifted; }
+            shifted + fraction * exponent.exp2()
         })
     }
 
-    fn shifted_from_level(&self, delta: [f64; 2], level: i64) -> Self {
-        let mut shift = Self { level, ..Self::default() }.shifted(delta);
-        shift.refine(self.level);
+    pub(crate) fn shifted_from_level(&self, delta: [f64; 2], level: i64) -> Self {
+        assert!(delta.iter().all(|distance| distance.is_finite()));
+        if delta == [0.0; 2] { return self.clone(); }
+        let terms = delta.map(|distance| {
+            let bits = distance.to_bits();
+            let exponent_field = ((bits >> 52) & 0x7ff) as i32;
+            let fraction = bits & ((1 << 52) - 1);
+            let (significand, exponent) = if exponent_field == 0 {
+                (fraction, -1074)
+            } else {
+                (fraction | (1 << 52), exponent_field - 1075)
+            };
+            if significand == 0 { return (0_i64, 0); }
+            let zeros = significand.trailing_zeros();
+            let signed = (significand >> zeros) as i64;
+            let mantissa = if distance.is_sign_negative() { -signed } else { signed };
+            (mantissa, exponent + zeros as i32)
+        });
+        let min_exponent = terms.iter().map(|(_, exponent)| *exponent).min().unwrap();
+        let fine_level = self.level.max(level + i64::from(((-min_exponent).max(0) + 15) / 16));
         let mut result = self.clone();
-        for axis in 0..2 {
-            result.cell[axis] += &shift.cell[axis];
-            result.offset[axis] += shift.offset[axis];
+        result.refine(fine_level);
+        for (axis, (mantissa, exponent)) in terms.into_iter().enumerate() {
+            if mantissa == 0 { continue; }
+            let shift = (i128::from(fine_level) - i128::from(level)) * 16 + i128::from(exponent);
+            result.cell[axis] += BigInt::from(mantissa) << usize::try_from(shift).unwrap();
         }
-        result.normalize();
         result
     }
 
@@ -105,7 +135,7 @@ impl CanvasPos {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     pub pos: CanvasPos,
     pub view_level: i64,
@@ -168,6 +198,19 @@ mod tests {
     }
 
     #[test]
+    fn scaling_keeps_representable_subnormal_cell_distances() {
+        let value = BigInt::from(1) << 52usize;
+        assert_eq!(scaled_integer(&value, -1126.0), f64::from_bits(1));
+    }
+
+    #[test]
+    fn equal_fractional_offsets_do_not_make_infinite_distances_nan() {
+        let origin = CanvasPos::default();
+        let distant = origin.shifted([1.0, 0.0]);
+        assert_eq!(distant.relative_to(&origin, 80, 1.0), [f64::INFINITY, 0.0]);
+    }
+
+    #[test]
     fn draw_and_pan_at_three_depths() {
         for factor in [1.0, 1e50, 1e100] {
             let mut camera = Camera::default();
@@ -203,7 +246,7 @@ mod tests {
         near(camera.canvas_to_screen(&anchor, 1000.0, 800.0), [620.0, 310.0]);
         camera.zoom_at(620.0, 310.0, 1.0 / 1.02, 1000.0, 800.0);
         assert_eq!(camera.view_level, 0);
-        assert_eq!(camera.pos.level, 1);
+        assert!(camera.pos.level >= 1);
         near(camera.canvas_to_screen(&coarse, 1000.0, 800.0), [620.0, 310.0]);
         near(camera.canvas_to_screen(&fine, 1000.0, 800.0), [620.0, 310.0]);
     }

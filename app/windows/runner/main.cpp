@@ -13,6 +13,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  // Held for the life of the process; the installer waits until no copy holds it.
+  ::CreateMutexW(nullptr, FALSE, L"CanvelisAppMutex");
+
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -27,7 +30,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"canvelis", origin, size)) {
+  if (!window.Create(L"Canvelis", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

@@ -3,20 +3,78 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'canvas_file.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Core`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `cancel_stroke`, `default`, `finish_stroke`, `frame`, `invalidate_tiles`, `load_scene`, `pan`, `pointer_down`, `pointer_move`, `pointer_up`, `set_prediction`, `zoom_at`
+// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
 
+void newConfiguredCanvas({required NewCanvasConfig config}) =>
+    RustLib.instance.api.crateApiNewConfiguredCanvas(config: config);
+
+CanvasSpaceInfo canvasSpaceInfo() =>
+    RustLib.instance.api.crateApiCanvasSpaceInfo();
+
+List<PageSummaryOut> listPages() => RustLib.instance.api.crateApiListPages();
+
+int registerImageAsset({
+  required List<int> bytes,
+  required int widthPx,
+  required int heightPx,
+  required bool mimeIsJpeg,
+}) => RustLib.instance.api.crateApiRegisterImageAsset(
+  bytes: bytes,
+  widthPx: widthPx,
+  heightPx: heightPx,
+  mimeIsJpeg: mimeIsJpeg,
+);
+
+Uint8List? imageAssetBytes({required int assetId}) =>
+    RustLib.instance.api.crateApiImageAssetBytes(assetId: assetId);
+
+String? setInfiniteZoom({required bool enable}) =>
+    RustLib.instance.api.crateApiSetInfiniteZoom(enable: enable);
+
+String? setPaper({required PaperSpecOut spec, required bool allPages}) =>
+    RustLib.instance.api.crateApiSetPaper(spec: spec, allPages: allPages);
+
+String? setCover({required CoverSpecOut cover}) =>
+    RustLib.instance.api.crateApiSetCover(cover: cover);
+
+int addPage({required bool afterActive}) =>
+    RustLib.instance.api.crateApiAddPage(afterActive: afterActive);
+
+bool duplicatePage({required int index}) =>
+    RustLib.instance.api.crateApiDuplicatePage(index: index);
+
+bool movePage({required int fromIndex, required int toIndex}) => RustLib
+    .instance
+    .api
+    .crateApiMovePage(fromIndex: fromIndex, toIndex: toIndex);
+
+String? deletePage({required int index}) =>
+    RustLib.instance.api.crateApiDeletePage(index: index);
+
+bool jumpToPage({required int index, required int fitMode}) =>
+    RustLib.instance.api.crateApiJumpToPage(index: index, fitMode: fitMode);
+
 void invalidateTiles() => RustLib.instance.api.crateApiInvalidateTiles();
+
+/// Committed meshes for these tiles are not built until they leave the set.
+void deferMeshes({required Uint64List tiles}) =>
+    RustLib.instance.api.crateApiDeferMeshes(tiles: tiles);
+
+/// The visible tiles at the last frame's camera and viewport, with any meshes not yet sent.
+List<VisibleTile> visibleTiles() => RustLib.instance.api.crateApiVisibleTiles();
 
 void pointerDown({
   required BigInt id,
@@ -59,8 +117,109 @@ void pan({required double dx, required double dy}) =>
 void zoomAt({required double x, required double y, required double factor}) =>
     RustLib.instance.api.crateApiZoomAt(x: x, y: y, factor: factor);
 
+void home() => RustLib.instance.api.crateApiHome();
+
+void fitAll() => RustLib.instance.api.crateApiFitAll();
+
+bool viewBack() => RustLib.instance.api.crateApiViewBack();
+
+bool canViewBack() => RustLib.instance.api.crateApiCanViewBack();
+
+BigInt navigationRevision() =>
+    RustLib.instance.api.crateApiNavigationRevision();
+
+MinimapSnapshot minimapSnapshot({required double aspect}) =>
+    RustLib.instance.api.crateApiMinimapSnapshot(aspect: aspect);
+
+void minimapBeginNavigation({required double aspect}) =>
+    RustLib.instance.api.crateApiMinimapBeginNavigation(aspect: aspect);
+
+void minimapJumpNormalized({required double nx, required double ny}) =>
+    RustLib.instance.api.crateApiMinimapJumpNormalized(nx: nx, ny: ny);
+
+void minimapEndNavigation() =>
+    RustLib.instance.api.crateApiMinimapEndNavigation();
+
+List<BookmarkOut> bookmarks() => RustLib.instance.api.crateApiBookmarks();
+
+String? saveBookmark({required String name}) =>
+    RustLib.instance.api.crateApiSaveBookmark(name: name);
+
+String? renameBookmark({required int index, required String newName}) =>
+    RustLib.instance.api.crateApiRenameBookmark(index: index, newName: newName);
+
+bool deleteBookmark({required int index}) =>
+    RustLib.instance.api.crateApiDeleteBookmark(index: index);
+
+bool jumpToBookmark({required int index}) =>
+    RustLib.instance.api.crateApiJumpToBookmark(index: index);
+
+void newCanvas() => RustLib.instance.api.crateApiNewCanvas();
+
+String zoomReadout() => RustLib.instance.api.crateApiZoomReadout();
+
+ZoomGaugeOut zoomGauge() => RustLib.instance.api.crateApiZoomGauge();
+
 void setPrediction({required bool on_}) =>
     RustLib.instance.api.crateApiSetPrediction(on_: on_);
+
+void setTool({required Tool tool}) =>
+    RustLib.instance.api.crateApiSetTool(tool: tool);
+
+void setPenStyle({required int color, required double widthPx}) =>
+    RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
+
+void setHighlighterStyle({required int color, required double widthPx}) =>
+    RustLib.instance.api.crateApiSetHighlighterStyle(
+      color: color,
+      widthPx: widthPx,
+    );
+
+void setSmoothing({required double strength}) =>
+    RustLib.instance.api.crateApiSetSmoothing(strength: strength);
+
+void undo() => RustLib.instance.api.crateApiUndo();
+
+void redo() => RustLib.instance.api.crateApiRedo();
+
+bool canUndo() => RustLib.instance.api.crateApiCanUndo();
+
+bool canRedo() => RustLib.instance.api.crateApiCanRedo();
+
+void setSelectMode({required SelectMode mode}) =>
+    RustLib.instance.api.crateApiSetSelectMode(mode: mode);
+
+void clearSelection() => RustLib.instance.api.crateApiClearSelection();
+
+int selectionCount() => RustLib.instance.api.crateApiSelectionCount();
+
+bool canPaste() => RustLib.instance.api.crateApiCanPaste();
+
+void deleteSelection() => RustLib.instance.api.crateApiDeleteSelection();
+
+void cutSelection() => RustLib.instance.api.crateApiCutSelection();
+
+void copySelection() => RustLib.instance.api.crateApiCopySelection();
+
+void cloneSelection() => RustLib.instance.api.crateApiCloneSelection();
+
+void paste({required double x, required double y}) =>
+    RustLib.instance.api.crateApiPaste(x: x, y: y);
+
+void nudgeSelection({required double dx, required double dy}) =>
+    RustLib.instance.api.crateApiNudgeSelection(dx: dx, dy: dy);
+
+void restyleSelection({
+  required bool highlighter,
+  int? color,
+  double? widthPx,
+  required bool merge,
+}) => RustLib.instance.api.crateApiRestyleSelection(
+  highlighter: highlighter,
+  color: color,
+  widthPx: widthPx,
+  merge: merge,
+);
 
 FrameOut frame({
   required double width,
@@ -72,8 +231,184 @@ FrameOut frame({
   frameIntervalUs: frameIntervalUs,
 );
 
+/// Encodes the committed ink, overlap order, view, canvas id, bookmarks, and pages/paper into file bytes.
+/// The core is locked only for the shared snapshot, so drawing can continue while it runs.
+Future<Uint8List> saveDocument({required List<int> canvasId}) =>
+    RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
+
+/// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
+/// A rejected file is reported and leaves the current canvas untouched.
+Future<Uint8List> openDocument({required List<int> bytes}) =>
+    RustLib.instance.api.crateApiOpenDocument(bytes: bytes);
+
+Future<OpenFileOut> canvasFileOpen({required String path}) =>
+    RustLib.instance.api.crateApiCanvasFileOpen(path: path);
+
+Future<CreateFileOut> canvasFileCreate({
+  required String path,
+  required List<int> bytes,
+  required String journalDir,
+}) => RustLib.instance.api.crateApiCanvasFileCreate(
+  path: path,
+  bytes: bytes,
+  journalDir: journalDir,
+);
+
+Future<SaveFileOut> canvasFileSave({
+  required CanvasHandle handle,
+  required List<int> bytes,
+  required String journalDir,
+}) => RustLib.instance.api.crateApiCanvasFileSave(
+  handle: handle,
+  bytes: bytes,
+  journalDir: journalDir,
+);
+
+Future<RenameFileOut> canvasFileRename({
+  required CanvasHandle handle,
+  required String newName,
+}) => RustLib.instance.api.crateApiCanvasFileRename(
+  handle: handle,
+  newName: newName,
+);
+
+/// True when `signature` (a `.minisig` file's text) signs exactly `data` with the release key.
+bool updateVerifySignature({
+  required List<int> data,
+  required String signature,
+}) => RustLib.instance.api.crateApiUpdateVerifySignature(
+  data: data,
+  signature: signature,
+);
+
+/// Test builds only: verify with another key. Always false unless the core is built with the
+/// `update-test` feature, which release builds never enable.
+bool updateVerifySignatureWithKey({
+  required String publicKey,
+  required List<int> data,
+  required String signature,
+}) => RustLib.instance.api.crateApiUpdateVerifySignatureWithKey(
+  publicKey: publicKey,
+  data: data,
+  signature: signature,
+);
+
+/// True when the file at `path` has exactly `size` bytes and SHA-256 `sha256`. Runs off the UI thread.
+Future<bool> updateVerifyFile({
+  required String path,
+  required BigInt size,
+  required String sha256,
+}) => RustLib.instance.api.crateApiUpdateVerifyFile(
+  path: path,
+  size: size,
+  sha256: sha256,
+);
+
+Future<List<String>> canvasFileRecover({required String journalDir}) =>
+    RustLib.instance.api.crateApiCanvasFileRecover(journalDir: journalDir);
+
+Future<RenameFileOut> canvasFileRenamePath({
+  required String path,
+  required String newName,
+}) => RustLib.instance.api.crateApiCanvasFileRenamePath(
+  path: path,
+  newName: newName,
+);
+
+Future<MovePathOut> canvasFileMoveNoreplace({
+  required String from,
+  required String to,
+}) => RustLib.instance.api.crateApiCanvasFileMoveNoreplace(from: from, to: to);
+
+Future<Uint8List?> replaceCanvasId({
+  required List<int> bytes,
+  required List<int> newId,
+}) => RustLib.instance.api.crateApiReplaceCanvasId(bytes: bytes, newId: newId);
+
+Future<FileClass> inspectCanvasBytes({required List<int> bytes}) =>
+    RustLib.instance.api.crateApiInspectCanvasBytes(bytes: bytes);
+
+Future<PreviewOut> previewStrokes({
+  required List<int> bytes,
+  required int maxPoints,
+}) => RustLib.instance.api.crateApiPreviewStrokes(
+  bytes: bytes,
+  maxPoints: maxPoints,
+);
+
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
+
+class BookmarkOut {
+  final int index;
+  final String name;
+  final String zoomLabel;
+
+  const BookmarkOut({
+    required this.index,
+    required this.name,
+    required this.zoomLabel,
+  });
+
+  @override
+  int get hashCode => index.hashCode ^ name.hashCode ^ zoomLabel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BookmarkOut &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          name == other.name &&
+          zoomLabel == other.zoomLabel;
+}
+
+class CanvasSpaceInfo {
+  final SpaceKind spaceKind;
+  final bool infiniteZoom;
+  final double pageWidthMm;
+  final double pageHeightMm;
+  final int pageCount;
+  final int activePageIndex;
+  final PaperSpecOut defaultPaper;
+  final CoverSpecOut cover;
+
+  const CanvasSpaceInfo({
+    required this.spaceKind,
+    required this.infiniteZoom,
+    required this.pageWidthMm,
+    required this.pageHeightMm,
+    required this.pageCount,
+    required this.activePageIndex,
+    required this.defaultPaper,
+    required this.cover,
+  });
+
+  @override
+  int get hashCode =>
+      spaceKind.hashCode ^
+      infiniteZoom.hashCode ^
+      pageWidthMm.hashCode ^
+      pageHeightMm.hashCode ^
+      pageCount.hashCode ^
+      activePageIndex.hashCode ^
+      defaultPaper.hashCode ^
+      cover.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CanvasSpaceInfo &&
+          runtimeType == other.runtimeType &&
+          spaceKind == other.spaceKind &&
+          infiniteZoom == other.infiniteZoom &&
+          pageWidthMm == other.pageWidthMm &&
+          pageHeightMm == other.pageHeightMm &&
+          pageCount == other.pageCount &&
+          activePageIndex == other.activePageIndex &&
+          defaultPaper == other.defaultPaper &&
+          cover == other.cover;
+}
 
 class CheckResult {
   final String name;
@@ -99,28 +434,119 @@ class CheckResult {
           errorPx == other.errorPx;
 }
 
+class CoverSpecOut {
+  final bool hasCover;
+  final int? builtInDesign;
+  final bool showTitle;
+  final int? imageAssetId;
+  final int? pdfPageIndex;
+
+  const CoverSpecOut({
+    required this.hasCover,
+    this.builtInDesign,
+    required this.showTitle,
+    this.imageAssetId,
+    this.pdfPageIndex,
+  });
+
+  static Future<CoverSpecOut> none() =>
+      RustLib.instance.api.crateApiCoverSpecOutNone();
+
+  @override
+  int get hashCode =>
+      hasCover.hashCode ^
+      builtInDesign.hashCode ^
+      showTitle.hashCode ^
+      imageAssetId.hashCode ^
+      pdfPageIndex.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoverSpecOut &&
+          runtimeType == other.runtimeType &&
+          hasCover == other.hasCover &&
+          builtInDesign == other.builtInDesign &&
+          showTitle == other.showTitle &&
+          imageAssetId == other.imageAssetId &&
+          pdfPageIndex == other.pdfPageIndex;
+}
+
+class CreateFileOut {
+  final CreateStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const CreateFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreateFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum CreateStatus { ok, exists, unsupported, failed }
+
+enum FileClass { readable, corrupt, newerVersion }
+
 class FrameOut {
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
+
+  /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
+  final StyleRun? activeStyle;
   final Transform? activeTransform;
   final ScreenPoint? activeTip;
   final ScreenPoint? activeLast;
+  final SelectionOut? selection;
+  final SpaceKind spaceKind;
+  final PaperSpecOut? infinitePaper;
+  final InfinitePatternFrame? infinitePattern;
+  final List<PageFrameOut> pages;
+  final int activePageIndex;
+  final int pageCount;
+  final double? lastPageBottomY;
 
   const FrameOut({
     required this.tiles,
     required this.activeMesh,
+    this.activeStyle,
     this.activeTransform,
     this.activeTip,
     this.activeLast,
+    this.selection,
+    required this.spaceKind,
+    this.infinitePaper,
+    this.infinitePattern,
+    required this.pages,
+    required this.activePageIndex,
+    required this.pageCount,
+    this.lastPageBottomY,
   });
 
   @override
   int get hashCode =>
       tiles.hashCode ^
       activeMesh.hashCode ^
+      activeStyle.hashCode ^
       activeTransform.hashCode ^
       activeTip.hashCode ^
-      activeLast.hashCode;
+      activeLast.hashCode ^
+      selection.hashCode ^
+      spaceKind.hashCode ^
+      infinitePaper.hashCode ^
+      infinitePattern.hashCode ^
+      pages.hashCode ^
+      activePageIndex.hashCode ^
+      pageCount.hashCode ^
+      lastPageBottomY.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -129,9 +555,472 @@ class FrameOut {
           runtimeType == other.runtimeType &&
           tiles == other.tiles &&
           activeMesh == other.activeMesh &&
+          activeStyle == other.activeStyle &&
           activeTransform == other.activeTransform &&
           activeTip == other.activeTip &&
-          activeLast == other.activeLast;
+          activeLast == other.activeLast &&
+          selection == other.selection &&
+          spaceKind == other.spaceKind &&
+          infinitePaper == other.infinitePaper &&
+          infinitePattern == other.infinitePattern &&
+          pages == other.pages &&
+          activePageIndex == other.activePageIndex &&
+          pageCount == other.pageCount &&
+          lastPageBottomY == other.lastPageBottomY;
+}
+
+class ImageAssetIn {
+  final int id;
+  final bool mimeIsJpeg;
+  final int widthPx;
+  final int heightPx;
+  final Uint8List bytes;
+
+  const ImageAssetIn({
+    required this.id,
+    required this.mimeIsJpeg,
+    required this.widthPx,
+    required this.heightPx,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      mimeIsJpeg.hashCode ^
+      widthPx.hashCode ^
+      heightPx.hashCode ^
+      bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImageAssetIn &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          mimeIsJpeg == other.mimeIsJpeg &&
+          widthPx == other.widthPx &&
+          heightPx == other.heightPx &&
+          bytes == other.bytes;
+}
+
+class MinimapPageRect {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final int paperColor;
+
+  const MinimapPageRect({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.paperColor,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      paperColor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapPageRect &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          paperColor == other.paperColor;
+}
+
+class MinimapPin {
+  final int bookmarkIndex;
+  final String name;
+  final double nx;
+  final double ny;
+
+  const MinimapPin({
+    required this.bookmarkIndex,
+    required this.name,
+    required this.nx,
+    required this.ny,
+  });
+
+  @override
+  int get hashCode =>
+      bookmarkIndex.hashCode ^ name.hashCode ^ nx.hashCode ^ ny.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapPin &&
+          runtimeType == other.runtimeType &&
+          bookmarkIndex == other.bookmarkIndex &&
+          name == other.name &&
+          nx == other.nx &&
+          ny == other.ny;
+}
+
+class MinimapSnapshot {
+  final BigInt rev;
+  final List<MinimapStroke> strokes;
+  final List<MinimapPin> pins;
+  final double vpLeft;
+  final double vpTop;
+  final double vpRight;
+  final double vpBottom;
+  final bool hasInk;
+  final bool canViewBack;
+  final List<MinimapPageRect> pageRects;
+
+  const MinimapSnapshot({
+    required this.rev,
+    required this.strokes,
+    required this.pins,
+    required this.vpLeft,
+    required this.vpTop,
+    required this.vpRight,
+    required this.vpBottom,
+    required this.hasInk,
+    required this.canViewBack,
+    required this.pageRects,
+  });
+
+  @override
+  int get hashCode =>
+      rev.hashCode ^
+      strokes.hashCode ^
+      pins.hashCode ^
+      vpLeft.hashCode ^
+      vpTop.hashCode ^
+      vpRight.hashCode ^
+      vpBottom.hashCode ^
+      hasInk.hashCode ^
+      canViewBack.hashCode ^
+      pageRects.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapSnapshot &&
+          runtimeType == other.runtimeType &&
+          rev == other.rev &&
+          strokes == other.strokes &&
+          pins == other.pins &&
+          vpLeft == other.vpLeft &&
+          vpTop == other.vpTop &&
+          vpRight == other.vpRight &&
+          vpBottom == other.vpBottom &&
+          hasInk == other.hasInk &&
+          canViewBack == other.canViewBack &&
+          pageRects == other.pageRects;
+}
+
+class MovePathOut {
+  final MovePathStatus status;
+  final String? message;
+
+  const MovePathOut({required this.status, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MovePathOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          message == other.message;
+}
+
+enum MovePathStatus { ok, exists, notFound, unsupported, failed }
+
+class NewCanvasConfig {
+  final SpaceKind spaceKind;
+  final double pageWidthMm;
+  final double pageHeightMm;
+  final bool infiniteZoom;
+  final PaperSpecOut defaultPaper;
+  final CoverSpecOut cover;
+  final List<ImageAssetIn> assets;
+
+  const NewCanvasConfig({
+    required this.spaceKind,
+    required this.pageWidthMm,
+    required this.pageHeightMm,
+    required this.infiniteZoom,
+    required this.defaultPaper,
+    required this.cover,
+    required this.assets,
+  });
+
+  @override
+  int get hashCode =>
+      spaceKind.hashCode ^
+      pageWidthMm.hashCode ^
+      pageHeightMm.hashCode ^
+      infiniteZoom.hashCode ^
+      defaultPaper.hashCode ^
+      cover.hashCode ^
+      assets.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewCanvasConfig &&
+          runtimeType == other.runtimeType &&
+          spaceKind == other.spaceKind &&
+          pageWidthMm == other.pageWidthMm &&
+          pageHeightMm == other.pageHeightMm &&
+          infiniteZoom == other.infiniteZoom &&
+          defaultPaper == other.defaultPaper &&
+          cover == other.cover &&
+          assets == other.assets;
+}
+
+class OpenFileOut {
+  final OpenStatus status;
+  final Uint8List bytes;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const OpenFileOut({
+    required this.status,
+    required this.bytes,
+    this.handle,
+    this.message,
+  });
+
+  @override
+  int get hashCode =>
+      status.hashCode ^ bytes.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          bytes == other.bytes &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum OpenStatus { ok, notFound, denied, other }
+
+class PageFrameOut {
+  final BigInt pageId;
+  final int pageNumber;
+  final Float32List rectScreen;
+  final PaperSpecOut paper;
+  final List<VisibleTile> tiles;
+  final Mesh activeMesh;
+  final StyleRun? activeStyle;
+  final Transform? activeTransform;
+  final SelectionOut? selection;
+  final bool hasOverflow;
+
+  const PageFrameOut({
+    required this.pageId,
+    required this.pageNumber,
+    required this.rectScreen,
+    required this.paper,
+    required this.tiles,
+    required this.activeMesh,
+    this.activeStyle,
+    this.activeTransform,
+    this.selection,
+    required this.hasOverflow,
+  });
+
+  @override
+  int get hashCode =>
+      pageId.hashCode ^
+      pageNumber.hashCode ^
+      rectScreen.hashCode ^
+      paper.hashCode ^
+      tiles.hashCode ^
+      activeMesh.hashCode ^
+      activeStyle.hashCode ^
+      activeTransform.hashCode ^
+      selection.hashCode ^
+      hasOverflow.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageFrameOut &&
+          runtimeType == other.runtimeType &&
+          pageId == other.pageId &&
+          pageNumber == other.pageNumber &&
+          rectScreen == other.rectScreen &&
+          paper == other.paper &&
+          tiles == other.tiles &&
+          activeMesh == other.activeMesh &&
+          activeStyle == other.activeStyle &&
+          activeTransform == other.activeTransform &&
+          selection == other.selection &&
+          hasOverflow == other.hasOverflow;
+}
+
+class PageSummaryOut {
+  final BigInt pageId;
+  final int pageNumber;
+  final double widthMm;
+  final double heightMm;
+  final PaperSpecOut paper;
+
+  const PageSummaryOut({
+    required this.pageId,
+    required this.pageNumber,
+    required this.widthMm,
+    required this.heightMm,
+    required this.paper,
+  });
+
+  @override
+  int get hashCode =>
+      pageId.hashCode ^
+      pageNumber.hashCode ^
+      widthMm.hashCode ^
+      heightMm.hashCode ^
+      paper.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageSummaryOut &&
+          runtimeType == other.runtimeType &&
+          pageId == other.pageId &&
+          pageNumber == other.pageNumber &&
+          widthMm == other.widthMm &&
+          heightMm == other.heightMm &&
+          paper == other.paper;
+}
+
+enum PaperPattern {
+  blank,
+  lined,
+  grid,
+  dotted,
+  cornell,
+  music,
+  customPattern,
+  customImage,
+}
+
+class PaperSpecOut {
+  final PaperPattern pattern;
+  final int paperColor;
+  final PaperPattern basePattern;
+  final double spacingMm;
+  final bool marginEnabled;
+  final double marginMm;
+  final int lineColor;
+  final int? imageAssetId;
+  final bool imageCoverFit;
+
+  const PaperSpecOut({
+    required this.pattern,
+    required this.paperColor,
+    required this.basePattern,
+    required this.spacingMm,
+    required this.marginEnabled,
+    required this.marginMm,
+    required this.lineColor,
+    this.imageAssetId,
+    required this.imageCoverFit,
+  });
+
+  static Future<PaperSpecOut> default_() =>
+      RustLib.instance.api.crateApiPaperSpecOutDefault();
+
+  @override
+  int get hashCode =>
+      pattern.hashCode ^
+      paperColor.hashCode ^
+      basePattern.hashCode ^
+      spacingMm.hashCode ^
+      marginEnabled.hashCode ^
+      marginMm.hashCode ^
+      lineColor.hashCode ^
+      imageAssetId.hashCode ^
+      imageCoverFit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PaperSpecOut &&
+          runtimeType == other.runtimeType &&
+          pattern == other.pattern &&
+          paperColor == other.paperColor &&
+          basePattern == other.basePattern &&
+          spacingMm == other.spacingMm &&
+          marginEnabled == other.marginEnabled &&
+          marginMm == other.marginMm &&
+          lineColor == other.lineColor &&
+          imageAssetId == other.imageAssetId &&
+          imageCoverFit == other.imageCoverFit;
+}
+
+class RenameFileOut {
+  final RenameStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const RenameFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RenameFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum RenameStatus { ok, taken, invalid, unsupported, failed }
+
+class SaveFileOut {
+  final SaveStatus status;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const SaveFileOut({required this.status, this.handle, this.message});
+
+  @override
+  int get hashCode => status.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SaveFileOut &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          handle == other.handle &&
+          message == other.message;
+}
+
+enum SaveStatus {
+  saved,
+  gone,
+  replaced,
+  modified,
+  readOnly,
+  conflict,
+  unsupported,
+  failed,
 }
 
 class ScreenPoint {
@@ -150,4 +1039,104 @@ class ScreenPoint {
           runtimeType == other.runtimeType &&
           x == other.x &&
           y == other.y;
+}
+
+enum SelectMode { lasso, rectangle }
+
+/// What the Select tool shows this frame.
+class SelectionOut {
+  /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
+  final Float32List outline;
+
+  /// The selection box (left, top, right, bottom) in screen pixels, padded to at least
+  /// `SELECTION_MIN_PX`, before the live drag; empty when nothing is selected. Handles sit on its
+  /// corners, its center (move) and `ROTATE_HANDLE_PX` above its top edge (rotate).
+  final Float32List bounds;
+
+  /// The dragged strokes in pixels around `pivot`, sent on the first frame of a drag only.
+  final Mesh? mesh;
+  final List<StyleRun>? styles;
+
+  /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
+  /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
+  final Float32List pivot;
+  final double scale;
+  final double angle;
+  final Float32List moved;
+
+  const SelectionOut({
+    required this.outline,
+    required this.bounds,
+    this.mesh,
+    this.styles,
+    required this.pivot,
+    required this.scale,
+    required this.angle,
+    required this.moved,
+  });
+
+  @override
+  int get hashCode =>
+      outline.hashCode ^
+      bounds.hashCode ^
+      mesh.hashCode ^
+      styles.hashCode ^
+      pivot.hashCode ^
+      scale.hashCode ^
+      angle.hashCode ^
+      moved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SelectionOut &&
+          runtimeType == other.runtimeType &&
+          outline == other.outline &&
+          bounds == other.bounds &&
+          mesh == other.mesh &&
+          styles == other.styles &&
+          pivot == other.pivot &&
+          scale == other.scale &&
+          angle == other.angle &&
+          moved == other.moved;
+}
+
+enum SpaceKind { infinite, pages }
+
+enum Tool { draw, highlight, erasePart, eraseStroke, select }
+
+/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
+class ZoomGaugeOut {
+  final double currentLog10;
+  final double? minLog10;
+  final double? maxLog10;
+  final bool atMin;
+  final Float64List bookmarkLog10;
+
+  const ZoomGaugeOut({
+    required this.currentLog10,
+    this.minLog10,
+    this.maxLog10,
+    required this.atMin,
+    required this.bookmarkLog10,
+  });
+
+  @override
+  int get hashCode =>
+      currentLog10.hashCode ^
+      minLog10.hashCode ^
+      maxLog10.hashCode ^
+      atMin.hashCode ^
+      bookmarkLog10.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ZoomGaugeOut &&
+          runtimeType == other.runtimeType &&
+          currentLog10 == other.currentLog10 &&
+          minLog10 == other.minLog10 &&
+          maxLog10 == other.maxLog10 &&
+          atMin == other.atMin &&
+          bookmarkLog10 == other.bookmarkLog10;
 }

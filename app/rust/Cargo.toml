@@ -8,8 +8,16 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
+minisign-verify = "=0.3.0"
 num-bigint = "0.4"
 num-traits = "0.2"
+sha2 = "=0.11.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.150"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[features]
+update-test = []

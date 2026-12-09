@@ -1,7 +1,14 @@
 pub mod api;
+pub mod canvas_file;
 pub mod coords;
+mod document;
+mod erase;
 mod exact;
 mod predictor;
+pub mod preview;
+pub mod readout;
 mod frb_generated;
 pub mod scene;
+mod select;
 pub mod stroke;
+pub mod update;

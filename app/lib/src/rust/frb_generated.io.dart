@@ -4,11 +4,13 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'canvas_file.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
+import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
@@ -24,22 +26,72 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  BookmarkOut dco_decode_bookmark_out(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
+  CoverSpecOut dco_decode_box_autoadd_cover_spec_out(dynamic raw);
 
   @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  InfinitePatternFrame dco_decode_box_autoadd_infinite_pattern_frame(
+    dynamic raw,
+  );
+
+  @protected
   Mesh dco_decode_box_autoadd_mesh(dynamic raw);
+
+  @protected
+  NewCanvasConfig dco_decode_box_autoadd_new_canvas_config(dynamic raw);
+
+  @protected
+  PaperSpecOut dco_decode_box_autoadd_paper_spec_out(dynamic raw);
 
   @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
 
   @protected
+  SelectionOut dco_decode_box_autoadd_selection_out(dynamic raw);
+
+  @protected
+  StyleRun dco_decode_box_autoadd_style_run(dynamic raw);
+
+  @protected
   Transform dco_decode_box_autoadd_transform(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  CanvasHandle dco_decode_canvas_handle(dynamic raw);
+
+  @protected
+  CanvasSpaceInfo dco_decode_canvas_space_info(dynamic raw);
+
+  @protected
   CheckResult dco_decode_check_result(dynamic raw);
+
+  @protected
+  CoverSpecOut dco_decode_cover_spec_out(dynamic raw);
+
+  @protected
+  CreateFileOut dco_decode_create_file_out(dynamic raw);
+
+  @protected
+  CreateStatus dco_decode_create_status(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -48,19 +100,76 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FileClass dco_decode_file_class(dynamic raw);
+
+  @protected
+  FileStamp dco_decode_file_stamp(dynamic raw);
+
+  @protected
   FrameOut dco_decode_frame_out(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImageAssetIn dco_decode_image_asset_in(dynamic raw);
+
+  @protected
+  InfinitePatternFrame dco_decode_infinite_pattern_frame(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BookmarkOut> dco_decode_list_bookmark_out(dynamic raw);
 
   @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
 
   @protected
+  List<ImageAssetIn> dco_decode_list_image_asset_in(dynamic raw);
+
+  @protected
+  List<MinimapPageRect> dco_decode_list_minimap_page_rect(dynamic raw);
+
+  @protected
+  List<MinimapPin> dco_decode_list_minimap_pin(dynamic raw);
+
+  @protected
+  List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw);
+
+  @protected
+  List<PageFrameOut> dco_decode_list_page_frame_out(dynamic raw);
+
+  @protected
+  List<PageSummaryOut> dco_decode_list_page_summary_out(dynamic raw);
+
+  @protected
+  List<PreviewStroke> dco_decode_list_preview_stroke(dynamic raw);
+
+  @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
+
+  @protected
+  Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
+  Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<StyleRun> dco_decode_list_style_run(dynamic raw);
 
   @protected
   List<VisibleTile> dco_decode_list_visible_tile(dynamic raw);
@@ -69,19 +178,126 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh dco_decode_mesh(dynamic raw);
 
   @protected
+  MinimapPageRect dco_decode_minimap_page_rect(dynamic raw);
+
+  @protected
+  MinimapPin dco_decode_minimap_pin(dynamic raw);
+
+  @protected
+  MinimapSnapshot dco_decode_minimap_snapshot(dynamic raw);
+
+  @protected
+  MinimapStroke dco_decode_minimap_stroke(dynamic raw);
+
+  @protected
+  MovePathOut dco_decode_move_path_out(dynamic raw);
+
+  @protected
+  MovePathStatus dco_decode_move_path_status(dynamic raw);
+
+  @protected
+  NewCanvasConfig dco_decode_new_canvas_config(dynamic raw);
+
+  @protected
+  OpenFileOut dco_decode_open_file_out(dynamic raw);
+
+  @protected
+  OpenStatus dco_decode_open_status(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  InfinitePatternFrame? dco_decode_opt_box_autoadd_infinite_pattern_frame(
+    dynamic raw,
+  );
 
   @protected
   Mesh? dco_decode_opt_box_autoadd_mesh(dynamic raw);
 
   @protected
+  PaperSpecOut? dco_decode_opt_box_autoadd_paper_spec_out(dynamic raw);
+
+  @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
+
+  @protected
+  SelectionOut? dco_decode_opt_box_autoadd_selection_out(dynamic raw);
+
+  @protected
+  StyleRun? dco_decode_opt_box_autoadd_style_run(dynamic raw);
 
   @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
+
+  @protected
+  PageFrameOut dco_decode_page_frame_out(dynamic raw);
+
+  @protected
+  PageSummaryOut dco_decode_page_summary_out(dynamic raw);
+
+  @protected
+  PaperPattern dco_decode_paper_pattern(dynamic raw);
+
+  @protected
+  PaperSpecOut dco_decode_paper_spec_out(dynamic raw);
+
+  @protected
+  PreviewOut dco_decode_preview_out(dynamic raw);
+
+  @protected
+  PreviewStroke dco_decode_preview_stroke(dynamic raw);
+
+  @protected
+  RenameFileOut dco_decode_rename_file_out(dynamic raw);
+
+  @protected
+  RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  SaveFileOut dco_decode_save_file_out(dynamic raw);
+
+  @protected
+  SaveStatus dco_decode_save_status(dynamic raw);
+
+  @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
+
+  @protected
+  SelectMode dco_decode_select_mode(dynamic raw);
+
+  @protected
+  SelectionOut dco_decode_selection_out(dynamic raw);
+
+  @protected
+  SpaceKind dco_decode_space_kind(dynamic raw);
+
+  @protected
+  StyleRun dco_decode_style_run(dynamic raw);
+
+  @protected
+  Tool dco_decode_tool(dynamic raw);
 
   @protected
   Transform dco_decode_transform(dynamic raw);
@@ -102,25 +318,88 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VisibleTile dco_decode_visible_tile(dynamic raw);
 
   @protected
+  ZoomGaugeOut dco_decode_zoom_gauge_out(dynamic raw);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  BookmarkOut sse_decode_bookmark_out(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  CanvasHandle sse_decode_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoverSpecOut sse_decode_box_autoadd_cover_spec_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  InfinitePatternFrame sse_decode_box_autoadd_infinite_pattern_frame(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Mesh sse_decode_box_autoadd_mesh(SseDeserializer deserializer);
 
   @protected
+  NewCanvasConfig sse_decode_box_autoadd_new_canvas_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PaperSpecOut sse_decode_box_autoadd_paper_spec_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
+
+  @protected
+  SelectionOut sse_decode_box_autoadd_selection_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StyleRun sse_decode_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
+
+  @protected
+  CanvasSpaceInfo sse_decode_canvas_space_info(SseDeserializer deserializer);
+
+  @protected
   CheckResult sse_decode_check_result(SseDeserializer deserializer);
+
+  @protected
+  CoverSpecOut sse_decode_cover_spec_out(SseDeserializer deserializer);
+
+  @protected
+  CreateFileOut sse_decode_create_file_out(SseDeserializer deserializer);
+
+  @protected
+  CreateStatus sse_decode_create_status(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -129,19 +408,90 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FileClass sse_decode_file_class(SseDeserializer deserializer);
+
+  @protected
+  FileStamp sse_decode_file_stamp(SseDeserializer deserializer);
+
+  @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageAssetIn sse_decode_image_asset_in(SseDeserializer deserializer);
+
+  @protected
+  InfinitePatternFrame sse_decode_infinite_pattern_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BookmarkOut> sse_decode_list_bookmark_out(SseDeserializer deserializer);
 
   @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
 
   @protected
+  List<ImageAssetIn> sse_decode_list_image_asset_in(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MinimapPageRect> sse_decode_list_minimap_page_rect(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MinimapPin> sse_decode_list_minimap_pin(SseDeserializer deserializer);
+
+  @protected
+  List<MinimapStroke> sse_decode_list_minimap_stroke(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PageFrameOut> sse_decode_list_page_frame_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PageSummaryOut> sse_decode_list_page_summary_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PreviewStroke> sse_decode_list_preview_stroke(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
+
+  @protected
+  Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
+  Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<StyleRun> sse_decode_list_style_run(SseDeserializer deserializer);
 
   @protected
   List<VisibleTile> sse_decode_list_visible_tile(SseDeserializer deserializer);
@@ -150,10 +500,58 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mesh sse_decode_mesh(SseDeserializer deserializer);
 
   @protected
+  MinimapPageRect sse_decode_minimap_page_rect(SseDeserializer deserializer);
+
+  @protected
+  MinimapPin sse_decode_minimap_pin(SseDeserializer deserializer);
+
+  @protected
+  MinimapSnapshot sse_decode_minimap_snapshot(SseDeserializer deserializer);
+
+  @protected
+  MinimapStroke sse_decode_minimap_stroke(SseDeserializer deserializer);
+
+  @protected
+  MovePathOut sse_decode_move_path_out(SseDeserializer deserializer);
+
+  @protected
+  MovePathStatus sse_decode_move_path_status(SseDeserializer deserializer);
+
+  @protected
+  NewCanvasConfig sse_decode_new_canvas_config(SseDeserializer deserializer);
+
+  @protected
+  OpenFileOut sse_decode_open_file_out(SseDeserializer deserializer);
+
+  @protected
+  OpenStatus sse_decode_open_status(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  InfinitePatternFrame? sse_decode_opt_box_autoadd_infinite_pattern_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Mesh? sse_decode_opt_box_autoadd_mesh(SseDeserializer deserializer);
+
+  @protected
+  PaperSpecOut? sse_decode_opt_box_autoadd_paper_spec_out(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ScreenPoint? sse_decode_opt_box_autoadd_screen_point(
@@ -161,10 +559,75 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SelectionOut? sse_decode_opt_box_autoadd_selection_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StyleRun? sse_decode_opt_box_autoadd_style_run(SseDeserializer deserializer);
+
+  @protected
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
 
   @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
+
+  @protected
+  PageFrameOut sse_decode_page_frame_out(SseDeserializer deserializer);
+
+  @protected
+  PageSummaryOut sse_decode_page_summary_out(SseDeserializer deserializer);
+
+  @protected
+  PaperPattern sse_decode_paper_pattern(SseDeserializer deserializer);
+
+  @protected
+  PaperSpecOut sse_decode_paper_spec_out(SseDeserializer deserializer);
+
+  @protected
+  PreviewOut sse_decode_preview_out(SseDeserializer deserializer);
+
+  @protected
+  PreviewStroke sse_decode_preview_stroke(SseDeserializer deserializer);
+
+  @protected
+  RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
+
+  @protected
+  RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
+
+  @protected
+  SaveFileOut sse_decode_save_file_out(SseDeserializer deserializer);
+
+  @protected
+  SaveStatus sse_decode_save_status(SseDeserializer deserializer);
+
+  @protected
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
+
+  @protected
+  SelectMode sse_decode_select_mode(SseDeserializer deserializer);
+
+  @protected
+  SelectionOut sse_decode_selection_out(SseDeserializer deserializer);
+
+  @protected
+  SpaceKind sse_decode_space_kind(SseDeserializer deserializer);
+
+  @protected
+  StyleRun sse_decode_style_run(SseDeserializer deserializer);
+
+  @protected
+  Tool sse_decode_tool(SseDeserializer deserializer);
 
   @protected
   Transform sse_decode_transform(SseDeserializer deserializer);
@@ -185,23 +648,71 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  ZoomGaugeOut sse_decode_zoom_gauge_out(SseDeserializer deserializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bookmark_out(BookmarkOut self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_canvas_handle(
+    CanvasHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_cover_spec_out(
+    CoverSpecOut self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_infinite_pattern_frame(
+    InfinitePatternFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_mesh(Mesh self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_new_canvas_config(
+    NewCanvasConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_paper_spec_out(
+    PaperSpecOut self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_screen_point(
     ScreenPoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_selection_out(
+    SelectionOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_style_run(
+    StyleRun self,
     SseSerializer serializer,
   );
 
@@ -212,7 +723,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_canvas_handle(CanvasHandle self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_canvas_space_info(
+    CanvasSpaceInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_check_result(CheckResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cover_spec_out(CoverSpecOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_create_file_out(CreateFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_create_status(CreateStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -221,11 +756,83 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_class(FileClass self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_stamp(FileStamp self, SseSerializer serializer);
+
+  @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_image_asset_in(ImageAssetIn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_infinite_pattern_frame(
+    InfinitePatternFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_bookmark_out(
+    List<BookmarkOut> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_check_result(
     List<CheckResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_image_asset_in(
+    List<ImageAssetIn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_minimap_page_rect(
+    List<MinimapPageRect> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_minimap_pin(
+    List<MinimapPin> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_minimap_stroke(
+    List<MinimapStroke> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_page_frame_out(
+    List<PageFrameOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_page_summary_out(
+    List<PageSummaryOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_preview_stroke(
+    List<PreviewStroke> self,
     SseSerializer serializer,
   );
 
@@ -236,16 +843,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_f_64_strict(
+    Float64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_32_strict(
     Uint32List self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_prim_u_64_strict(
+    Uint64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_style_run(List<StyleRun> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_visible_tile(
@@ -257,14 +882,89 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
 
   @protected
+  void sse_encode_minimap_page_rect(
+    MinimapPageRect self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_minimap_pin(MinimapPin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_minimap_snapshot(
+    MinimapSnapshot self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_minimap_stroke(MinimapStroke self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_move_path_out(MovePathOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_move_path_status(
+    MovePathStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_new_canvas_config(
+    NewCanvasConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_open_file_out(OpenFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_open_status(OpenStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_canvas_handle(
+    CanvasHandle? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_infinite_pattern_frame(
+    InfinitePatternFrame? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_mesh(Mesh? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_paper_spec_out(
+    PaperSpecOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_screen_point(
     ScreenPoint? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_selection_out(
+    SelectionOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_style_run(
+    StyleRun? self,
     SseSerializer serializer,
   );
 
@@ -275,7 +975,73 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_style_run(
+    List<StyleRun>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_page_frame_out(PageFrameOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_summary_out(
+    PageSummaryOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_paper_pattern(PaperPattern self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_paper_spec_out(PaperSpecOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_out(PreviewOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_stroke(PreviewStroke self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rename_file_out(RenameFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_save_file_out(SaveFileOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_save_status(SaveStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_select_mode(SelectMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_selection_out(SelectionOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_space_kind(SpaceKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_style_run(StyleRun self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tool(Tool self, SseSerializer serializer);
 
   @protected
   void sse_encode_transform(Transform self, SseSerializer serializer);
@@ -296,7 +1062,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
+  void sse_encode_zoom_gauge_out(ZoomGaugeOut self, SseSerializer serializer);
 }
 
 // Section: wire_class

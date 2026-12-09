@@ -7,6 +7,119 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'stroke.dart';
 
+class InfinitePatternFrame {
+  final double coarseSpacingPx;
+  final double fineSpacingPx;
+  final double fineAlpha;
+  final double phaseXPx;
+  final double phaseYPx;
+
+  const InfinitePatternFrame({
+    required this.coarseSpacingPx,
+    required this.fineSpacingPx,
+    required this.fineAlpha,
+    required this.phaseXPx,
+    required this.phaseYPx,
+  });
+
+  @override
+  int get hashCode =>
+      coarseSpacingPx.hashCode ^
+      fineSpacingPx.hashCode ^
+      fineAlpha.hashCode ^
+      phaseXPx.hashCode ^
+      phaseYPx.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InfinitePatternFrame &&
+          runtimeType == other.runtimeType &&
+          coarseSpacingPx == other.coarseSpacingPx &&
+          fineSpacingPx == other.fineSpacingPx &&
+          fineAlpha == other.fineAlpha &&
+          phaseXPx == other.phaseXPx &&
+          phaseYPx == other.phaseYPx;
+}
+
+class MinimapStroke {
+  /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
+  final Float32List points;
+  final int color;
+  final bool isHighlighter;
+
+  /// Mean stroke width as a fraction of the minimap extent width.
+  final double widthNorm;
+  final int group;
+
+  const MinimapStroke({
+    required this.points,
+    required this.color,
+    required this.isHighlighter,
+    required this.widthNorm,
+    required this.group,
+  });
+
+  @override
+  int get hashCode =>
+      points.hashCode ^
+      color.hashCode ^
+      isHighlighter.hashCode ^
+      widthNorm.hashCode ^
+      group.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapStroke &&
+          runtimeType == other.runtimeType &&
+          points == other.points &&
+          color == other.color &&
+          isHighlighter == other.isHighlighter &&
+          widthNorm == other.widthNorm &&
+          group == other.group;
+}
+
+/// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
+/// run; every highlighter stroke gets its own, so it can be blended as one layer.
+class StyleRun {
+  final int color;
+  final bool isHighlighter;
+  final int indexStart;
+  final int indexCount;
+
+  /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
+  /// mesh coordinates, to size its blend layer; empty for a pen.
+  final Float32List bounds;
+
+  const StyleRun({
+    required this.color,
+    required this.isHighlighter,
+    required this.indexStart,
+    required this.indexCount,
+    required this.bounds,
+  });
+
+  @override
+  int get hashCode =>
+      color.hashCode ^
+      isHighlighter.hashCode ^
+      indexStart.hashCode ^
+      indexCount.hashCode ^
+      bounds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StyleRun &&
+          runtimeType == other.runtimeType &&
+          color == other.color &&
+          isHighlighter == other.isHighlighter &&
+          indexStart == other.indexStart &&
+          indexCount == other.indexCount &&
+          bounds == other.bounds;
+}
+
 class Transform {
   final double scale;
   final double translateX;
@@ -37,14 +150,27 @@ class VisibleTile {
   final Transform transform;
   final Mesh? changedMesh;
 
+  /// How to paint `changed_mesh`, in draw order; sent with it.
+  final List<StyleRun>? changedStyles;
+
+  /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
+  final Float32List bounds;
+
   const VisibleTile({
     required this.id,
     required this.transform,
     this.changedMesh,
+    this.changedStyles,
+    required this.bounds,
   });
 
   @override
-  int get hashCode => id.hashCode ^ transform.hashCode ^ changedMesh.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      transform.hashCode ^
+      changedMesh.hashCode ^
+      changedStyles.hashCode ^
+      bounds.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -53,5 +179,7 @@ class VisibleTile {
           runtimeType == other.runtimeType &&
           id == other.id &&
           transform == other.transform &&
-          changedMesh == other.changedMesh;
+          changedMesh == other.changedMesh &&
+          changedStyles == other.changedStyles &&
+          bounds == other.bounds;
 }

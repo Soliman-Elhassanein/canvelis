@@ -1,0 +1,1515 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use num_bigint::BigInt;
+
+use crate::api::{CoverSpecOut, PaperPattern, PaperSpecOut, SpaceKind};
+use crate::coords::{Camera, CanvasPos, LEVEL_SCALE};
+use crate::stroke::{BrushKind, Point, StrokeStyle};
+
+/// One saved tile: its exact origin and its committed strokes, in overlap order.
+/// The origin offset is always zero.
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentTile {
+    pub(crate) origin: CanvasPos,
+    pub(crate) strokes: Vec<DocumentStroke>,
+}
+
+/// One saved stroke; its offset is relative to the tile origin. Pieces an erase left of one
+/// drawn stroke share its `group`.
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentStroke {
+    pub(crate) style: StrokeStyle,
+    pub(crate) group: u32,
+    pub(crate) offset: [f32; 2],
+    pub(crate) points: Arc<[Point]>,
+}
+
+const MAGIC: [u8; 4] = *b"CNVL";
+/// Version 2 adds each stroke's brush, color and group; version 3 appends saved bookmarks;
+/// version 4 adds space mode, immutable page dimensions, per-page papers and tiles, covers,
+/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets.
+/// Version 1 strokes open as the default pen, each in its own group.
+pub(crate) const FORMAT_VERSION: u16 = 4;
+pub(crate) const PX_PER_MM: f64 = 96.0 / 25.4;
+pub(crate) const PAGE_GAP_PX: f64 = 36.0;
+pub(crate) const MIN_PAGE_MM: f64 = 50.0;
+pub(crate) const MAX_PAGE_MM: f64 = 2000.0;
+pub(crate) const MAX_PAGES: usize = 2000;
+pub(crate) const MAX_IMAGE_ASSETS: usize = 64;
+pub(crate) const MAX_IMAGE_ASSET_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_TOTAL_ASSET_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_DIM_PX: u32 = 4096;
+pub(crate) const MAX_BUILT_IN_COVER_DESIGN: u8 = 6;
+pub(crate) const DEFAULT_PAPER_COLOR: u32 = 0xFFFF_FFFF;
+pub(crate) const DEFAULT_LINE_COLOR: u32 = 0xFFC5_CEE0;
+pub(crate) const MIN_CUSTOM_SPACING_MM: f32 = 3.0;
+pub(crate) const MAX_CUSTOM_SPACING_MM: f32 = 25.0;
+pub(crate) const MIN_CUSTOM_MARGIN_MM: f32 = 10.0;
+pub(crate) const MAX_CUSTOM_MARGIN_MM: f32 = 60.0;
+pub(crate) const MAX_BOOKMARKS: usize = 256;
+pub(crate) const MAX_BOOKMARK_NAME_BYTES: usize = 256;
+
+const ID_BYTES: usize = 16;
+const MAX_CELL_BYTES: usize = 1 << 20;
+const MAX_LEVEL: i64 = 4096;
+const POINT_BYTES: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageMime {
+    Png,
+    Jpeg,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ImageAsset {
+    pub(crate) id: u32,
+    pub(crate) mime: ImageMime,
+    pub(crate) width_px: u32,
+    pub(crate) height_px: u32,
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoverKind {
+    None,
+    BuiltIn { design_id: u8, show_title: bool },
+    Image { asset_id: u32 },
+    PdfPage { page_index: u32 },
+}
+
+impl CoverKind {
+    pub(crate) fn to_out(self) -> CoverSpecOut {
+        match self {
+            Self::None => CoverSpecOut {
+                has_cover: false,
+                built_in_design: None,
+                show_title: false,
+                image_asset_id: None,
+                pdf_page_index: None,
+            },
+            Self::BuiltIn { design_id, show_title } => CoverSpecOut {
+                has_cover: true,
+                built_in_design: Some(design_id),
+                show_title,
+                image_asset_id: None,
+                pdf_page_index: None,
+            },
+            Self::Image { asset_id } => CoverSpecOut {
+                has_cover: true,
+                built_in_design: None,
+                show_title: false,
+                image_asset_id: Some(asset_id),
+                pdf_page_index: None,
+            },
+            Self::PdfPage { page_index } => CoverSpecOut {
+                has_cover: true,
+                built_in_design: None,
+                show_title: false,
+                image_asset_id: None,
+                pdf_page_index: Some(page_index),
+            },
+        }
+    }
+
+    pub(crate) fn from_out(out: &CoverSpecOut) -> Result<Self, String> {
+        if !out.has_cover {
+            return Ok(Self::None);
+        }
+        let populated = usize::from(out.built_in_design.is_some())
+            + usize::from(out.image_asset_id.is_some())
+            + usize::from(out.pdf_page_index.is_some());
+        if populated != 1 {
+            return Err("Choose exactly one cover source".to_string());
+        }
+        if let Some(design_id) = out.built_in_design {
+            if design_id > MAX_BUILT_IN_COVER_DESIGN {
+                return Err("Cover design is out of range".to_string());
+            }
+            return Ok(Self::BuiltIn { design_id, show_title: out.show_title });
+        }
+        if let Some(asset_id) = out.image_asset_id {
+            if asset_id == 0 {
+                return Err("Cover image asset is missing".to_string());
+            }
+            return Ok(Self::Image { asset_id });
+        }
+        if let Some(page_index) = out.pdf_page_index {
+            return Ok(Self::PdfPage { page_index });
+        }
+        Ok(Self::None)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentPage {
+    pub(crate) id: u64,
+    pub(crate) width_mm: f64,
+    pub(crate) height_mm: f64,
+    pub(crate) paper: PaperSpecOut,
+    pub(crate) tiles: Vec<DocumentTile>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentMeta {
+    pub(crate) space_kind: SpaceKind,
+    pub(crate) infinite_zoom: bool,
+    pub(crate) default_paper: PaperSpecOut,
+    pub(crate) page_width_mm: f64,
+    pub(crate) page_height_mm: f64,
+    pub(crate) cover: CoverKind,
+    pub(crate) assets: Vec<ImageAsset>,
+    pub(crate) pages: Vec<DocumentPage>,
+}
+
+impl DocumentMeta {
+    pub(crate) fn infinite_default() -> Self {
+        Self {
+            space_kind: SpaceKind::Infinite,
+            infinite_zoom: true,
+            default_paper: PaperSpecOut::default(),
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            cover: CoverKind::None,
+            assets: Vec::new(),
+            pages: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DocumentBookmark {
+    pub(crate) page_id: u64,
+    pub(crate) name: String,
+    pub(crate) pos: CanvasPos,
+    pub(crate) view_level: i64,
+    pub(crate) zoom: f64,
+}
+
+#[derive(Debug)]
+pub(crate) struct ParsedDocument {
+    pub(crate) canvas_id: Vec<u8>,
+    pub(crate) camera: Camera,
+    pub(crate) tiles: Vec<DocumentTile>,
+    pub(crate) bookmarks: Vec<DocumentBookmark>,
+    pub(crate) meta: DocumentMeta,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocumentClass {
+    Readable,
+    Corrupt,
+    NewerVersion,
+}
+
+pub(crate) fn classify(bytes: &[u8]) -> DocumentClass {
+    if bytes.len() < 6 || bytes[..4] != MAGIC {
+        return DocumentClass::Corrupt;
+    }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version > FORMAT_VERSION {
+        return DocumentClass::NewerVersion;
+    }
+    match parse(bytes) {
+        Ok(_) => DocumentClass::Readable,
+        Err(_) => DocumentClass::Corrupt,
+    }
+}
+
+/// Returns a copy of readable bytes with the 16-byte canvas identity replaced.
+pub(crate) fn replace_canvas_id(bytes: &[u8], new_id: &[u8]) -> Option<Vec<u8>> {
+    if new_id.len() != ID_BYTES || classify(bytes) != DocumentClass::Readable {
+        return None;
+    }
+    let mut out = bytes.to_vec();
+    out[6..6 + ID_BYTES].copy_from_slice(new_id);
+    Some(out)
+}
+
+pub(crate) fn validate_page_dims(width_mm: f64, height_mm: f64) -> Result<(), String> {
+    if !width_mm.is_finite()
+        || !height_mm.is_finite()
+        || !(MIN_PAGE_MM..=MAX_PAGE_MM).contains(&width_mm)
+        || !(MIN_PAGE_MM..=MAX_PAGE_MM).contains(&height_mm)
+    {
+        return Err(format!("Page size must stay between {MIN_PAGE_MM} and {MAX_PAGE_MM} mm"));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_image_params(
+    bytes: &[u8],
+    width_px: u32,
+    height_px: u32,
+    mime: ImageMime,
+) -> Result<(), String> {
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_ASSET_BYTES {
+        return Err(format!("Images must be under {} MiB", MAX_IMAGE_ASSET_BYTES / (1024 * 1024)));
+    }
+    if width_px == 0 || height_px == 0 || width_px > MAX_IMAGE_DIM_PX || height_px > MAX_IMAGE_DIM_PX {
+        return Err("Image dimensions are out of range".to_string());
+    }
+    let valid_magic = match mime {
+        ImageMime::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        ImageMime::Jpeg => bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
+    };
+    if !valid_magic {
+        return Err("Choose a valid PNG or JPEG image".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_paper(
+    spec: &PaperSpecOut,
+    space_kind: SpaceKind,
+    asset_ids: &HashSet<u32>,
+) -> Result<(), String> {
+    if !spec.spacing_mm.is_finite()
+        || !(MIN_CUSTOM_SPACING_MM..=MAX_CUSTOM_SPACING_MM).contains(&spec.spacing_mm)
+    {
+        return Err(format!(
+            "Paper spacing must be between {MIN_CUSTOM_SPACING_MM} and {MAX_CUSTOM_SPACING_MM} mm"
+        ));
+    }
+    if !spec.margin_mm.is_finite()
+        || !(MIN_CUSTOM_MARGIN_MM..=MAX_CUSTOM_MARGIN_MM).contains(&spec.margin_mm)
+    {
+        return Err(format!(
+            "Margin line must be between {MIN_CUSTOM_MARGIN_MM} and {MAX_CUSTOM_MARGIN_MM} mm"
+        ));
+    }
+    if spec.pattern == PaperPattern::CustomPattern
+        && !matches!(spec.base_pattern, PaperPattern::Lined | PaperPattern::Grid | PaperPattern::Dotted)
+    {
+        return Err("Custom pattern base must be lines, grid, or dots".to_string());
+    }
+    if spec.pattern == PaperPattern::CustomImage {
+        if space_kind != SpaceKind::Pages {
+            return Err("Custom image paper is available on Pages canvases only".to_string());
+        }
+        let Some(id) = spec.image_asset_id else {
+            return Err("Select an image for Custom image paper".to_string());
+        };
+        if !asset_ids.contains(&id) {
+            return Err("Referenced paper image is missing".to_string());
+        }
+    } else if spec.image_asset_id.is_some() {
+        return Err("Unexpected image asset on non-image paper".to_string());
+    }
+    Ok(())
+}
+
+fn validate_cover(cover: CoverKind, asset_ids: &HashSet<u32>) -> Result<(), String> {
+    match cover {
+        CoverKind::None | CoverKind::PdfPage { .. } => Ok(()),
+        CoverKind::BuiltIn { design_id, .. } => {
+            if design_id > MAX_BUILT_IN_COVER_DESIGN {
+                Err("Cover design is out of range".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        CoverKind::Image { asset_id } => {
+            if asset_ids.contains(&asset_id) {
+                Ok(())
+            } else {
+                Err("Referenced cover image is missing".to_string())
+            }
+        }
+    }
+}
+
+fn paper_pattern_tag(pattern: PaperPattern) -> u8 {
+    match pattern {
+        PaperPattern::Blank => 0,
+        PaperPattern::Lined => 1,
+        PaperPattern::Grid => 2,
+        PaperPattern::Dotted => 3,
+        PaperPattern::Cornell => 4,
+        PaperPattern::Music => 5,
+        PaperPattern::CustomPattern => 6,
+        PaperPattern::CustomImage => 7,
+    }
+}
+
+fn paper_pattern_from_tag(tag: u8) -> Result<PaperPattern, String> {
+    match tag {
+        0 => Ok(PaperPattern::Blank),
+        1 => Ok(PaperPattern::Lined),
+        2 => Ok(PaperPattern::Grid),
+        3 => Ok(PaperPattern::Dotted),
+        4 => Ok(PaperPattern::Cornell),
+        5 => Ok(PaperPattern::Music),
+        6 => Ok(PaperPattern::CustomPattern),
+        7 => Ok(PaperPattern::CustomImage),
+        other => Err(format!("paper pattern {other} is unknown")),
+    }
+}
+
+struct Writer {
+    bytes: Vec<u8>,
+}
+
+impl Writer {
+    fn u8(&mut self, value: u8) {
+        self.bytes.push(value);
+    }
+
+    fn bool(&mut self, value: bool) {
+        self.u8(u8::from(value));
+    }
+
+    fn u16(&mut self, value: u16) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn u32(&mut self, value: u32) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn u64(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn i64(&mut self, value: i64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn f32(&mut self, value: f32) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn f64(&mut self, value: f64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn bigint(&mut self, value: &BigInt) {
+        let bytes = value.to_signed_bytes_le();
+        self.u32(bytes.len() as u32);
+        self.bytes.extend_from_slice(&bytes);
+    }
+
+    fn pos(&mut self, pos: &CanvasPos) {
+        self.i64(pos.level);
+        for cell in &pos.cell {
+            self.bigint(cell);
+        }
+        self.f32(pos.offset[0]);
+        self.f32(pos.offset[1]);
+    }
+
+    fn tiles(&mut self, tiles: &[DocumentTile]) -> Result<(), String> {
+        self.u32(tiles.len() as u32);
+        for tile in tiles {
+            self.pos(&tile.origin);
+            self.u32(tile.strokes.len() as u32);
+            for DocumentStroke { style, group, offset, points } in &tile.strokes {
+                if !offset[0].is_finite() || !offset[1].is_finite() {
+                    return Err("a stroke offset is not a number".to_string());
+                }
+                self.u8(match style.kind {
+                    BrushKind::Pen => 0,
+                    BrushKind::Highlight => 1,
+                });
+                self.u32(style.color);
+                self.u32(*group);
+                self.f32(offset[0]);
+                self.f32(offset[1]);
+                self.u32(points.len() as u32);
+                for point in points.iter() {
+                    self.f32(point.x);
+                    self.f32(point.y);
+                    self.f32(point.width);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn paper(&mut self, spec: &PaperSpecOut) {
+        self.u8(paper_pattern_tag(spec.pattern));
+        self.u32(spec.paper_color);
+        self.u8(paper_pattern_tag(spec.base_pattern));
+        self.f32(spec.spacing_mm);
+        self.bool(spec.margin_enabled);
+        self.f32(spec.margin_mm);
+        self.u32(spec.line_color);
+        self.u32(spec.image_asset_id.unwrap_or(0));
+        self.bool(spec.image_cover_fit);
+    }
+
+    fn cover(&mut self, cover: CoverKind) {
+        match cover {
+            CoverKind::None => self.u8(0),
+            CoverKind::BuiltIn { design_id, show_title } => {
+                self.u8(1);
+                self.u8(design_id);
+                self.bool(show_title);
+            }
+            CoverKind::Image { asset_id } => {
+                self.u8(2);
+                self.u32(asset_id);
+            }
+            CoverKind::PdfPage { page_index } => {
+                self.u8(3);
+                self.u32(page_index);
+            }
+        }
+    }
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+}
+
+impl Reader<'_> {
+    fn take(&mut self, count: usize) -> Result<&[u8], String> {
+        let rest = self.bytes.get(..count).ok_or_else(|| "the file ends early".to_string())?;
+        self.bytes = &self.bytes[count..];
+        Ok(rest)
+    }
+
+    fn u8(&mut self) -> Result<u8, String> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn bool(&mut self) -> Result<bool, String> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => Err(format!("flag {other} is invalid")),
+        }
+    }
+
+    fn style(&mut self) -> Result<StrokeStyle, String> {
+        let kind = match self.u8()? {
+            0 => BrushKind::Pen,
+            1 => BrushKind::Highlight,
+            other => return Err(format!("brush {other} is unknown")),
+        };
+        Ok(StrokeStyle { kind, color: self.u32()? })
+    }
+
+    fn u16(&mut self) -> Result<u16, String> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn u64(&mut self) -> Result<u64, String> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn i64(&mut self) -> Result<i64, String> {
+        Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn f32(&mut self) -> Result<f32, String> {
+        Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn f64(&mut self) -> Result<f64, String> {
+        Ok(f64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn bigint(&mut self) -> Result<BigInt, String> {
+        let count = self.u32()? as usize;
+        if count > MAX_CELL_BYTES {
+            return Err(format!("a cell is {count} bytes long"));
+        }
+        Ok(BigInt::from_signed_bytes_le(self.take(count)?))
+    }
+
+    fn level(&mut self) -> Result<i64, String> {
+        let level = self.i64()?;
+        if !(-MAX_LEVEL..=MAX_LEVEL).contains(&level) {
+            return Err(format!("level {level} is out of range"));
+        }
+        Ok(level)
+    }
+
+    fn pos(&mut self) -> Result<CanvasPos, String> {
+        let level = self.level()?;
+        let cell = [self.bigint()?, self.bigint()?];
+        let offset = [self.f32()?, self.f32()?];
+        if !offset[0].is_finite() || !offset[1].is_finite() {
+            return Err("a position offset is not a number".to_string());
+        }
+        Ok(CanvasPos { level, cell, offset })
+    }
+
+    fn points(&mut self) -> Result<Arc<[Point]>, String> {
+        let count = self.u32()? as usize;
+        if count == 0 {
+            return Err("a stroke has no points".to_string());
+        }
+        let raw = self.take(count.checked_mul(POINT_BYTES).ok_or("a stroke is too large")?)?;
+        let mut points = Vec::with_capacity(count);
+        for sample in raw.as_chunks::<POINT_BYTES>().0 {
+            let number = |range: std::ops::Range<usize>| f32::from_le_bytes(sample[range].try_into().unwrap());
+            let point = Point { x: number(0..4), y: number(4..8), width: number(8..12) };
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Err("a stroke point is not a number".to_string());
+            }
+            if !(0.0..=f32::MAX).contains(&point.width) {
+                return Err("a stroke width is out of range".to_string());
+            }
+            points.push(point);
+        }
+        Ok(points.into())
+    }
+
+    fn tiles(&mut self, version: u16, next_group: &mut u32) -> Result<Vec<DocumentTile>, String> {
+        let tile_count = self.u32()? as usize;
+        let mut tiles = Vec::new();
+        for _ in 0..tile_count {
+            let origin = self.pos()?;
+            let stroke_count = self.u32()? as usize;
+            let mut strokes = Vec::new();
+            for _ in 0..stroke_count {
+                let (style, group) = if version >= 2 {
+                    (self.style()?, self.u32()?)
+                } else {
+                    *next_group += 1;
+                    (StrokeStyle::DEFAULT_PEN, *next_group - 1)
+                };
+                let offset = [self.f32()?, self.f32()?];
+                if !offset[0].is_finite() || !offset[1].is_finite() {
+                    return Err("a stroke offset is not a number".to_string());
+                }
+                strokes.push(DocumentStroke { style, group, offset, points: self.points()? });
+            }
+            tiles.push(DocumentTile { origin, strokes });
+        }
+        Ok(tiles)
+    }
+
+    fn paper(&mut self, space_kind: SpaceKind, asset_ids: &HashSet<u32>) -> Result<PaperSpecOut, String> {
+        let pattern = paper_pattern_from_tag(self.u8()?)?;
+        let paper_color = self.u32()?;
+        let base_pattern = paper_pattern_from_tag(self.u8()?)?;
+        let spacing_mm = self.f32()?;
+        let margin_enabled = self.bool()?;
+        let margin_mm = self.f32()?;
+        let line_color = self.u32()?;
+        let raw_asset = self.u32()?;
+        let image_asset_id = (raw_asset != 0).then_some(raw_asset);
+        let image_cover_fit = self.bool()?;
+        let spec = PaperSpecOut {
+            pattern,
+            paper_color,
+            base_pattern,
+            spacing_mm,
+            margin_enabled,
+            margin_mm,
+            line_color,
+            image_asset_id,
+            image_cover_fit,
+        };
+        validate_paper(&spec, space_kind, asset_ids)?;
+        Ok(spec)
+    }
+
+    fn cover(&mut self, asset_ids: &HashSet<u32>) -> Result<CoverKind, String> {
+        let cover = match self.u8()? {
+            0 => CoverKind::None,
+            1 => CoverKind::BuiltIn { design_id: self.u8()?, show_title: self.bool()? },
+            2 => CoverKind::Image { asset_id: self.u32()? },
+            3 => CoverKind::PdfPage { page_index: self.u32()? },
+            other => return Err(format!("cover kind {other} is unknown")),
+        };
+        validate_cover(cover, asset_ids)?;
+        Ok(cover)
+    }
+}
+
+/// Encodes tiles, camera, canvas id, bookmarks, and v4 space/page/asset metadata.
+pub(crate) fn serialize(
+    tiles: &[DocumentTile],
+    camera: &Camera,
+    canvas_id: &[u8],
+    bookmarks: &[DocumentBookmark],
+    meta: &DocumentMeta,
+) -> Result<Vec<u8>, String> {
+    if canvas_id.len() != ID_BYTES {
+        return Err(format!("the canvas id is {} bytes, not {ID_BYTES}", canvas_id.len()));
+    }
+    if bookmarks.len() > MAX_BOOKMARKS {
+        return Err(format!("too many bookmarks ({})", bookmarks.len()));
+    }
+    if meta.assets.len() > MAX_IMAGE_ASSETS {
+        return Err(format!("too many images ({})", meta.assets.len()));
+    }
+    validate_page_dims(meta.page_width_mm, meta.page_height_mm)?;
+    let mut asset_ids = HashSet::with_capacity(meta.assets.len());
+    let mut total_asset_bytes = 0_usize;
+    for asset in &meta.assets {
+        if asset.id == 0 || !asset_ids.insert(asset.id) {
+            return Err("image asset id is invalid or duplicated".to_string());
+        }
+        validate_image_params(&asset.bytes, asset.width_px, asset.height_px, asset.mime)?;
+        total_asset_bytes = total_asset_bytes
+            .checked_add(asset.bytes.len())
+            .filter(|t| *t <= MAX_TOTAL_ASSET_BYTES)
+            .ok_or_else(|| "total embedded image size is too large".to_string())?;
+    }
+    validate_paper(&meta.default_paper, meta.space_kind, &asset_ids)?;
+    if meta.space_kind == SpaceKind::Pages {
+        if !tiles.is_empty() {
+            return Err("paged documents must store strokes per page".to_string());
+        }
+        if meta.pages.is_empty() || meta.pages.len() > MAX_PAGES {
+            return Err(format!("page count {} is out of range", meta.pages.len()));
+        }
+        validate_cover(meta.cover, &asset_ids)?;
+        let mut page_ids = HashSet::with_capacity(meta.pages.len());
+        for page in &meta.pages {
+            if page.id == 0 || !page_ids.insert(page.id) {
+                return Err("page id is invalid or duplicated".to_string());
+            }
+            validate_page_dims(page.width_mm, page.height_mm)?;
+            validate_paper(&page.paper, SpaceKind::Pages, &asset_ids)?;
+        }
+    }
+
+    let mut writer = Writer { bytes: Vec::new() };
+    writer.bytes.extend_from_slice(&MAGIC);
+    writer.u16(FORMAT_VERSION);
+    writer.bytes.extend_from_slice(canvas_id);
+    writer.pos(&camera.pos);
+    writer.i64(camera.view_level);
+    writer.f64(camera.zoom);
+    writer.tiles(tiles)?;
+    writer.u32(bookmarks.len() as u32);
+    for bookmark in bookmarks {
+        let name_bytes = bookmark.name.as_bytes();
+        if bookmark.name.trim().is_empty() || name_bytes.len() > MAX_BOOKMARK_NAME_BYTES {
+            return Err("bookmark name is invalid".to_string());
+        }
+        writer.u64(bookmark.page_id);
+        writer.u32(name_bytes.len() as u32);
+        writer.bytes.extend_from_slice(name_bytes);
+        writer.pos(&bookmark.pos);
+        writer.i64(bookmark.view_level);
+        writer.f64(bookmark.zoom);
+    }
+
+    writer.u8(match meta.space_kind {
+        SpaceKind::Infinite => 0,
+        SpaceKind::Pages => 1,
+    });
+    writer.bool(meta.infinite_zoom);
+    writer.paper(&meta.default_paper);
+    writer.u32(meta.assets.len() as u32);
+    for asset in &meta.assets {
+        writer.u32(asset.id);
+        writer.u8(match asset.mime {
+            ImageMime::Png => 0,
+            ImageMime::Jpeg => 1,
+        });
+        writer.u32(asset.width_px);
+        writer.u32(asset.height_px);
+        writer.u32(asset.bytes.len() as u32);
+        writer.bytes.extend_from_slice(&asset.bytes);
+    }
+    if meta.space_kind == SpaceKind::Pages {
+        writer.f64(meta.page_width_mm);
+        writer.f64(meta.page_height_mm);
+        writer.cover(meta.cover);
+        writer.u32(meta.pages.len() as u32);
+        for page in &meta.pages {
+            writer.u64(page.id);
+            writer.f64(page.width_mm);
+            writer.f64(page.height_mm);
+            writer.paper(&page.paper);
+            writer.tiles(&page.tiles)?;
+        }
+    }
+    Ok(writer.bytes)
+}
+
+/// Decodes format version 1, 2, 3, or 4 bytes into the canvas id, camera, tiles, bookmarks, and metadata.
+/// Rejects unknown versions and anything malformed without changing any state.
+pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
+    let mut reader = Reader { bytes };
+    if reader.take(4)? != MAGIC {
+        return Err("this file is not a Canvelis canvas".to_string());
+    }
+    let version = reader.u16()?;
+    if version > FORMAT_VERSION {
+        return Err(format!("this canvas uses format {version}, newer than this app's {FORMAT_VERSION}"));
+    }
+    if version == 0 {
+        return Err(format!("this canvas uses unknown format {version}"));
+    }
+    let canvas_id = reader.take(ID_BYTES)?.to_vec();
+    let pos = reader.pos()?;
+    let view_level = reader.level()?;
+    let zoom = reader.f64()?;
+    if !zoom.is_finite() || !(1.0..LEVEL_SCALE).contains(&zoom) {
+        return Err("the saved zoom is not usable".to_string());
+    }
+    let camera = Camera { pos, view_level, zoom };
+    let mut next_group = 0_u32;
+    let tiles = reader.tiles(version, &mut next_group)?;
+    let mut bookmarks = Vec::new();
+    if version >= 3 {
+        let bookmark_count = reader.u32()? as usize;
+        if bookmark_count > MAX_BOOKMARKS {
+            return Err(format!("too many bookmarks ({bookmark_count})"));
+        }
+        bookmarks.reserve(bookmark_count);
+        for _ in 0..bookmark_count {
+            let page_id = if version >= 4 { reader.u64()? } else { 0 };
+            let name_len = reader.u32()? as usize;
+            if name_len == 0 || name_len > MAX_BOOKMARK_NAME_BYTES {
+                return Err("bookmark name length is invalid".to_string());
+            }
+            let raw_name = reader.take(name_len)?;
+            let name = std::str::from_utf8(raw_name)
+                .map_err(|_| "bookmark name is not valid text".to_string())?
+                .to_string();
+            if name.trim().is_empty() {
+                return Err("bookmark name is empty".to_string());
+            }
+            let pos = reader.pos()?;
+            let view_level = reader.level()?;
+            let zoom = reader.f64()?;
+            if !zoom.is_finite() || !(1.0..LEVEL_SCALE).contains(&zoom) {
+                return Err("a saved bookmark zoom is not usable".to_string());
+            }
+            bookmarks.push(DocumentBookmark { page_id, name, pos, view_level, zoom });
+        }
+    }
+
+    let meta = if version >= 4 {
+        let space_kind = match reader.u8()? {
+            0 => SpaceKind::Infinite,
+            1 => SpaceKind::Pages,
+            other => return Err(format!("space mode {other} is unknown")),
+        };
+        if space_kind == SpaceKind::Pages && !tiles.is_empty() {
+            return Err("paged canvas contains invalid top-level tiles".to_string());
+        }
+        let infinite_zoom = reader.bool()?;
+        // Asset existence is checked after decoding the asset table later in this payload.
+        let default_pattern = paper_pattern_from_tag(reader.u8()?)?;
+        let default_color = reader.u32()?;
+        let default_base = paper_pattern_from_tag(reader.u8()?)?;
+        let default_spacing = reader.f32()?;
+        let default_margin_enabled = reader.bool()?;
+        let default_margin = reader.f32()?;
+        let default_line_color = reader.u32()?;
+        let raw_default_asset = reader.u32()?;
+        let default_paper = PaperSpecOut {
+            pattern: default_pattern,
+            paper_color: default_color,
+            base_pattern: default_base,
+            spacing_mm: default_spacing,
+            margin_enabled: default_margin_enabled,
+            margin_mm: default_margin,
+            line_color: default_line_color,
+            image_asset_id: (raw_default_asset != 0).then_some(raw_default_asset),
+            image_cover_fit: reader.bool()?,
+        };
+
+        let asset_count = reader.u32()? as usize;
+        if asset_count > MAX_IMAGE_ASSETS {
+            return Err(format!("too many images ({asset_count})"));
+        }
+        let mut assets = Vec::with_capacity(asset_count);
+        let mut asset_ids = HashSet::with_capacity(asset_count);
+        let mut total_asset_bytes = 0_usize;
+        for _ in 0..asset_count {
+            let id = reader.u32()?;
+            if id == 0 || !asset_ids.insert(id) {
+                return Err("image asset id is invalid or duplicated".to_string());
+            }
+            let mime = match reader.u8()? {
+                0 => ImageMime::Png,
+                1 => ImageMime::Jpeg,
+                other => return Err(format!("image format {other} is unknown")),
+            };
+            let width_px = reader.u32()?;
+            let height_px = reader.u32()?;
+            let byte_len = reader.u32()? as usize;
+            if byte_len == 0 || byte_len > MAX_IMAGE_ASSET_BYTES {
+                return Err("image asset size is out of range".to_string());
+            }
+            total_asset_bytes = total_asset_bytes
+                .checked_add(byte_len)
+                .filter(|t| *t <= MAX_TOTAL_ASSET_BYTES)
+                .ok_or_else(|| "total embedded image size is too large".to_string())?;
+            let bytes = reader.take(byte_len)?.to_vec();
+            validate_image_params(&bytes, width_px, height_px, mime)?;
+            assets.push(ImageAsset { id, mime, width_px, height_px, bytes });
+        }
+        validate_paper(&default_paper, space_kind, &asset_ids)?;
+
+        if space_kind == SpaceKind::Pages {
+            let page_width_mm = reader.f64()?;
+            let page_height_mm = reader.f64()?;
+            validate_page_dims(page_width_mm, page_height_mm)?;
+            let cover = reader.cover(&asset_ids)?;
+            let page_count = reader.u32()? as usize;
+            if page_count == 0 || page_count > MAX_PAGES {
+                return Err(format!("page count {page_count} is out of range"));
+            }
+            let mut pages = Vec::with_capacity(page_count);
+            let mut page_ids = HashSet::with_capacity(page_count);
+            for _ in 0..page_count {
+                let id = reader.u64()?;
+                if id == 0 || !page_ids.insert(id) {
+                    return Err("page id is invalid or duplicated".to_string());
+                }
+                let width_mm = reader.f64()?;
+                let height_mm = reader.f64()?;
+                validate_page_dims(width_mm, height_mm)?;
+                let paper = reader.paper(SpaceKind::Pages, &asset_ids)?;
+                let page_tiles = reader.tiles(version, &mut next_group)?;
+                pages.push(DocumentPage { id, width_mm, height_mm, paper, tiles: page_tiles });
+            }
+            DocumentMeta {
+                space_kind,
+                infinite_zoom,
+                default_paper,
+                page_width_mm,
+                page_height_mm,
+                cover,
+                assets,
+                pages,
+            }
+        } else {
+            DocumentMeta {
+                space_kind,
+                infinite_zoom,
+                default_paper,
+                page_width_mm: 210.0,
+                page_height_mm: 297.0,
+                cover: CoverKind::None,
+                assets,
+                pages: Vec::new(),
+            }
+        }
+    } else {
+        DocumentMeta::infinite_default()
+    };
+
+    if !reader.bytes.is_empty() {
+        return Err(format!("{} unexpected bytes at the end", reader.bytes.len()));
+    }
+    Ok(ParsedDocument { canvas_id, camera, tiles, bookmarks, meta })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> (Vec<DocumentTile>, Camera) {
+        let origin = CanvasPos::default().shifted([100.5, -300.25]);
+        let points: Arc<[Point]> = vec![
+            Point { x: 0.0, y: 0.0, width: 2.0 },
+            Point { x: 10.5, y: -3.25, width: 2.0 },
+        ]
+        .into();
+        let highlight = StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
+        let tiles = vec![DocumentTile {
+            origin,
+            strokes: vec![
+                DocumentStroke {
+                    style: StrokeStyle::DEFAULT_PEN,
+                    group: 7,
+                    offset: [0.25, -0.5],
+                    points: points.clone(),
+                },
+                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], points },
+            ],
+        }];
+        (tiles, Camera::default())
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]
+    }
+
+    fn tiny_jpeg() -> Vec<u8> {
+        vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F']
+    }
+
+    fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {
+        let (tiles, camera) = sample();
+        let assets = vec![
+            ImageAsset { id: 1, mime: ImageMime::Png, width_px: 120, height_px: 160, bytes: tiny_png() },
+            ImageAsset { id: 2, mime: ImageMime::Jpeg, width_px: 200, height_px: 150, bytes: tiny_jpeg() },
+        ];
+        let custom_pattern = PaperSpecOut {
+            pattern: PaperPattern::CustomPattern,
+            paper_color: 0xFF23_262E,
+            base_pattern: PaperPattern::Grid,
+            spacing_mm: 6.5,
+            margin_enabled: true,
+            margin_mm: 28.0,
+            line_color: 0xFF6E_7891,
+            image_asset_id: None,
+            image_cover_fit: true,
+        };
+        let custom_image = PaperSpecOut {
+            pattern: PaperPattern::CustomImage,
+            image_asset_id: Some(2),
+            ..PaperSpecOut::default()
+        };
+        let meta = DocumentMeta {
+            space_kind: SpaceKind::Pages,
+            infinite_zoom: false,
+            default_paper: custom_pattern.clone(),
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            cover: CoverKind::Image { asset_id: 1 },
+            assets,
+            pages: vec![
+                DocumentPage {
+                    id: 10,
+                    width_mm: 210.0,
+                    height_mm: 297.0,
+                    paper: custom_pattern,
+                    tiles: tiles.clone(),
+                },
+                DocumentPage {
+                    id: 25,
+                    width_mm: 210.0,
+                    height_mm: 297.0,
+                    paper: custom_image,
+                    tiles: Vec::new(),
+                },
+            ],
+        };
+        let bookmarks = vec![DocumentBookmark {
+            page_id: 25,
+            name: "Diagram".to_string(),
+            pos: CanvasPos::default().shifted([50.0, 60.0]),
+            view_level: 0,
+            zoom: 2.0,
+        }];
+        (camera, bookmarks, meta)
+    }
+
+    #[test]
+    fn round_trips_the_id_tiles_and_camera_exactly() {
+        let (tiles, camera) = sample();
+        let id = [9_u8; 16];
+        let mut meta = DocumentMeta::infinite_default();
+        meta.infinite_zoom = false;
+        let bytes = serialize(&tiles, &camera, &id, &[], &meta).unwrap();
+        let ParsedDocument {
+            canvas_id: parsed_id,
+            camera: parsed_camera,
+            tiles: parsed_tiles,
+            bookmarks: parsed_bookmarks,
+            meta: parsed_meta,
+        } = parse(&bytes).unwrap();
+        assert_eq!(parsed_id, id);
+        assert_eq!(parsed_camera, camera);
+        assert!(parsed_bookmarks.is_empty());
+        assert_eq!(parsed_meta.space_kind, SpaceKind::Infinite);
+        assert!(!parsed_meta.infinite_zoom);
+        assert_eq!(parsed_tiles.len(), tiles.len());
+        assert_eq!(parsed_tiles[0].origin, tiles[0].origin);
+        assert_eq!(parsed_tiles[0].strokes.len(), 2);
+        for (parsed, saved) in parsed_tiles[0].strokes.iter().zip(&tiles[0].strokes) {
+            assert_eq!(parsed.style, saved.style);
+            assert_eq!(parsed.group, saved.group);
+            assert_eq!(parsed.offset, saved.offset);
+            assert_eq!(&*parsed.points, &*saved.points);
+        }
+    }
+
+    #[test]
+    fn v4_pages_assets_covers_and_bookmarks_round_trip() {
+        let (camera, bookmarks, meta) = v4_pages_sample();
+        let id = [14_u8; 16];
+        let bytes = serialize(&[], &camera, &id, &bookmarks, &meta).unwrap();
+        let parsed = parse(&bytes).unwrap();
+        assert_eq!(parsed.canvas_id, id);
+        assert!(parsed.tiles.is_empty());
+        assert_eq!(parsed.bookmarks, bookmarks);
+        assert_eq!(parsed.meta.space_kind, SpaceKind::Pages);
+        assert!(!parsed.meta.infinite_zoom);
+        assert_eq!(parsed.meta.cover, CoverKind::Image { asset_id: 1 });
+        assert_eq!(parsed.meta.assets, meta.assets);
+        assert_eq!(parsed.meta.pages.len(), 2);
+        assert_eq!(parsed.meta.pages[0].id, 10);
+        assert_eq!(parsed.meta.pages[0].paper, meta.default_paper);
+        assert_eq!(parsed.meta.pages[0].tiles[0].strokes.len(), 2);
+        assert_eq!(parsed.meta.pages[1].id, 25);
+        assert_eq!(parsed.meta.pages[1].paper.image_asset_id, Some(2));
+
+        let mut pdf_hook_meta = meta.clone();
+        pdf_hook_meta.cover = CoverKind::PdfPage { page_index: 4 };
+        let pdf_bytes = serialize(&[], &camera, &id, &bookmarks, &pdf_hook_meta).unwrap();
+        assert_eq!(parse(&pdf_bytes).unwrap().meta.cover, CoverKind::PdfPage { page_index: 4 });
+    }
+
+    /// The same document written in format 1, which had no brush or color per stroke.
+    fn version_one(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
+        let mut writer = Writer { bytes: Vec::new() };
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(1);
+        writer.bytes.extend_from_slice(id);
+        writer.pos(&camera.pos);
+        writer.i64(camera.view_level);
+        writer.f64(camera.zoom);
+        writer.u32(tiles.len() as u32);
+        for tile in tiles {
+            writer.pos(&tile.origin);
+            writer.u32(tile.strokes.len() as u32);
+            for stroke in &tile.strokes {
+                writer.f32(stroke.offset[0]);
+                writer.f32(stroke.offset[1]);
+                writer.u32(stroke.points.len() as u32);
+                for point in stroke.points.iter() {
+                    writer.f32(point.x);
+                    writer.f32(point.y);
+                    writer.f32(point.width);
+                }
+            }
+        }
+        writer.bytes
+    }
+
+    /// The same document written in format 2, which had no bookmark list.
+    fn version_two(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
+        let mut writer = Writer { bytes: Vec::new() };
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(2);
+        writer.bytes.extend_from_slice(id);
+        writer.pos(&camera.pos);
+        writer.i64(camera.view_level);
+        writer.f64(camera.zoom);
+        writer.tiles(tiles).unwrap();
+        writer.bytes
+    }
+
+    /// Version 3 document (with bookmarks, before v4 pages/paper metadata).
+    fn version_three(
+        tiles: &[DocumentTile],
+        camera: &Camera,
+        id: &[u8],
+        bookmarks: &[DocumentBookmark],
+    ) -> Vec<u8> {
+        let mut writer = Writer { bytes: version_two(tiles, camera, id) };
+        writer.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
+        writer.u32(bookmarks.len() as u32);
+        for bookmark in bookmarks {
+            let name_bytes = bookmark.name.as_bytes();
+            writer.u32(name_bytes.len() as u32);
+            writer.bytes.extend_from_slice(name_bytes);
+            writer.pos(&bookmark.pos);
+            writer.i64(bookmark.view_level);
+            writer.f64(bookmark.zoom);
+        }
+        writer.bytes
+    }
+
+    #[test]
+    fn version_one_and_three_open_as_infinite_blank_with_infinite_zoom() {
+        let (tiles, camera) = sample();
+        let bytes = version_one(&tiles, &camera, &[3_u8; 16]);
+        assert_eq!(classify(&bytes), DocumentClass::Readable);
+        let parsed = parse(&bytes).unwrap();
+        assert_eq!(parsed.canvas_id, [3_u8; 16]);
+        assert_eq!(parsed.camera, camera);
+        assert!(parsed.bookmarks.is_empty());
+        assert_eq!(parsed.meta.space_kind, SpaceKind::Infinite);
+        assert!(parsed.meta.infinite_zoom);
+        assert_eq!(parsed.meta.default_paper, PaperSpecOut::default());
+        assert_eq!(parsed.tiles[0].strokes.iter().map(|s| s.group).collect::<Vec<_>>(), [0, 1]);
+        for (parsed_s, saved) in parsed.tiles[0].strokes.iter().zip(&tiles[0].strokes) {
+            assert_eq!(parsed_s.style, StrokeStyle::DEFAULT_PEN);
+            assert_eq!(parsed_s.offset, saved.offset);
+            assert_eq!(&*parsed_s.points, &*saved.points);
+        }
+
+        let v3_bookmarks = vec![DocumentBookmark {
+            page_id: 0,
+            name: "Origin".to_string(),
+            pos: CanvasPos::default(),
+            view_level: 0,
+            zoom: 1.0,
+        }];
+        let v3_bytes = version_three(&tiles, &camera, &[3_u8; 16], &v3_bookmarks);
+        let parsed_v3 = parse(&v3_bytes).unwrap();
+        assert_eq!(parsed_v3.meta.space_kind, SpaceKind::Infinite);
+        assert!(parsed_v3.meta.infinite_zoom);
+        assert_eq!(parsed_v3.bookmarks, v3_bookmarks);
+
+        let resaved = serialize(
+            &parsed.tiles,
+            &parsed.camera,
+            &parsed.canvas_id,
+            &parsed.bookmarks,
+            &parsed.meta,
+        )
+        .unwrap();
+        assert_eq!(u16::from_le_bytes([resaved[4], resaved[5]]), FORMAT_VERSION);
+    }
+
+    #[test]
+    fn unknown_brushes_and_newer_versions_are_refused() {
+        let (tiles, camera) = sample();
+        let meta = DocumentMeta::infinite_default();
+        let mut prefix = Writer { bytes: Vec::new() };
+        prefix.pos(&camera.pos);
+        prefix.i64(camera.view_level);
+        prefix.f64(camera.zoom);
+        prefix.u32(tiles.len() as u32);
+        prefix.pos(&tiles[0].origin);
+        prefix.u32(tiles[0].strokes.len() as u32);
+        let brush = 4 + 2 + ID_BYTES + prefix.bytes.len();
+        let bytes = serialize(&tiles, &camera, &[1_u8; 16], &[], &meta).unwrap();
+        assert_eq!(bytes[brush], 0, "the first stroke starts with the pen brush");
+        let mut unknown = bytes.clone();
+        unknown[brush] = 2;
+        assert_eq!(parse(&unknown).unwrap_err(), "brush 2 is unknown");
+        assert_eq!(classify(&unknown), DocumentClass::Corrupt);
+        let mut newer = bytes.clone();
+        newer[4] = (FORMAT_VERSION + 1) as u8;
+        assert_eq!(classify(&newer), DocumentClass::NewerVersion);
+        assert!(parse(&newer).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn every_truncation_is_rejected_without_panicking() {
+        let (camera, bookmarks, meta) = v4_pages_sample();
+        let bytes = serialize(&[], &camera, &[1_u8; 16], &bookmarks, &meta).unwrap();
+        for end in 0..bytes.len() {
+            assert!(!parse(&bytes[..end]).unwrap_err().is_empty(), "prefix {end}");
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(parse(&trailing).is_err());
+    }
+
+    #[test]
+    fn rejects_broken_headers_and_values() {
+        let (tiles, camera) = sample();
+        let id = [1_u8; 16];
+        let meta = DocumentMeta::infinite_default();
+        let bytes = serialize(&tiles, &camera, &id, &[], &meta).unwrap();
+        let mut broken = bytes.clone();
+        broken[0] = b'X';
+        assert_eq!(parse(&broken).unwrap_err(), "this file is not a Canvelis canvas");
+        for version in [0_u8, (FORMAT_VERSION + 1) as u8] {
+            let mut broken = bytes.clone();
+            broken[4] = version;
+            broken[5] = 0;
+            assert!(parse(&broken).is_err(), "version {version}");
+        }
+        assert_eq!(parse(&broken[..2]).unwrap_err(), "the file ends early");
+
+        let mut writer = Writer { bytes: Vec::new() };
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(FORMAT_VERSION);
+        writer.bytes.extend_from_slice(&id);
+        writer.pos(&CanvasPos::default());
+        writer.i64(0);
+        writer.f64(0.0);
+        let zero_zoom = writer.bytes.clone();
+        writer.bytes.clear();
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(FORMAT_VERSION);
+        writer.bytes.extend_from_slice(&id);
+        writer.pos(&CanvasPos::default());
+        writer.i64(0);
+        writer.f64(f64::NAN);
+        let nan_zoom = writer.bytes.clone();
+
+        writer.bytes.clear();
+        writer.bytes.extend_from_slice(&MAGIC);
+        writer.u16(FORMAT_VERSION);
+        writer.bytes.extend_from_slice(&id);
+        writer.pos(&CanvasPos::default());
+        writer.i64(0);
+        writer.f64(1.0);
+        writer.u32(1);
+        writer.pos(&CanvasPos::default());
+        writer.u32(1);
+        writer.u8(0);
+        writer.u32(StrokeStyle::DEFAULT_PEN.color);
+        writer.u32(0);
+        writer.f32(0.0);
+        writer.f32(0.0);
+        writer.u32(0);
+        let empty_stroke = writer.bytes.clone();
+        let mut nan_point = empty_stroke.clone();
+        nan_point.pop();
+        nan_point.extend_from_slice(&1_u32.to_le_bytes());
+        nan_point.extend_from_slice(&f32::NAN.to_le_bytes());
+        nan_point.extend_from_slice(&0.0_f32.to_le_bytes());
+        nan_point.extend_from_slice(&0.0_f32.to_le_bytes());
+        let mut negative_width = empty_stroke.clone();
+        negative_width.pop();
+        negative_width.extend_from_slice(&1_u32.to_le_bytes());
+        negative_width.extend_from_slice(&0.0_f32.to_le_bytes());
+        negative_width.extend_from_slice(&0.0_f32.to_le_bytes());
+        negative_width.extend_from_slice(&(-1.0_f32).to_le_bytes());
+        let mut huge_count = empty_stroke.clone();
+        huge_count.pop();
+        huge_count.extend_from_slice(&u32::MAX.to_le_bytes());
+        let mut huge_cell = empty_stroke.clone();
+        huge_cell.splice(22..26, (MAX_CELL_BYTES as u32 + 1).to_le_bytes());
+
+        for (name, bytes) in [
+            ("zero zoom", &zero_zoom[..]),
+            ("nan zoom", &nan_zoom[..]),
+            ("empty stroke", &empty_stroke[..]),
+            ("nan point", &nan_point[..]),
+            ("negative width", &negative_width[..]),
+            ("huge point count", &huge_count[..]),
+            ("huge cell", &huge_cell[..]),
+        ] {
+            assert!(!parse(bytes).unwrap_err().is_empty(), "{name}");
+        }
+
+        let mut deep = empty_stroke.clone();
+        deep.splice(22..30, 4097_i64.to_le_bytes());
+        assert!(!parse(&deep).unwrap_err().is_empty(), "level out of range");
+        assert_eq!(
+            serialize(&tiles, &camera, &[0_u8; 15], &[], &meta).unwrap_err(),
+            "the canvas id is 15 bytes, not 16"
+        );
+    }
+
+    #[test]
+    fn rejects_i64_min_levels_and_out_of_range_zoom_without_panicking() {
+        let mut cam_pos_min = Writer { bytes: Vec::new() };
+        cam_pos_min.bytes.extend_from_slice(&MAGIC);
+        cam_pos_min.u16(FORMAT_VERSION);
+        cam_pos_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        cam_pos_min.i64(i64::MIN);
+        cam_pos_min.bigint(&0.into());
+        cam_pos_min.bigint(&0.into());
+        cam_pos_min.f32(0.0);
+        cam_pos_min.f32(0.0);
+        cam_pos_min.i64(0);
+        cam_pos_min.f64(1.0);
+        cam_pos_min.u32(0);
+        cam_pos_min.u32(0);
+        assert!(parse(&cam_pos_min.bytes).is_err());
+
+        let mut view_level_min = Writer { bytes: Vec::new() };
+        view_level_min.bytes.extend_from_slice(&MAGIC);
+        view_level_min.u16(FORMAT_VERSION);
+        view_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        view_level_min.pos(&CanvasPos::default());
+        view_level_min.i64(i64::MIN);
+        view_level_min.f64(1.0);
+        view_level_min.u32(0);
+        view_level_min.u32(0);
+        assert!(parse(&view_level_min.bytes).is_err());
+
+        let mut tile_level_min = Writer { bytes: Vec::new() };
+        tile_level_min.bytes.extend_from_slice(&MAGIC);
+        tile_level_min.u16(FORMAT_VERSION);
+        tile_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
+        tile_level_min.pos(&CanvasPos::default());
+        tile_level_min.i64(0);
+        tile_level_min.f64(1.0);
+        tile_level_min.u32(1);
+        tile_level_min.i64(i64::MIN);
+        tile_level_min.bigint(&0.into());
+        tile_level_min.bigint(&0.into());
+        tile_level_min.f32(0.0);
+        tile_level_min.f32(0.0);
+        tile_level_min.u32(0);
+        tile_level_min.u32(0);
+        assert!(parse(&tile_level_min.bytes).is_err());
+
+        let (tiles, _) = sample();
+        let meta = DocumentMeta::infinite_default();
+        for bad_zoom in [
+            0.0,
+            -1.0,
+            0.5,
+            f64::MIN_POSITIVE,
+            1e-300,
+            crate::coords::LEVEL_SCALE,
+            1e300,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            let bad_cam = Camera { zoom: bad_zoom, ..Camera::default() };
+            let bytes = serialize(&tiles, &bad_cam, &[1_u8; ID_BYTES], &[], &meta).unwrap();
+            assert!(parse(&bytes).is_err(), "zoom {bad_zoom} should be rejected");
+        }
+
+        for good_zoom in [1.0, crate::coords::LEVEL_SCALE - 1.0] {
+            let good_cam = Camera { zoom: good_zoom, ..Camera::default() };
+            let bytes = serialize(&tiles, &good_cam, &[1_u8; ID_BYTES], &[], &meta).unwrap();
+            assert!(parse(&bytes).is_ok(), "zoom {good_zoom} should be accepted");
+        }
+    }
+
+    #[test]
+    fn replace_canvas_id_updates_readable_v1_v2_v3_v4_and_preserves_bookmarks() {
+        let (tiles, camera) = sample();
+        let old_id = [1_u8; ID_BYTES];
+        let new_id = [42_u8; ID_BYTES];
+        let bookmarks = vec![
+            DocumentBookmark {
+                page_id: 0,
+                name: "Formulas".to_string(),
+                pos: CanvasPos::default().shifted([24.5, -18.25]),
+                view_level: 1,
+                zoom: 4.5,
+            },
+            DocumentBookmark {
+                page_id: 0,
+                name: "Summary".to_string(),
+                pos: CanvasPos::default(),
+                view_level: 0,
+                zoom: 1.0,
+            },
+        ];
+
+        let v3_bytes = version_three(&tiles, &camera, &old_id, &bookmarks);
+        let reid_v3 = replace_canvas_id(&v3_bytes, &new_id).unwrap();
+        assert_ne!(reid_v3, v3_bytes);
+        let parsed_v3 = parse(&reid_v3).unwrap();
+        assert_eq!(parsed_v3.canvas_id, new_id);
+        assert_eq!(parsed_v3.tiles.len(), 1);
+        assert_eq!(parsed_v3.bookmarks, bookmarks);
+        assert_eq!(parse(&v3_bytes).unwrap().canvas_id, old_id);
+
+        let v2_bytes = version_two(&tiles, &camera, &old_id);
+        let reid_v2 = replace_canvas_id(&v2_bytes, &new_id).unwrap();
+        let parsed_v2 = parse(&reid_v2).unwrap();
+        assert_eq!(parsed_v2.canvas_id, new_id);
+        assert_eq!(parsed_v2.tiles.len(), 1);
+        assert!(parsed_v2.bookmarks.is_empty());
+
+        let v1_bytes = version_one(&tiles, &camera, &old_id);
+        let reid_v1 = replace_canvas_id(&v1_bytes, &new_id).unwrap();
+        assert_eq!(parse(&reid_v1).unwrap().canvas_id, new_id);
+
+        let (v4_cam, v4_bm, v4_meta) = v4_pages_sample();
+        let v4_bytes = serialize(&[], &v4_cam, &old_id, &v4_bm, &v4_meta).unwrap();
+        let reid_v4 = replace_canvas_id(&v4_bytes, &new_id).unwrap();
+        let parsed_v4 = parse(&reid_v4).unwrap();
+        assert_eq!(parsed_v4.canvas_id, new_id);
+        assert_eq!(parsed_v4.bookmarks, v4_bm);
+        assert_eq!(parsed_v4.meta.pages.len(), 2);
+
+        assert!(replace_canvas_id(b"corrupt", &new_id).is_none());
+        let mut newer = v4_bytes.clone();
+        newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+        assert!(replace_canvas_id(&newer, &new_id).is_none());
+        assert!(replace_canvas_id(&v4_bytes, &[7_u8; 15]).is_none());
+    }
+
+    #[test]
+    fn v3_bookmarks_truncation_and_malformed_bounds_are_rejected() {
+        let (tiles, camera) = sample();
+        let meta = DocumentMeta::infinite_default();
+        let bookmark = DocumentBookmark {
+            page_id: 0,
+            name: "Intro".to_string(),
+            pos: CanvasPos::default().shifted([5.0, -7.5]),
+            view_level: 0,
+            zoom: 2.5,
+        };
+        let valid = serialize(&tiles, &camera, &[5_u8; ID_BYTES], std::slice::from_ref(&bookmark), &meta).unwrap();
+        for end in 0..valid.len() {
+            assert!(parse(&valid[..end]).is_err(), "truncated at {end}");
+        }
+
+        let too_long_name = "a".repeat(MAX_BOOKMARK_NAME_BYTES + 1);
+        assert!(serialize(
+            &tiles,
+            &camera,
+            &[5_u8; ID_BYTES],
+            &[DocumentBookmark { name: too_long_name, ..bookmark.clone() }],
+            &meta,
+        )
+        .is_err());
+
+        let mut writer = Writer {
+            bytes: version_two(&tiles, &camera, &[5_u8; ID_BYTES]),
+        };
+        writer.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
+        writer.u32(1);
+        writer.u32(2);
+        writer.bytes.extend_from_slice(&[0xFF, 0xFE]);
+        writer.pos(&bookmark.pos);
+        writer.i64(0);
+        writer.f64(1.0);
+        assert!(parse(&writer.bytes).is_err());
+
+        let mut bad_zoom = Writer {
+            bytes: version_two(&tiles, &camera, &[5_u8; ID_BYTES]),
+        };
+        bad_zoom.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
+        bad_zoom.u32(1);
+        bad_zoom.u32(1);
+        bad_zoom.bytes.push(b'A');
+        bad_zoom.pos(&bookmark.pos);
+        bad_zoom.i64(0);
+        bad_zoom.f64(0.5);
+        assert!(parse(&bad_zoom.bytes).is_err());
+    }
+
+    #[test]
+    fn v4_rejects_malicious_assets_dimensions_and_dangling_references() {
+        let (camera, bookmarks, base_meta) = v4_pages_sample();
+        let id = [8_u8; 16];
+
+        let mut bad_png = base_meta.clone();
+        bad_png.assets[0].bytes = b"not-a-png".to_vec();
+        assert!(serialize(&[], &camera, &id, &bookmarks, &bad_png).is_err());
+
+        let mut oversized = base_meta.clone();
+        oversized.assets[0].bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        oversized.assets[0].bytes.resize(MAX_IMAGE_ASSET_BYTES + 1, 0);
+        assert!(serialize(&[], &camera, &id, &bookmarks, &oversized).is_err());
+
+        let mut too_many_assets = base_meta.clone();
+        too_many_assets.assets = (1..=(MAX_IMAGE_ASSETS as u32 + 1))
+            .map(|aid| ImageAsset { id: aid, mime: ImageMime::Png, width_px: 10, height_px: 10, bytes: tiny_png() })
+            .collect();
+        assert!(serialize(&[], &camera, &id, &bookmarks, &too_many_assets).is_err());
+
+        let mut total_overflow = base_meta.clone();
+        let mut four_mb = tiny_png();
+        four_mb.resize(MAX_IMAGE_ASSET_BYTES, 0);
+        total_overflow.assets = (1..=9_u32)
+            .map(|aid| ImageAsset { id: aid, mime: ImageMime::Png, width_px: 100, height_px: 100, bytes: four_mb.clone() })
+            .collect();
+        assert!(serialize(&[], &camera, &id, &bookmarks, &total_overflow).is_err());
+
+        let mut dangling_cover = base_meta.clone();
+        dangling_cover.cover = CoverKind::Image { asset_id: 999 };
+        assert!(serialize(&[], &camera, &id, &bookmarks, &dangling_cover).is_err());
+
+        let mut img_on_infinite = DocumentMeta::infinite_default();
+        img_on_infinite.default_paper.pattern = PaperPattern::CustomImage;
+        img_on_infinite.default_paper.image_asset_id = Some(1);
+        img_on_infinite.assets = vec![ImageAsset { id: 1, mime: ImageMime::Png, width_px: 10, height_px: 10, bytes: tiny_png() }];
+        assert!(serialize(&[], &camera, &id, &[], &img_on_infinite).is_err());
+
+        for bad_w in [49.9, 2000.1, f64::NAN, f64::INFINITY] {
+            let mut bad_dim = base_meta.clone();
+            bad_dim.page_width_mm = bad_w;
+            assert!(serialize(&[], &camera, &id, &bookmarks, &bad_dim).is_err());
+        }
+
+        let mut dup_page_id = base_meta.clone();
+        dup_page_id.pages[1].id = dup_page_id.pages[0].id;
+        assert!(serialize(&[], &camera, &id, &bookmarks, &dup_page_id).is_err());
+
+        let mut zero_pages = base_meta.clone();
+        zero_pages.pages.clear();
+        assert!(serialize(&[], &camera, &id, &bookmarks, &zero_pages).is_err());
+    }
+}

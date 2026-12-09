@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <title>Canvelis</title>
+  <defs><clipPath id="tile"><rect width="100" height="100" rx="22"/></clipPath></defs>
+  <g clip-path="url(#tile)">
+    <rect width="100" height="100" fill="#1B2340"/>
+    <g transform="translate(50 50)">
+      <g>
+        <animateTransform attributeName="transform" type="scale" from="1" to="1.4286" dur="2.4s" repeatCount="indefinite"/>
+        <g>
+          <animateTransform attributeName="transform" type="rotate" from="0" to="-14" dur="2.4s" repeatCount="indefinite"/>
+          <g fill="none" stroke="#F6F2E9">
+            <rect x="-81.6327" y="-81.6327" width="163.2653" height="163.2653" rx="20.4082" stroke-width="14.5773" transform="rotate(-42)"/>
+            <rect x="-57.1429" y="-57.1429" width="114.2857" height="114.2857" rx="14.2857" stroke-width="10.2041" transform="rotate(-28)"/>
+            <rect x="-40" y="-40" width="80" height="80" rx="10" stroke-width="7.1429" transform="rotate(-14)"/>
+            <rect x="-28" y="-28" width="56" height="56" rx="7" stroke-width="5" transform="rotate(0)"/>
+            <rect x="-19.6" y="-19.6" width="39.2" height="39.2" rx="4.9" stroke-width="3.5" transform="rotate(14)"/>
+            <rect x="-13.72" y="-13.72" width="27.44" height="27.44" rx="3.43" stroke-width="2.45" transform="rotate(28)"/>
+            <rect x="-9.604" y="-9.604" width="19.208" height="19.208" rx="2.401" stroke-width="1.715" transform="rotate(42)"/>
+            <rect x="-6.7228" y="-6.7228" width="13.4456" height="13.4456" rx="1.6807" stroke-width="1.2005" transform="rotate(56)"/>
+            <rect x="-4.706" y="-4.706" width="9.4119" height="9.4119" rx="1.1765" stroke-width="0.8403" transform="rotate(70)"/>
+            <rect x="-3.2942" y="-3.2942" width="6.5883" height="6.5883" rx="0.8235" stroke-width="0.5882" transform="rotate(84)"/>
+            <rect x="-2.3059" y="-2.3059" width="4.6118" height="4.6118" rx="0.5765" stroke-width="0.4118" transform="rotate(98)"/>
+            <rect x="-1.6141" y="-1.6141" width="3.2283" height="3.2283" rx="0.4035" stroke-width="0.2882" transform="rotate(112)"/>
+          </g>
+      </g>
+      </g>
+    </g>
+    <circle cx="50" cy="50" r="4.6" fill="#E4532F"/>
+  </g>
+</svg>

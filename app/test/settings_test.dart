@@ -1,0 +1,257 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' show SelectMode;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late Directory root;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('canvelis-settings-');
+    addTearDown(() => root.delete(recursive: true));
+  });
+
+  test('defaults match clarify-questions and restart keeps defaults and per-canvas overrides', () async {
+    final store = SettingsStore(directory: root.path);
+    final initial = await store.load();
+    expect(initial.canvasFolder, isNull);
+    expect(initial.defaultToolPosition, isNull);
+    expect(initial.palmRejection, isTrue);
+    expect(initial.fingerToPan, isTrue);
+    expect(initial.penPopupShown, isFalse);
+    expect(initial.effectiveDefaultPosition(375), ToolPosition.bottom);
+    expect(initial.effectiveDefaultPosition(820), ToolPosition.bottom);
+    expect(initial.effectiveDefaultPosition(1440), ToolPosition.bottom);
+    expect(initial.themeChoice, ThemeChoice.system);
+    expect(initial.recent, isEmpty);
+    expect(initial.seenHints, isEmpty);
+
+    const idHex = '00112233445566778899aabbccddeeff';
+    final updated = initial.copyWith(
+      canvasFolder: '/tmp/Canvases',
+      defaultToolPosition: ToolPosition.top,
+      palmRejection: false,
+      fingerToPan: true,
+      penPopupShown: true,
+      perCanvasPositions: const {idHex: ToolPosition.right},
+    );
+    await store.save(updated);
+
+    final reopened = await SettingsStore(directory: root.path).load();
+    expect(reopened.canvasFolder, '/tmp/Canvases');
+    expect(reopened.defaultToolPosition, ToolPosition.top);
+    expect(reopened.palmRejection, isFalse);
+    expect(reopened.fingerToPan, isTrue);
+    expect(reopened.penPopupShown, isTrue);
+    expect(reopened.effectivePosition(canvasIdHex: idHex, width: 375), ToolPosition.right);
+    expect(reopened.effectivePosition(canvasIdHex: 'other', width: 375), ToolPosition.top);
+  });
+
+  test('corrupt settings file falls back to defaults and stays byte-identical', () async {
+    final store = SettingsStore(directory: root.path);
+    final corrupt = '{not valid json';
+    File(store.path!).writeAsStringSync(corrupt, flush: true);
+
+    final loaded = await store.load();
+    expect(loaded.canvasFolder, isNull);
+    expect(loaded.palmRejection, isTrue);
+    expect(loaded.fingerToPan, isTrue);
+    expect(File(store.path!).readAsStringSync(), corrupt);
+  });
+
+  test('pen and highlighter choices survive a restart; bad saved values fall back', () async {
+    final store = SettingsStore(directory: root.path);
+    final initial = await store.load();
+    expect((initial.penColor, initial.penWidth), (0xFF202020, 3.0));
+    expect((initial.highlighterColor, initial.highlighterWidth), (0xFFF5C518, 20.0));
+    expect(initial.highlighterOverlap, HighlighterOverlap.blend);
+    expect(initial.selectMode, SelectMode.lasso);
+    await store.save(initial.copyWith(penColor: 0xFFD93025, penWidth: 1.5, highlighterColor: 0xFF38BDF8,
+      highlighterWidth: 40, highlighterOverlap: HighlighterOverlap.darken, selectMode: SelectMode.rectangle));
+    final restarted = await SettingsStore(directory: root.path).load();
+    expect(restarted.highlighterOverlap, HighlighterOverlap.darken);
+    expect(restarted.selectMode, SelectMode.rectangle);
+    expect((restarted.penColor, restarted.penWidth), (0xFFD93025, 1.5));
+    expect((restarted.highlighterColor, restarted.highlighterWidth), (0xFF38BDF8, 40.0));
+
+    DeviceSettings parse(Map<String, Object?> json) => DeviceSettings.fromJson(json);
+    final bad = parse({
+      'penColor': 0xFF123456, 'penWidth': 'thick',
+      'highlighterColor': 'yellow', 'highlighterWidth': 500, 'highlighterOverlap': 'sometimes',
+      'selectMode': 'magic',
+    });
+    expect(bad.highlighterOverlap, HighlighterOverlap.blend);
+    expect(bad.selectMode, SelectMode.lasso);
+    expect((bad.penColor, bad.penWidth), (0xFF202020, 3.0));
+    expect((bad.highlighterColor, bad.highlighterWidth), (0xFFF5C518, 48.0));
+    final thin = parse(jsonDecode('{"penWidth": 0.2, "highlighterWidth": 2}') as Map<String, Object?>);
+    expect((thin.penWidth, thin.highlighterWidth), (1.0, 8.0));
+  });
+
+  test('overlapping saves serialize without Modified failures and survive a failed save', () async {
+    final store = SettingsStore(directory: root.path);
+    final base = await store.load();
+    await store.save(base);
+
+    // Fire 5 saves at once without awaiting between them.
+    final updates = [
+      base.copyWith(palmRejection: false),
+      base.copyWith(palmRejection: false, fingerToPan: false),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025,
+        defaultToolPosition: ToolPosition.right),
+      base.copyWith(palmRejection: false, fingerToPan: false, penColor: 0xFFD93025,
+        defaultToolPosition: ToolPosition.right, penPopupShown: true),
+    ];
+    await Future.wait(updates.map(store.save));
+
+    final reloaded = await SettingsStore(directory: root.path).load();
+    expect(reloaded.palmRejection, isFalse);
+    expect(reloaded.fingerToPan, isFalse);
+    expect(reloaded.penColor, 0xFFD93025);
+    expect(reloaded.defaultToolPosition, ToolPosition.right);
+    expect(reloaded.penPopupShown, isTrue);
+
+    // A failed save throws to its caller without breaking subsequent saves.
+    await Process.run('chmod', ['444', store.path!]);
+    await expectLater(
+      store.save(reloaded.copyWith(palmRejection: true)),
+      throwsA(isA<SettingsSaveException>()),
+    );
+    await Process.run('chmod', ['600', store.path!]);
+    await store.save(reloaded.copyWith(palmRejection: true));
+    expect((await SettingsStore(directory: root.path).load()).palmRejection, isTrue);
+  });
+
+  test('saving after loading a corrupt settings file moves the corrupt file aside before writing', () async {
+    final store = SettingsStore(directory: root.path);
+    const firstCorrupt = '{not valid json';
+    File(store.path!).writeAsStringSync(firstCorrupt, flush: true);
+
+    final loaded = await store.load();
+    expect(loaded.palmRejection, isTrue);
+    expect(File(store.path!).readAsStringSync(), firstCorrupt);
+
+    await store.save(loaded.copyWith(palmRejection: false));
+    final backup1 = File('${root.path}/settings.json.corrupt');
+    expect(backup1.existsSync(), isTrue);
+    expect(backup1.readAsStringSync(), firstCorrupt);
+    expect((await SettingsStore(directory: root.path).load()).palmRejection, isFalse);
+
+    // A second corrupt file (non-Map JSON) skips the existing .corrupt backup and uses .corrupt.2.
+    const secondCorrupt = '[1, 2, 3]';
+    File(store.path!).writeAsStringSync(secondCorrupt, flush: true);
+    final store2 = SettingsStore(directory: root.path);
+    await store2.load();
+    await store2.save(const DeviceSettings(fingerToPan: false));
+
+    final backup2 = File('${root.path}/settings.json.corrupt.2');
+    expect(backup1.readAsStringSync(), firstCorrupt);
+    expect(backup2.existsSync(), isTrue);
+    expect(backup2.readAsStringSync(), secondCorrupt);
+    expect((await SettingsStore(directory: root.path).load()).fingerToPan, isFalse);
+  });
+
+  test('load waits for queued saves instead of reading stale settings', () async {
+    final store = SettingsStore(directory: root.path);
+    await store.save(const DeviceSettings(palmRejection: true, fingerToPan: true));
+
+    final first = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: true,
+      fingerToPan: true,
+    ));
+    final second = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: false,
+      fingerToPan: true,
+    ));
+    final third = store.save(const DeviceSettings(
+      defaultToolPosition: ToolPosition.right,
+      palmRejection: false,
+      fingerToPan: false,
+    ));
+
+    final loaded = await store.load();
+    await Future.wait([first, second, third]);
+
+    expect(loaded.defaultToolPosition, ToolPosition.right);
+    expect(loaded.palmRejection, isFalse);
+    expect(loaded.fingerToPan, isFalse);
+  });
+
+  test('settings files without theme, recent or hints load unchanged', () async {
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
+      'canvasFolder': '/tmp/Canvases',
+      'palmRejection': false,
+    }));
+    final loaded = await SettingsStore(directory: root.path).load();
+    expect(loaded.canvasFolder, '/tmp/Canvases');
+    expect(loaded.palmRejection, isFalse);
+    expect(loaded.themeChoice, ThemeChoice.system);
+    expect(loaded.recent, isEmpty);
+    expect(loaded.seenHints, isEmpty);
+    expect(loaded.autoUpdate, isTrue, reason: 'files from before the update switch turn updates on');
+  });
+
+  test('the update switch survives a restart; a bad value means on', () async {
+    final store = SettingsStore(directory: root.path);
+    await store.save((await store.load()).copyWith(autoUpdate: false));
+    expect((await SettingsStore(directory: root.path).load()).autoUpdate, isFalse);
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({'autoUpdate': 'no'}));
+    expect((await SettingsStore(directory: root.path).load()).autoUpdate, isTrue);
+  });
+
+  test('theme, recent and hints survive a restart; bad values fall back', () async {
+    final store = SettingsStore(directory: root.path);
+    var settings = (await store.load()).copyWith(
+      themeChoice: ThemeChoice.dark,
+      seenHints: const {'inkRing'},
+    );
+    for (var i = 0; i < 10; i++) {
+      settings = settings.withRecent(RecentCanvas(id: 'id$i', path: 'c$i.cnvl'));
+    }
+    settings = settings.withRecent(const RecentCanvas(id: 'id5', path: 'moved/c5.cnvl'));
+    expect(settings.recent.length, RecentCanvas.maxEntries);
+    expect(settings.recent.first, const RecentCanvas(id: 'id5', path: 'moved/c5.cnvl'));
+    expect(settings.recent.map((r) => r.id).toSet().length, RecentCanvas.maxEntries);
+    expect(settings.recent.map((r) => r.id), isNot(contains('id0')));
+    await store.save(settings);
+
+    final reopened = await SettingsStore(directory: root.path).load();
+    expect(reopened.themeChoice, ThemeChoice.dark);
+    expect(reopened.seenHints, {'inkRing'});
+    expect(reopened.recent, settings.recent);
+
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
+      'themeMode': 'sepia',
+      'recent': [
+        {'id': 'a', 'path': 'a.cnvl'},
+        {'id': 'a', 'path': 'dup.cnvl'},
+        {'id': '', 'path': 'x.cnvl'},
+        'junk',
+        for (var i = 0; i < 12; i++) {'id': 'n$i', 'path': 'n$i.cnvl'},
+      ],
+      'seenHints': ['pinchExit', 3],
+    }));
+    final bad = await SettingsStore(directory: root.path).load();
+    expect(bad.themeChoice, ThemeChoice.system);
+    expect(bad.recent.first, const RecentCanvas(id: 'a', path: 'a.cnvl'));
+    expect(bad.recent.length, RecentCanvas.maxEntries);
+    expect(bad.seenHints, {'pinchExit'});
+  });
+
+  test('choosing another canvas folder clears Recent, whose paths belong to the old folder', () {
+    const settings = DeviceSettings(canvasFolder: '/a', recent: [RecentCanvas(id: 'x', path: 'Untitled canvas.cnvl')]);
+    expect(settings.copyWith(penPopupShown: true).recent, hasLength(1));
+    expect(settings.copyWith(canvasFolder: '/a').recent, hasLength(1));
+    expect(settings.copyWith(canvasFolder: '/b').recent, isEmpty);
+    expect(settings.copyWith(clearCanvasFolder: true).recent, isEmpty);
+  });
+}

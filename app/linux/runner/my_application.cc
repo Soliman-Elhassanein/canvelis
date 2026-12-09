@@ -2,7 +2,9 @@
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
+#include <cerrno>
 #include <gdk/gdkx.h>
+#include <unistd.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
@@ -45,14 +47,24 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "canvelis");
+    gtk_header_bar_set_title(header_bar, "Canvelis");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "canvelis");
+    gtk_window_set_title(window, "Canvelis");
   }
 
   gtk_window_set_default_size(window, 1280, 720);
+
+  // The window icon: data/canvelis.png next to the executable (tarball and .deb), then the
+  // installed icon theme.
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe != nullptr) {
+    g_autofree gchar* dir = g_path_get_dirname(exe);
+    g_autofree gchar* icon = g_build_filename(dir, "data", "canvelis.png", nullptr);
+    gtk_window_set_icon_from_file(window, icon, nullptr);
+  }
+  gtk_window_set_default_icon_name("canvelis");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -92,6 +104,18 @@ static gboolean my_application_local_command_line(GApplication* application,
     *exit_status = 1;
     return TRUE;
   }
+
+#ifdef GDK_WINDOWING_X11
+  if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) &&
+      g_getenv("FLUTTER_LINUX_RENDERER") == nullptr) {
+    // Flutter can crash at exit on X11. GTK may already own threads.
+    g_auto(GStrv) environment = g_get_environ();
+    environment = g_environ_setenv(environment, "FLUTTER_LINUX_RENDERER",
+                                   "software", FALSE);
+    execve("/proc/self/exe", *arguments, environment);
+    g_warning("Could not select the X11 software renderer: %s", g_strerror(errno));
+  }
+#endif
 
   g_application_activate(application);
   *exit_status = 0;

@@ -20,6 +20,10 @@ class InputSample {
   final double scrollDy;
 }
 
+/// Only pens vary stroke width; fingers and mice draw at constant width.
+double? penPressure(InputDevice device, double pressure, double min, double max) =>
+    device == InputDevice.pen && max > min ? pressure : null;
+
 class InputQueue {
   List<InputSample> _pending = [];
 
@@ -43,24 +47,104 @@ abstract class InputSink {
 }
 
 class CanvasInput {
-  CanvasInput(this.sink);
+  CanvasInput(
+    this.sink, {
+    this.palmRejection = true,
+    this.fingerToPan = true,
+    this.lockZoom = false,
+    this.lockPan = false,
+    this._penDetected = false,
+    this.penQuietTime = defaultPenQuietTime,
+    this.onFirstPenLift,
+    this.onPanEnd,
+    this.onPanCancel,
+    this.onPinch,
+    bool notifyFirstPen = true,
+  }) : _notifiedFirstPen = !notifyFirstPen;
+
+  /// Called on every two-finger step with the finger distance before and after, in logical px.
+  final void Function(double oldDistance, double newDistance)? onPinch;
+
+  /// Whether any finger is on the screen.
+  bool get touching => _touches.isNotEmpty;
+
+  /// Touch stays suppressed this long after a pen lifts when Palm rejection is on.
+  static const Duration defaultPenQuietTime = Duration(milliseconds: 250);
 
   final InputSink sink;
+  bool palmRejection;
+  bool fingerToPan;
+  bool lockZoom;
+  bool lockPan;
+  final Duration penQuietTime;
+  final void Function()? onFirstPenLift;
+  final void Function()? onPanEnd;
+  final void Function()? onPanCancel;
+
   final Map<int, InputSample> _touches = {};
   InputSample? _drawing;
   InputSample? _panning;
   bool _touchGesture = false;
-  bool _penMode = false;
+  bool _panActive = false;
+  bool _touchPanCancelled = false;
+  bool _penDetected;
+  bool _penDown = false;
+  int? _lastPenUpUs;
+  bool _notifiedFirstPen;
+
+  void _finishPan({required bool cancelled}) {
+    if (!_panActive) return;
+    _panActive = false;
+    if (cancelled) {
+      onPanCancel?.call();
+    } else {
+      onPanEnd?.call();
+    }
+  }
+
+  bool get penDetected => _penDetected;
+
+  bool _isTouchSuppressed(InputSample sample) {
+    if (!palmRejection) return false;
+    if (_penDown) return true;
+    final lastUp = _lastPenUpUs;
+    return lastUp != null &&
+        sample.timeUs >= lastUp &&
+        (sample.timeUs - lastUp) < penQuietTime.inMicroseconds;
+  }
 
   String gestureFor(InputSample sample) {
-    if (sample.kind == InputKind.wheel || _touchGesture ||
+    if (sample.kind == InputKind.wheel) return lockZoom ? 'ignored' : 'zoom';
+    if (sample.device == InputDevice.touch && _isTouchSuppressed(sample)) {
+      return 'ignored';
+    }
+    if (_touchGesture ||
         (sample.device == InputDevice.touch && sample.kind == InputKind.down &&
-         _touches.isNotEmpty)) { return 'zoom'; }
-    if ((_penMode && sample.device == InputDevice.touch) ||
-        sample.middleButton || _panning?.pointer == sample.pointer) {
-      return 'pan';
+         _touches.isNotEmpty)) {
+      return (lockZoom && lockPan) ? 'ignored' : 'zoom';
+    }
+    if (_penDetected && sample.device == InputDevice.touch) {
+      if (fingerToPan || _panning?.pointer == sample.pointer) {
+        return lockPan ? 'ignored' : 'pan';
+      }
+      if (palmRejection) return 'ignored';
+      return 'draw';
+    }
+    if (sample.middleButton || _panning?.pointer == sample.pointer) {
+      return lockPan ? 'ignored' : 'pan';
     }
     return 'draw';
+  }
+
+  void cancel() {
+    sink.cancel();
+    _drawing = null;
+    _panning = null;
+    _touches.clear();
+    _touchGesture = false;
+    _touchPanCancelled = false;
+    _finishPan(cancelled: true);
+    _penDown = false;
   }
 
   void consume(InputSample sample) {
@@ -70,38 +154,82 @@ class CanvasInput {
       _panning = null;
       _touches.clear();
       _touchGesture = false;
+      _touchPanCancelled = false;
+      _finishPan(cancelled: true);
+      _penDown = false;
       return;
     }
     if (sample.kind == InputKind.wheel) {
-      sink.zoom(sample.x, sample.y, math.exp(-sample.scrollDy / 200));
+      if (!lockZoom) {
+        sink.zoom(sample.x, sample.y, math.exp(-sample.scrollDy / 200));
+      }
       return;
     }
-    if (sample.device == InputDevice.pen && sample.kind == InputKind.down) {
-      _penMode = true;
-      _touchGesture = false;
-      if (_drawing?.device == InputDevice.touch) {
-        sink.cancel();
-        _drawing = null;
+    if (sample.device == InputDevice.pen) {
+      if (sample.kind == InputKind.down) {
+        _penDetected = true;
+        _penDown = true;
+        _touchGesture = false;
+        _touchPanCancelled = false;
+        _touches.clear();
+        if (_drawing?.device == InputDevice.touch) {
+          sink.cancel();
+          _drawing = null;
+        }
+        _panning = null;
+        _finishPan(cancelled: true);
+      } else if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
+        _penDown = false;
+        _lastPenUpUs = sample.timeUs;
+        if (!_notifiedFirstPen) {
+          _notifiedFirstPen = true;
+          onFirstPenLift?.call();
+        }
       }
-      _panning = null;
     }
     if (sample.device == InputDevice.touch) {
+      if (_isTouchSuppressed(sample)) {
+        if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
+          _touches.remove(sample.pointer);
+          if (_panning?.pointer == sample.pointer) {
+            _panning = null;
+            _finishPan(cancelled: true);
+          }
+          if (_touches.length < 2) {
+            _touchGesture = false;
+            _touchPanCancelled = false;
+            _finishPan(cancelled: true);
+          }
+        }
+        return;
+      }
       _touch(sample);
     }
+
     switch (sample.kind) {
       case InputKind.down:
-        if (_drawing != null || _panning != null || _touchGesture) {
+        if (_touchGesture) return;
+        if (sample.middleButton || (_penDetected && fingerToPan && sample.device == InputDevice.touch)) {
+          if (!lockPan && _panning == null && (_drawing == null || !palmRejection && _drawing!.device == InputDevice.pen)) {
+            _panning = sample;
+            _panActive = false;
+          }
           return;
         }
-        if (sample.middleButton || (_penMode && sample.device == InputDevice.touch)) {
-          _panning = sample;
-        } else {
-          _drawing = sample;
-          sink.down(sample);
+        if (_penDetected && palmRejection && !fingerToPan && sample.device == InputDevice.touch) {
+          return;
         }
+        if (_drawing != null || _panning != null) {
+          return;
+        }
+        _drawing = sample;
+        sink.down(sample);
       case InputKind.move:
         if (_panning?.pointer == sample.pointer) {
-          sink.pan(sample.x - _panning!.x, sample.y - _panning!.y);
+          if (!lockPan) {
+            sink.pan(sample.x - _panning!.x, sample.y - _panning!.y);
+            _panActive = true;
+          }
           _panning = sample;
         } else if (_drawing?.pointer == sample.pointer) {
           _drawing = sample;
@@ -118,6 +246,7 @@ class CanvasInput {
         }
         if (_panning?.pointer == sample.pointer) {
           _panning = null;
+          _finishPan(cancelled: sample.kind == InputKind.cancel);
         }
       case InputKind.wheel:
       case InputKind.finish:
@@ -134,6 +263,8 @@ class CanvasInput {
         _drawing = null;
         _panning = null;
         _touchGesture = true;
+        _touchPanCancelled = false;
+        _panActive = false;
       }
     } else if (sample.kind == InputKind.move && _touches.containsKey(sample.pointer)) {
       final before = _touches.values.take(2).toList();
@@ -144,17 +275,27 @@ class CanvasInput {
         final oldY = (before[0].y + before[1].y) / 2;
         final newX = (after[0].x + after[1].x) / 2;
         final newY = (after[0].y + after[1].y) / 2;
-        sink.pan(newX - oldX, newY - oldY);
+        if (!lockPan) {
+          sink.pan(newX - oldX, newY - oldY);
+          _panActive = true;
+        }
         final oldDistance = _distance(before[0], before[1]);
         final newDistance = _distance(after[0], after[1]);
-        if (oldDistance > 0 && newDistance > 0) {
+        if (!lockZoom && oldDistance > 0 && newDistance > 0) {
+          onPinch?.call(oldDistance, newDistance);
           sink.zoom(newX, newY, newDistance / oldDistance);
         }
       }
     } else if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
+      if (_touchGesture && sample.kind == InputKind.cancel) {
+        _touchPanCancelled = true;
+      }
       _touches.remove(sample.pointer);
       if (_touches.isEmpty) {
         _touchGesture = false;
+        final cancelled = _touchPanCancelled;
+        _touchPanCancelled = false;
+        _finishPan(cancelled: cancelled);
       }
     }
   }

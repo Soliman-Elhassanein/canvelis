@@ -88,6 +88,13 @@ void main() {
     });
   }
 
+  test('only pens with a pressure range report pressure', () {
+    expect(penPressure(InputDevice.pen, 0.7, 0, 1), 0.7);
+    expect(penPressure(InputDevice.pen, 1, 1, 1), isNull);
+    expect(penPressure(InputDevice.touch, 0.7, 0, 1), isNull);
+    expect(penPressure(InputDevice.mouse, 0.7, 0, 1), isNull);
+  });
+
   test('pressure and timestamps reach the sink unchanged', () {
     final sink = RecordingSink();
     final input = CanvasInput(sink);
@@ -120,14 +127,15 @@ void main() {
     input.consume(sample(1, InputKind.down, device: InputDevice.pen));
     input.consume(sample(2, InputKind.up, device: InputDevice.pen));
     sink.calls.clear();
-    input.consume(sample(3, InputKind.down, x: 2, y: 3));
-    final move = sample(4, InputKind.move, x: 7, y: 9);
+    const afterQuiet = 3000;
+    input.consume(sample(afterQuiet + 1, InputKind.down, x: 2, y: 3));
+    final move = sample(afterQuiet + 2, InputKind.move, x: 7, y: 9);
     expect(input.gestureFor(move), 'pan');
     input.consume(move);
-    input.consume(sample(5, InputKind.up));
+    input.consume(sample(afterQuiet + 3, InputKind.up));
     expect(sink.calls, ['pan']);
     expect(sink.pans.single, [5, 6]);
-    input.consume(sample(6, InputKind.down, device: InputDevice.pen));
+    input.consume(sample(afterQuiet + 4, InputKind.down, device: InputDevice.pen));
     expect(sink.calls.last, 'down');
   });
 

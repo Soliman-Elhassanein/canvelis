@@ -1,0 +1,508 @@
+import 'dart:io';
+
+import 'package:canvelis/canvas_folder.dart';
+import 'package:canvelis/input.dart';
+import 'package:canvelis/local_store.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+
+class _RecordingSink implements InputSink {
+  int draws = 0;
+  int cancels = 0;
+  final List<Offset> pans = [];
+  final List<double> zooms = [];
+
+  @override
+  void cancel() => cancels++;
+
+  @override
+  void down(InputSample sample) => draws++;
+
+  @override
+  void finish() {}
+
+  @override
+  void move(InputSample sample) {}
+
+  @override
+  void pan(double dx, double dy) => pans.add(Offset(dx, dy));
+
+  @override
+  void up(InputSample sample) {}
+
+  @override
+  void zoom(double x, double y, double factor) => zooms.add(factor);
+}
+
+Future<void> _onLinux(Future<void> Function() body) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+  try {
+    await body();
+  } finally {
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  setUp(() {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+  });
+
+  test('CanvasInput lockZoom and lockPan gate gestures independently', () {
+    final sink = _RecordingSink();
+    final input = CanvasInput(sink, notifyFirstPen: false);
+    var id = 1;
+    int timeUs = 0;
+    void send(
+      InputKind kind, {
+      int pointer = 1,
+      InputDevice device = InputDevice.touch,
+      double x = 100,
+      double y = 100,
+      bool middleButton = false,
+      double scrollDy = 0,
+    }) {
+      input.consume(InputSample(
+        id: id++,
+        kind: kind,
+        pointer: pointer,
+        device: device,
+        x: x,
+        y: y,
+        middleButton: middleButton,
+        scrollDy: scrollDy,
+        timeUs: timeUs,
+      ));
+      timeUs += 1000;
+    }
+
+    input.lockZoom = true;
+    send(InputKind.wheel, device: InputDevice.mouse, scrollDy: -120);
+    expect(sink.zooms, isEmpty);
+
+    send(InputKind.down, pointer: 10, x: 100, y: 100);
+    send(InputKind.down, pointer: 11, x: 200, y: 100);
+    send(InputKind.move, pointer: 10, x: 120, y: 110);
+    send(InputKind.move, pointer: 11, x: 260, y: 110);
+    send(InputKind.up, pointer: 10, x: 120, y: 110);
+    send(InputKind.up, pointer: 11, x: 260, y: 110);
+    expect(sink.cancels, 1);
+    expect(sink.zooms, isEmpty);
+    expect(sink.pans, isNotEmpty);
+
+    sink.draws = 0;
+    send(InputKind.down, pointer: 20, device: InputDevice.pen, x: 50, y: 50);
+    send(InputKind.up, pointer: 20, device: InputDevice.pen, x: 60, y: 50);
+    expect(sink.draws, 1);
+    timeUs += 500000;
+
+    sink.pans.clear();
+    sink.zooms.clear();
+    input.lockZoom = false;
+    input.lockPan = true;
+
+    send(InputKind.down, pointer: 30, device: InputDevice.mouse, middleButton: true, x: 10, y: 10);
+    send(InputKind.move, pointer: 30, device: InputDevice.mouse, middleButton: true, x: 40, y: 30);
+    send(InputKind.up, pointer: 30, device: InputDevice.mouse, middleButton: true, x: 40, y: 30);
+    send(InputKind.down, pointer: 31, device: InputDevice.touch, x: 10, y: 10);
+    send(InputKind.move, pointer: 31, device: InputDevice.touch, x: 50, y: 20);
+    send(InputKind.up, pointer: 31, device: InputDevice.touch, x: 50, y: 20);
+    expect(sink.pans, isEmpty);
+    expect(sink.draws, 1, reason: 'finger pan blocked by lockPan must never leak a stroke');
+
+    send(InputKind.down, pointer: 40, x: 100, y: 100);
+    send(InputKind.down, pointer: 41, x: 200, y: 100);
+    send(InputKind.move, pointer: 41, x: 260, y: 100);
+    send(InputKind.up, pointer: 40, x: 100, y: 100);
+    send(InputKind.up, pointer: 41, x: 260, y: 100);
+    expect(sink.pans, isEmpty);
+    expect(sink.zooms, isNotEmpty);
+
+    sink.pans.clear();
+    sink.zooms.clear();
+    input.lockZoom = true;
+    send(InputKind.wheel, device: InputDevice.mouse, scrollDy: -120);
+    expect(sink.zooms, isEmpty);
+    expect(sink.pans, isEmpty);
+    send(InputKind.down, pointer: 50, device: InputDevice.pen, x: 90, y: 90);
+    send(InputKind.up, pointer: 50, device: InputDevice.pen, x: 95, y: 95);
+    expect(sink.draws, 2);
+  });
+
+  test('DeviceSettings and SettingsStore persist minimapVisible across reloads', () async {
+    final temp = await Directory.systemTemp.createTemp('canvelis-minimap-pref-');
+    addTearDown(() => temp.delete(recursive: true));
+
+    final storeA = SettingsStore(directory: temp.path);
+    final initial = await storeA.load();
+    expect(initial.minimapVisible, isTrue);
+
+    await storeA.save(initial.copyWith(minimapVisible: false));
+    final reloadedOff = await SettingsStore(directory: temp.path).load();
+    expect(reloadedOff.minimapVisible, isFalse);
+
+    await SettingsStore(directory: temp.path).save(reloadedOff.copyWith(minimapVisible: true));
+    final reloadedOn = await SettingsStore(directory: temp.path).load();
+    expect(reloadedOn.minimapVisible, isTrue);
+  });
+
+  testWidgets('minimap tap/slide avoid stray ink, bounce on interact, honor reduced motion, and expand',
+      (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
+    await tester.pump();
+
+    final draw = await tester.startGesture(
+      const Offset(240, 300),
+      kind: PointerDeviceKind.mouse,
+      pointer: 1,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    await draw.moveTo(const Offset(540, 300));
+    await tester.pump(const Duration(milliseconds: 16));
+    await draw.moveTo(const Offset(540, 420));
+    await tester.pump(const Duration(milliseconds: 16));
+    await draw.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(core.canUndo(), isTrue);
+
+    final surface = find.byKey(const ValueKey('minimap-surface'));
+    expect(surface, findsOneWidget);
+    final beforeVp = core.minimapSnapshot(aspect: 1.4);
+    expect(beforeVp.hasInk, isTrue);
+    expect(beforeVp.strokes, hasLength(1));
+    expect(beforeVp.strokes.first.points.length, greaterThanOrEqualTo(6));
+
+    core.zoomAt(x: 720, y: 450, factor: 1 / 1.5);
+    final outVp = core.minimapSnapshot(aspect: 1.4);
+    expect(outVp.vpRight - outVp.vpLeft, greaterThan(0.7));
+    final xs = [for (var i = 0; i < outVp.strokes.first.points.length; i += 2) outVp.strokes.first.points[i]];
+    final spanX = xs.reduce((a, b) => a > b ? a : b) - xs.reduce((a, b) => a < b ? a : b);
+    expect(spanX, greaterThan(0.1));
+    core.zoomAt(x: 720, y: 450, factor: 1.5);
+
+    final rect = tester.getRect(surface);
+    final slide = await tester.startGesture(
+      rect.centerRight - const Offset(30, 0),
+      kind: PointerDeviceKind.mouse,
+      pointer: 2,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    final scaleWidget = tester.widget<ScaleTransition>(
+      find.byKey(const ValueKey('minimap-bounce-scale')),
+    );
+    expect(scaleWidget.scale.value, greaterThan(1.0));
+
+    await slide.moveTo(rect.bottomRight - const Offset(16, 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    await slide.up();
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(scaleWidget.scale.value, closeTo(1.0, 0.01));
+
+    expect(core.minimapSnapshot(aspect: 1.4).canViewBack, isTrue);
+    core.undo();
+    expect(core.canUndo(), isFalse);
+    core.redo();
+    expect(core.canUndo(), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
+    await tester.pump();
+    expect(core.canViewBack(), isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('minimap-expanded-card')), findsOneWidget);
+    expect(find.text('Canvas map'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('minimap-expanded-card')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+    await tester.pump();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('minimap-expanded-card')), findsNothing);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(size: Size(1440, 900), disableAnimations: true),
+          child: CanvasScreen(inkLayer: false),
+        ),
+      ),
+    );
+    await tester.pump();
+    final staticTap = await tester.startGesture(
+      tester.getRect(surface).centerRight - const Offset(20, 0),
+      kind: PointerDeviceKind.mouse,
+      pointer: 3,
+    );
+    await tester.pump(const Duration(milliseconds: 140));
+    final staticScale = tester.widget<ScaleTransition>(
+      find.byKey(const ValueKey('minimap-bounce-scale')),
+    );
+    expect(staticScale.scale.value, equals(1.0));
+    await staticTap.up();
+    await tester.pump();
+  }));
+
+  testWidgets('Bookmarks CRUD, resize/reopen persistence, copy independence, Options & locks work',
+      (tester) => _onLinux(() async {
+    final temp = Directory.systemTemp.createTempSync('canvelis-nav-ui-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final settingsDir = Directory('${temp.path}/settings')..createSync();
+    final store = SettingsStore(directory: settingsDir.path);
+    final savedSettings = DeviceSettings(canvasFolder: temp.path, penPopupShown: true);
+    await tester.runAsync(() => store.save(savedSettings));
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    var saveDone = false;
+    await tester.pumpWidget(MaterialApp(
+      home: CanvasScreen(
+        inkLayer: false,
+        title: 'Lecture',
+        settings: savedSettings,
+        onUpdateSettings: (s) {
+          saveDone = false;
+          final f = store.save(s);
+          f.whenComplete(() => saveDone = true);
+          return f.then((_) => s);
+        },
+      ),
+    ));
+    await tester.pump();
+
+    core.pointerDown(id: BigInt.one, x: 400, y: 300, tUs: BigInt.zero);
+    core.pointerMove(id: BigInt.one, x: 700, y: 300, tUs: BigInt.from(1000));
+    core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+    core.zoomAt(x: 720, y: 450, factor: 2.5);
+    core.pan(dx: -180, dy: 90);
+
+    await tester.tap(find.byTooltip('Add bookmark'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('No bookmarks yet.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
+    await tester.pump();
+    expect(find.text('Enter a bookmark name'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Formulas');
+    await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
+    await tester.pump();
+    expect(find.text('Formulas'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'formulas');
+    await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
+    await tester.pump();
+    expect(find.text('A bookmark with that name already exists'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Rename Formulas'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).last, 'Key Equation');
+    await tester.tap(find.text('Save').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Key Equation'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final canvasId = LocalStore.newCanvasId();
+    final canvasPath = '${temp.path}/Lecture.cnvl';
+    final bytes = await tester.runAsync(() => core.saveDocument(canvasId: canvasId));
+    await tester.runAsync(() => File(canvasPath).writeAsBytes(bytes!, flush: true));
+    final copied = await tester.runAsync(
+      () => CanvasFolder.copyEntry(temp.path, canvasPath, temp.path),
+    );
+    expect(copied!.finalName, 'Lecture 2.cnvl');
+    final copyBytes = await tester.runAsync(() => File(copied.path).readAsBytes());
+    await tester.runAsync(() => core.openDocument(bytes: copyBytes!));
+    expect(core.bookmarks().map((b) => b.name), ['Key Equation']);
+
+    await tester.runAsync(() => core.openDocument(bytes: bytes!));
+    expect(core.bookmarks().map((b) => b.name), ['Key Equation']);
+    expect(core.saveBookmark(name: 'ExtraOnlyOriginal'), isNull);
+    final copyAfter = await tester.runAsync(() => File(copied.path).readAsBytes());
+    await tester.runAsync(() => core.openDocument(bytes: copyAfter!));
+    expect(core.bookmarks().map((b) => b.name), ['Key Equation']);
+
+    await tester.runAsync(() => core.openDocument(bytes: bytes!));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+    await tester.pump();
+    expect(find.text('Key Equation'), findsOneWidget);
+    await tester.tap(find.text('Fit all'));
+    await tester.pump();
+    await tester.tap(find.text('Key Equation'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('minimap-expanded-card')), findsNothing);
+    expect(core.canViewBack(), isTrue);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const ValueKey('inspector')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inspector-body-view')), findsOneWidget);
+
+    await tester.tap(find.text('Lock zoom'));
+    await tester.pump();
+    await tester.tap(find.text('Show minimap'));
+    for (var i = 0; i < 100 && !saveDone; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(saveDone, isTrue);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Zoom locked'), findsOneWidget);
+    expect(find.byKey(const ValueKey('minimap-card')), findsNothing);
+
+    final afterPref = await tester.runAsync(store.load);
+    expect(afterPref!.minimapVisible, isFalse);
+
+    final beforeWheel = core.zoomReadout();
+    await tester.sendEventToBinding(const PointerScrollEvent(
+      position: Offset(400, 400),
+      scrollDelta: Offset(0, -240),
+    ));
+    await tester.pump();
+    expect(core.zoomReadout(), beforeWheel);
+
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('view-lock-pill')), findsNothing);
+  }));
+
+  testWidgets('all new overlays and sheets have >= 48px targets, semantics, and 0 overflow across 4 sizes',
+      (tester) => _onLinux(() async {
+    final semantics = tester.ensureSemantics();
+    try {
+      const sizes = [
+        Size(375, 740),
+        Size(820, 1180),
+        Size(1180, 820),
+        Size(1440, 900),
+      ];
+
+      for (final size in sizes) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+
+        for (final pos in [ToolPosition.bottom, ToolPosition.right]) {
+          core.loadScene(seed: BigInt.zero, strokes: 0);
+          core.pointerDown(id: BigInt.one, x: 120, y: 180, tUs: BigInt.zero);
+          core.pointerMove(id: BigInt.one, x: 260, y: 240, tUs: BigInt.from(1000));
+          core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+          core.fitAll();
+
+          await tester.pumpWidget(MaterialApp(
+            home: CanvasScreen(
+              key: ValueKey('$size-$pos'),
+              inkLayer: false,
+              title: 'Navigation Check',
+              settings: DeviceSettings(defaultToolPosition: pos, penPopupShown: true),
+              onBack: () {},
+            ),
+          ));
+          await tester.pump();
+          expect(tester.takeException(), isNull, reason: '$size $pos initial render');
+
+          final dockRect = tester.getRect(find.byType(CanvasDock));
+          final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
+          final retRect = tester.getRect(find.byKey(const ValueKey('minimap-return-chip')));
+          expect(mmRect.overlaps(dockRect), isFalse, reason: '$size $pos minimap overlaps dock');
+          expect(retRect.overlaps(dockRect), isFalse, reason: '$size $pos return overlaps dock');
+          expect(mmRect.right <= size.width && mmRect.bottom <= size.height, isTrue);
+          expect(retRect.left >= 0 && mmRect.left >= 0, isTrue);
+          expect(retRect.width >= 48 && retRect.height >= 48, isTrue);
+
+          for (final element in find.byType(IconButton).evaluate()) {
+            final rect = tester.getRect(find.byWidget(element.widget));
+            expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            final btn = element.widget as IconButton;
+            expect(btn.tooltip?.isNotEmpty, isTrue);
+            expect(tester.getSemantics(find.byWidget(btn)).label, isNotEmpty);
+          }
+
+          await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+          await tester.pump();
+          expect(tester.takeException(), isNull, reason: '$size expanded render');
+          final collapseRect = tester.getRect(find.byKey(const ValueKey('minimap-collapse')));
+          expect(collapseRect.width >= 48 && collapseRect.height >= 48, isTrue);
+          await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
+          await tester.pump();
+
+          await tester.tap(find.byTooltip('Add bookmark'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(tester.takeException(), isNull, reason: '$size Bookmarks sheet');
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+
+          await tester.tap(find.byTooltip('More'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(tester.takeException(), isNull, reason: '$size Options sheet');
+          await tester.tap(find.text('Lock pan'));
+          await tester.pump();
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          final lockRect = tester.getRect(find.byKey(const ValueKey('view-lock-pill')));
+          expect(lockRect.height, greaterThanOrEqualTo(48), reason: '$size $pos lockRect=$lockRect');
+          expect(lockRect.overlaps(dockRect), isFalse, reason: '$size $pos lockRect=$lockRect dockRect=$dockRect');
+          final unlockButton = find.ancestor(
+            of: find.text('Unlock').first,
+            matching: find.byType(TextButton),
+          );
+          expect(tester.getRect(unlockButton).height >= 48, isTrue);
+        }
+
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      semantics.dispose();
+    }
+  }));
+}

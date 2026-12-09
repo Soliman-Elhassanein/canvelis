@@ -120,6 +120,7 @@ class RunRecords {
       ...common, 'kind': 'frame', 'frame_id': id, 'first_use': firstUse,
       'samples': inputs.length, 'vsync_us': vsyncUs, 'cutoff_us': cutoffUs,
       'build_start_us': null, 'build_finish_us': null,
+      'timing_status': 'unmatched', 'cutoff_to_handoff_us': null,
       'raster_start_us': null, 'raster_finish_us': null,
       'build_us': null, 'input_us': inputUs, 'core_us': coreUs,
       'draw_us': drawUs, 'shell_us': null, 'queue_us': null,
@@ -146,33 +147,51 @@ class RunRecords {
 
   void timings(List<FrameTiming> timings) {
     if (_webHandoff != null) return;
+    final candidates = <int, List<FrameTiming>>{};
+    final shared = <int>{};
     for (final timing in timings) {
+      final buildStart = timing.timestampInMicroseconds(FramePhase.buildStart);
+      final buildFinish = timing.timestampInMicroseconds(FramePhase.buildFinish);
+      final ids = _frames.keys.where((id) {
+        final cutoff = _frames[id]!.first['cutoff_us'] as int;
+        return buildStart <= cutoff && cutoff <= buildFinish;
+      }).toList();
+      if (ids.length > 1) shared.addAll(ids);
+      for (final id in ids) {
+        (candidates[id] ??= []).add(timing);
+      }
+    }
+    for (final MapEntry(key: id, value: matches) in candidates.entries) {
+      final joined = _frames.remove(id)!;
+      final frame = joined.first;
+      if (shared.contains(id) || matches.length != 1) {
+        for (final row in joined) {
+          row['timing_status'] = 'ambiguous';
+        }
+        _frameStrokes.remove(id);
+        continue;
+      }
+      final timing = matches.single;
       final buildStart = timing.timestampInMicroseconds(FramePhase.buildStart);
       final buildFinish = timing.timestampInMicroseconds(FramePhase.buildFinish);
       final rasterStart = timing.timestampInMicroseconds(FramePhase.rasterStart);
       final rasterFinish = timing.timestampInMicroseconds(FramePhase.rasterFinish);
       final build = buildFinish - buildStart;
       final raster = rasterFinish - rasterStart;
-      final matches = _frames.entries.where((entry) {
-        final cutoff = entry.value.first['cutoff_us'] as int;
-        return buildStart <= cutoff && cutoff <= buildFinish;
-      }).toList();
-      for (final match in matches) {
-        final joined = _frames.remove(match.key)!;
-        final frame = joined.first;
-        frame.addAll({
-          'build_start_us': buildStart, 'build_finish_us': buildFinish,
-          'raster_start_us': rasterStart, 'raster_finish_us': rasterFinish,
-          'build_us': build, 'shell_us': build - (frame['input_us'] as int) -
-            (frame['core_us'] as int) - (frame['draw_us'] as int),
-          'queue_us': rasterStart - buildFinish, 'raster_us': raster,
-          'total_us': build + raster,
-        });
-        _tipLag(frame, rasterFinish);
-        for (final input in joined.skip(1)) {
-          if (!const ['front_buffer', 'metal'].contains(input['ink_layer'])) {
-            input['handoff_us'] = rasterFinish;
-          }
+      frame.addAll({
+        'timing_status': 'matched',
+        'cutoff_to_handoff_us': rasterFinish - (frame['cutoff_us'] as int),
+        'build_start_us': buildStart, 'build_finish_us': buildFinish,
+        'raster_start_us': rasterStart, 'raster_finish_us': rasterFinish,
+        'build_us': build, 'shell_us': build - (frame['input_us'] as int) -
+          (frame['core_us'] as int) - (frame['draw_us'] as int),
+        'queue_us': rasterStart - buildFinish, 'raster_us': raster,
+        'total_us': build + raster,
+      });
+      _tipLag(frame, rasterFinish);
+      for (final input in joined.skip(1)) {
+        if (!const ['front_buffer', 'metal'].contains(input['ink_layer'])) {
+          input['handoff_us'] = rasterFinish;
         }
       }
     }
@@ -223,9 +242,9 @@ class RunRecords {
       if (errorPx != null) 'result': errorPx.isFinite && errorPx <= 0.5 ? 'pass' : 'fail'});
   }
 
-  String jsonLines() => _jsonLines(lines);
+  String jsonLines({int? lineCount}) => _jsonLines(lines.take(lineCount ?? lines.length));
 
-  String _jsonLines(List<Map<String, Object?>> records) =>
+  String _jsonLines(Iterable<Map<String, Object?>> records) =>
       records.map(_jsonLine).join('\n') + (records.isEmpty ? '' : '\n');
 
   Future<String> _jsonLinesYielding(List<Map<String, Object?>> records) async {
@@ -260,15 +279,15 @@ class RunRecords {
         'error_px' || 'prediction_error_px' => 'not measured',
         _ => line['frame_id'] == null ? 'no rendered cutoff' :
           _webHandoff != null ? 'not reported on web' :
-            'no FrameTiming contains the cutoff',
+            line['timing_status'] == 'ambiguous' ? 'ambiguous FrameTiming match' :
+              'no FrameTiming contains the cutoff',
       };
     }
     return jsonEncode({...line, if (reasons.isNotEmpty) 'null_reason': reasons});
   }
 
-  Future<String?> export({Duration timeout = const Duration(seconds: 3),
+  Future<void> drainTimings({Duration timeout = const Duration(seconds: 3),
       Future<void> Function(Duration)? pump}) async {
-    final runLines = List<Map<String, Object?>>.of(lines);
     final pending = _frames.keys.toSet();
     final watch = Stopwatch()..start();
     while (pending.any(_frames.containsKey) && watch.elapsed < timeout) {
@@ -282,6 +301,12 @@ class RunRecords {
         await pump(delay);
       }
     }
+  }
+
+  Future<String?> export({Duration timeout = const Duration(seconds: 3),
+      Future<void> Function(Duration)? pump}) async {
+    final runLines = List<Map<String, Object?>>.of(lines);
+    await drainTimings(timeout: timeout, pump: pump);
     return platform.writeRecords(await _jsonLinesYielding(runLines));
   }
 }

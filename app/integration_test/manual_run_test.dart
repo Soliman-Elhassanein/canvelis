@@ -30,7 +30,13 @@ void main() {
       } while (!tester.widget<Switch>(toggle).value);
     }
 
-    if (prediction) await enableSwitch(0);
+    if (prediction) {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pump(const Duration(milliseconds: 200));
+      await enableSwitch(0);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump(const Duration(milliseconds: 250));
+    }
     await tester.runAsync(() async {
       await Future<void>.delayed(const Duration(seconds: seconds));
       await records.export();

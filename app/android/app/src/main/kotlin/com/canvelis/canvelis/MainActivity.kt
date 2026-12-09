@@ -1,5 +1,11 @@
 package com.canvelis.canvelis
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -34,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private var activePointer: Int? = null
     private var gesture = false
     private var penMode = false
+    private var canvasTop: Float? = null
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -43,6 +50,58 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/updates")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "installSource" -> {
+                            val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                packageManager.getInstallSourceInfo(packageName).installingPackageName
+                            } else {
+                                installerBeforeAndroid11()
+                            }
+                            result.success(installer)
+                        }
+                        "directories" -> result.success(mapOf(
+                            "data" to filesDir.path,
+                            "cache" to cacheDir.path,
+                        ))
+                        "canInstall" -> result.success(canInstallUpdates())
+                        "openInstallSettings" -> {
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.fromParts("package", packageName, null)))
+                            result.success(null)
+                        }
+                        "installApk" -> {
+                            check(canInstallUpdates())
+                            val file = File(call.arguments as String).canonicalFile
+                            require(file.parentFile == File(cacheDir, "updates").canonicalFile)
+                            require(file.extension == "apk" && file.isFile)
+                            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                            result.success(null)
+                        }
+                        "openUrl" -> {
+                            val uri = Uri.parse(call.arguments as String)
+                            val intent = Intent(Intent.ACTION_VIEW, uri)
+                            when (uri.scheme) {
+                                "market" -> intent.setPackage("com.android.vending")
+                                "appmarket" -> intent.setPackage("com.huawei.appmarket")
+                                "https" -> Unit
+                                else -> error("Unsupported update link")
+                            }
+                            startActivity(intent)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("update_platform", error.message, null)
+                }
+            }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ink_layer")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -57,6 +116,10 @@ class MainActivity : FlutterActivity() {
                     if (enabled && points.isNotEmpty()) render(emptyList(), emptyList())
                     result.success(null)
                 }
+                "setCanvasTop" -> {
+                    canvasTop = (call.arguments as Number).toFloat()
+                    result.success(null)
+                }
                 "clear" -> {
                     clearInk(force = false)
                     result.success(null)
@@ -65,6 +128,13 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun installerBeforeAndroid11(): String? =
+        packageManager.getInstallerPackageName(packageName)
+
+    private fun canInstallUpdates(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -163,8 +233,9 @@ class MainActivity : FlutterActivity() {
                 event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS)) {
             gesture = false
             points.clear()
-            val topInset = surface.rootWindowInsets?.systemWindowInsetTop ?: 0
-            val inCanvas = event.y + offsetY >= topInset + 48 * density &&
+            val top = canvasTop?.let { it * density }
+                ?: ((surface.rootWindowInsets?.systemWindowInsetTop ?: 0) + 48 * density)
+            val inCanvas = event.y + offsetY >= top &&
                 event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
             activePointer = if (inCanvas &&
                 (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))
@@ -187,7 +258,8 @@ class MainActivity : FlutterActivity() {
                 else event.getHistoricalX(pointerIndex, history)) + offsetX
             val y = (if (history == null) event.getY(pointerIndex)
                 else event.getHistoricalY(pointerIndex, history)) + offsetY
-            val pressure = if (history == null) event.getPressure(pointerIndex)
+            val pressure = if (event.getToolType(pointerIndex) != MotionEvent.TOOL_TYPE_STYLUS) 1f
+                else if (history == null) event.getPressure(pointerIndex)
                 else event.getHistoricalPressure(pointerIndex, history)
             val time = if (history == null) event.eventTime else event.getHistoricalEventTime(history)
             val record = mapOf<String, Any?>(
@@ -219,14 +291,14 @@ class MainActivity : FlutterActivity() {
             if (future != null) {
                 val pointer = future.findPointerIndex(activePointer!!)
                 if (pointer >= 0) {
+                    val pressure = points.lastOrNull()?.pressure ?: 1f
                     points.lastOrNull()?.let { predicted.add(it) }
                     for (history in 0 until future.historySize) {
                         predicted.add(Point(future.getHistoricalX(pointer, history) + offsetX,
-                            future.getHistoricalY(pointer, history) + offsetY,
-                            future.getHistoricalPressure(pointer, history)))
+                            future.getHistoricalY(pointer, history) + offsetY, pressure))
                     }
                     predicted.add(Point(future.getX(pointer) + offsetX,
-                        future.getY(pointer) + offsetY, future.getPressure(pointer)))
+                        future.getY(pointer) + offsetY, pressure))
                 }
                 future.recycle()
             }

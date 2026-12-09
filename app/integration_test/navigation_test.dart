@@ -1,0 +1,187 @@
+import 'dart:io';
+
+import 'package:canvelis/main.dart';
+import 'package:canvelis/previews.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/trash_store.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+
+Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    await tester.pump(const Duration(milliseconds: 25));
+  }
+}
+
+Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 120 && finder.evaluate().isNotEmpty; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    await tester.pump(const Duration(milliseconds: 25));
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 60));
+  }
+}
+
+Future<void> _drawStroke(WidgetTester tester, Offset from, Offset to) async {
+  final gesture = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.moveTo(to);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.up();
+  await tester.pump(const Duration(milliseconds: 16));
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async => RustLib.init());
+
+  late Directory root;
+  late Directory canvasRoot;
+  late Directory settingsDir;
+  late Directory cacheDir;
+  late Directory journalDir;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('canvelis-nav-int-');
+    canvasRoot = Directory('${root.path}/Canvases')..createSync();
+    settingsDir = Directory('${root.path}/settings')..createSync();
+    cacheDir = Directory('${root.path}/cache')..createSync();
+    journalDir = Directory('${root.path}/journal')..createSync();
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+  });
+
+  tearDown(() async {
+    if (root.existsSync()) await root.delete(recursive: true);
+  });
+
+  testWidgets(
+      'minimap tap/slide/expand, bookmarks, Fit all, Return, Options, locks, and 4 sizes work in Linux app',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1180, 820);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = SettingsStore(directory: settingsDir.path);
+    final trashStore = TrashStore();
+    final settings = DeviceSettings(canvasFolder: canvasRoot.path, penPopupShown: true);
+    await store.save(settings);
+
+    await tester.pumpWidget(CanvelisApp(
+      initialSettings: settings,
+      settingsStore: store,
+      previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+      trashStore: trashStore,
+      journalDirectory: journalDir.path,
+    ));
+    await _pumpUntilFound(tester, find.byTooltip('New canvas'));
+
+    await tester.tap(find.byTooltip('New canvas'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await _settle(tester);
+
+    await _drawStroke(tester, const Offset(480, 320), const Offset(700, 320));
+    expect(core.canUndo(), isTrue);
+
+    final surface = find.byKey(const ValueKey('minimap-surface'));
+    expect(surface, findsOneWidget);
+    final mmRect = tester.getRect(surface);
+    final slide = await tester.startGesture(
+      mmRect.centerRight - const Offset(30, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    await slide.moveTo(mmRect.bottomRight - const Offset(16, 16));
+    await tester.pump(const Duration(milliseconds: 24));
+    await slide.up();
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('minimap-return-chip')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('Add bookmark'));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('bookmark-name-field')));
+    await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Lecture 1');
+    await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
+    await _pumpUntilFound(tester, find.text('Lecture 1'));
+    await tester.tap(find.byTooltip('Close'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('bookmark-name-field')));
+
+    await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('minimap-expanded-card')));
+    expect(find.text('Lecture 1'), findsOneWidget);
+    await tester.tap(find.text('Fit all'));
+    await _settle(tester);
+    await tester.tap(find.text('Lecture 1'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('minimap-expanded-card')));
+
+    await tester.tap(find.byTooltip('Back'));
+    await _pumpUntilGone(tester, find.byType(CanvasScreen));
+    await _pumpUntilFound(tester, find.text('Untitled canvas'));
+    await tester.tap(find.text('Untitled canvas'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await _settle(tester);
+    expect(core.bookmarks().map((b) => b.name), ['Lecture 1']);
+
+    await tester.tap(find.byTooltip('More'));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector')));
+    await tester.tap(find.text('Lock zoom'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.text('Lock pan'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.byTooltip('Close'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
+
+    expect(find.text('View locked'), findsOneWidget);
+    await tester.tap(find.text('Unlock'));
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('view-lock-pill')));
+
+    for (final size in const [
+      Size(375, 740),
+      Size(820, 1180),
+      Size(1180, 820),
+      Size(1440, 900),
+    ]) {
+      tester.view.physicalSize = size;
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'Canvas at $size');
+
+      final dockRect = tester.getRect(find.byType(CanvasDock));
+      final mmCardRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
+      expect(mmCardRect.overlaps(dockRect), isFalse, reason: 'Overlap at $size');
+      expect(mmCardRect.right <= size.width && mmCardRect.bottom <= size.height, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('minimap-expand')));
+      await _pumpUntilFound(tester, find.byKey(const ValueKey('minimap-expanded-card')));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'Expanded map at $size');
+      await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
+      await _pumpUntilGone(tester, find.byKey(const ValueKey('minimap-expanded-card')));
+    }
+
+    await tester.tap(find.byTooltip('More'));
+    await _pumpUntilFound(tester, find.text('Show minimap'));
+    await tester.tap(find.text('Show minimap'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+    expect(find.byKey(const ValueKey('minimap-card')), findsNothing);
+    expect((await store.load()).minimapVisible, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

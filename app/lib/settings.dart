@@ -1,0 +1,817 @@
+import 'dart:convert';
+import 'dart:developer' as developer;
+import 'dart:typed_data';
+
+import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'src/rust/api.dart' as core;
+import 'src/rust/canvas_file.dart';
+
+enum ToolPosition { left, right, top, bottom }
+
+/// The app theme the user picked. [system] follows the device.
+enum ThemeChoice { system, light, dark }
+
+/// A canvas in the Desk's Recent row: its canvas ID and its path relative to the canvas folder.
+class RecentCanvas {
+  const RecentCanvas({required this.id, required this.path});
+
+  final String id;
+  final String path;
+
+  static const maxEntries = 8;
+
+  Map<String, Object?> toJson() => {'id': id, 'path': path};
+
+  static RecentCanvas? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final path = raw['path'];
+    if (id is! String || id.isEmpty || path is! String || path.isEmpty) return null;
+    return RecentCanvas(id: id, path: path);
+  }
+
+  @override
+  bool operator ==(Object other) => other is RecentCanvas && other.id == id && other.path == path;
+
+  @override
+  int get hashCode => Object.hash(id, path);
+}
+
+/// What happens where highlighter strokes overlap: they blend into one even tint, or each
+/// stroke adds its own tint, like real markers. One stroke never darkens itself.
+enum HighlighterOverlap {
+  blend('Blend together'),
+  darken('Get darker');
+
+  const HighlighterOverlap(this.label);
+
+  final String label;
+}
+
+/// The colors and sizes offered for one drawing tool.
+class BrushPresets {
+  const BrushPresets({
+    required this.name,
+    required this.isHighlighter,
+    required this.colors,
+    required this.sizes,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.defaultColor,
+    required this.defaultWidth,
+  });
+
+  final String name;
+  final bool isHighlighter;
+  final List<(String, int)> colors;
+  final List<double> sizes;
+  final double minWidth;
+  final double maxWidth;
+  final int defaultColor;
+  final double defaultWidth;
+
+  String colorName(int color) {
+    for (final (name, value) in colors) {
+      if (value == color) return name;
+    }
+    return 'Custom';
+  }
+
+  int readColor(Object? raw) =>
+      raw is int && colors.any((entry) => entry.$2 == raw) ? raw : defaultColor;
+
+  double readWidth(Object? raw) =>
+      raw is num && raw.isFinite ? raw.toDouble().clamp(minWidth, maxWidth) : defaultWidth;
+}
+
+abstract final class DrawingPresets {
+  static const darkInk = 0xFF202020;
+  static const whiteInk = 0xFFF5F5F7;
+  static const penWidth = 3.0;
+  static const yellow = 0xFFF5C518;
+  static const highlighterWidth = 20.0;
+
+  static const pen = BrushPresets(
+    name: 'Pen',
+    isHighlighter: false,
+    colors: [
+      ('Dark ink', darkInk),
+      ('Blue', 0xFF1E64E8),
+      ('Red', 0xFFD93025),
+      ('Green', 0xFF188038),
+      ('Purple', 0xFF7E3AF2),
+      ('Orange', 0xFFE65100),
+      ('White', whiteInk),
+    ],
+    sizes: [1.5, 3.0, 5.0, 8.0],
+    minWidth: 1.0,
+    maxWidth: 16.0,
+    defaultColor: darkInk,
+    defaultWidth: penWidth,
+  );
+
+  static const highlighter = BrushPresets(
+    name: 'Highlighter',
+    isHighlighter: true,
+    colors: [
+      ('Yellow', yellow),
+      ('Green', 0xFF34C759),
+      ('Blue', 0xFF38BDF8),
+      ('Pink', 0xFFF472B6),
+      ('Orange', 0xFFFB923C),
+    ],
+    sizes: [12.0, 20.0, 28.0, 40.0],
+    minWidth: 8.0,
+    maxWidth: 48.0,
+    defaultColor: yellow,
+    defaultWidth: highlighterWidth,
+  );
+}
+
+enum PageSizePreset {
+  a5('A5', 148.0, 210.0, false),
+  a4('A4', 210.0, 297.0, false),
+  a3('A3', 297.0, 420.0, false),
+  a2('A2', 420.0, 594.0, false),
+  a1('A1', 594.0, 841.0, false),
+  letter('Letter', 215.9, 279.4, false),
+  legal('Legal', 215.9, 355.6, false),
+  slide16x9('Slide 16:9', 190.5, 338.67, true),
+  slide4x3('Slide 4:3', 190.5, 254.0, true),
+  custom('Custom', 210.0, 297.0, false);
+
+  const PageSizePreset(this.label, this.shortMm, this.longMm, this.defaultLandscape);
+
+  final String label;
+  final double shortMm;
+  final double longMm;
+  final bool defaultLandscape;
+}
+
+(double widthMm, double heightMm) resolvePageSizeMm(
+  PageSizePreset preset, {
+  required bool landscape,
+  required double customWidthMm,
+  required double customHeightMm,
+}) {
+  if (preset == PageSizePreset.custom) {
+    final w = customWidthMm.isFinite ? customWidthMm.clamp(50.0, 2000.0) : 210.0;
+    final h = customHeightMm.isFinite ? customHeightMm.clamp(50.0, 2000.0) : 297.0;
+    return (w, h);
+  }
+  return landscape ? (preset.longMm, preset.shortMm) : (preset.shortMm, preset.longMm);
+}
+
+String describePageDimensions(double widthMm, double heightMm) {
+  final w = widthMm.isFinite ? widthMm : 210.0;
+  final h = heightMm.isFinite ? heightMm : 297.0;
+  final orientation = w > h + 0.5 ? 'Landscape' : 'Portrait';
+  for (final preset in PageSizePreset.values) {
+    if (preset == PageSizePreset.custom) continue;
+    final matchPortrait = (w - preset.shortMm).abs() <= 0.8 && (h - preset.longMm).abs() <= 0.8;
+    final matchLandscape = (w - preset.longMm).abs() <= 0.8 && (h - preset.shortMm).abs() <= 0.8;
+    if (matchPortrait || matchLandscape) {
+      return '${preset.label} $orientation (${w.round()} × ${h.round()} mm)';
+    }
+  }
+  return 'Custom (${w.round()} × ${h.round()} mm)';
+}
+
+abstract final class PaperPalette {
+  static const darkCharcoal = 0xFF23262E;
+
+  static const List<(String, int)> colors = [
+    ('White', 0xFFFFFFFF),
+    ('Warm cream', 0xFFFDF6E3),
+    ('Soft gray', 0xFFF2F4F7),
+    ('Pale blue', 0xFFEEF4FF),
+    ('Pale green', 0xFFEEF7EE),
+    ('Dark charcoal', darkCharcoal),
+  ];
+
+  static const List<(String, int)> lineColors = [
+    ('Slate', 0xFFCBD5E1),
+    ('Graphite', 0xFF64748B),
+    ('Indigo', 0xFF6366F1),
+    ('Teal', 0xFF14B8A6),
+    ('Coral', 0xFFEF4444),
+    ('Light chalk', 0xFFE2E8F0),
+  ];
+
+  static const defaultPaperSpec = core.PaperSpecOut(
+    pattern: core.PaperPattern.blank,
+    paperColor: 0xFFFFFFFF,
+    basePattern: core.PaperPattern.grid,
+    spacingMm: 8.0,
+    marginEnabled: false,
+    marginMm: 25.0,
+    lineColor: 0xFFCBD5E1,
+    imageCoverFit: false,
+  );
+
+  static const noCover = core.CoverSpecOut(
+    hasCover: false,
+    showTitle: false,
+  );
+}
+
+class CanvasSetupDefaults {
+  const CanvasSetupDefaults({
+    this.spaceKind = core.SpaceKind.pages,
+    this.pagePreset = PageSizePreset.a4,
+    this.customWidthMm = 210.0,
+    this.customHeightMm = 297.0,
+    this.landscape = false,
+    this.paperPattern = core.PaperPattern.blank,
+    this.paperColor = 0xFFFFFFFF,
+    this.customBasePattern = core.PaperPattern.grid,
+    this.customSpacingMm = 8.0,
+    this.customMarginEnabled = false,
+    this.customMarginMm = 25.0,
+    this.customLineColor = 0xFFCBD5E1,
+    this.coverDesignId,
+    this.coverShowTitle = true,
+    this.infiniteZoom = false,
+  });
+
+  final core.SpaceKind spaceKind;
+  final PageSizePreset pagePreset;
+  final double customWidthMm;
+  final double customHeightMm;
+  final bool landscape;
+  final core.PaperPattern paperPattern;
+  final int paperColor;
+  final core.PaperPattern customBasePattern;
+  final double customSpacingMm;
+  final bool customMarginEnabled;
+  final double customMarginMm;
+  final int customLineColor;
+  final int? coverDesignId;
+  final bool coverShowTitle;
+  final bool infiniteZoom;
+
+  CanvasSetupDefaults copyWith({
+    core.SpaceKind? spaceKind,
+    PageSizePreset? pagePreset,
+    double? customWidthMm,
+    double? customHeightMm,
+    bool? landscape,
+    core.PaperPattern? paperPattern,
+    int? paperColor,
+    core.PaperPattern? customBasePattern,
+    double? customSpacingMm,
+    bool? customMarginEnabled,
+    double? customMarginMm,
+    int? customLineColor,
+    int? coverDesignId,
+    bool clearCoverDesign = false,
+    bool? coverShowTitle,
+    bool? infiniteZoom,
+  }) => CanvasSetupDefaults(
+    spaceKind: spaceKind ?? this.spaceKind,
+    pagePreset: pagePreset ?? this.pagePreset,
+    customWidthMm: customWidthMm ?? this.customWidthMm,
+    customHeightMm: customHeightMm ?? this.customHeightMm,
+    landscape: landscape ?? this.landscape,
+    paperPattern: paperPattern ?? this.paperPattern,
+    paperColor: paperColor ?? this.paperColor,
+    customBasePattern: customBasePattern ?? this.customBasePattern,
+    customSpacingMm: customSpacingMm ?? this.customSpacingMm,
+    customMarginEnabled: customMarginEnabled ?? this.customMarginEnabled,
+    customMarginMm: customMarginMm ?? this.customMarginMm,
+    customLineColor: customLineColor ?? this.customLineColor,
+    coverDesignId: clearCoverDesign ? null : (coverDesignId ?? this.coverDesignId),
+    coverShowTitle: coverShowTitle ?? this.coverShowTitle,
+    infiniteZoom: infiniteZoom ?? this.infiniteZoom,
+  );
+
+  core.PaperSpecOut toPaperSpec() => core.PaperSpecOut(
+    pattern: paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
+    paperColor: paperColor,
+    basePattern: customBasePattern,
+    spacingMm: customSpacingMm.clamp(3.0, 25.0),
+    marginEnabled: customMarginEnabled,
+    marginMm: customMarginMm.clamp(10.0, 60.0),
+    lineColor: customLineColor,
+    imageCoverFit: false,
+  );
+
+  core.NewCanvasConfig toNewCanvasConfig() {
+    final (wMm, hMm) = resolvePageSizeMm(
+      pagePreset,
+      landscape: landscape,
+      customWidthMm: customWidthMm,
+      customHeightMm: customHeightMm,
+    );
+    final cover = spaceKind == core.SpaceKind.pages && coverDesignId != null
+        ? core.CoverSpecOut(
+            hasCover: true,
+            builtInDesign: coverDesignId,
+            showTitle: coverShowTitle,
+          )
+        : PaperPalette.noCover;
+    return core.NewCanvasConfig(
+      spaceKind: spaceKind,
+      pageWidthMm: wMm,
+      pageHeightMm: hMm,
+      infiniteZoom: infiniteZoom,
+      defaultPaper: toPaperSpec(),
+      cover: cover,
+      assets: const [],
+    );
+  }
+
+  String shortSummary() {
+    final patternName = switch (paperPattern) {
+      core.PaperPattern.blank => 'Blank',
+      core.PaperPattern.lined => 'Lined',
+      core.PaperPattern.grid => 'Grid',
+      core.PaperPattern.dotted => 'Dotted',
+      core.PaperPattern.cornell => 'Cornell',
+      core.PaperPattern.music => 'Music',
+      core.PaperPattern.customPattern => 'Custom',
+      core.PaperPattern.customImage => 'Blank',
+    };
+    if (spaceKind == core.SpaceKind.infinite) {
+      return 'Infinite · $patternName';
+    }
+    final sizePart = pagePreset == PageSizePreset.custom
+        ? '${customWidthMm.round()}×${customHeightMm.round()}'
+        : '${pagePreset.label}${landscape ? ' wide' : ''}';
+    return '$sizePart · $patternName';
+  }
+
+  Map<String, Object?> toJson() => {
+    'spaceKind': spaceKind.name,
+    'pagePreset': pagePreset.name,
+    'customWidthMm': customWidthMm,
+    'customHeightMm': customHeightMm,
+    'landscape': landscape,
+    'paperPattern': (paperPattern == core.PaperPattern.customImage
+            ? core.PaperPattern.blank
+            : paperPattern)
+        .name,
+    'paperColor': paperColor,
+    'customBasePattern': customBasePattern.name,
+    'customSpacingMm': customSpacingMm,
+    'customMarginEnabled': customMarginEnabled,
+    'customMarginMm': customMarginMm,
+    'customLineColor': customLineColor,
+    'coverDesignId': coverDesignId,
+    'coverShowTitle': coverShowTitle,
+    'infiniteZoom': infiniteZoom,
+  };
+
+  factory CanvasSetupDefaults.fromJson(Object? raw) {
+    if (raw is! Map) return const CanvasSetupDefaults();
+    final spaceKind = core.SpaceKind.values.asNameMap()[raw['spaceKind']] ?? core.SpaceKind.pages;
+    final pagePreset = PageSizePreset.values.asNameMap()[raw['pagePreset']] ?? PageSizePreset.a4;
+    final rawW = raw['customWidthMm'];
+    final rawH = raw['customHeightMm'];
+    final customWidthMm = rawW is num && rawW.isFinite ? rawW.toDouble().clamp(50.0, 2000.0) : 210.0;
+    final customHeightMm = rawH is num && rawH.isFinite ? rawH.toDouble().clamp(50.0, 2000.0) : 297.0;
+    final landscape = raw['landscape'] is bool ? raw['landscape'] as bool : false;
+    var paperPattern =
+        core.PaperPattern.values.asNameMap()[raw['paperPattern']] ?? core.PaperPattern.blank;
+    if (paperPattern == core.PaperPattern.customImage) {
+      paperPattern = core.PaperPattern.blank;
+    }
+    final rawColor = raw['paperColor'];
+    final paperColor = rawColor is int && PaperPalette.colors.any((c) => c.$2 == rawColor)
+        ? rawColor
+        : 0xFFFFFFFF;
+    var basePattern =
+        core.PaperPattern.values.asNameMap()[raw['customBasePattern']] ?? core.PaperPattern.grid;
+    if (basePattern != core.PaperPattern.lined &&
+        basePattern != core.PaperPattern.grid &&
+        basePattern != core.PaperPattern.dotted) {
+      basePattern = core.PaperPattern.grid;
+    }
+    final rawSpacing = raw['customSpacingMm'];
+    final customSpacingMm =
+        rawSpacing is num && rawSpacing.isFinite ? rawSpacing.toDouble().clamp(3.0, 25.0) : 8.0;
+    final customMarginEnabled =
+        raw['customMarginEnabled'] is bool ? raw['customMarginEnabled'] as bool : false;
+    final rawMargin = raw['customMarginMm'];
+    final customMarginMm =
+        rawMargin is num && rawMargin.isFinite ? rawMargin.toDouble().clamp(10.0, 60.0) : 25.0;
+    final rawLine = raw['customLineColor'];
+    final customLineColor = rawLine is int ? rawLine : 0xFFCBD5E1;
+    final rawCover = raw['coverDesignId'];
+    final coverDesignId = rawCover is int && rawCover >= 0 && rawCover < 7 ? rawCover : null;
+    final coverShowTitle = raw['coverShowTitle'] is bool ? raw['coverShowTitle'] as bool : true;
+    final infiniteZoom = raw['infiniteZoom'] is bool ? raw['infiniteZoom'] as bool : false;
+    return CanvasSetupDefaults(
+      spaceKind: spaceKind,
+      pagePreset: pagePreset,
+      customWidthMm: customWidthMm,
+      customHeightMm: customHeightMm,
+      landscape: landscape,
+      paperPattern: paperPattern,
+      paperColor: paperColor,
+      customBasePattern: basePattern,
+      customSpacingMm: customSpacingMm,
+      customMarginEnabled: customMarginEnabled,
+      customMarginMm: customMarginMm,
+      customLineColor: customLineColor,
+      coverDesignId: coverDesignId,
+      coverShowTitle: coverShowTitle,
+      infiniteZoom: infiniteZoom,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CanvasSetupDefaults &&
+          runtimeType == other.runtimeType &&
+          spaceKind == other.spaceKind &&
+          pagePreset == other.pagePreset &&
+          customWidthMm == other.customWidthMm &&
+          customHeightMm == other.customHeightMm &&
+          landscape == other.landscape &&
+          paperPattern == other.paperPattern &&
+          paperColor == other.paperColor &&
+          customBasePattern == other.customBasePattern &&
+          customSpacingMm == other.customSpacingMm &&
+          customMarginEnabled == other.customMarginEnabled &&
+          customMarginMm == other.customMarginMm &&
+          customLineColor == other.customLineColor &&
+          coverDesignId == other.coverDesignId &&
+          coverShowTitle == other.coverShowTitle &&
+          infiniteZoom == other.infiniteZoom;
+
+  @override
+  int get hashCode => Object.hash(
+    spaceKind,
+    pagePreset,
+    customWidthMm,
+    customHeightMm,
+    landscape,
+    paperPattern,
+    paperColor,
+    customBasePattern,
+    customSpacingMm,
+    customMarginEnabled,
+    customMarginMm,
+    customLineColor,
+    coverDesignId,
+    coverShowTitle,
+    infiniteZoom,
+  );
+}
+
+String canvasIdToHex(List<int> bytes) {
+  final out = StringBuffer();
+  for (final byte in bytes) {
+    out.write(byte.toRadixString(16).padLeft(2, '0'));
+  }
+  return out.toString();
+}
+
+class DeviceSettings {
+  const DeviceSettings({
+    this.canvasFolder,
+    this.defaultToolPosition,
+    this.palmRejection = true,
+    this.fingerToPan = true,
+    this.penPopupShown = false,
+    this.perCanvasPositions = const {},
+    this.penColor = DrawingPresets.darkInk,
+    this.penWidth = DrawingPresets.penWidth,
+    this.highlighterColor = DrawingPresets.yellow,
+    this.highlighterWidth = DrawingPresets.highlighterWidth,
+    this.highlighterOverlap = HighlighterOverlap.blend,
+    this.selectMode = core.SelectMode.lasso,
+    this.minimapVisible = true,
+    this.autoUpdate = true,
+    this.setupDefaults = const CanvasSetupDefaults(),
+    this.themeChoice = ThemeChoice.system,
+    this.recent = const [],
+    this.seenHints = const {},
+  });
+
+  final String? canvasFolder;
+  final ToolPosition? defaultToolPosition;
+  final bool palmRejection;
+  final bool fingerToPan;
+  final bool penPopupShown;
+  final Map<String, ToolPosition> perCanvasPositions;
+  final int penColor;
+  final double penWidth;
+  final int highlighterColor;
+  final double highlighterWidth;
+  final HighlighterOverlap highlighterOverlap;
+  final core.SelectMode selectMode;
+  final bool minimapVisible;
+
+  /// Download updates in the background and install them when the app closes; off means ask first.
+  final bool autoUpdate;
+  final CanvasSetupDefaults setupDefaults;
+  final ThemeChoice themeChoice;
+
+  /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID. Paths are
+  /// relative to [canvasFolder], so changing the folder through [copyWith] clears the list.
+  final List<RecentCanvas> recent;
+
+  /// One-time hints the user has already dismissed, such as `inkRing` and `pinchExit`.
+  final Set<String> seenHints;
+
+  static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
+
+  /// Moves or inserts [entry] at the front of [recent], dropping the oldest past the cap.
+  DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
+    entry,
+    ...recent.where((r) => r.id != entry.id),
+  ].take(RecentCanvas.maxEntries)));
+
+  ToolPosition effectiveDefaultPosition(double width) =>
+      defaultToolPosition ?? defaultPositionForWidth(width);
+
+  ToolPosition effectivePosition({required String? canvasIdHex, required double width}) {
+    if (canvasIdHex != null) {
+      final override = perCanvasPositions[canvasIdHex];
+      if (override != null) return override;
+    }
+    return effectiveDefaultPosition(width);
+  }
+
+  DeviceSettings copyWith({
+    String? canvasFolder,
+    bool clearCanvasFolder = false,
+    ToolPosition? defaultToolPosition,
+    bool clearDefaultToolPosition = false,
+    bool? palmRejection,
+    bool? fingerToPan,
+    bool? penPopupShown,
+    Map<String, ToolPosition>? perCanvasPositions,
+    int? penColor,
+    double? penWidth,
+    int? highlighterColor,
+    double? highlighterWidth,
+    HighlighterOverlap? highlighterOverlap,
+    core.SelectMode? selectMode,
+    bool? minimapVisible,
+    bool? autoUpdate,
+    CanvasSetupDefaults? setupDefaults,
+    ThemeChoice? themeChoice,
+    List<RecentCanvas>? recent,
+    Set<String>? seenHints,
+  }) => DeviceSettings(
+    canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
+    defaultToolPosition: clearDefaultToolPosition
+        ? null
+        : (defaultToolPosition ?? this.defaultToolPosition),
+    palmRejection: palmRejection ?? this.palmRejection,
+    fingerToPan: fingerToPan ?? this.fingerToPan,
+    penPopupShown: penPopupShown ?? this.penPopupShown,
+    perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
+    penColor: penColor ?? this.penColor,
+    penWidth: penWidth ?? this.penWidth,
+    highlighterColor: highlighterColor ?? this.highlighterColor,
+    highlighterWidth: highlighterWidth ?? this.highlighterWidth,
+    highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
+    selectMode: selectMode ?? this.selectMode,
+    minimapVisible: minimapVisible ?? this.minimapVisible,
+    autoUpdate: autoUpdate ?? this.autoUpdate,
+    setupDefaults: setupDefaults ?? this.setupDefaults,
+    themeChoice: themeChoice ?? this.themeChoice,
+    recent: recent ??
+        (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
+    seenHints: seenHints ?? this.seenHints,
+  );
+
+  Map<String, Object?> toJson() => {
+    'canvasFolder': canvasFolder,
+    'defaultToolPosition': defaultToolPosition?.name,
+    'palmRejection': palmRejection,
+    'fingerToPan': fingerToPan,
+    'penPopupShown': penPopupShown,
+    'perCanvasPositions': {
+      for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
+    },
+    'penColor': penColor,
+    'penWidth': penWidth,
+    'highlighterColor': highlighterColor,
+    'highlighterWidth': highlighterWidth,
+    'highlighterOverlap': highlighterOverlap.name,
+    'selectMode': selectMode.name,
+    'minimapVisible': minimapVisible,
+    'autoUpdate': autoUpdate,
+    'setupDefaults': setupDefaults.toJson(),
+    'themeMode': themeChoice.name,
+    'recent': [for (final entry in recent) entry.toJson()],
+    'seenHints': [...seenHints],
+  };
+
+  static ToolPosition? _parsePosition(Object? raw) {
+    if (raw is! String) return null;
+    for (final pos in ToolPosition.values) {
+      if (pos.name == raw) return pos;
+    }
+    return null;
+  }
+
+  static List<RecentCanvas> _parseRecent(Object? raw) {
+    if (raw is! List) return const [];
+    final seen = <String>{};
+    final out = <RecentCanvas>[];
+    for (final item in raw) {
+      final entry = RecentCanvas.fromJson(item);
+      if (entry == null || !seen.add(entry.id)) continue;
+      out.add(entry);
+      if (out.length == RecentCanvas.maxEntries) break;
+    }
+    return List.unmodifiable(out);
+  }
+
+  factory DeviceSettings.fromJson(Map<String, Object?> json) {
+    final rawPositions = json['perCanvasPositions'];
+    final positions = <String, ToolPosition>{};
+    if (rawPositions is Map) {
+      for (final entry in rawPositions.entries) {
+        final key = entry.key;
+        final pos = _parsePosition(entry.value);
+        if (key is String && pos != null) {
+          positions[key] = pos;
+        }
+      }
+    }
+    return DeviceSettings(
+      canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
+      defaultToolPosition: _parsePosition(json['defaultToolPosition']),
+      palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
+      fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
+      penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
+      perCanvasPositions: Map.unmodifiable(positions),
+      penColor: DrawingPresets.pen.readColor(json['penColor']),
+      penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
+      highlighterColor: DrawingPresets.highlighter.readColor(json['highlighterColor']),
+      highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
+      highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
+        HighlighterOverlap.blend,
+      selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
+      minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
+      autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
+      setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
+      themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,
+      recent: _parseRecent(json['recent']),
+      seenHints: json['seenHints'] is List
+          ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
+    );
+  }
+}
+
+class SettingsStore {
+  SettingsStore({String? directory}) : directory = directory ?? platform.dataDirectory();
+
+  final String? directory;
+  CanvasHandle? _handle;
+  bool _corruptOnLoad = false;
+  Future<void> _saveChain = Future.value();
+
+  String? get path => directory == null ? null : '$directory/settings.json';
+  String? get _journalDirectory => directory == null ? null : '$directory/journal';
+
+  Future<DeviceSettings> load() {
+    final run = _saveChain.then((_) => _load());
+    _saveChain = run.then((_) {}, onError: (Object _, StackTrace _) {});
+    return run;
+  }
+
+  Future<DeviceSettings> _load() async {
+    _corruptOnLoad = false;
+    final filePath = path;
+    if (filePath == null) return const DeviceSettings();
+    Uint8List? raw;
+    if (platform.isLinuxCanvasFileSupported) {
+      final journalDir = _journalDirectory;
+      if (journalDir != null) {
+        await core.canvasFileRecover(journalDir: journalDir);
+      }
+      final opened = await core.canvasFileOpen(path: filePath);
+      switch (opened.status) {
+        case core.OpenStatus.notFound:
+          _handle = null;
+          return const DeviceSettings();
+        case core.OpenStatus.denied:
+        case core.OpenStatus.other:
+          developer.log('Reading settings failed; using defaults and keeping file', error: opened.message);
+          _handle = null;
+          return const DeviceSettings();
+        case core.OpenStatus.ok:
+          _handle = opened.handle;
+          raw = opened.bytes;
+      }
+    } else {
+      try {
+        raw = await platform.readFile(filePath);
+      } catch (error, stack) {
+        developer.log('Reading settings failed; using defaults', error: error, stackTrace: stack);
+        return const DeviceSettings();
+      }
+      if (raw == null) return const DeviceSettings();
+    }
+
+    try {
+      final decoded = jsonDecode(utf8.decode(raw));
+      if (decoded is Map<String, Object?>) {
+        return DeviceSettings.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return DeviceSettings.fromJson(decoded.map((k, v) => MapEntry(k.toString(), v)));
+      }
+    } catch (error, stack) {
+      developer.log('Parsing settings failed; using defaults and keeping file', error: error, stackTrace: stack);
+      _handle = null;
+      _corruptOnLoad = true;
+      return const DeviceSettings();
+    }
+    _handle = null;
+    _corruptOnLoad = true;
+    return const DeviceSettings();
+  }
+
+  Future<void> _moveCorruptFileAside(String filePath) async {
+    if (!platform.isLinuxCanvasFileSupported) {
+      await platform.moveCorruptAside(filePath);
+      _corruptOnLoad = false;
+      _handle = null;
+      return;
+    }
+    for (var n = 1; ; n++) {
+      final backupName = n == 1 ? 'settings.json.corrupt' : 'settings.json.corrupt.$n';
+      final out = await core.canvasFileRenamePath(path: filePath, newName: backupName);
+      switch (out.status) {
+        case core.RenameStatus.ok:
+          _corruptOnLoad = false;
+          _handle = null;
+          return;
+        case core.RenameStatus.taken:
+          continue;
+        case core.RenameStatus.invalid:
+        case core.RenameStatus.unsupported:
+        case core.RenameStatus.failed:
+          final probe = await core.canvasFileOpen(path: filePath);
+          if (probe.status == core.OpenStatus.notFound) {
+            _corruptOnLoad = false;
+            _handle = null;
+            return;
+          }
+          throw SettingsSaveException(out.message ?? 'could not move corrupt settings file aside');
+      }
+    }
+  }
+
+  Future<void> save(DeviceSettings settings) {
+    final run = _saveChain.then((_) => _write(settings));
+    _saveChain = run.catchError((Object _, StackTrace _) {});
+    return run;
+  }
+
+  Future<void> _write(DeviceSettings settings) async {
+    final filePath = path;
+    if (filePath == null) return;
+    if (_corruptOnLoad) {
+      await _moveCorruptFileAside(filePath);
+    }
+    final bytes = Uint8List.fromList(utf8.encode('${jsonEncode(settings.toJson())}\n'));
+    if (!platform.isLinuxCanvasFileSupported) {
+      await platform.writeFile(filePath, bytes);
+      return;
+    }
+    final journalDir = _journalDirectory!;
+    await platform.ensureParentDirectory(filePath);
+    final handle = _handle;
+    if (handle == null) {
+      final created = await core.canvasFileCreate(path: filePath, bytes: bytes, journalDir: journalDir);
+      if (created.status == core.CreateStatus.ok) {
+        _handle = created.handle;
+        return;
+      }
+      if (created.status != core.CreateStatus.exists) {
+        throw SettingsSaveException(created.message ?? 'could not create settings file');
+      }
+      final existing = await core.canvasFileOpen(path: filePath);
+      if (existing.status != core.OpenStatus.ok || existing.handle == null) {
+        throw SettingsSaveException(existing.message ?? 'could not open existing settings file');
+      }
+      _handle = existing.handle;
+    }
+    final saved = await core.canvasFileSave(handle: _handle!, bytes: bytes, journalDir: journalDir);
+    if (saved.status != core.SaveStatus.saved) {
+      throw SettingsSaveException(saved.message ?? 'could not save settings (${saved.status.name})');
+    }
+    _handle = saved.handle;
+  }
+}
+
+class SettingsSaveException implements Exception {
+  const SettingsSaveException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SettingsSaveException($message)';
+}
