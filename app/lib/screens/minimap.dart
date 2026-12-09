@@ -20,6 +20,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
     required this.rightInset,
     required this.bottomInset,
     required this.snapshot,
+    required this.infinitePaperColor,
     this.highlighterOverlap = HighlighterOverlap.blend,
     required this.expanded,
     required this.onBeginNavigation,
@@ -65,6 +66,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final double rightInset;
   final double bottomInset;
   final core.MinimapSnapshot snapshot;
+  final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
   final bool expanded;
   final VoidCallback onBeginNavigation;
@@ -181,6 +183,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
           painter: _MinimapPainter(
             tokens: BrandTokens.of(context),
             snapshot: widget.snapshot,
+            infinitePaperColor: widget.infinitePaperColor,
             highlighterOverlap: widget.highlighterOverlap,
             drawPins: drawPins,
             compact: animateBounce,
@@ -500,6 +503,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
 class _MinimapPainter extends CustomPainter {
   const _MinimapPainter({
     required this.snapshot,
+    required this.infinitePaperColor,
     required this.highlighterOverlap,
     required this.drawPins,
     required this.compact,
@@ -508,13 +512,15 @@ class _MinimapPainter extends CustomPainter {
   });
 
   final core.MinimapSnapshot snapshot;
+  final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
   final bool drawPins;
   final bool compact;
   final double viewportAspect;
   final BrandTokens tokens;
 
-  bool _strokeOnDarkPage(double nx, double ny) {
+  bool _strokeOnDarkPaper(double nx, double ny) {
+    if (infinitePaperColor case final color?) return isDarkPaper(color);
     for (final page in snapshot.pageRects) {
       if (nx >= page.left && nx <= page.right && ny >= page.top && ny <= page.bottom) {
         return isDarkPaper(page.paperColor);
@@ -530,7 +536,13 @@ class _MinimapPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
 
-    if (snapshot.pageRects.isNotEmpty) {
+    final paperColor = infinitePaperColor;
+    final overlayInk = paperColor == null
+        ? tokens.ink
+        : isDarkPaper(paperColor) ? Colors.white : Colors.black87;
+    if (paperColor != null) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = Color(paperColor));
+    } else if (snapshot.pageRects.isNotEmpty) {
       canvas.drawRect(Offset.zero & size, Paint()..color = tokens.desk);
       for (final page in snapshot.pageRects) {
         final rect = Rect.fromLTRB(
@@ -580,7 +592,7 @@ class _MinimapPainter extends CustomPainter {
           ..strokeJoin = StrokeJoin.round,
       );
 
-      final dark = stroke.isHighlighter && _strokeOnDarkPage(pts[0], pts[1]);
+      final dark = stroke.isHighlighter && _strokeOnDarkPaper(pts[0], pts[1]);
       if (dark) {
         closeLayer();
         canvas.saveLayer(
@@ -609,9 +621,9 @@ class _MinimapPainter extends CustomPainter {
     closeLayer();
 
     if (drawPins) {
-      final dotFill = Paint()..color = tokens.ink;
+      final dotFill = Paint()..color = overlayInk;
       final dotRing = Paint()
-        ..color = Colors.white
+        ..color = overlayInk == Colors.white ? Colors.black87 : Colors.white
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0;
       for (final pin in snapshot.pins) {
@@ -650,16 +662,15 @@ class _MinimapPainter extends CustomPainter {
       width: vpW,
       height: vpH,
     );
-    canvas.drawRect(
-      vpRect,
-      Paint()..color = tokens.ink.withValues(alpha: 0.08),
-    );
+    if (paperColor == null) {
+      canvas.drawRect(vpRect, Paint()..color = overlayInk.withValues(alpha: 0.08));
+    }
     canvas.drawRect(
       vpRect,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..color = tokens.ink,
+        ..color = overlayInk,
     );
     canvas.restore();
   }
@@ -667,6 +678,7 @@ class _MinimapPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MinimapPainter oldDelegate) =>
       oldDelegate.snapshot.rev != snapshot.rev ||
+      oldDelegate.infinitePaperColor != infinitePaperColor ||
       oldDelegate.highlighterOverlap != highlighterOverlap ||
       oldDelegate.drawPins != drawPins ||
       oldDelegate.tokens != tokens ||

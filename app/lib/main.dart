@@ -2261,6 +2261,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               rightInset: minimapRightInset,
               bottomInset: minimapBottomInset,
               snapshot: snap,
+              infinitePaperColor: frame.infinitePaper?.paperColor,
               highlighterOverlap: _settings.highlighterOverlap,
               expanded: _minimapExpanded,
               onBeginNavigation: () => _beginMinimap(minimapAspect),

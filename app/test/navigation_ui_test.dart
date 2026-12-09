@@ -7,6 +7,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -156,6 +157,52 @@ void main() {
     final reloadedOn = await SettingsStore(directory: temp.path).load();
     expect(reloadedOn.minimapVisible, isTrue);
   });
+
+  testWidgets('both minimap sizes paint the infinite canvas paper color', (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    Finder mapSurface(String key) => find.descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.byType(CustomPaint),
+    );
+
+    for (final (size, paper, outline) in [
+      (const Size(375, 740), 0xFFFDF6E3, Colors.black87),
+      (const Size(820, 1180), 0xFF23262E, Colors.white),
+      (const Size(1440, 900), 0xFFFDF6E3, Colors.black87),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.dark(),
+        home: const CanvasScreen(inkLayer: false),
+      ));
+      expect(core.setPaper(
+        spec: core.PaperSpecOut(
+          pattern: core.PaperPattern.blank,
+          basePattern: core.PaperPattern.blank,
+          paperColor: paper,
+          lineColor: 0xFFB9B9B9,
+          spacingMm: 8,
+          marginEnabled: false,
+          marginMm: 25,
+          imageCoverFit: false,
+        ),
+        allPages: true,
+      ), isNull);
+      await tester.pump();
+      expect(mapSurface('minimap-surface'), paints
+        ..rect(color: Color(paper))
+        ..rect(color: outline, style: PaintingStyle.stroke));
+      await tester.tap(find.byTooltip('Expand canvas map'));
+      await tester.pump();
+      expect(mapSurface('minimap-expanded-surface'), paints
+        ..rect(color: Color(paper))
+        ..rect(color: outline, style: PaintingStyle.stroke));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }));
 
   testWidgets('minimap tap/slide avoid stray ink, bounce on interact, honor reduced motion, and expand',
       (tester) => _onLinux(() async {
