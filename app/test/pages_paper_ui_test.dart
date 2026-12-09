@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;
@@ -122,6 +123,7 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
   }
+  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
@@ -468,7 +470,7 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('tile-page-badge')));
-    expect(find.byKey(const ValueKey('tile-page-badge')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tile-page-badge')), findsWidgets);
 
     await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));

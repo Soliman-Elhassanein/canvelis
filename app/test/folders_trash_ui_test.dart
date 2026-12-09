@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 
 Future<void> _onLinux(Future<void> Function() body) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -30,6 +31,7 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
   }
+  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _settleAnimations(WidgetTester tester) async {

@@ -235,19 +235,17 @@ class _SizeDot extends StatelessWidget {
   }
 }
 
-/// One-time hint next to the dock: "Hold the pen tip to change color and size".
-class InkRingHint extends StatelessWidget {
-  const InkRingHint({super.key, required this.onDismiss});
+/// A one-time hint chip with a dismiss button.
+class OneTimeHint extends StatelessWidget {
+  const OneTimeHint({super.key, required this.text, required this.onDismiss});
 
+  final String text;
   final VoidCallback onDismiss;
-
-  static const text = 'Hold the pen tip to change color and size';
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     return Material(
-      key: const ValueKey('ink-ring-hint'),
       color: t.ink,
       shape: const StadiumBorder(),
       elevation: 3,
@@ -257,12 +255,25 @@ class InkRingHint extends StatelessWidget {
           Flexible(child: Text(text, style: TextStyle(color: t.onInk, fontSize: 13, fontWeight: FontWeight.w500))),
           IconButton(
             tooltip: 'Dismiss hint',
-            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: Icon(Icons.close, size: 18, color: t.onInk),
+            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
+            icon: Icon(Icons.close, size: 18, color: t.onInk, semanticLabel: 'Dismiss hint'),
             onPressed: onDismiss,
           ),
         ]),
       ),
     );
   }
+}
+
+/// One-time hint next to the dock about holding the pen tip.
+class InkRingHint extends StatelessWidget {
+  const InkRingHint({super.key, required this.onDismiss});
+
+  final VoidCallback onDismiss;
+
+  static const text = 'Hold the pen tip to change color and size';
+
+  @override
+  Widget build(BuildContext context) =>
+      OneTimeHint(key: const ValueKey('ink-ring-hint'), text: text, onDismiss: onDismiss);
 }

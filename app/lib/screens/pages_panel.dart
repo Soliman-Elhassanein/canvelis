@@ -517,7 +517,18 @@ class PullToAddPageIndicator extends StatelessWidget {
     super.key,
     required this.overscrollPx,
     this.reducedMotion = false,
+    this.pullLabel = 'Pull further to add page',
+    this.readyLabel = 'Release to add page',
+    this.pullSemantics = 'Pull to add page',
+    this.icon = Icons.add,
+    this.semanticsKey = const ValueKey('pull-to-add-indicator'),
   });
+
+  final String pullLabel;
+  final String readyLabel;
+  final String pullSemantics;
+  final IconData icon;
+  final Key semanticsKey;
 
   /// Fixed overscroll pull distance needed to commit a new page.
   static const double triggerThresholdPx = 96.0;
@@ -535,9 +546,9 @@ class PullToAddPageIndicator extends StatelessWidget {
 
     return IgnorePointer(
       child: Semantics(
-        key: const ValueKey('pull-to-add-indicator'),
+        key: semanticsKey,
         liveRegion: true,
-        label: ready ? 'Release to add page' : 'Pull to add page',
+        label: ready ? readyLabel : pullSemantics,
         excludeSemantics: true,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -553,7 +564,7 @@ class PullToAddPageIndicator extends StatelessWidget {
                 ),
                 child: Center(
                   child: Icon(
-                    Icons.add,
+                    icon,
                     size: 24,
                     color: ready ? BrandTokens.of(context).onInk : BrandTokens.of(context).ink,
                   ),
@@ -571,7 +582,7 @@ class PullToAddPageIndicator extends StatelessWidget {
                 ),
               ),
               child: Text(
-                ready ? 'Release to add page' : 'Pull further to add page',
+                ready ? readyLabel : pullLabel,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,

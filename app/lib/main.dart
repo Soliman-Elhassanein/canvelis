@@ -36,6 +36,7 @@ import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
 import 'theme/brand.dart';
+import 'theme/zoom_route.dart';
 import 'trash_store.dart';
 
 String? launchCanvasPath(List<String> args) =>
@@ -254,6 +255,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
   String? _activeCanvasIdHex;
   int _refreshToken = 0;
 
+  /// Where the open canvas came from on the Desk, so it can zoom out of and back into that sheet.
+  Rect? _zoomOrigin;
+
   @override
   void initState() {
     super.initState();
@@ -407,6 +411,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
           _currentFolder = parentDir;
         }
       });
+      _rememberRecent(path, _activeCanvasIdHex);
     } finally {
       _openingCanvas = false;
     }
@@ -475,7 +480,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         _currentFolder = folderPath;
+        _zoomOrigin = null;
       });
+      _rememberRecent(nextPath, _activeCanvasIdHex);
     } on Exception catch (error) {
       if (mounted) _showMessage("Couldn't create a new canvas: $error");
     } finally {
@@ -544,7 +551,20 @@ class _CanvelisAppState extends State<CanvelisApp> {
       onRootMissing: () {
         if (mounted) setState(() => _rootMissing = true);
       },
+      onZoomOrigin: (rect) => _zoomOrigin = rect,
     );
+  }
+
+  /// Puts an opened canvas at the front of the Desk's Recent row.
+  void _rememberRecent(String path, String? idHex) {
+    final root = _settings.canvasFolder;
+    if (root == null || idHex == null || !CanvasFolder.isInsideRoot(root, File(path).parent.path)) return;
+    final relative = path.substring(root.length).replaceFirst(RegExp(r'^[/\\]+'), '');
+    if (relative.isEmpty) return;
+    final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
+    unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {
+      developer.log('Saving the recent list failed', error: error, stackTrace: stack);
+    }));
   }
 
   @override
@@ -560,7 +580,11 @@ class _CanvelisAppState extends State<CanvelisApp> {
         ThemeChoice.light => ThemeMode.light,
         ThemeChoice.dark => ThemeMode.dark,
       },
-      home: _buildHome(),
+      home: ZoomSwitcher(
+        origin: _zoomOrigin,
+        zooms: (screen) => screen is CanvasScreen,
+        child: _buildHome(),
+      ),
     );
   }
 }
@@ -653,6 +677,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   Timer? _longPress;
   Offset? _pressAt;
   final _stackKey = GlobalKey();
+  final _screenFocus = FocusNode(debugLabel: 'canvas');
 
   /// The open inspector section, or null when it's closed.
   InspectorSection? _inspector;
@@ -699,6 +724,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void initState() {
     super.initState();
+    // Take the keyboard from the screen this one replaces, so shortcuts work right away.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _screenFocus.requestFocus();
+    });
     core.invalidateTiles();
     final spaceInfo = core.canvasSpaceInfo();
     _spaceKind = spaceInfo.spaceKind;
@@ -723,6 +752,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _onFirstPenLift,
       onPanEnd: _handlePanEnd,
+      onPinch: _trackPinchExit,
       onPanCancel: () => _pullOverscrollPx = 0.0,
     );
     core.setTool(tool: _tool);
@@ -1532,6 +1562,49 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
+  /// Extra pinch-out travel past the lowest zoom; at 96 px, letting go returns to the Desk.
+  double _exitOverscrollPx = 0;
+
+  bool get _pinchExitAllowed => widget.onBack != null && !_lockZoom && core.zoomGauge().minLog10 != null;
+
+  void _trackPinchExit(double oldDistance, double newDistance) {
+    if (!_pinchExitAllowed) return;
+    final shrink = oldDistance - newDistance;
+    if (shrink > 0 && core.zoomGauge().atMin) {
+      _exitOverscrollPx += shrink;
+    } else if (shrink < 0 && _exitOverscrollPx > 0) {
+      _exitOverscrollPx = math.max(0, _exitOverscrollPx + shrink);
+    }
+  }
+
+  void _finishPinchExit(List<InputSample> samples) {
+    if (_exitOverscrollPx <= 0 || _input.touching) return;
+    if (!samples.any((s) => s.device == InputDevice.touch &&
+        (s.kind == InputKind.up || s.kind == InputKind.cancel))) {
+      return;
+    }
+    final leave = _exitOverscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
+    _exitOverscrollPx = 0;
+    if (leave) {
+      _dismissPinchExitHint();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_handleBack());
+      });
+    }
+  }
+
+  late bool _pinchExitHint = widget.onUpdateSettings != null && !_settings.seenHints.contains('pinchExit');
+
+  void _dismissPinchExitHint() {
+    if (!_pinchExitHint) return;
+    final next = _settings.copyWith(seenHints: {..._settings.seenHints, 'pinchExit'});
+    setState(() {
+      _pinchExitHint = false;
+      _settings = next;
+    });
+    unawaited(_persistSettings(next));
+  }
+
   bool get _brushTool => _tool == core.Tool.draw || _tool == core.Tool.highlight;
 
   void _openInkRing(Offset at, {int? stylusPointer}) {
@@ -1616,6 +1689,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _quietTimer?.cancel();
     _ringHold?.cancel();
     _quiet.dispose();
+    _screenFocus.dispose();
     if (_brushSaveTimer?.isActive ?? false) {
       _brushSaveTimer!.cancel();
       _saveBrushes();
@@ -1639,7 +1713,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   Widget build(BuildContext context) {
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(autofocus: true, child: Scaffold(
+    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _screenFocus, autofocus: true, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final cutoffUs = _records.nowUs();
@@ -1675,6 +1749,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         }
         inputWatch.stop();
         _trackQuiet(samples, gestures);
+        _finishPinchExit(samples);
         coreWatch.start();
         final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
@@ -1970,6 +2045,33 @@ class _CanvasScreenState extends State<CanvasScreen>
               },
             )),
           ),
+          if (_exitOverscrollPx > 2.0)
+            Positioned.fill(
+              child: Center(
+                child: PullToAddPageIndicator(
+                  overscrollPx: _exitOverscrollPx,
+                  reducedMotion: MediaQuery.disableAnimationsOf(context),
+                  pullLabel: 'Pinch further to go to the Desk',
+                  readyLabel: 'Let go to go to the Desk',
+                  pullSemantics: 'Pinch out to go to the Desk',
+                  icon: Icons.grid_view,
+                  semanticsKey: const ValueKey('pinch-exit-indicator'),
+                ),
+              ),
+            ),
+          if (_pinchExitHint && _pinchExitAllowed && core.zoomGauge().atMin && _exitOverscrollPx <= 2.0)
+            Positioned(
+              top: topDockTop + 8,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: _quietLayer(OneTimeHint(
+                  key: const ValueKey('pinch-exit-hint'),
+                  text: 'Pinch out to go back to the Desk',
+                  onDismiss: _dismissPinchExitHint,
+                )),
+              ),
+            ),
           if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),

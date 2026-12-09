@@ -22,9 +22,13 @@ class PreviewResult {
     this.spaceKind = core.SpaceKind.infinite,
     this.pageCount = 0,
     this.hasCover = false,
+    this.aspect = PreviewCache.infiniteAspect,
   });
 
   final PreviewStatus status;
+
+  /// Width over height of the preview image: the page's shape, or the saved view's on Infinite.
+  final double aspect;
   final Uint8List? pngBytes;
   final core.SpaceKind spaceKind;
   final int pageCount;
@@ -35,8 +39,16 @@ class PreviewCache {
   PreviewCache({String? cacheDirectory})
     : _cacheDirectory = cacheDirectory ?? _defaultCacheDirectory();
 
-  static const int widthPx = 96;
-  static const int heightPx = 124;
+  /// The long side of a rendered preview, enough for a 180 px sheet at 2× density.
+  static const int longSidePx = 360;
+
+  /// The saved view the core projects Infinite canvases into (its REF_WIDTH × REF_HEIGHT).
+  static const double infiniteAspect = 96 / 124;
+
+  /// Pixel size of a preview with this width-over-height [aspect].
+  static (int, int) sizeFor(double aspect) => aspect >= 1
+      ? (longSidePx, (longSidePx / aspect).round().clamp(1, longSidePx))
+      : ((longSidePx * aspect).round().clamp(1, longSidePx), longSidePx);
 
   final String? _cacheDirectory;
 
@@ -75,7 +87,7 @@ class PreviewCache {
     final resolvedTitle =
         title ?? CanvasFolder.stripCanvasExtension(canvasPath.split(Platform.pathSeparator).last);
     final key =
-        'v3_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
+        'v4_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
     final cacheFile = cacheDir == null ? null : File('$cacheDir/$key.png');
     final metaFile = cacheDir == null ? null : File('$cacheDir/$key.meta');
@@ -85,17 +97,19 @@ class PreviewCache {
         await metaFile.exists()) {
       try {
         final parts = (await metaFile.readAsString()).trim().split(':');
-        if (parts.length == 3) {
+        if (parts.length == 4) {
           final kind = core.SpaceKind.values.asNameMap()[parts[0]];
           final pageCount = int.tryParse(parts[1]);
           final hasCover = parts[2] == '1';
-          if (kind != null && pageCount != null) {
+          final aspect = double.tryParse(parts[3]);
+          if (kind != null && pageCount != null && aspect != null && aspect > 0) {
             return PreviewResult(
               status: PreviewStatus.ready,
               pngBytes: await cacheFile.readAsBytes(),
               spaceKind: kind,
               pageCount: pageCount,
               hasCover: hasCover,
+              aspect: aspect,
             );
           }
         }
@@ -117,6 +131,9 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.corrupt);
     }
 
+    final aspect = preview.spaceKind == core.SpaceKind.pages && preview.pageWidthMm > 0 && preview.pageHeightMm > 0
+        ? preview.pageWidthMm / preview.pageHeightMm
+        : infiniteAspect;
     final isPlainBlankInfinite = preview.spaceKind == core.SpaceKind.infinite &&
         preview.strokes.isEmpty &&
         preview.paper.pattern == core.PaperPattern.blank &&
@@ -127,16 +144,17 @@ class PreviewCache {
         spaceKind: preview.spaceKind,
         pageCount: preview.pageCount,
         hasCover: preview.cover.hasCover,
+        aspect: aspect,
       );
     }
 
-    final pngBytes = await _renderPng(preview, overlap, resolvedTitle);
+    final pngBytes = await _renderPng(preview, overlap, resolvedTitle, aspect);
     if (cacheFile != null && metaFile != null) {
       try {
         await Directory(cacheDir!).create(recursive: true);
         final tmpMeta = File('${metaFile.path}.tmp');
         await tmpMeta.writeAsString(
-          '${preview.spaceKind.name}:${preview.pageCount}:${preview.cover.hasCover ? 1 : 0}',
+          '${preview.spaceKind.name}:${preview.pageCount}:${preview.cover.hasCover ? 1 : 0}:$aspect',
           flush: true,
         );
         await tmpMeta.rename(metaFile.path);
@@ -151,6 +169,7 @@ class PreviewCache {
       spaceKind: preview.spaceKind,
       pageCount: preview.pageCount,
       hasCover: preview.cover.hasCover,
+      aspect: aspect,
     );
   }
 
@@ -158,7 +177,9 @@ class PreviewCache {
     preview_api.PreviewOut preview,
     HighlighterOverlap overlap,
     String title,
+    double aspect,
   ) async {
+    final (widthPx, heightPx) = sizeFor(aspect);
     final rect = ui.Rect.fromLTWH(0, 0, widthPx.toDouble(), heightPx.toDouble());
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder, rect);
@@ -193,9 +214,9 @@ class PreviewCache {
             canvas,
             rect.size,
             preview.paper,
-            const scene_api.InfinitePatternFrame(
-              coarseSpacingPx: 24,
-              fineSpacingPx: 6,
+            scene_api.InfinitePatternFrame(
+              coarseSpacingPx: 24 * widthPx / 96,
+              fineSpacingPx: 6 * widthPx / 96,
               fineAlpha: 0.35,
               phaseXPx: 4,
               phaseYPx: 4,
@@ -205,6 +226,8 @@ class PreviewCache {
         _paintPreviewStrokes(
           canvas,
           preview.strokes,
+          widthPx: widthPx,
+          heightPx: heightPx,
           overlap: overlap,
           darkPaper: isDarkPaper(preview.paper.paperColor),
         );
@@ -224,6 +247,8 @@ class PreviewCache {
   void _paintPreviewStrokes(
     ui.Canvas canvas,
     List<preview_api.PreviewStroke> strokes, {
+    required int widthPx,
+    required int heightPx,
     required HighlighterOverlap overlap,
     required bool darkPaper,
   }) {

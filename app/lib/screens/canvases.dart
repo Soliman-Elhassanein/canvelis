@@ -13,6 +13,8 @@ import 'folder_picker.dart';
 import 'settings_sheet.dart';
 import 'trash.dart';
 import '../theme/brand.dart';
+import '../theme/endless_sheet.dart';
+import '../theme/wordmark.dart';
 
 /// Lists folders and canvases inside the chosen canvas folder.
 class CanvasesScreen extends StatefulWidget {
@@ -31,7 +33,11 @@ class CanvasesScreen extends StatefulWidget {
     this.trashStore,
     this.initialFolder,
     this.refreshToken = 0,
+    this.onZoomOrigin,
   });
+
+  /// Told where on screen a canvas or folder was tapped, just before it opens, so it can zoom out of it.
+  final ValueChanged<Rect>? onZoomOrigin;
 
   final String rootPath;
   final DeviceSettings settings;
@@ -56,6 +62,7 @@ enum _EntryMenuAction { open, rename, move, copy, delete }
 enum _PhoneOverflowAction { newFolder, openFile, settings }
 
 class _CanvasesScreenState extends State<CanvasesScreen> {
+  final _deskFocus = FocusScopeNode(debugLabel: 'desk');
   late final PreviewCache _previews = widget.previewCache ?? PreviewCache();
   late final TrashStore _trash = widget.trashStore ?? TrashStore();
   late String _currentPath = widget.initialFolder ?? widget.rootPath;
@@ -78,6 +85,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _deskFocus.requestFocus();
+    });
     unawaited(_loadCurrentFolder(showSpinner: true));
   }
 
@@ -85,6 +95,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   void dispose() {
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _deskFocus.dispose();
     super.dispose();
   }
 
@@ -137,7 +148,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         _entries = entries;
         _loading = false;
       });
-      unawaited(_loadPreviews(entries.where((e) => e.kind == FolderEntryKind.canvas).map((e) => e.path), gen));
+      unawaited(_loadPreviews([
+        ...entries.where((e) => e.kind == FolderEntryKind.canvas).map((e) => e.path),
+        for (final r in _recentEntries()) if (!entries.any((e) => e.path == r.path)) r.path,
+      ], gen));
       unawaited(_refreshTrashCount(gen));
       if (_searching) unawaited(_runSearch());
     } on Exception {
@@ -559,9 +573,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         if (_searching) const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
       },
       child: FocusScope(
+        node: _deskFocus,
         autofocus: true,
         child: Scaffold(
-          backgroundColor: BrandTokens.of(context).surface,
+          backgroundColor: BrandTokens.of(context).desk,
           appBar: _searching
               ? _buildSearchAppBar()
               : _buildBrowseAppBar(width, parent, currentLabel),
@@ -581,7 +596,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                 Expanded(
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 960),
+                      constraints: BoxConstraints(maxWidth: _searching ? 960 : 1600),
                       child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(),
                     ),
                   ),
@@ -624,11 +639,18 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to parent folder'),
               onPressed: () => _openFolder(parent),
             ),
-      title: Text(
-        currentLabel,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-      ),
+      titleSpacing: parent == null ? 20 : null,
+      title: parent == null
+          ? const Row(mainAxisSize: MainAxisSize.min, children: [
+              EndlessSheet(size: 30),
+              SizedBox(width: 10),
+              Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Wordmark(size: 28))),
+            ])
+          : Text(
+              currentLabel,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: 'InstrumentSerif', fontSize: 26, color: BrandTokens.of(context).ink),
+            ),
       actions: [
         _HeaderAction(
           icon: Icons.search,
@@ -945,60 +967,168 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     );
   }
 
+  /// Recent canvases that still exist, most recent first. Only shown at the top folder.
+  List<FolderEntry> _recentEntries() {
+    final out = <FolderEntry>[];
+    for (final r in widget.settings.recent) {
+      final path = '${widget.rootPath}${Platform.pathSeparator}${r.path}';
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      out.add(FolderEntry(
+        name: CanvasFolder.basename(path),
+        path: path,
+        kind: FolderEntryKind.canvas,
+        modified: file.statSync().modified,
+      ));
+    }
+    return out;
+  }
+
+  void _openSheet(BuildContext tileContext, FolderEntry entry, PreviewResult? preview) {
+    final box = tileContext.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize) widget.onZoomOrigin?.call(box.localToGlobal(Offset.zero) & box.size);
+    unawaited(_openCanvasOrShowInfo(entry, preview));
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_entries.isEmpty) {
+    final t = BrandTokens.of(context);
+    final atTop = CanvasFolder.parentPath(widget.rootPath, _currentPath) == null;
+    final recent = atTop ? _recentEntries() : const <FolderEntry>[];
+    final folders = _entries.where((e) => e.kind == FolderEntryKind.folder).toList();
+    final canvases = _entries.where((e) => e.kind != FolderEntryKind.folder).toList();
+    if (_entries.isEmpty && recent.isEmpty) {
       return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.draw_outlined, size: 40, color: BrandTokens.of(context).graphite),
-              SizedBox(height: 12),
+              Icon(Icons.draw_outlined, size: 40, color: t.graphite),
+              const SizedBox(height: 12),
               Text(
                 'No canvases here yet',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: BrandTokens.of(context).ink,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink),
               ),
-              SizedBox(height: 6),
+              const SizedBox(height: 6),
               Text(
                 'Tap New canvas to start drawing.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
+                style: TextStyle(fontSize: 14, color: t.graphite),
               ),
             ],
           ),
         ),
       );
     }
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      itemCount: _entries.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final entry = _entries[index];
-        if (entry.kind == FolderEntryKind.folder) {
-          return _FolderRow(
-            entry: entry,
-            onOpen: () => _openFolder(entry.path),
-            onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
-          );
-        }
-        final preview = _previewByPath[entry.path];
-        return _CanvasRow(
-          entry: entry,
-          preview: preview,
-          onTap: () => unawaited(_openCanvasOrShowInfo(entry, preview)),
-          onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
-        );
-      },
+    Widget label(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 1.0, color: t.graphite),
+      ),
+    );
+    const grid = SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: _DeskSheet.maxExtent,
+      childAspectRatio: _DeskSheet.cellAspect,
+      mainAxisSpacing: 20,
+      crossAxisSpacing: 20,
+    );
+    return CustomScrollView(
+      key: const ValueKey('desk'),
+      slivers: [
+        if (recent.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverToBoxAdapter(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                label('Recent'),
+                SizedBox(
+                  key: const ValueKey('desk-recent-row'),
+                  height: _DeskSheet.recentHeight,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: recent.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 20),
+                    itemBuilder: (context, index) {
+                      final entry = recent[index];
+                      final preview = _previewByPath[entry.path];
+                      return SizedBox(
+                        width: _DeskSheet.recentHeight * _DeskSheet.cellAspect,
+                        child: Builder(
+                          builder: (tileContext) => _DeskSheet(
+                            key: ValueKey('desk-recent-${entry.path}'),
+                            entry: entry,
+                            preview: preview,
+                            onTap: () => _openSheet(tileContext, entry, preview),
+                            onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        if (folders.isNotEmpty) ...[
+          SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 16), sliver: SliverToBoxAdapter(child: label('Folders'))),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: _DeskSheet.maxExtent,
+                childAspectRatio: _DeskStack.cellAspect,
+                mainAxisSpacing: 20,
+                crossAxisSpacing: 20,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                childCount: folders.length,
+                (context, index) {
+                  final entry = folders[index];
+                  return _DeskStack(
+                    key: ValueKey('desk-folder-${entry.name}'),
+                    entry: entry,
+                    onOpen: () => _openFolder(entry.path),
+                    onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+        if (canvases.isNotEmpty) ...[
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverToBoxAdapter(child: label(atTop ? 'All canvases' : 'Canvases')),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 112),
+            sliver: SliverGrid(
+              gridDelegate: grid,
+              delegate: SliverChildBuilderDelegate(
+                childCount: canvases.length,
+                (context, index) {
+                  final entry = canvases[index];
+                  final preview = _previewByPath[entry.path];
+                  return Builder(
+                    builder: (tileContext) => _DeskSheet(
+                      key: ValueKey('desk-sheet-${entry.path}'),
+                      entry: entry,
+                      preview: preview,
+                      onTap: () => _openSheet(tileContext, entry, preview),
+                      onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ] else
+          const SliverToBoxAdapter(child: SizedBox(height: 112)),
+      ],
     );
   }
 }
@@ -1596,7 +1726,7 @@ class _SplitCreateFab extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Setup',
+                          'Paper…',
                           style: TextStyle(
                             color: BrandTokens.of(context).onInk,
                             fontSize: 13,
@@ -1712,6 +1842,292 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
           child: Text(widget.confirmLabel),
         ),
       ],
+    );
+  }
+}
+
+/// A canvas on the Desk: its real preview as a sheet (or a notebook when it has a cover), with the
+/// title and last-edited date under it and a menu at its corner.
+class _DeskSheet extends StatelessWidget {
+  const _DeskSheet({
+    super.key,
+    required this.entry,
+    required this.preview,
+    required this.onTap,
+    required this.onMenuAction,
+  });
+
+  final FolderEntry entry;
+  final PreviewResult? preview;
+  final VoidCallback onTap;
+  final ValueChanged<_EntryMenuAction> onMenuAction;
+
+  /// Widest a grid cell gets; with 20 px gaps this gives 2 columns at 375 px and 5+ at 1440 px.
+  static const maxExtent = 200.0;
+
+  /// Cell width over height: the sheet plus two lines of text.
+  static const cellAspect = 0.62;
+
+  static const recentHeight = 236.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final title = CanvasFolder.stripCanvasExtension(entry.name);
+    final status = preview?.status;
+    final (subtitle, isError) = switch ((entry.kind, status)) {
+      (FolderEntryKind.corrupt, _) || (_, PreviewStatus.corrupt) => ('Corrupt', true),
+      (FolderEntryKind.cantAccess, _) || (_, PreviewStatus.cantAccess) => ("Can't access", true),
+      (FolderEntryKind.newerVersion, _) || (_, PreviewStatus.newerVersion) => ('Newer version', false),
+      _ => (_CanvasRow._formatModified(entry.modified), false),
+    };
+    final canOpen = entry.kind == FolderEntryKind.canvas &&
+        status != PreviewStatus.corrupt &&
+        status != PreviewStatus.cantAccess &&
+        status != PreviewStatus.newerVersion;
+    final aspect = preview?.aspect ?? PreviewCache.infiniteAspect;
+    final cover = preview?.hasCover ?? false;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned.fill(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: AspectRatio(
+                  aspectRatio: aspect,
+                  child: Semantics(
+                    button: true,
+                    label: 'Canvas $title, $subtitle',
+                    child: Tooltip(
+                      message: 'Open $title',
+                      child: Material(
+                        color: preview?.status == PreviewStatus.ready || preview?.status == PreviewStatus.blank
+                            ? t.sheetPlain
+                            : t.surface,
+                        elevation: 3,
+                        shadowColor: Colors.black.withValues(alpha: 0.35),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: cover
+                              ? const BorderRadius.only(
+                                  topLeft: Radius.circular(3),
+                                  bottomLeft: Radius.circular(3),
+                                  topRight: Radius.circular(8),
+                                  bottomRight: Radius.circular(8),
+                                )
+                              : BorderRadius.circular(3),
+                          side: isError ? BorderSide(color: t.danger) : BorderSide.none,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: onTap,
+                          child: Stack(fit: StackFit.expand, children: [
+                            _DeskSheetFace(kind: entry.kind, preview: preview),
+                            if (canOpen && preview != null &&
+                                (status == PreviewStatus.ready || status == PreviewStatus.blank))
+                              Positioned(right: 6, bottom: 6, child: _SpaceBadge(preview: preview!)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: -6,
+              right: -6,
+              child: Material(
+                color: t.surface.withValues(alpha: 0.92),
+                shape: const CircleBorder(),
+                elevation: 1,
+                child: _EntryPopupMenu(
+                  title: title,
+                  renameLabel: 'Rename canvas',
+                  showOpen: canOpen,
+                  onSelected: onMenuAction,
+                ),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        ExcludeSemantics(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: t.ink),
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: isError ? FontWeight.w600 : FontWeight.w400,
+                  color: isError ? t.danger : t.graphite,
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _DeskSheetFace extends StatelessWidget {
+  const _DeskSheetFace({required this.kind, required this.preview});
+
+  final FolderEntryKind kind;
+  final PreviewResult? preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final status = preview?.status;
+    Widget icon(IconData data, Color color) => Center(child: Icon(data, size: 28, color: color));
+    if (kind == FolderEntryKind.corrupt || status == PreviewStatus.corrupt) {
+      return icon(Icons.broken_image_outlined, t.danger);
+    }
+    if (kind == FolderEntryKind.cantAccess || status == PreviewStatus.cantAccess) {
+      return icon(Icons.lock_outline, t.danger);
+    }
+    if (kind == FolderEntryKind.newerVersion || status == PreviewStatus.newerVersion) {
+      return icon(Icons.update, t.graphite);
+    }
+    if (status == PreviewStatus.ready && preview?.pngBytes != null) {
+      return Image.memory(preview!.pngBytes!, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+    }
+    return const SizedBox.expand();
+  }
+}
+
+class _SpaceBadge extends StatelessWidget {
+  const _SpaceBadge({required this.preview});
+
+  final PreviewResult preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final pages = preview.spaceKind == core.SpaceKind.pages;
+    return Container(
+      key: ValueKey(pages ? 'tile-page-badge' : 'tile-infinite-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: t.surface.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: t.line, width: 0.75),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(pages ? Icons.description_outlined : Icons.all_inclusive, size: 11, color: t.ink,
+          semanticLabel: pages ? '${preview.pageCount} pages' : 'Infinite space'),
+        if (pages) ...[
+          const SizedBox(width: 3),
+          Text('${preview.pageCount}', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: t.ink)),
+        ],
+      ]),
+    );
+  }
+}
+
+/// A folder on the Desk, drawn as a stack of sheets with its name on a tab.
+class _DeskStack extends StatelessWidget {
+  const _DeskStack({super.key, required this.entry, required this.onOpen, required this.onMenuAction});
+
+  final FolderEntry entry;
+  final VoidCallback onOpen;
+  final ValueChanged<_EntryMenuAction> onMenuAction;
+
+  static const cellAspect = 0.9;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    Widget sheet(double turn, Offset shift) => Positioned.fill(
+      child: Transform.translate(
+        offset: shift,
+        child: Transform.rotate(
+          angle: turn,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: t.sheetPlain,
+              borderRadius: BorderRadius.circular(3),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 4, offset: const Offset(0, 2))],
+            ),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
+            child: Semantics(
+              button: true,
+              label: 'Folder ${entry.name}',
+              child: Tooltip(
+                message: 'Open folder ${entry.name}',
+                child: GestureDetector(
+                  onTap: onOpen,
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    sheet(-0.06, const Offset(-4, 3)),
+                    sheet(0.045, const Offset(3, 1)),
+                    sheet(0, Offset.zero),
+                    Positioned(
+                      left: -6,
+                      bottom: 12,
+                      right: 16,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: t.ink, borderRadius: BorderRadius.circular(6)),
+                        child: Row(children: [
+                          Icon(Icons.folder_outlined, size: 14, color: t.onInk),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              entry.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.onInk),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: Material(
+            color: t.surface.withValues(alpha: 0.92),
+            shape: const CircleBorder(),
+            elevation: 1,
+            child: _EntryPopupMenu(
+              title: entry.name,
+              renameLabel: 'Rename folder',
+              showOpen: true,
+              onSelected: onMenuAction,
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

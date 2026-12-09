@@ -8,6 +8,7 @@ import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/first_run.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -28,6 +29,8 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
   }
+  // Let a Desk/canvas zoom switch finish before measuring or tapping.
+  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
@@ -366,7 +369,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasA'));
-    await tester.tap(find.text('CanvasA'));
+    await tester.tap(find.text('CanvasA').last);
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
