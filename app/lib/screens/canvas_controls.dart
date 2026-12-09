@@ -466,8 +466,6 @@ Widget canvasViewSection({
     onMinimapVisibleChanged: onMinimapVisibleChanged,
     onLockZoomChanged: onLockZoomChanged,
     onLockPanChanged: onLockPanChanged,
-    onClose: () {},
-    embedded: true,
   );
 
 class _CanvasMoreBody extends StatefulWidget {
@@ -501,8 +499,6 @@ class _CanvasMoreBody extends StatefulWidget {
     required this.onOpenPages,
     required this.onFitPage,
     required this.onFitWidth,
-    required this.onClose,
-    this.embedded = false,
   });
 
   final ToolPosition effectivePosition;
@@ -534,9 +530,7 @@ class _CanvasMoreBody extends StatefulWidget {
   final ValueChanged<bool>? onMinimapVisibleChanged;
   final ValueChanged<bool>? onLockZoomChanged;
   final ValueChanged<bool>? onLockPanChanged;
-  final VoidCallback onClose;
 
-  final bool embedded;
 
   @override
   State<_CanvasMoreBody> createState() => _CanvasMoreBodyState();
@@ -565,43 +559,9 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!widget.embedded) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Options',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: BrandTokens.of(context).ink,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  style: IconButton.styleFrom(
-    visualDensity: VisualDensity.standard,
-    minimumSize: const Size(48, 48),
-  ),
-                  icon: Icon(
-                    Icons.close,
-                    color: BrandTokens.of(context).ink,
-                    semanticLabel: 'Close options',
-                  ),
-                  onPressed: widget.onClose,
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: BrandTokens.of(context).line),
-        ],
-        _scrollable(
-          widget.embedded,
-          const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          Column(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (widget.onOpenCanvasOptions != null) ...[
@@ -610,7 +570,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                     child: OutlinedButton.icon(
                       key: const ValueKey('more-canvas-options'),
                       onPressed: () {
-                        widget.onClose();
                         widget.onOpenCanvasOptions!();
                       },
                       style: OutlinedButton.styleFrom(
@@ -637,7 +596,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                       child: OutlinedButton.icon(
                         key: const ValueKey('more-pages-button'),
                         onPressed: () {
-                          widget.onClose();
                           widget.onOpenPages!();
                         },
                         style: OutlinedButton.styleFrom(
@@ -674,7 +632,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                       if (widget.onOpenBookmarks != null)
                         TextButton.icon(
                           onPressed: () {
-                            widget.onClose();
                             widget.onOpenBookmarks!();
                           },
                           style: TextButton.styleFrom(
@@ -695,7 +652,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                             child: OutlinedButton.icon(
                               onPressed: () {
                                 widget.onFitAll!();
-                                widget.onClose();
                               },
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
@@ -715,7 +671,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               onPressed: widget.canViewBack
                                   ? () {
                                       widget.onViewBack!();
-                                      widget.onClose();
                                     }
                                   : null,
                               style: OutlinedButton.styleFrom(
@@ -740,7 +695,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               key: const ValueKey('more-fit-page'),
                               onPressed: () {
                                 widget.onFitPage!();
-                                widget.onClose();
                               },
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
@@ -760,7 +714,6 @@ class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
                               key: const ValueKey('more-fit-width'),
                               onPressed: () {
                                 widget.onFitWidth!();
-                                widget.onClose();
                               },
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.standard,
@@ -1160,7 +1113,3 @@ class SelectionActionBar extends StatelessWidget {
   );
 }
 
-/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
-Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
-    ? Padding(padding: padding, child: child)
-    : Flexible(child: SingleChildScrollView(padding: padding, child: child));

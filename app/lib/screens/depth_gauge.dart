@@ -106,7 +106,8 @@ class DepthGauge extends StatelessWidget {
     final t = BrandTokens.of(context);
     final scaleHeight = math.max(60.0, height - 3 * _button);
     final pages = pageCount;
-    return SizedBox(
+    return RepaintBoundary(
+      child: SizedBox(
       key: const ValueKey('depth-gauge'),
       width: width,
       height: height,
@@ -176,6 +177,7 @@ class DepthGauge extends StatelessWidget {
           ),
         ),
       ]),
+    ),
     );
   }
 

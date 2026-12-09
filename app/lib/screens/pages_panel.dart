@@ -19,8 +19,6 @@ Widget pagesSection({
     assetImages: assetImages,
     onMutated: onMutated,
     onOpenCanvasOptions: onOpenCanvasOptions,
-    onClose: () {},
-    embedded: true,
   );
 
 enum _PageMenuAction { addAfter, duplicate, moveUp, moveDown, delete }
@@ -30,18 +28,14 @@ class _PagesPanelBody extends StatefulWidget {
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
-    required this.onClose,
     this.onOpenCanvasOptions,
-    this.embedded = false,
   });
 
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
   final VoidCallback onMutated;
-  final VoidCallback onClose;
   final VoidCallback? onOpenCanvasOptions;
 
-  final bool embedded;
 
   @override
   State<_PagesPanelBody> createState() => _PagesPanelBodyState();
@@ -63,15 +57,12 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
     _pages = core.listPages();
   }
 
-  void _jump(int index, {int fitMode = 1, bool closeAfter = false}) {
+  void _jump(int index, {int fitMode = 1}) {
     if (index < 0 || index >= _pages.length) return;
     core.jumpToPage(index: index, fitMode: fitMode);
     _reload();
     setState(() => _statusMessage = null);
     widget.onMutated();
-    if (closeAfter) {
-      widget.onClose();
-    }
   }
 
   void _addPage({required bool afterActive}) {
@@ -124,35 +115,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!widget.embedded) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Pages ($count)',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: BrandTokens.of(context).ink,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  style: IconButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    minimumSize: const Size(48, 48),
-                  ),
-                  icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Close pages'),
-                  onPressed: widget.onClose,
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: BrandTokens.of(context).line),
-        ],
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Column(
@@ -207,7 +169,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   Expanded(
                     child: OutlinedButton.icon(
                       key: const ValueKey('pages-fit-page-button'),
-                      onPressed: count > 0 ? () => _jump(active, fitMode: 1, closeAfter: true) : null,
+                      onPressed: count > 0 ? () => _jump(active, fitMode: 1) : null,
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.standard,
                         minimumSize: const Size(0, 48),
@@ -222,7 +184,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   Expanded(
                     child: OutlinedButton.icon(
                       key: const ValueKey('pages-fit-width-button'),
-                      onPressed: count > 0 ? () => _jump(active, fitMode: 2, closeAfter: true) : null,
+                      onPressed: count > 0 ? () => _jump(active, fitMode: 2) : null,
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.standard,
                         minimumSize: const Size(0, 48),
@@ -246,12 +208,10 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
           ),
         ),
         Divider(height: 1, color: BrandTokens.of(context).line),
-        _listArea(
-          widget.embedded,
-          ListView(
+        ListView(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             shrinkWrap: true,
-            physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
+            physics: const NeverScrollableScrollPhysics(),
             children: [
               if (_info.cover.hasCover) ...[
                 Container(
@@ -303,7 +263,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       if (widget.onOpenCanvasOptions != null)
                         TextButton(
                           onPressed: () {
-                            widget.onClose();
                             widget.onOpenCanvasOptions!();
                           },
                           style: TextButton.styleFrom(
@@ -327,7 +286,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   backgroundImage: _pages[i].paper.imageAssetId != null
                       ? widget.assetImages[_pages[i].paper.imageAssetId!]
                       : null,
-                  onTap: () => _jump(i, fitMode: 1, closeAfter: true),
+                  onTap: () => _jump(i, fitMode: 1),
                   onAction: (action) => _handlePageAction(i, action),
                 ),
                 const SizedBox(height: 6),
@@ -342,7 +301,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                 ),
             ],
           ),
-        ),
         Divider(height: 1, color: BrandTokens.of(context).line),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -642,4 +600,3 @@ class _PullProgressPainter extends CustomPainter {
       oldDelegate.progress != progress || oldDelegate.ready != ready || oldDelegate.tokens != tokens;
 }
 
-Widget _listArea(bool embedded, Widget list) => embedded ? list : Flexible(child: list);

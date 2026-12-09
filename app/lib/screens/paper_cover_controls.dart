@@ -572,10 +572,10 @@ class _PaperCard extends StatelessWidget {
                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1))],
               ),
               clipBehavior: Clip.antiAlias,
-              child: CustomPaint(
-                painter: _PaperCardPainter(spec),
-                child: icon == null ? null : Center(child: Icon(icon, size: 20, color: BrandTokens.light.graphite)),
-              ),
+              child: Stack(fit: StackFit.expand, children: [
+                PaperPreviewCard(spec: spec, pageWidthMm: 105, pageHeightMm: 135),
+                if (icon != null) Center(child: Icon(icon, size: 20, color: BrandTokens.light.graphite)),
+              ]),
             ),
             const SizedBox(height: 4),
             Text(
@@ -589,24 +589,6 @@ class _PaperCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _PaperCardPainter extends CustomPainter {
-  const _PaperCardPainter(this.spec);
-
-  final core.PaperSpecOut spec;
-
-  @override
-  void paint(Canvas canvas, Size size) => paintPagePaper(
-    canvas,
-    Offset.zero & size,
-    spec,
-    pageWidthMm: 105,
-    pageHeightMm: 135,
-  );
-
-  @override
-  bool shouldRepaint(_PaperCardPainter old) => old.spec != spec;
 }
 
 class _ChoicePill extends StatelessWidget {

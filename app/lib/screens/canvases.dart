@@ -69,6 +69,9 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   late String _currentPath = widget.initialFolder ?? widget.rootPath;
 
   List<FolderEntry> _entries = const [];
+
+  /// Recent canvases that still exist, most recent first; refreshed with each folder load.
+  List<FolderEntry> _recent = const [];
   final Map<String, PreviewResult> _previewByPath = {};
   bool _loading = true;
   bool _busyAction = false;
@@ -144,14 +147,16 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
     try {
       final entries = await CanvasFolder.list(widget.rootPath, _currentPath);
+      final recent = await _loadRecent();
       if (!mounted || gen != _generation) return;
       setState(() {
         _entries = entries;
+        _recent = recent;
         _loading = false;
       });
       unawaited(_loadPreviews([
         ...entries.where((e) => e.kind == FolderEntryKind.canvas).map((e) => e.path),
-        for (final r in _recentEntries()) if (!entries.any((e) => e.path == r.path)) r.path,
+        for (final r in recent) if (!entries.any((e) => e.path == r.path)) r.path,
       ], gen));
       unawaited(_refreshTrashCount(gen));
       if (_searching) unawaited(_runSearch());
@@ -972,7 +977,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   void _openCommandBar() {
     final width = MediaQuery.sizeOf(context).width;
-    final recentPaths = [for (final r in _recentEntries()) r.path];
+    final recentPaths = [for (final r in _recent) r.path];
     unawaited(showCommandBar(
       context: context,
       items: [
@@ -1012,18 +1017,17 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     ));
   }
 
-  /// Recent canvases that still exist, most recent first. Only shown at the top folder.
-  List<FolderEntry> _recentEntries() {
+  Future<List<FolderEntry>> _loadRecent() async {
     final out = <FolderEntry>[];
     for (final r in widget.settings.recent) {
       final path = '${widget.rootPath}${Platform.pathSeparator}${r.path}';
-      final file = File(path);
-      if (!file.existsSync()) continue;
+      final stat = await File(path).stat();
+      if (stat.type != FileSystemEntityType.file) continue;
       out.add(FolderEntry(
         name: CanvasFolder.basename(path),
         path: path,
         kind: FolderEntryKind.canvas,
-        modified: file.statSync().modified,
+        modified: stat.modified,
       ));
     }
     return out;
@@ -1041,7 +1045,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
     final t = BrandTokens.of(context);
     final atTop = CanvasFolder.parentPath(widget.rootPath, _currentPath) == null;
-    final recent = atTop ? _recentEntries() : const <FolderEntry>[];
+    final recent = atTop ? _recent : const <FolderEntry>[];
     final folders = _entries.where((e) => e.kind == FolderEntryKind.folder).toList();
     final canvases = _entries.where((e) => e.kind != FolderEntryKind.folder).toList();
     if (_entries.isEmpty && recent.isEmpty) {
@@ -2049,7 +2053,15 @@ class _DeskSheetFace extends StatelessWidget {
       return icon(Icons.update, t.graphite);
     }
     if (status == PreviewStatus.ready && preview?.pngBytes != null) {
-      return Image.memory(preview!.pngBytes!, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+      return LayoutBuilder(
+        builder: (context, box) => Image.memory(
+          preview!.pngBytes!,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          cacheWidth: (box.maxWidth * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, PreviewCache.longSidePx),
+        ),
+      );
     }
     return const SizedBox.expand();
   }

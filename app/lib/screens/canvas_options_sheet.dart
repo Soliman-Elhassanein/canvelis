@@ -20,9 +20,7 @@ Widget canvasOptionsSection({
   canvasTitle: canvasTitle,
   assetImages: assetImages,
   onMutated: onMutated,
-  onClose: () {},
   pickImagePath: pickImagePath,
-  embedded: true,
   showPaper: !cover,
   showCover: cover,
 );
@@ -33,9 +31,7 @@ class _CanvasOptionsBody extends StatefulWidget {
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
-    required this.onClose,
     this.pickImagePath,
-    this.embedded = false,
     this.showPaper = true,
     this.showCover = true,
   });
@@ -43,9 +39,7 @@ class _CanvasOptionsBody extends StatefulWidget {
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
   final VoidCallback onMutated;
-  final VoidCallback onClose;
   final Future<String?> Function()? pickImagePath;
-  final bool embedded;
   final bool showPaper;
   final bool showCover;
 
@@ -245,43 +239,9 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!widget.embedded) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Canvas options',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: BrandTokens.of(context).ink,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  style: IconButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    minimumSize: const Size(48, 48),
-                  ),
-                  icon: Icon(
-                    Icons.close,
-                    color: BrandTokens.of(context).ink,
-                    semanticLabel: 'Close canvas options',
-                  ),
-                  onPressed: widget.onClose,
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: BrandTokens.of(context).line),
-        ],
-        _scrollable(
-          widget.embedded,
-          const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          Column(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (widget.showPaper) ...[
@@ -438,7 +398,3 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   );
 }
 
-/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
-Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
-    ? Padding(padding: padding, child: child)
-    : Flexible(child: SingleChildScrollView(padding: padding, child: child));

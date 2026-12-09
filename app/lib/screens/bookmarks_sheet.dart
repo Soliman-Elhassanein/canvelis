@@ -24,8 +24,6 @@ Widget bookmarksSection({
     onFitAll: onFitAll,
     onViewBack: onViewBack,
     onHome: onHome,
-    onClose: () {},
-    embedded: true,
   );
 
 class _BookmarksBody extends StatefulWidget {
@@ -39,8 +37,6 @@ class _BookmarksBody extends StatefulWidget {
     required this.onFitAll,
     required this.onViewBack,
     required this.onHome,
-    required this.onClose,
-    this.embedded = false,
   });
 
   final bool initialCanViewBack;
@@ -52,9 +48,7 @@ class _BookmarksBody extends StatefulWidget {
   final VoidCallback onFitAll;
   final VoidCallback onViewBack;
   final VoidCallback onHome;
-  final VoidCallback onClose;
 
-  final bool embedded;
 
   @override
   State<_BookmarksBody> createState() => _BookmarksBodyState();
@@ -151,43 +145,9 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!widget.embedded) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Bookmarks',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: BrandTokens.of(context).ink,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
-                    icon: Icon(
-                      Icons.close,
-                      color: BrandTokens.of(context).ink,
-                      semanticLabel: 'Close bookmarks',
-                    ),
-                    onPressed: widget.onClose,
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: 1, color: BrandTokens.of(context).line),
-          ],
-          _scrollable(
-            widget.embedded,
-            const EdgeInsets.all(16),
-            Column(
+          Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Wrap(
@@ -360,14 +320,10 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                     ],
                 ],
               ),
-          ),
+        ),
         ],
       ),
     );
   }
 }
 
-/// The body's own scroll when shown alone; plain content when the inspector scrolls for it.
-Widget _scrollable(bool embedded, EdgeInsetsGeometry padding, Widget child) => embedded
-    ? Padding(padding: padding, child: child)
-    : Flexible(child: SingleChildScrollView(padding: padding, child: child));

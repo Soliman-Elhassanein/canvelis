@@ -700,7 +700,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _ringPressAt;
   int? _ringPointer;
   InkRingItem? _ringHover;
-  late bool _inkRingHint = widget.onUpdateSettings != null && !_settings.seenHints.contains('inkRing');
   Offset? _lastPointer;
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
@@ -1055,6 +1054,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _onSpaceMutated() {
     _pullOverscrollPx = 0.0;
+    _bookmarkNames = _readBookmarkNames();
     _autosave?.edited();
     if (mounted) {
       setState(() {
@@ -1156,7 +1156,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               final error = core.saveBookmark(name: name);
               if (error == null) {
                 _autosave?.edited();
-                if (mounted) setState(() {});
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
               }
               return error;
             },
@@ -1164,14 +1164,14 @@ class _CanvasScreenState extends State<CanvasScreen>
               final error = core.renameBookmark(index: index, newName: newName);
               if (error == null) {
                 _autosave?.edited();
-                if (mounted) setState(() {});
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
               }
               return error;
             },
             onDeleteBookmark: (index) {
               if (core.deleteBookmark(index: index)) {
                 _autosave?.edited();
-                if (mounted) setState(() {});
+                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
               }
             },
             onJumpBookmark: _jumpBookmark,
@@ -1656,15 +1656,23 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// Extra pinch-out travel past the lowest zoom; at 96 px, letting go returns to the Desk.
+  /// Extra pinch-out travel past the lowest zoom; at [_pinchExitTravelPx], letting go returns to the Desk.
   double _exitOverscrollPx = 0;
+  static const _pinchExitTravelPx = 96.0;
 
-  bool get _pinchExitAllowed => widget.onBack != null && !_lockZoom && core.zoomGauge().minLog10 != null;
+  /// Bookmark names for the gauge's flags, refreshed when bookmarks change rather than every frame.
+  late List<String> _bookmarkNames = _readBookmarkNames();
+
+  List<String> _readBookmarkNames() => [for (final b in core.bookmarks()) b.name];
+
+  bool _pinchExitAllowedFor(core.ZoomGaugeOut gauge) =>
+      widget.onBack != null && !_lockZoom && gauge.minLog10 != null;
 
   void _trackPinchExit(double oldDistance, double newDistance) {
-    if (!_pinchExitAllowed) return;
+    final gauge = core.zoomGauge();
+    if (!_pinchExitAllowedFor(gauge)) return;
     final shrink = oldDistance - newDistance;
-    if (shrink > 0 && core.zoomGauge().atMin) {
+    if (shrink > 0 && gauge.atMin) {
       _exitOverscrollPx += shrink;
     } else if (shrink < 0 && _exitOverscrollPx > 0) {
       _exitOverscrollPx = math.max(0, _exitOverscrollPx + shrink);
@@ -1677,25 +1685,23 @@ class _CanvasScreenState extends State<CanvasScreen>
         (s.kind == InputKind.up || s.kind == InputKind.cancel))) {
       return;
     }
-    final leave = _exitOverscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
+    final leave = _exitOverscrollPx >= _pinchExitTravelPx;
     _exitOverscrollPx = 0;
     if (leave) {
-      _dismissPinchExitHint();
+      _dismissHint('pinchExit');
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_handleBack());
       });
     }
   }
 
-  late bool _pinchExitHint = widget.onUpdateSettings != null && !_settings.seenHints.contains('pinchExit');
+  /// A one-time hint shows until the user dismisses it or uses what it explains.
+  bool _hintOpen(String id) => widget.onUpdateSettings != null && !_settings.seenHints.contains(id);
 
-  void _dismissPinchExitHint() {
-    if (!_pinchExitHint) return;
-    final next = _settings.copyWith(seenHints: {..._settings.seenHints, 'pinchExit'});
-    setState(() {
-      _pinchExitHint = false;
-      _settings = next;
-    });
+  void _dismissHint(String id) {
+    if (!_hintOpen(id)) return;
+    final next = _settings.copyWith(seenHints: {..._settings.seenHints, id});
+    setState(() => _settings = next);
     unawaited(_persistSettings(next));
   }
 
@@ -1708,7 +1714,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _ringPointer = stylusPointer;
       _ringHover = null;
     });
-    _dismissInkRingHint();
+    _dismissHint('inkRing');
   }
 
   void _closeInkRing() {
@@ -1767,15 +1773,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (item != _ringHover) setState(() => _ringHover = item);
   }
 
-  void _dismissInkRingHint() {
-    if (!_inkRingHint) return;
-    final next = _settings.copyWith(seenHints: {..._settings.seenHints, 'inkRing'});
-    setState(() {
-      _inkRingHint = false;
-      _settings = next;
-    });
-    unawaited(_persistSettings(next));
-  }
 
   @override
   void dispose() {
@@ -1908,13 +1905,19 @@ class _CanvasScreenState extends State<CanvasScreen>
           },
           onUndo: () {
             _pullOverscrollPx = 0.0;
-            setState(core.undo);
+            setState(() {
+              core.undo();
+              _bookmarkNames = _readBookmarkNames();
+            });
             _closeStyle();
             _autosave?.edited();
           },
           onRedo: () {
             _pullOverscrollPx = 0.0;
-            setState(core.redo);
+            setState(() {
+              core.redo();
+              _bookmarkNames = _readBookmarkNames();
+            });
             _closeStyle();
             _autosave?.edited();
           },
@@ -1934,6 +1937,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           }
           minimapSnapshot = _minimapSnap;
         }
+        final gauge = core.zoomGauge();
         final gaugeOnLeft = Directionality.of(context) == TextDirection.rtl;
         final gaugeTopLimit = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
         final gaugeBottomLimit = viewport.height - bottomSafe -
@@ -2117,8 +2121,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             child: _quietLayer(DepthGauge(
               height: gaugeHeight,
               readout: core.zoomReadout(),
-              gauge: core.zoomGauge(),
-              bookmarkNames: [for (final b in core.bookmarks()) b.name],
+              gauge: gauge,
+              bookmarkNames: _bookmarkNames,
               pageCount: _spaceKind == core.SpaceKind.pages && _pageCount > 0 ? _pageCount : null,
               activePage: _activePageIndex,
               canViewBack: core.canViewBack(),
@@ -2143,7 +2147,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             Positioned.fill(
               child: Center(
                 child: PullToAddPageIndicator(
-                  overscrollPx: _exitOverscrollPx,
+                  overscrollPx: _exitOverscrollPx * PullToAddPageIndicator.triggerThresholdPx / _pinchExitTravelPx,
                   reducedMotion: MediaQuery.disableAnimationsOf(context),
                   pullLabel: 'Pinch further to go to the Desk',
                   readyLabel: 'Let go to go to the Desk',
@@ -2153,7 +2157,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
-          if (_pinchExitHint && _pinchExitAllowed && core.zoomGauge().atMin && _exitOverscrollPx <= 2.0)
+          if (_hintOpen('pinchExit') && _pinchExitAllowedFor(gauge) && gauge.atMin && _exitOverscrollPx <= 2.0)
             Positioned(
               top: topDockTop + 8,
               left: 0,
@@ -2162,7 +2166,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 child: _quietLayer(OneTimeHint(
                   key: const ValueKey('pinch-exit-hint'),
                   text: 'Pinch out to go back to the Desk',
-                  onDismiss: _dismissPinchExitHint,
+                  onDismiss: () => _dismissHint('pinchExit'),
                 )),
               ),
             ),
@@ -2217,14 +2221,14 @@ class _CanvasScreenState extends State<CanvasScreen>
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,
             ),
-          if (_inkRingHint && _brushTool && _ringAt == null)
+          if (_hintOpen('inkRing') && _brushTool && _ringAt == null)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
               right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
               bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
               child: Align(
                 alignment: Alignment.bottomCenter,
-                child: _quietLayer(InkRingHint(onDismiss: _dismissInkRingHint)),
+                child: _quietLayer(InkRingHint(onDismiss: () => _dismissHint('inkRing'))),
               ),
             ),
           if (_inspector case final section?)
