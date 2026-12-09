@@ -88,7 +88,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
     String? dialogError;
     final renamed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
+      builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
           void submit() {
             final error = widget.onRenameBookmark(item.index, nameController.text);
@@ -96,11 +96,11 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
               setDialogState(() => dialogError = error);
               return;
             }
-            Navigator.of(dialogContext).pop(true);
+            Navigator.of(context).pop(true);
           }
 
           return AlertDialog(
-            backgroundColor: BrandTokens.of(dialogContext).surface,
+            backgroundColor: BrandTokens.of(context).surface,
             surfaceTintColor: Colors.transparent,
             title: const Text('Rename bookmark'),
             content: TextField(
@@ -116,14 +116,14 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
+                onPressed: () => Navigator.of(context).pop(false),
                 style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
                 child: const Text('Cancel'),
               ),
               FilledButton(
                 onPressed: submit,
                 style: FilledButton.styleFrom(
-                  backgroundColor: BrandTokens.of(dialogContext).ink,
+                  backgroundColor: BrandTokens.of(context).ink,
                   minimumSize: const Size(64, 48),
                 ),
                 child: const Text('Save'),

@@ -882,7 +882,7 @@ Future<void> showPenDetectedDialog({
 }) {
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => _PenDetectedDialog(
+    builder: (context) => _PenDetectedDialog(
       initialPalmRejection: initialPalmRejection,
       initialFingerToPan: initialFingerToPan,
       onChanged: onChanged,

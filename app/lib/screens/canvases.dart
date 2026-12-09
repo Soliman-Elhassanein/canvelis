@@ -1104,11 +1104,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                       return SizedBox(
                         width: _DeskSheet.recentHeight * _DeskSheet.cellAspect,
                         child: Builder(
-                          builder: (tileContext) => _DeskSheet(
+                          builder: (context) => _DeskSheet(
                             key: ValueKey('desk-recent-${entry.path}'),
                             entry: entry,
                             preview: preview,
-                            onTap: () => _openSheet(tileContext, entry, preview),
+                            onTap: () => _openSheet(context, entry, preview),
                             onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
                           ),
                         ),
@@ -1160,11 +1160,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                   final entry = canvases[index];
                   final preview = _previewByPath[entry.path];
                   return Builder(
-                    builder: (tileContext) => _DeskSheet(
+                    builder: (context) => _DeskSheet(
                       key: ValueKey('desk-sheet-${entry.path}'),
                       entry: entry,
                       preview: preview,
-                      onTap: () => _openSheet(tileContext, entry, preview),
+                      onTap: () => _openSheet(context, entry, preview),
                       onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
                     ),
                   );

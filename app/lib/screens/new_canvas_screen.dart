@@ -37,15 +37,15 @@ Future<NewCanvasResult?> showNewCanvasScreen({
     return Navigator.of(context).push<NewCanvasResult>(
       MaterialPageRoute<NewCanvasResult>(
         fullscreenDialog: true,
-        builder: (routeContext) => Scaffold(
-          backgroundColor: BrandTokens.of(routeContext).surface,
+        builder: (context) => Scaffold(
+          backgroundColor: BrandTokens.of(context).surface,
           body: SafeArea(
             child: _NewCanvasSetupBody(
               initialDefaults: settings.setupDefaults,
               pickImagePath: pickImagePath,
               compact: true,
-              onCancel: () => Navigator.of(routeContext).pop(),
-              onConfirm: (res) => Navigator.of(routeContext).pop(res),
+              onCancel: () => Navigator.of(context).pop(),
+              onConfirm: (res) => Navigator.of(context).pop(res),
             ),
           ),
         ),
@@ -55,8 +55,8 @@ Future<NewCanvasResult?> showNewCanvasScreen({
 
   return showDialog<NewCanvasResult>(
     context: context,
-    builder: (dialogContext) => Dialog(
-      backgroundColor: BrandTokens.of(dialogContext).surface,
+    builder: (context) => Dialog(
+      backgroundColor: BrandTokens.of(context).surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
@@ -66,8 +66,8 @@ Future<NewCanvasResult?> showNewCanvasScreen({
           initialDefaults: settings.setupDefaults,
           pickImagePath: pickImagePath,
           compact: false,
-          onCancel: () => Navigator.of(dialogContext).pop(),
-          onConfirm: (res) => Navigator.of(dialogContext).pop(res),
+          onCancel: () => Navigator.of(context).pop(),
+          onConfirm: (res) => Navigator.of(context).pop(res),
         ),
       ),
     ),

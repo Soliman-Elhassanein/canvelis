@@ -13,21 +13,21 @@ Future<void> showSettingsSheet({
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
 }) {
-  Widget buildBody(BuildContext sheetContext) => SettingsSheetContent(
+  Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
-    onClose: () => Navigator.of(sheetContext).pop(),
+    onClose: () => Navigator.of(context).pop(),
   );
 
   if (viewportWidth < 600) {
     return Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (sheetContext) => Scaffold(
-          backgroundColor: BrandTokens.of(sheetContext).surface,
-          body: SafeArea(child: buildBody(sheetContext)),
+        builder: (context) => Scaffold(
+          backgroundColor: BrandTokens.of(context).surface,
+          body: SafeArea(child: buildBody(context)),
         ),
       ),
     );
@@ -35,10 +35,10 @@ Future<void> showSettingsSheet({
 
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => Dialog(
+    builder: (context) => Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
-        child: buildBody(dialogContext),
+        child: buildBody(context),
       ),
     ),
   );

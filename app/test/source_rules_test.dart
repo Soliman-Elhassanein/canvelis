@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 final _privateReference = RegExp(r'\b(SC|FR)-\d{3}\b|research R\d|specs/\d{3}-|\bprivate/');
+final _namedRouteContext = RegExp(r'builder: \((\w+Context)\b');
 const _binary = {'.png', '.ico', '.ttf', '.otf', '.woff', '.woff2', '.jpg', '.cnvl'};
 
 List<String> _trackedFiles() {
@@ -32,5 +33,20 @@ void main() {
     expect(hits, isEmpty,
         reason: 'This repo is public; spec IDs, research notes and private/ paths stay in the private repo. '
             'Say what the code needs in plain words instead.');
+  });
+
+  test('route, dialog and sheet builders name their context `context`', () {
+    final hits = <String>[];
+    for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
+      if (!file.path.endsWith('.dart') || file.path.contains('/src/rust/')) continue;
+      for (final (i, line) in file.readAsLinesSync().indexed) {
+        final match = _namedRouteContext.firstMatch(line);
+        if (match != null) hits.add('${file.path}:${i + 1}: ${line.trim()}');
+      }
+    }
+    expect(hits, isEmpty,
+        reason: "Naming a builder's parameter `context` hides the caller's context, so the route's theme, "
+            'Navigator and size are the only ones in reach. A caller context used inside a builder is '
+            'deactivated once the caller rebuilds.');
   });
 }
