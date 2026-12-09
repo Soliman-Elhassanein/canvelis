@@ -54,7 +54,7 @@ void main() {
         'onDanger on danger': (t.onDanger, t.danger),
       };
       // Pen-tip red marks sit on panels, paper, ink or night, never on the bare light desk, where
-      // the approved #E4532F measures 2.97:1 (research R5).
+      // the approved #E4532F measures 2.97:1.
       final large = <String, (Color, Color)>{
         'onPenTip on penTip': (t.onPenTip, t.penTip),
         'penTip on surface': (t.penTip, t.surface),

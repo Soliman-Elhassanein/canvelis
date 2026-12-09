@@ -726,13 +726,16 @@ class _CanvasScreenState extends State<CanvasScreen>
   double? _trackedLastBottomY;
   double _pullOverscrollPx = 0.0;
 
-  @override
-  void initState() {
-    super.initState();
-    // Take the keyboard from the screen this one replaces, so shortcuts work right away.
+  void _claimKeyboardFocusAfterFirstFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _screenFocus.requestFocus();
     });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _claimKeyboardFocusAfterFirstFrame();
     core.invalidateTiles();
     final spaceInfo = core.canvasSpaceInfo();
     _spaceKind = spaceInfo.spaceKind;
@@ -2149,9 +2152,9 @@ class _CanvasScreenState extends State<CanvasScreen>
                 child: PullToAddPageIndicator(
                   overscrollPx: _exitOverscrollPx * PullToAddPageIndicator.triggerThresholdPx / _pinchExitTravelPx,
                   reducedMotion: MediaQuery.disableAnimationsOf(context),
-                  pullLabel: 'Pinch further to go to the Desk',
-                  readyLabel: 'Let go to go to the Desk',
-                  pullSemantics: 'Pinch out to go to the Desk',
+                  pullLabel: 'Keep pinching to return to the Desk',
+                  readyLabel: 'Let go to return to the Desk',
+                  pullSemantics: 'Pinch out to return to the Desk',
                   icon: Icons.grid_view,
                   semanticsKey: const ValueKey('pinch-exit-indicator'),
                 ),

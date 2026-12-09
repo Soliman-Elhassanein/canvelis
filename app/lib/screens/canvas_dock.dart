@@ -64,14 +64,14 @@ class CanvasDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
-    final tools = <(core.Tool, _TipKind, String, String, int?)>[
-      (core.Tool.draw, _TipKind.pen, 'Pen',
+    final tools = <(core.Tool, PenTipKind, String, String, int?)>[
+      (core.Tool.draw, PenTipKind.pen, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', pen.$1),
-      (core.Tool.highlight, _TipKind.highlighter, 'Highlighter',
+      (core.Tool.highlight, PenTipKind.highlighter, 'Highlighter',
         'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px', highlighter.$1),
-      (core.Tool.erasePart, _TipKind.erasePart, 'Erase part', 'Erase part', null),
-      (core.Tool.eraseStroke, _TipKind.eraseStroke, 'Erase stroke', 'Erase stroke', null),
-      (core.Tool.select, selectMode == core.SelectMode.lasso ? _TipKind.lasso : _TipKind.rectangle, 'Select',
+      (core.Tool.erasePart, PenTipKind.erasePart, 'Erase part', 'Erase part', null),
+      (core.Tool.eraseStroke, PenTipKind.eraseStroke, 'Erase stroke', 'Erase stroke', null),
+      (core.Tool.select, selectMode == core.SelectMode.lasso ? PenTipKind.lasso : PenTipKind.rectangle, 'Select',
         'Select, ${selectMode.name}, tap again to choose lasso or rectangle', null),
     ];
     final items = <Widget>[
@@ -121,7 +121,7 @@ class CanvasDock extends StatelessWidget {
   }
 }
 
-enum _TipKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle }
+enum PenTipKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle }
 
 class _DockTip extends StatelessWidget {
   const _DockTip({
@@ -137,7 +137,7 @@ class _DockTip extends StatelessWidget {
     this.onHold,
   });
 
-  final _TipKind kind;
+  final PenTipKind kind;
   final int? color;
   final bool active;
   final int turns;
@@ -162,7 +162,7 @@ class _DockTip extends StatelessWidget {
             quarterTurns: turns,
             child: CustomPaint(
               size: const Size(24, 46),
-              painter: PenTipPainter(kind: kind.index, color: color, tokens: t),
+              painter: PenTipPainter(kind: kind, color: color, tokens: t),
             ),
           ),
         ),
@@ -238,8 +238,7 @@ class _DockButton extends StatelessWidget {
 class PenTipPainter extends CustomPainter {
   const PenTipPainter({required this.kind, required this.tokens, this.color});
 
-  /// Index into the dock's tip kinds: pen, highlighter, erase part, erase stroke, lasso, rectangle.
-  final int kind;
+  final PenTipKind kind;
   final int? color;
   final BrandTokens tokens;
 
@@ -253,7 +252,7 @@ class PenTipPainter extends CustomPainter {
       ..strokeWidth = 1;
     final ink = Paint()..color = tokens.ink;
     switch (kind) {
-      case 0:
+      case PenTipKind.pen:
         final nib = Path()
           ..moveTo(6, 22)
           ..lineTo(13, 4)
@@ -270,7 +269,7 @@ class PenTipPainter extends CustomPainter {
             ..close(),
           Paint()..color = color != null ? Color(color!) : tokens.ink,
         );
-      case 1:
+      case PenTipKind.highlighter:
         canvas.drawRRect(RRect.fromLTRBR(5, 20, 21, 50, const Radius.circular(2)), body);
         canvas.drawRRect(RRect.fromLTRBR(5, 20, 21, 50, const Radius.circular(2)), edge);
         canvas.drawPath(
@@ -283,22 +282,22 @@ class PenTipPainter extends CustomPainter {
           body,
         );
         canvas.drawRect(const Rect.fromLTWH(9, 3, 8, 8), Paint()..color = color != null ? Color(color!) : tokens.ink);
-      case 2 || 3:
+      case PenTipKind.erasePart || PenTipKind.eraseStroke:
         canvas.drawRRect(RRect.fromLTRBR(5, 18, 21, 50, const Radius.circular(2)), body);
         canvas.drawRRect(RRect.fromLTRBR(5, 18, 21, 50, const Radius.circular(2)), edge);
         canvas.drawRRect(RRect.fromLTRBR(5, 6, 21, 19, const Radius.circular(3)), Paint()..color = tokens.danger.withValues(alpha: 0.45));
-        if (kind == 3) {
+        if (kind == PenTipKind.eraseStroke) {
           canvas.drawLine(const Offset(8, 30), const Offset(18, 30), ink..strokeWidth = 2);
           canvas.drawLine(const Offset(8, 36), const Offset(18, 36), ink..strokeWidth = 2);
         }
-      default:
+      case PenTipKind.lasso || PenTipKind.rectangle:
         canvas.drawRRect(RRect.fromLTRBR(5, 22, 21, 50, const Radius.circular(2)), body);
         canvas.drawRRect(RRect.fromLTRBR(5, 22, 21, 50, const Radius.circular(2)), edge);
         final outline = Paint()
           ..color = tokens.ink
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6;
-        final path = kind == 4
+        final path = kind == PenTipKind.lasso
             ? (Path()..addOval(const Rect.fromLTWH(4, 5, 18, 12)))
             : (Path()..addRect(const Rect.fromLTWH(5, 5, 16, 12)));
         for (final metric in path.computeMetrics()) {

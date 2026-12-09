@@ -1002,7 +1002,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               kind: m.isFolder ? CommandKind.folder : CommandKind.canvas,
               label: m.isFolder ? m.name : CanvasFolder.stripCanvasExtension(m.name),
               detail: m.relativeParent.isEmpty ? null : m.relativeParent,
-              recentRank: recentPaths.contains(m.path) ? recentPaths.indexOf(m.path) : null,
+              recencyIndex: recentPaths.contains(m.path) ? recentPaths.indexOf(m.path) : null,
               run: () {
                 if (m.isFolder) {
                   unawaited(_openFolder(m.path));

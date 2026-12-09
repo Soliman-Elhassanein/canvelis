@@ -305,13 +305,7 @@ class CanvasFolder {
       }
     }
 
-    // Inspecting reads and checks each file; doing a batch at a time keeps a 1,000-canvas folder fast.
-    final files = <FolderEntry>[];
-    for (var i = 0; i < canvasFiles.length; i += _inspectBatch) {
-      files.addAll(await Future.wait([
-        for (final (path, base) in canvasFiles.skip(i).take(_inspectBatch)) _inspectFile(path, base),
-      ]));
-    }
+    final files = await _inspectInBatches(canvasFiles);
 
     folders.sort((a, b) {
       final ci = a.name.toLowerCase().compareTo(b.name.toLowerCase());
@@ -354,7 +348,17 @@ class CanvasFolder {
     return folders;
   }
 
-  static const _inspectBatch = 32;
+  static const _maxConcurrentInspects = 32;
+
+  static Future<List<FolderEntry>> _inspectInBatches(List<(String, String)> canvasFiles) async {
+    final files = <FolderEntry>[];
+    for (var i = 0; i < canvasFiles.length; i += _maxConcurrentInspects) {
+      files.addAll(await Future.wait([
+        for (final (path, base) in canvasFiles.skip(i).take(_maxConcurrentInspects)) _inspectFile(path, base),
+      ]));
+    }
+    return files;
+  }
 
   static Future<FolderEntry> _inspectFile(String path, String base) async {
     final name = stripCanvasExtension(base);

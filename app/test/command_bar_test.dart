@@ -14,7 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 CommandItem _item(String label, CommandKind kind, {List<String> keywords = const [], int? recent}) =>
-    CommandItem(kind: kind, label: label, keywords: keywords, recentRank: recent, run: () {});
+    CommandItem(kind: kind, label: label, keywords: keywords, recencyIndex: recent, run: () {});
 
 Future<void> _ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

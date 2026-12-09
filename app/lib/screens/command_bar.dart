@@ -15,7 +15,7 @@ class CommandItem {
     required this.run,
     this.keywords = const [],
     this.detail,
-    this.recentRank,
+    this.recencyIndex,
   });
 
   final CommandKind kind;
@@ -24,8 +24,8 @@ class CommandItem {
   final String? detail;
   final VoidCallback run;
 
-  /// Lower is more recently opened; null for never.
-  final int? recentRank;
+  /// 0 is the newest opened; null for never.
+  final int? recencyIndex;
 }
 
 /// How well [item] matches [query]: lower is better, null for no match. Prefix beats word prefix
@@ -52,7 +52,7 @@ List<CommandItem> rankCommands(String query, Iterable<CommandItem> items) {
     if (kind != 0) return kind;
     final score = a.$2.compareTo(b.$2);
     if (score != 0) return score;
-    final recent = (a.$1.recentRank ?? 1 << 20).compareTo(b.$1.recentRank ?? 1 << 20);
+    final recent = (a.$1.recencyIndex ?? 1 << 20).compareTo(b.$1.recencyIndex ?? 1 << 20);
     if (recent != 0) return recent;
     return a.$1.label.toLowerCase().compareTo(b.$1.label.toLowerCase());
   });

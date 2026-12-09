@@ -92,12 +92,10 @@ void main() {
           inkLayer: false,
         );
 
-        // 1. First run.
         await tester.pumpWidget(app(DeviceSettings(themeChoice: theme)));
         await tester.pump(const Duration(milliseconds: 2600));
         await _shot(tester, '${tag}_01_first_run');
 
-        // 2. The Desk, empty.
         final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true, themeChoice: theme);
         await store.save(settings);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -105,7 +103,6 @@ void main() {
         await _until(tester, find.byTooltip('New canvas'));
         await _shot(tester, '${tag}_02_desk_empty');
 
-        // 3. A canvas: dock, gauge, ink, quiet mode, ink ring hint.
         await _tap(tester, find.byTooltip('New canvas'));
         await _until(tester, find.byType(CanvasDock));
         await _settle(tester, 10);
@@ -117,7 +114,6 @@ void main() {
         }
         await _shot(tester, '${tag}_04_canvas_ink');
 
-        // 4. The ink ring from a dock hold.
         final pen = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
         await tester.pump(const Duration(milliseconds: 450));
         await pen.up();
@@ -125,7 +121,6 @@ void main() {
         await _shot(tester, '${tag}_05_ink_ring');
         await _tap(tester, find.byKey(const ValueKey('ink-ring-color-Blue')));
 
-        // 5. The inspector.
         await _tap(tester, find.byKey(const ValueKey('inspector-button')));
         await _until(tester, find.byKey(const ValueKey('inspector')));
         await _shot(tester, '${tag}_06_inspector_view');
@@ -135,7 +130,6 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await _settle(tester);
 
-        // 6. The command bar.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -145,7 +139,6 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await _settle(tester);
 
-        // 7. Deep zoom on the gauge.
         for (var i = 0; i < 4; i++) {
           core.zoomAt(x: c.dx, y: c.dy, factor: 2);
         }
@@ -153,7 +146,6 @@ void main() {
         expect(find.byType(DepthGauge), findsOneWidget);
         await _shot(tester, '${tag}_09_gauge');
 
-        // 8. Back to the Desk, then setup and a Pages canvas.
         await _tap(tester, find.byTooltip('Back'));
         await _until(tester, find.byKey(const ValueKey('new-canvas-setup-button')));
         await _settle(tester, 12);
