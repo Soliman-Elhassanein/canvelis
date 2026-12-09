@@ -392,12 +392,12 @@ void main() {
     final center = tester.getCenter(find.byType(CanvasScreen));
     tester.binding.handlePointerEvent(PointerScrollEvent(
       position: center,
-      scrollDelta: const Offset(0, -120),
+      scrollDelta: const Offset(0, 120),
     ));
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump(const Duration(milliseconds: 20));
     expect(marker(), core.zoomReadout());
-    expect(marker(), isNot('1×'));
+    expect(marker(), startsWith('1/'));
 
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
     await tester.pump();

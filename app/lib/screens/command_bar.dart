@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
+import '../theme/zoom_label.dart';
 
 enum CommandKind { canvas, folder, bookmark, command }
 
@@ -216,8 +217,10 @@ class _CommandBarState extends State<_CommandBar> {
               ),
               if (item.detail case final detail?)
                 Flexible(
-                  child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: t.graphite)),
+                  child: item.kind == CommandKind.bookmark
+                      ? ZoomLabel(detail, style: TextStyle(fontSize: 12, color: t.graphite))
+                      : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: t.graphite)),
                 ),
             ]),
           ),

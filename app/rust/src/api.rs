@@ -946,7 +946,7 @@ impl Core {
         };
         if blocked {
             return Some(
-                "Some strokes were drawn beyond normal zoom (-10× to 16×) and would become unreachable. Erase or remove those strokes before turning Infinite zoom off."
+                "Some strokes were drawn beyond normal zoom (1/10× to 16×) and would become unreachable. Erase or remove those strokes before turning Infinite zoom off."
                     .to_string(),
             );
         }
@@ -4739,7 +4739,7 @@ mod selection_tests {
 
         gesture(&mut core, &[[200.0, 200.0], [500.0, 200.0]]);
         core.fit_all();
-        assert!(core.zoom_readout() != "-1.5×" || core.camera.pos != before);
+        assert!(core.zoom_readout() != "1/1.5×" || core.camera.pos != before);
     }
 
     #[test]

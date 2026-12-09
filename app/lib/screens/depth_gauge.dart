@@ -79,7 +79,7 @@ class DepthGauge extends StatelessWidget {
     return (math.min(-1.0, values.reduce(math.min)), math.max(math.log(16) / math.ln10, values.reduce(math.max)) + 1);
   }
 
-  /// Labeled ticks inside [range]: 1×, 16×, -10× and powers of ten, thinned to at most 7.
+  /// Labeled ticks inside [range]: 1×, 16×, 1/10× and powers of ten, thinned to at most 7.
   static List<double> ticks(double lo, double hi) {
     final candidates = <double>{-1, 0, math.log(16) / math.ln10};
     for (final n in [3, 6, 9, 12, 18, 24, 36, 50, 75, 100, 150, 200, 300, 500, 1000]) {
@@ -95,7 +95,7 @@ class DepthGauge extends StatelessWidget {
     const sup = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
     if (log10 < 3) {
       final m = math.pow(10, log10.abs()).round();
-      return log10 < 0 ? '-$m×' : '$m×';
+      return log10 < 0 ? '1/$m×' : '$m×';
     }
     final exp = log10.round().toString().split('').map((d) => sup[int.parse(d)]).join();
     return '1×10$exp';
