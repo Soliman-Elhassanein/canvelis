@@ -1,0 +1,184 @@
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/ink_ring.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late DeviceSettings saved;
+
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    saved = settings;
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: CanvasScreen(
+        inkLayer: false,
+        settings: settings,
+        onUpdateSettings: (next) async => saved = next,
+      ),
+    ));
+    await tester.pump();
+  }
+
+  const quietHints = {'inkRing', 'pinchExit'};
+  const desktop = Size(1440, 900);
+  const phone = Size(375, 740);
+
+  testWidgets('the dock holds the same tools as before, in order, at the bottom by default', (tester) async {
+    for (final size in [phone, desktop]) {
+      await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+      final order = ['Pen', 'Highlighter', 'Erase part', 'Erase stroke', 'Select', 'Undo', 'Redo'];
+      final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
+      for (var i = 1; i < xs.length; i++) {
+        expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
+      }
+      final dock = tester.getRect(find.byType(CanvasDock));
+      expect(dock.bottom, greaterThan(size.height - 80), reason: 'bottom dock at $size');
+      for (final name in order) {
+        final r = tester.getRect(find.byTooltip(name));
+        expect(r.width >= 44 && r.height >= 48, isTrue, reason: '$name target at $size is $r');
+      }
+    }
+  });
+
+  testWidgets('saved left, right and top positions still apply', (tester) async {
+    for (final (position, test) in <(ToolPosition, bool Function(Rect))>[
+      (ToolPosition.left, (r) => r.center.dx < 200),
+      (ToolPosition.right, (r) => r.center.dx > desktop.width - 200),
+      (ToolPosition.top, (r) => r.center.dy < 200),
+    ]) {
+      await open(tester, desktop,
+        DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: quietHints));
+      expect(test(tester.getRect(find.byType(CanvasDock))), isTrue, reason: '$position');
+    }
+  });
+
+  testWidgets('the pen tip shows the current pen color', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    PenTipPainter penTip() => tester
+        .widgetList<CustomPaint>(find.descendant(of: find.byKey(const ValueKey('dock-tip-draw')), matching: find.byType(CustomPaint)))
+        .map((p) => p.painter)
+        .whereType<PenTipPainter>()
+        .single;
+    expect(penTip().color, DrawingPresets.darkInk);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Blue'));
+    await tester.pump();
+    expect(penTip().color, 0xFF1E64E8);
+  });
+
+  testWidgets('holding the active pen tip for 400 ms opens the ink ring; a pick applies and closes it', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    final gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
+    await tester.pump(const Duration(milliseconds: 390));
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget);
+    await gesture.up();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget, reason: 'lifting the finger keeps it open');
+    await tester.tap(find.byKey(const ValueKey('ink-ring-color-Red')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.penColor, 0xFFD93025);
+
+    final again = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
+    await tester.pump(const Duration(milliseconds: 450));
+    await again.up();
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ink-ring-size-3')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.penWidth, DrawingPresets.pen.sizes[3]);
+
+    final third = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
+    await tester.pump(const Duration(milliseconds: 450));
+    await third.up();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing, reason: 'Esc closes with no change');
+  });
+
+  testWidgets('a still stylus opens the ring after 500 ms; a moving one draws; lifting on a color picks it', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    final moving = await tester.startGesture(const Offset(700, 400), kind: PointerDeviceKind.stylus);
+    await tester.pump(const Duration(milliseconds: 100));
+    await moving.moveBy(const Offset(9, 0));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing, reason: 'moved 9 px: a stroke, not a hold');
+    await moving.up();
+    await tester.pump();
+
+    final still = await tester.startGesture(const Offset(700, 450), kind: PointerDeviceKind.stylus);
+    await tester.pump(const Duration(milliseconds: 100));
+    await still.moveBy(const Offset(6, 0));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget);
+    final green = tester.getCenter(find.byKey(const ValueKey('ink-ring-color-Green')));
+    await still.moveTo(green);
+    await tester.pump();
+    await still.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    expect(saved.penColor, 0xFF188038);
+  });
+
+  testWidgets('quiet mode fades the dock 150 ms into a stroke and brings it back when the pen lifts', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    double dockOpacity() => tester
+        .widgetList<AnimatedOpacity>(find.ancestor(of: find.byType(CanvasDock), matching: find.byType(AnimatedOpacity)))
+        .first
+        .opacity;
+    final pen = await tester.startGesture(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 16));
+    await pen.moveBy(const Offset(20, 0));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(dockOpacity(), 1, reason: 'still shown before 150 ms');
+    await pen.moveBy(const Offset(20, 0));
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump();
+    expect(dockOpacity(), 0, reason: 'quiet after 150 ms');
+    await pen.up();
+    await tester.pump();
+    await tester.pump();
+    expect(dockOpacity(), 1, reason: 'back as soon as the pen lifts');
+  });
+
+  testWidgets('the ink ring hint shows once and stays dismissed', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true));
+    expect(find.text(InkRingHint.text), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss hint'));
+    await tester.pump();
+    expect(find.text(InkRingHint.text), findsNothing);
+    expect(saved.seenHints, contains('inkRing'));
+    await open(tester, desktop, saved);
+    expect(find.text(InkRingHint.text), findsNothing);
+  });
+
+  test('the ring finds its items and moves inward to stay whole', () {
+    const presets = DrawingPresets.pen;
+    final fitted = InkRing.fit(const Offset(10, 10), const Size(400, 400));
+    expect(fitted.dx - InkRing.radius, greaterThanOrEqualTo(0));
+    expect(fitted.dy - InkRing.radius, greaterThanOrEqualTo(0));
+    const c = Offset(200, 200);
+    expect(InkRing.itemAt(c + const Offset(0, -74), c, presets), InkRingItem.color(presets.colors.first.$2));
+    expect(InkRing.itemAt(c + const Offset(-45, 0), c, presets), InkRingItem.size(presets.sizes.first));
+    expect(InkRing.itemAt(c + const Offset(0, 40), c, presets), isNull);
+  });
+}

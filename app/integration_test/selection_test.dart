@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 const screenshots = String.fromEnvironment('SCREENSHOTS');
 
@@ -179,7 +180,7 @@ void main() {
         expect((Offset.zero & size).contains(bar.topLeft) && (Offset.zero & size).contains(bar.bottomRight - const Offset(1, 1)),
           isTrue);
         expect(bar.overlaps(tester.getRect(find.byType(CanvasTopBar))), isFalse);
-        expect(bar.overlaps(tester.getRect(find.byType(CanvasToolDock))), isFalse);
+        expect(bar.overlaps(tester.getRect(find.byType(CanvasDock))), isFalse);
         expect(tester.takeException(), isNull);
         await capture(tester, 'fit-${size.width.toInt()}x${size.height.toInt()}-${position.name}');
         semantics.dispose();

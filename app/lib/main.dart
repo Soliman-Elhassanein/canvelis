@@ -21,10 +21,12 @@ import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/canvas_dock.dart';
 import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
 import 'screens/image_import.dart';
+import 'screens/ink_ring.dart';
 import 'screens/minimap.dart';
 import 'screens/new_canvas_screen.dart';
 import 'screens/pages_panel.dart';
@@ -648,6 +650,20 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _selectModeOpen = false;
   Timer? _longPress;
   Offset? _pressAt;
+  final _stackKey = GlobalKey();
+
+  /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
+  final _quiet = ValueNotifier<bool>(false);
+  Timer? _quietTimer;
+  int? _quietPointer;
+
+  /// The ink ring, opened by holding the dock tip or holding the stylus still.
+  Offset? _ringAt;
+  Timer? _ringHold;
+  Offset? _ringPressAt;
+  int? _ringPointer;
+  InkRingItem? _ringHover;
+  late bool _inkRingHint = widget.onUpdateSettings != null && !_settings.seenHints.contains('inkRing');
   Offset? _lastPointer;
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
@@ -1309,7 +1325,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
     const SingleActivator(LogicalKeyboardKey.escape): () {
-      if (_minimapExpanded) {
+      if (_ringAt != null) {
+        _closeInkRing();
+      } else if (_minimapExpanded) {
         setState(() => _minimapExpanded = false);
       } else {
         setState(core.clearSelection);
@@ -1427,10 +1445,118 @@ class _CanvasScreenState extends State<CanvasScreen>
     return ui.AppExitResponse.exit;
   }
 
+  Widget _quietLayer(Widget child) => ValueListenableBuilder<bool>(
+    valueListenable: _quiet,
+    builder: (context, quiet, child) => AnimatedOpacity(
+      opacity: quiet ? 0 : 1,
+      duration: Duration(milliseconds: quiet ? 120 : 200),
+      child: IgnorePointer(ignoring: quiet, child: child),
+    ),
+    child: child,
+  );
+
+  void _trackQuiet(List<InputSample> samples, Map<int, String> gestures) {
+    for (final sample in samples) {
+      if (sample.kind == InputKind.down && gestures[sample.id] == 'draw' && _quietPointer == null) {
+        _quietPointer = sample.pointer;
+        _quietTimer?.cancel();
+        _quietTimer = Timer(const Duration(milliseconds: 150), () {
+          if (mounted && _quietPointer != null) _quiet.value = true;
+        });
+      } else if ((sample.kind == InputKind.up || sample.kind == InputKind.cancel ||
+          sample.kind == InputKind.finish) && sample.pointer == _quietPointer) {
+        _quietTimer?.cancel();
+        _quietPointer = null;
+        _quiet.value = false;
+      }
+    }
+  }
+
+  bool get _brushTool => _tool == core.Tool.draw || _tool == core.Tool.highlight;
+
+  void _openInkRing(Offset at, {int? stylusPointer}) {
+    _closeStyle();
+    setState(() {
+      _ringAt = at;
+      _ringPointer = stylusPointer;
+      _ringHover = null;
+    });
+    _dismissInkRingHint();
+  }
+
+  void _closeInkRing() {
+    if (_ringAt == null) return;
+    setState(() {
+      _ringAt = null;
+      _ringPointer = null;
+      _ringHover = null;
+    });
+  }
+
+  void _pickInkRing(InkRingItem item) {
+    final highlight = _tool == core.Tool.highlight;
+    final color = item.color ?? (highlight ? _settings.highlighterColor : _settings.penColor);
+    final width = item.width ?? (highlight ? _settings.highlighterWidth : _settings.penWidth);
+    _setBrush(color, width);
+    _closeInkRing();
+  }
+
+  void _startInkRingHold(PointerDownEvent event) {
+    _ringHold?.cancel();
+    if (!_brushTool || event.kind != PointerDeviceKind.stylus || _ringAt != null) return;
+    final at = event.localPosition;
+    _ringPressAt = at;
+    _ringHold = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      _queue.takeCutoff();
+      _input.cancel();
+      _openInkRing(at, stylusPointer: event.pointer);
+    });
+  }
+
+  void _trackInkRingHold(PointerEvent event) {
+    final at = _ringPressAt;
+    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance > 8)) {
+      _ringHold?.cancel();
+      _ringPressAt = null;
+    }
+  }
+
+  /// Stylus events after the ring opened from a stylus hold: moving highlights, lifting picks.
+  void _ringStylusEvent(PointerEvent event) {
+    final center = _ringAt;
+    if (center == null) return;
+    final fitted = InkRing.fit(center, _viewport ?? MediaQuery.sizeOf(context));
+    final presets = _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen;
+    final item = InkRing.itemAt(event.localPosition, fitted, presets);
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (item != null && event is PointerUpEvent) {
+        _pickInkRing(item);
+      } else {
+        setState(() => _ringPointer = null);
+      }
+      return;
+    }
+    if (item != _ringHover) setState(() => _ringHover = item);
+  }
+
+  void _dismissInkRingHint() {
+    if (!_inkRingHint) return;
+    final next = _settings.copyWith(seenHints: {..._settings.seenHints, 'inkRing'});
+    setState(() {
+      _inkRingHint = false;
+      _settings = next;
+    });
+    unawaited(_persistSettings(next));
+  }
+
   @override
   void dispose() {
     _zoomHideTimer?.cancel();
     _longPress?.cancel();
+    _quietTimer?.cancel();
+    _ringHold?.cancel();
+    _quiet.dispose();
     if (_brushSaveTimer?.isActive ?? false) {
       _brushSaveTimer!.cancel();
       _saveBrushes();
@@ -1490,6 +1616,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           _input.consume(sample);
         }
         inputWatch.stop();
+        _trackQuiet(samples, gestures);
         if (_zoomOccurred) {
           _zoomOccurred = false;
           _showZoomOverlay();
@@ -1543,7 +1670,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final toolPosition = _effectiveToolPosition(viewport.width);
         final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
-        final dock = _styleRegion(CanvasToolDock(
+        final dock = _quietLayer(_styleRegion(CanvasDock(
           position: toolPosition,
           selectedTool: _tool,
           selectMode: _settings.selectMode,
@@ -1552,6 +1679,10 @@ class _CanvasScreenState extends State<CanvasScreen>
           pen: (_settings.penColor, _settings.penWidth),
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
+          onHoldTool: (tool, global) {
+            final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+            if (box != null) _openInkRing(box.globalToLocal(global));
+          },
           onUndo: () {
             _pullOverscrollPx = 0.0;
             setState(core.undo);
@@ -1564,7 +1695,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             _closeStyle();
             _autosave?.edited();
           },
-        ));
+        )));
         const dockReach = 64.0;
         final minimapAspect = CanvasMinimapOverlay.aspectForViewport(
           viewport.width,
@@ -1619,7 +1750,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             y.clamp(minY, math.max(minY, maxY)));
         }
 
-        return Stack(children: [
+        return Stack(key: _stackKey, children: [
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
@@ -1627,23 +1758,30 @@ class _CanvasScreenState extends State<CanvasScreen>
               _enqueue(event, InputKind.down, arrival);
               _lastPointer = event.localPosition;
               _startLongPress(event);
+              _startInkRingHold(event);
             },
             onPointerMove: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.move, arrival);
               _lastPointer = event.localPosition;
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.up, arrival);
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerCancel: (event) {
+              if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.cancel, arrival);
               _trackLongPress(event);
+              _trackInkRingHold(event);
             },
             onPointerSignal: (event) {
               final arrival = _records.nowUs();
@@ -1658,7 +1796,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             top: topSafe,
             left: leftSafe,
             right: rightSafe,
-            child: CanvasTopBar(
+            child: _quietLayer(CanvasTopBar(
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
@@ -1719,7 +1857,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                   },
                 );
               },
-            ),
+            )),
           ),
           if (toolPosition == ToolPosition.left)
             Positioned(
@@ -1844,6 +1982,29 @@ class _CanvasScreenState extends State<CanvasScreen>
                   ToolPosition.bottom => Alignment.bottomCenter,
                 },
                 child: _styleRegion(popover),
+              ),
+            ),
+          if (_inkRingHint && _brushTool && _ringAt == null)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: _quietLayer(InkRingHint(onDismiss: _dismissInkRingHint)),
+              ),
+            ),
+          if (_ringAt case final at?)
+            Positioned.fill(
+              child: InkRing(
+                center: at,
+                presets: _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen,
+                color: _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor,
+                width: _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth,
+                hover: _ringHover,
+                onColor: (color) => _pickInkRing(InkRingItem.color(color)),
+                onWidth: (width) => _pickInkRing(InkRingItem.size(width)),
+                onClose: _closeInkRing,
               ),
             ),
           if (minimapSnapshot case final snap?)

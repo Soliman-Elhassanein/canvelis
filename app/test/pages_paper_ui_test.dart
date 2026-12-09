@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/theme/brand.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;
@@ -437,7 +438,7 @@ void main() {
     var nextPickedPath = invalidImg.path;
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     Future<void> pumpApp(DeviceSettings loaded) async {
@@ -547,7 +548,7 @@ void main() {
     });
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(CanvelisApp(
@@ -759,7 +760,7 @@ void main() {
     for (final size in sizes) {
       tester.view.physicalSize = size;
       final store = SettingsStore(directory: settingsDir.path);
-      final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true);
+      final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
       await tester.runAsync(() => store.save(settings));
 
       await tester.pumpWidget(CanvelisApp(
@@ -825,7 +826,7 @@ void main() {
         final topBarRect = tester.getRect(
           find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
         );
-        final dockRect = tester.getRect(find.byType(CanvasToolDock));
+        final dockRect = tester.getRect(find.byType(CanvasDock));
         final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
         expect(pillRect.overlaps(topBarRect), isFalse, reason: 'Pill vs TopBar $size $dockPos');
         expect(pillRect.overlaps(dockRect), isFalse, reason: 'Pill vs Dock $size $dockPos');

@@ -7,11 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/main.dart';
-import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 const screenshots = String.fromEnvironment('SCREENSHOTS');
 
@@ -48,13 +48,11 @@ void main() {
     final canvas = tester.getRect(find.byWidgetPredicate((widget) =>
       widget is CustomPaint && widget.painter is CanvasPainter));
     final y = canvas.center.dy;
-    IconButton button(String tooltip) => tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, switch (tooltip) {
-        'Pen' => Icons.edit, 'Erase part' => Icons.auto_fix_normal,
-        'Erase stroke' => Icons.delete_sweep, 'Undo' => Icons.undo, _ => Icons.redo,
-      }));
+    IconButton button(String tooltip) =>
+        tester.widget<IconButton>(find.widgetWithIcon(IconButton, tooltip == 'Undo' ? Icons.undo : Icons.redo));
+    core.Tool dockTool() => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
-    expect(button('Pen').isSelected, isTrue);
+    expect(dockTool(), core.Tool.draw);
     expect(button('Undo').onPressed, isNull);
     await tester.tap(find.byTooltip('More'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -74,8 +72,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Erase stroke'));
     await tester.pump();
-    expect(button('Erase stroke').isSelected, isTrue);
-    expect(button('Pen').isSelected, isFalse);
+    expect(dockTool(), core.Tool.eraseStroke);
     await stroke(tester, Offset(canvas.center.dx, y - 30), Offset(canvas.center.dx, y + 30));
     expect(strokes(), 0, reason: 'mouse uses the selected eraser');
     await tester.tap(find.byTooltip('Undo'));
@@ -193,7 +190,7 @@ void main() {
       final canvas = tester.getRect(find.byType(CanvasScreen));
       await stroke(tester, canvas.center - const Offset(80, -60), canvas.center + const Offset(80, 100));
       await tester.pump();
-      final toolbar = tester.getRect(find.byType(CanvasToolDock));
+      final toolbar = tester.getRect(find.byType(CanvasDock));
       expect(toolbar.left, greaterThanOrEqualTo(0));
       expect(toolbar.right, lessThanOrEqualTo(size.width));
       for (final tip in ['Pen', 'Erase part', 'Erase stroke', 'Undo', 'Redo']) {

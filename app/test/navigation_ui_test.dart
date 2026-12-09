@@ -4,7 +4,6 @@ import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/input.dart';
 import 'package:canvelis/local_store.dart';
 import 'package:canvelis/main.dart';
-import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -13,6 +12,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 class _RecordingSink implements InputSink {
   int draws = 0;
@@ -444,7 +444,7 @@ void main() {
           await tester.pump();
           expect(tester.takeException(), isNull, reason: '$size $pos initial render');
 
-          final dockRect = tester.getRect(find.byType(CanvasToolDock));
+          final dockRect = tester.getRect(find.byType(CanvasDock));
           final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
           final retRect = tester.getRect(find.byKey(const ValueKey('minimap-return-chip')));
           expect(mmRect.overlaps(dockRect), isFalse, reason: '$size $pos minimap overlaps dock');

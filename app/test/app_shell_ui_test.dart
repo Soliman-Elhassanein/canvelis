@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('chmod', [mode, path]);
@@ -344,7 +345,7 @@ void main() {
     // Open CanvasA, set per-canvas dock to Bottom in More.
     await tester.tap(find.text('CanvasA'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
+    expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
 
     await tester.tap(find.byTooltip('More'));
     await _pumpRealIo(tester);
@@ -352,21 +353,21 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     // CanvasA keeps Bottom override across reopen; CanvasB still uses Right default.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasB'));
     await tester.tap(find.text('CanvasB'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dx, greaterThan(720));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, lessThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, lessThan(450));
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasA'));
     await tester.tap(find.text('CanvasA'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(tester.getCenter(find.byType(CanvasToolDock)).dy, greaterThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     await tester.pumpWidget(const SizedBox.shrink());
   }));
@@ -590,7 +591,7 @@ void main() {
         final topCard = tester.getRect(
           find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first,
         );
-        final dockRect = tester.getRect(find.byType(CanvasToolDock));
+        final dockRect = tester.getRect(find.byType(CanvasDock));
 
         expect(topCard.left, greaterThanOrEqualTo(0));
         expect(topCard.top, greaterThanOrEqualTo(0));
