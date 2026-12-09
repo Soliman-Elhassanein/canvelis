@@ -3371,6 +3371,24 @@ pub fn canvas_file_rename(handle: CanvasHandle, new_name: String) -> RenameFileO
     rename_out(canvas_file::rename(&handle, &new_name))
 }
 
+/// True when `signature` (a `.minisig` file's text) signs exactly `data` with the release key.
+#[flutter_rust_bridge::frb(sync)]
+pub fn update_verify_signature(data: Vec<u8>, signature: String) -> bool {
+    crate::update::verify_signature(&data, &signature)
+}
+
+/// Test builds only: verify with another key. Always false unless the core is built with the
+/// `update-test` feature, which release builds never enable.
+#[flutter_rust_bridge::frb(sync)]
+pub fn update_verify_signature_with_key(public_key: String, data: Vec<u8>, signature: String) -> bool {
+    cfg!(feature = "update-test") && crate::update::verify_signature_with_key(&public_key, &data, &signature)
+}
+
+/// True when the file at `path` has exactly `size` bytes and SHA-256 `sha256`. Runs off the UI thread.
+pub fn update_verify_file(path: String, size: u64, sha256: String) -> bool {
+    crate::update::verify_file(&path, size, &sha256)
+}
+
 pub fn canvas_file_recover(journal_dir: String) -> Vec<String> {
     canvas_file::recover(Path::new(&journal_dir))
 }

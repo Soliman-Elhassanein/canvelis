@@ -484,6 +484,7 @@ class DeviceSettings {
     this.highlighterOverlap = HighlighterOverlap.blend,
     this.selectMode = core.SelectMode.lasso,
     this.minimapVisible = true,
+    this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
     this.themeChoice = ThemeChoice.system,
     this.recent = const [],
@@ -503,6 +504,9 @@ class DeviceSettings {
   final HighlighterOverlap highlighterOverlap;
   final core.SelectMode selectMode;
   final bool minimapVisible;
+
+  /// Download updates in the background and install them when the app closes; off means ask first.
+  final bool autoUpdate;
   final CanvasSetupDefaults setupDefaults;
   final ThemeChoice themeChoice;
 
@@ -548,6 +552,7 @@ class DeviceSettings {
     HighlighterOverlap? highlighterOverlap,
     core.SelectMode? selectMode,
     bool? minimapVisible,
+    bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
     ThemeChoice? themeChoice,
     List<RecentCanvas>? recent,
@@ -568,6 +573,7 @@ class DeviceSettings {
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
     selectMode: selectMode ?? this.selectMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
+    autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
     themeChoice: themeChoice ?? this.themeChoice,
     recent: recent ??
@@ -591,6 +597,7 @@ class DeviceSettings {
     'highlighterOverlap': highlighterOverlap.name,
     'selectMode': selectMode.name,
     'minimapVisible': minimapVisible,
+    'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
     'themeMode': themeChoice.name,
     'recent': [for (final entry in recent) entry.toJson()],
@@ -645,6 +652,7 @@ class DeviceSettings {
         HighlighterOverlap.blend,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
+      autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
       themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,
       recent: _parseRecent(json['recent']),

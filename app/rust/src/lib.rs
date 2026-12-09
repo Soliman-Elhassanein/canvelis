@@ -11,3 +11,4 @@ mod frb_generated;
 pub mod scene;
 mod select;
 pub mod stroke;
+pub mod update;
