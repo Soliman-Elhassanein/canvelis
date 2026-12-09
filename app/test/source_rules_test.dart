@@ -31,7 +31,7 @@ void main() {
       }
     }
     expect(hits, isEmpty,
-        reason: 'This repo is public; spec IDs, research notes and private/ paths stay in the private repo. '
+        reason: 'This repo is public; spec IDs, research notes and paths into the private repo stay there. '
             'Say what the code needs in plain words instead.');
   });
 
