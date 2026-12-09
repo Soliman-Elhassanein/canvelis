@@ -28,30 +28,50 @@ class ZoomSwitcher extends StatelessWidget {
         fit: StackFit.expand,
         children: [...previous, ?current],
       ),
-      transitionBuilder: (screen, animation) {
-        if (reduced || !zooms(screen)) return FadeTransition(opacity: animation, child: screen);
-        return AnimatedBuilder(
-          animation: animation,
-          child: screen,
-          builder: (context, screen) {
-            final size = MediaQuery.sizeOf(context);
-            final full = Offset.zero & size;
-            final from = origin ??
-                Rect.fromCenter(center: full.center, width: size.width * 0.85, height: size.height * 0.85);
-            final t = animation.value;
-            final rect = Rect.lerp(from, full, t)!;
-            return Opacity(
-              opacity: (t * 2.5).clamp(0.0, 1.0),
-              child: Transform(
-                transform: Matrix4.translationValues(rect.left, rect.top, 0)
-                  ..multiply(Matrix4.diagonal3Values(rect.width / size.width, rect.height / size.height, 1)),
-                child: screen,
-              ),
-            );
-          },
-        );
-      },
+      transitionBuilder: (screen, animation) => _InputAfterSwitch(
+        animation: animation,
+        child: _transition(context, screen, animation, reduced),
+      ),
       child: child,
     );
   }
+
+  Widget _transition(BuildContext context, Widget screen, Animation<double> animation, bool reduced) {
+    if (reduced || !zooms(screen)) return FadeTransition(opacity: animation, child: screen);
+    return AnimatedBuilder(
+      animation: animation,
+      child: screen,
+      builder: (context, screen) {
+        final size = MediaQuery.sizeOf(context);
+        final full = Offset.zero & size;
+        final from = origin ??
+            Rect.fromCenter(center: full.center, width: size.width * 0.85, height: size.height * 0.85);
+        final t = animation.value;
+        final rect = Rect.lerp(from, full, t)!;
+        return Opacity(
+          opacity: (t * 2.5).clamp(0.0, 1.0),
+          child: Transform(
+            transform: Matrix4.translationValues(rect.left, rect.top, 0)
+              ..multiply(Matrix4.diagonal3Values(rect.width / size.width, rect.height / size.height, 1)),
+            child: screen,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A screen takes input only once it has fully arrived, and never while it leaves.
+class _InputAfterSwitch extends StatelessWidget {
+  const _InputAfterSwitch({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: animation,
+    child: child,
+    builder: (context, child) => IgnorePointer(ignoring: animation.status != AnimationStatus.completed, child: child),
+  );
 }

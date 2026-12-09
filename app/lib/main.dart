@@ -2231,8 +2231,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             Positioned(
               top: 0,
               bottom: 0,
-              right: 0,
-              left: viewport.width >= 720 ? null : 0,
+              right: gaugeOnLeft && viewport.width >= 720 ? null : 0,
+              left: !gaugeOnLeft && viewport.width >= 720 ? null : 0,
               child: Inspector(
                 section: section,
                 isPages: _spaceKind == core.SpaceKind.pages,
