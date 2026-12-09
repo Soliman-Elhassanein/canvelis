@@ -2478,16 +2478,15 @@ fn wire__crate__api__zoom_at_impl(
     )
 }
 fn wire__crate__api__zoom_gauge_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "zoom_gauge",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
         move || {
             let message = unsafe {
@@ -2500,12 +2499,10 @@ fn wire__crate__api__zoom_gauge_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok = Ok::<_, ()>(crate::api::zoom_gauge())?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::zoom_gauge())?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -3733,7 +3730,6 @@ fn pde_ffi_dispatcher_primary_impl(
         55 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
         59 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__zoom_gauge_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3807,6 +3803,7 @@ fn pde_ffi_dispatcher_sync_impl(
         74 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
         75 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
         76 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
         78 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }

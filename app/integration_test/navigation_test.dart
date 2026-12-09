@@ -113,7 +113,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
     await _settle(tester);
 
-    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.tap(find.byTooltip('Add bookmark'));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('bookmark-name-field')));
     await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Lecture 1');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));

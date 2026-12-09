@@ -3128,6 +3128,7 @@ pub fn jump_to_bookmark(index: u32) -> bool { core().lock().unwrap().jump_to_boo
 pub fn new_canvas() { core().lock().unwrap().new_canvas(); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_readout() -> String { core().lock().unwrap().zoom_readout() }
+#[flutter_rust_bridge::frb(sync)]
 pub fn zoom_gauge() -> ZoomGaugeOut { core().lock().unwrap().zoom_gauge() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }

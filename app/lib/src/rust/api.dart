@@ -158,7 +158,7 @@ void newCanvas() => RustLib.instance.api.crateApiNewCanvas();
 
 String zoomReadout() => RustLib.instance.api.crateApiZoomReadout();
 
-Future<ZoomGaugeOut> zoomGauge() => RustLib.instance.api.crateApiZoomGauge();
+ZoomGaugeOut zoomGauge() => RustLib.instance.api.crateApiZoomGauge();
 
 void setPrediction({required bool on_}) =>
     RustLib.instance.api.crateApiSetPrediction(on_: on_);

@@ -6,22 +6,18 @@ import '../src/rust/api.dart' as core;
 import 'settings_sheet.dart';
 import '../theme/brand.dart';
 
-/// Compact canvas top card showing navigation, title, Home, and More actions.
+/// Compact canvas top card showing Back, the title and More.
 class CanvasTopBar extends StatelessWidget {
   const CanvasTopBar({
     super.key,
     required this.title,
-    required this.onHome,
     required this.onMore,
     this.onBack,
-    this.onBookmarks,
     this.cardKey,
   });
 
   final String title;
   final VoidCallback? onBack;
-  final VoidCallback? onBookmarks;
-  final VoidCallback onHome;
   final VoidCallback onMore;
   final Key? cardKey;
 
@@ -73,33 +69,6 @@ class CanvasTopBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-                if (onBookmarks != null)
-                  IconButton(
-                    tooltip: 'Bookmarks',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
-                    icon: Icon(
-                      Icons.bookmark_outline,
-                      color: BrandTokens.of(context).ink,
-                      semanticLabel: 'Bookmarks',
-                    ),
-                    onPressed: onBookmarks,
-                  ),
-                IconButton(
-                  tooltip: 'Home',
-                  style: IconButton.styleFrom(
-  visualDensity: VisualDensity.standard,
-  minimumSize: const Size(48, 48),
-),
-                  icon: Icon(
-                    Icons.center_focus_strong,
-                    color: BrandTokens.of(context).ink,
-                    semanticLabel: 'Home, reset view to 1x',
-                  ),
-                  onPressed: onHome,
                 ),
                 IconButton(
                   tooltip: 'More',
@@ -383,98 +352,6 @@ class _SampleStroke extends CustomPainter {
       old.color != color || old.width != width || old.isHighlighter != isHighlighter || old.overlap != overlap;
 }
 
-/// Fading pill showing the current formatted zoom readout while zooming.
-class ZoomReadoutOverlay extends StatelessWidget {
-  const ZoomReadoutOverlay({
-    super.key,
-    required this.text,
-    required this.visible,
-  });
-
-  static const _superscriptMap = {
-    '⁰': '0',
-    '¹': '1',
-    '²': '2',
-    '³': '3',
-    '⁴': '4',
-    '⁵': '5',
-    '⁶': '6',
-    '⁷': '7',
-    '⁸': '8',
-    '⁹': '9',
-  };
-
-  /// Splits trailing Unicode superscripts into ASCII exponent digits for uniform UI font rendering.
-  static (String base, String? exponent) splitSuperscript(String text) {
-    final chars = text.runes.map(String.fromCharCode).toList();
-    var split = chars.length;
-    while (split > 0 && _superscriptMap.containsKey(chars[split - 1])) {
-      split--;
-    }
-    if (split == chars.length) return (text, null);
-    final base = chars.take(split).join();
-    final exponent = chars.skip(split).map((c) => _superscriptMap[c]!).join();
-    return (base, exponent);
-  }
-
-  final String text;
-  final bool visible;
-
-  @override
-  Widget build(BuildContext context) {
-    final (base, exponent) = splitSuperscript(text);
-    final baseStyle = TextStyle(
-      color: BrandTokens.of(context).onInk,
-      fontSize: 13,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
-    final expStyle = TextStyle(
-      color: BrandTokens.of(context).onInk,
-      fontSize: 9.5,
-      fontWeight: FontWeight.w600,
-      height: 1.0,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
-
-    return IgnorePointer(
-      child: AnimatedOpacity(
-        opacity: visible ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 150),
-        child: Semantics(
-          liveRegion: true,
-          label: 'Zoom $text',
-          excludeSemantics: true,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: BrandTokens.of(context).ink,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: exponent == null
-                ? Text(base, style: baseStyle)
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(base, style: baseStyle),
-                      Padding(
-                        padding: const EdgeInsets.only(left: 1),
-                        child: Transform.translate(
-                          offset: const Offset(0, -1.5),
-                          child: Text(exponent, style: expStyle),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Status pill shown beneath the top bar while pinch/wheel zoom or gesture pan is locked.
 class ViewLockPill extends StatelessWidget {
   const ViewLockPill({
@@ -531,67 +408,6 @@ class ViewLockPill extends StatelessWidget {
               child: const Text('Unlock'),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Floating pill showing the current page (`1 / N`) on paged canvases and opening the Pages panel.
-class PageIndicatorPill extends StatelessWidget {
-  const PageIndicatorPill({
-    super.key,
-    required this.activePageIndex,
-    required this.pageCount,
-    required this.onPressed,
-  });
-
-  final int activePageIndex;
-  final int pageCount;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final current = pageCount <= 0 ? 1 : (activePageIndex + 1).clamp(1, pageCount);
-    final total = pageCount <= 0 ? 1 : pageCount;
-    return Semantics(
-      container: true,
-      button: true,
-      label: 'Page $current of $total, open pages',
-      excludeSemantics: true,
-      child: Tooltip(
-        message: 'Pages',
-        excludeFromSemantics: true,
-        child: Material(
-          key: const ValueKey('page-indicator-pill'),
-          color: BrandTokens.of(context).surface,
-          elevation: 2,
-          shape: StadiumBorder(side: BorderSide(color: BrandTokens.of(context).line)),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onPressed,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 64, minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.layers_outlined, size: 16, color: BrandTokens.of(context).ink),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$current / $total',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: BrandTokens.of(context).ink,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );

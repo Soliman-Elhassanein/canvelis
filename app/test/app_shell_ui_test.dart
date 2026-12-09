@@ -6,6 +6,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/first_run.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
@@ -372,7 +373,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
-  testWidgets('zoom readout shows during zoom and on Home then hides after 1s', (tester) => _onLinux(() async {
+  testWidgets('the depth gauge follows the zoom, and Home from its menu returns to 1×', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(() {
@@ -383,12 +384,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
     await tester.pump();
 
-    ZoomReadoutOverlay overlay() => tester.widget<ZoomReadoutOverlay>(
-      find.byType(ZoomReadoutOverlay),
-    );
-    expect(overlay().visible, isFalse);
+    String marker() => tester.widget<DepthGauge>(find.byType(DepthGauge)).readout;
+    expect(marker(), '1×');
 
-    // Wheel zoom in updates readout and shows it.
     final center = tester.getCenter(find.byType(CanvasScreen));
     tester.binding.handlePointerEvent(PointerScrollEvent(
       position: center,
@@ -396,53 +394,18 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump(const Duration(milliseconds: 20));
-    expect(overlay().visible, isTrue);
-    expect(overlay().text, core.zoomReadout());
-    expect(overlay().text, isNot('1×'));
+    expect(marker(), core.zoomReadout());
+    expect(marker(), isNot('1×'));
 
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(overlay().visible, isTrue);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(overlay().visible, isFalse);
-
-    // Home resets view to 1× and shows readout for 1 second.
-    await tester.tap(find.byTooltip('Home'));
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Home'));
     await tester.pump(const Duration(milliseconds: 20));
-    expect(overlay().visible, isTrue);
-    expect(overlay().text, '1×');
     expect(core.zoomReadout(), '1×');
-
-    await tester.pump(const Duration(milliseconds: 1100));
-    expect(overlay().visible, isFalse);
+    expect(marker(), '1×');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
-
-  testWidgets('ZoomReadoutOverlay splits superscripts into uniform ASCII exponent digits', (tester) async {
-    expect(ZoomReadoutOverlay.splitSuperscript('7.5×10¹⁰'), ('7.5×10', '10'));
-    expect(ZoomReadoutOverlay.splitSuperscript('1×10⁴⁰'), ('1×10', '40'));
-    expect(ZoomReadoutOverlay.splitSuperscript('-3.2×10⁵⁰'), ('-3.2×10', '50'));
-    expect(ZoomReadoutOverlay.splitSuperscript('1×'), ('1×', null));
-
-    final superscriptPattern = RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹]');
-    for (final (raw, base, exp) in const [
-      ('7.5×10¹⁰', '7.5×10', '10'),
-      ('1×10⁴⁰', '1×10', '40'),
-      ('-3.2×10⁵⁰', '-3.2×10', '50'),
-    ]) {
-      await tester.pumpWidget(MaterialApp(
-        home: Center(child: ZoomReadoutOverlay(text: raw, visible: true)),
-      ));
-      await tester.pump();
-      expect(find.text(base), findsOneWidget);
-      expect(find.text(exp), findsOneWidget);
-      for (final element in find.byType(Text).evaluate()) {
-        final data = (element.widget as Text).data ?? '';
-        expect(superscriptPattern.hasMatch(data), isFalse);
-      }
-      expect(tester.takeException(), isNull);
-    }
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
 
   testWidgets('pen popup appears once after first pen stroke lifts, never on finger-only', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;

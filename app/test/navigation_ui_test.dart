@@ -305,7 +305,7 @@ void main() {
     core.zoomAt(x: 720, y: 450, factor: 2.5);
     core.pan(dx: -180, dy: 90);
 
-    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.tap(find.byTooltip('Add bookmark'));
     await tester.pump();
     expect(find.text('No bookmarks yet.'), findsOneWidget);
 
@@ -469,7 +469,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
           await tester.pump();
 
-          await tester.tap(find.byTooltip('Bookmarks'));
+          await tester.tap(find.byTooltip('Add bookmark'));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
           expect(tester.takeException(), isNull, reason: '$size Bookmarks sheet');

@@ -22,6 +22,7 @@ import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'screens/canvas_controls.dart';
 import 'screens/canvas_dock.dart';
+import 'screens/depth_gauge.dart';
 import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
@@ -674,10 +675,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   Size? _viewport;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
-  Timer? _zoomHideTimer;
-  String _zoomText = '';
-  bool _zoomVisible = false;
-  bool _zoomOccurred = false;
   bool _penPopupRequested = false;
   bool _leaving = false;
   ToolPosition? _localToolPosition;
@@ -710,7 +707,6 @@ class _CanvasScreenState extends State<CanvasScreen>
       _CanvasInputSink(
         _ink,
         onZoom: () {
-          _zoomOccurred = true;
           _pullOverscrollPx = 0.0;
         },
         onPan: _handlePanStep,
@@ -833,14 +829,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  void _showZoomOverlay() {
-    _zoomText = core.zoomReadout();
-    _zoomVisible = true;
-    _zoomHideTimer?.cancel();
-    _zoomHideTimer = Timer(const Duration(seconds: 1), () {
-      if (mounted) setState(() => _zoomVisible = false);
-    });
-  }
+
 
   Future<void> _handleBack() async {
     final onBack = widget.onBack;
@@ -993,7 +982,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pullOverscrollPx = 0.0;
     if (!action()) return;
     _autosave?.edited();
-    setState(_showZoomOverlay);
+    setState(() {});
   }
 
   void _handleHome() => _runNavigation(() {
@@ -1552,7 +1541,6 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   void dispose() {
-    _zoomHideTimer?.cancel();
     _longPress?.cancel();
     _quietTimer?.cancel();
     _ringHold?.cancel();
@@ -1610,17 +1598,12 @@ class _CanvasScreenState extends State<CanvasScreen>
         }
         final inputWatch = Stopwatch()..start();
         final gestures = <int, String>{};
-        _zoomOccurred = false;
         for (final sample in samples) {
           if (sample.kind != InputKind.finish) gestures[sample.id] = _input.gestureFor(sample);
           _input.consume(sample);
         }
         inputWatch.stop();
         _trackQuiet(samples, gestures);
-        if (_zoomOccurred) {
-          _zoomOccurred = false;
-          _showZoomOverlay();
-        }
         coreWatch.start();
         final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
@@ -1711,6 +1694,14 @@ class _CanvasScreenState extends State<CanvasScreen>
           }
           minimapSnapshot = _minimapSnap;
         }
+        final gaugeOnLeft = Directionality.of(context) == TextDirection.rtl;
+        final gaugeTopLimit = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
+        final gaugeBottomLimit = viewport.height - bottomSafe -
+          (toolPosition == ToolPosition.bottom ? dockReach : 0) - (_settings.minimapVisible ? 200 : 8);
+        final gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, gaugeBottomLimit - gaugeTopLimit)));
+        final gaugeTop = math.max(gaugeTopLimit, (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2);
+        final gaugeInset = (gaugeOnLeft ? leftSafe : rightSafe) +
+          (toolPosition == (gaugeOnLeft ? ToolPosition.left : ToolPosition.right) ? dockReach : 0);
         final minimapRightInset = rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0);
         final minimapBottomInset = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
         final selected = core.selectionCount();
@@ -1800,8 +1791,6 @@ class _CanvasScreenState extends State<CanvasScreen>
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
-              onBookmarks: _openBookmarks,
-              onHome: _handleHome,
               onMore: () {
                 final info = core.canvasSpaceInfo();
                 final summary = info.spaceKind == core.SpaceKind.pages
@@ -1925,35 +1914,44 @@ class _CanvasScreenState extends State<CanvasScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if ((_spaceKind == core.SpaceKind.pages && _pageCount > 0) ||
-                      _lockZoom ||
-                      _lockPan) ...[
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (_spaceKind == core.SpaceKind.pages && _pageCount > 0)
-                          PageIndicatorPill(
-                            activePageIndex: _activePageIndex,
-                            pageCount: _pageCount,
-                            onPressed: _openPagesPanel,
-                          ),
-                        if (_lockZoom || _lockPan)
-                          ViewLockPill(
-                            lockZoom: _lockZoom,
-                            lockPan: _lockPan,
-                            onUnlock: _unlockView,
-                          ),
-                      ],
+                  if (_lockZoom || _lockPan)
+                    ViewLockPill(
+                      lockZoom: _lockZoom,
+                      lockPan: _lockPan,
+                      onUnlock: _unlockView,
                     ),
-                    const SizedBox(height: 6),
-                  ],
-                  ZoomReadoutOverlay(text: _zoomText, visible: _zoomVisible),
                 ],
               ),
             ),
+          ),
+          if (gaugeHeight >= 4 * DepthGauge.width) Positioned(
+            top: gaugeTop,
+            left: gaugeOnLeft ? gaugeInset : null,
+            right: gaugeOnLeft ? null : gaugeInset,
+            child: _quietLayer(DepthGauge(
+              height: gaugeHeight,
+              readout: core.zoomReadout(),
+              gauge: core.zoomGauge(),
+              bookmarkNames: [for (final b in core.bookmarks()) b.name],
+              pageCount: _spaceKind == core.SpaceKind.pages && _pageCount > 0 ? _pageCount : null,
+              activePage: _activePageIndex,
+              canViewBack: core.canViewBack(),
+              minimapOpen: _settings.minimapVisible,
+              labelsOnLeft: !gaugeOnLeft,
+              onJumpBookmark: _jumpBookmark,
+              onPage: (page) => _runNavigation(() => core.jumpToPage(index: page, fitMode: 0)),
+              onPageMarker: _openPagesPanel,
+              onAddBookmark: _openBookmarks,
+              onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
+              onAction: (action) => switch (action) {
+                GaugeAction.home => _handleHome(),
+                GaugeAction.fitAll => _handleFitAll(),
+                GaugeAction.viewBack => _handleViewBack(),
+                GaugeAction.fitPage => _handleFitPage(),
+                GaugeAction.fitWidth => _handleFitWidth(),
+                GaugeAction.bookmarks => _openBookmarks(),
+              },
+            )),
           ),
           if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
             Positioned(

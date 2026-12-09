@@ -293,7 +293,7 @@ abstract class RustLibApi extends BaseApi {
     required double factor,
   });
 
-  Future<ZoomGaugeOut> crateApiZoomGauge();
+  ZoomGaugeOut crateApiZoomGauge();
 
   String crateApiZoomReadout();
 }
@@ -2258,17 +2258,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "zoom_at", argNames: ["x", "y", "factor"]);
 
   @override
-  Future<ZoomGaugeOut> crateApiZoomGauge() {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
+  ZoomGaugeOut crateApiZoomGauge() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 77,
-            port: port_,
-          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 77)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_zoom_gauge_out,
