@@ -26,7 +26,7 @@ List<int> frameWork(RunRecords records) => records.lines
   .where((total) => total > 0)
   .toList();
 
-/// The stated SC-004 metric: our processing from the frame cutoff to the frame's
+/// The stated latency metric: our processing from the frame cutoff to the frame's
 /// handoff, from the FrameTimings the run records matched.
 Map<String, List<int>> cutoffToHandoff(RunRecords records) {
   final timings = <Object?, int>{};
