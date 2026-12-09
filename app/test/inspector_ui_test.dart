@@ -105,4 +105,48 @@ void main() {
     expect(find.byKey(const ValueKey('inspector-section-cover')), findsNothing);
     expect(find.byKey(const ValueKey('inspector-section-view')), findsOneWidget);
   });
+
+  testWidgets('typing a bookmark name edits the text, not the canvas', (tester) async {
+    await open(tester, const Size(1440, 900));
+    await openInspector(tester);
+    final field = find.byKey(const ValueKey('bookmark-name-field'));
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pump();
+    await tester.enterText(field, 'Intro');
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'Int');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const ValueKey('inspector')), findsNothing, reason: 'Escape still closes the panel');
+  });
+
+  testWidgets('the Pages list follows an Undo made from the dock while it is open', (tester) async {
+    await open(tester, const Size(1440, 900), pages: true);
+    await openInspector(tester);
+    await tester.tap(find.byKey(const ValueKey('inspector-section-pages')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('pages-add-end-button')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('page-item-1')), findsOneWidget);
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.pump();
+    await tester.pump();
+    expect(core.listPages(), hasLength(1));
+    expect(find.byKey(const ValueKey('page-item-1')), findsNothing);
+  });
+
+  testWidgets("the gauge's Add bookmark opens View with the cursor in the name field", (tester) async {
+    await open(tester, const Size(1440, 900));
+    await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final field = find.byKey(const ValueKey('bookmark-name-field'));
+    expect(field, findsOneWidget);
+    final editable = tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText)));
+    expect(editable.focusNode.hasFocus, isTrue);
+  });
 }

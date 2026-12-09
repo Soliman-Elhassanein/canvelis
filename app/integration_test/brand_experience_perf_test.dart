@@ -85,8 +85,8 @@ void main() {
     final average = (summary['average_frame_build_time_millis'] as num) + (summary['average_frame_rasterizer_time_millis'] as num);
     binding.reportData!['zoom_switch_checks'] = {'worst_build_plus_raster_ms': worst, 'average_build_plus_raster_ms': average};
     debugPrint('PERF zoom_switch worst=$worst average=$average');
-    expect(worst, lessThanOrEqualTo(32), reason: 'no frame over 32 ms (SC-003)');
-    expect(average, lessThanOrEqualTo(16.7), reason: 'typical frame within 16.7 ms (SC-003)');
+    expect(worst, lessThanOrEqualTo(32), reason: 'no frame over 32 ms');
+    expect(average, lessThanOrEqualTo(16.7), reason: 'typical frame within 16.7 ms');
     await tester.pumpWidget(const SizedBox.shrink());
     await root.delete(recursive: true);
   });
@@ -101,7 +101,7 @@ void main() {
     binding.reportData ??= {};
     binding.reportData!['desk_1000_open_ms'] = watch.elapsedMilliseconds;
     debugPrint('PERF desk_1000_open_ms=${watch.elapsedMilliseconds}');
-    expect(watch.elapsedMilliseconds, lessThan(1000), reason: 'Desk with 1,000 canvases opens in < 1 s (SC-007)');
+    expect(watch.elapsedMilliseconds, lessThan(1000), reason: 'Desk with 1,000 canvases opens in < 1 s');
     await binding.watchPerformance(() async {
       for (var i = 0; i < 6; i++) {
         await tester.fling(find.byKey(const ValueKey('desk')), const Offset(0, -900), 2500);
@@ -111,7 +111,7 @@ void main() {
     final summary = binding.reportData!['desk_scroll'] as Map<String, dynamic>;
     final average = (summary['average_frame_build_time_millis'] as num) + (summary['average_frame_rasterizer_time_millis'] as num);
     debugPrint('PERF desk_scroll average=$average worst=${(summary['worst_frame_build_time_millis'] as num) + (summary['worst_frame_rasterizer_time_millis'] as num)}');
-    expect(average, lessThanOrEqualTo(16.7), reason: 'Desk scrolls at 60 fps on average (SC-007)');
+    expect(average, lessThanOrEqualTo(16.7), reason: 'Desk scrolls at 60 fps on average');
     await tester.pumpWidget(const SizedBox.shrink());
     await root.delete(recursive: true);
   });

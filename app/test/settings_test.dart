@@ -237,4 +237,12 @@ void main() {
     expect(bad.recent.length, RecentCanvas.maxEntries);
     expect(bad.seenHints, {'pinchExit'});
   });
+
+  test('choosing another canvas folder clears Recent, whose paths belong to the old folder', () {
+    const settings = DeviceSettings(canvasFolder: '/a', recent: [RecentCanvas(id: 'x', path: 'Untitled canvas.cnvl')]);
+    expect(settings.copyWith(penPopupShown: true).recent, hasLength(1));
+    expect(settings.copyWith(canvasFolder: '/a').recent, hasLength(1));
+    expect(settings.copyWith(canvasFolder: '/b').recent, isEmpty);
+    expect(settings.copyWith(clearCanvasFolder: true).recent, isEmpty);
+  });
 }

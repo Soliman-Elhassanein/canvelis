@@ -13,11 +13,13 @@ Widget pagesSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
+  required int revision,
   VoidCallback? onOpenCanvasOptions,
 }) => _PagesPanelBody(
     canvasTitle: canvasTitle,
     assetImages: assetImages,
     onMutated: onMutated,
+    revision: revision,
     onOpenCanvasOptions: onOpenCanvasOptions,
   );
 
@@ -28,12 +30,16 @@ class _PagesPanelBody extends StatefulWidget {
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
+    required this.revision,
     this.onOpenCanvasOptions,
   });
 
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
   final VoidCallback onMutated;
+
+  /// Changes when the pages may have changed outside this panel.
+  final int revision;
   final VoidCallback? onOpenCanvasOptions;
 
 
@@ -50,6 +56,12 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void didUpdateWidget(_PagesPanelBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _reload();
   }
 
   void _reload() {

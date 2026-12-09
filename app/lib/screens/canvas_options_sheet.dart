@@ -13,6 +13,7 @@ Widget canvasOptionsSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
+  required int revision,
   required bool cover,
   Future<String?> Function()? pickImagePath,
 }) => _CanvasOptionsBody(
@@ -20,6 +21,7 @@ Widget canvasOptionsSection({
   canvasTitle: canvasTitle,
   assetImages: assetImages,
   onMutated: onMutated,
+  revision: revision,
   pickImagePath: pickImagePath,
   showPaper: !cover,
   showCover: cover,
@@ -31,6 +33,7 @@ class _CanvasOptionsBody extends StatefulWidget {
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
+    required this.revision,
     this.pickImagePath,
     this.showPaper = true,
     this.showCover = true,
@@ -39,6 +42,9 @@ class _CanvasOptionsBody extends StatefulWidget {
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
   final VoidCallback onMutated;
+
+  /// Changes when the paper or cover may have changed outside this section.
+  final int revision;
   final Future<String?> Function()? pickImagePath;
   final bool showPaper;
   final bool showCover;
@@ -69,6 +75,12 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   void dispose() {
     _localCoverPreview?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_CanvasOptionsBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _syncFromCore();
   }
 
   void _syncFromCore() {

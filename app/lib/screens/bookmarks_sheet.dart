@@ -14,6 +14,7 @@ Widget bookmarksSection({
   required VoidCallback onFitAll,
   required VoidCallback onViewBack,
   required VoidCallback onHome,
+  FocusNode? nameFocus,
 }) => _BookmarksBody(
     initialCanViewBack: canViewBack,
     loadBookmarks: loadBookmarks,
@@ -24,6 +25,7 @@ Widget bookmarksSection({
     onFitAll: onFitAll,
     onViewBack: onViewBack,
     onHome: onHome,
+    nameFocus: nameFocus,
   );
 
 class _BookmarksBody extends StatefulWidget {
@@ -37,6 +39,7 @@ class _BookmarksBody extends StatefulWidget {
     required this.onFitAll,
     required this.onViewBack,
     required this.onHome,
+    this.nameFocus,
   });
 
   final bool initialCanViewBack;
@@ -49,6 +52,8 @@ class _BookmarksBody extends StatefulWidget {
   final VoidCallback onViewBack;
   final VoidCallback onHome;
 
+  /// Focus for the new bookmark's name field, so a caller can put the cursor there.
+  final FocusNode? nameFocus;
 
   @override
   State<_BookmarksBody> createState() => _BookmarksBodyState();
@@ -197,6 +202,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         child: TextField(
                           key: const ValueKey('bookmark-name-field'),
                           controller: _controller,
+                          focusNode: widget.nameFocus,
                           maxLength: 80,
                           decoration: InputDecoration(
                             hintText: 'Bookmark name',

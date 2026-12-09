@@ -35,6 +35,10 @@ void main() {
   }
 
   const quietHints = {'inkRing', 'pinchExit'};
+  double dockOpacity(WidgetTester tester) => tester
+      .widgetList<AnimatedOpacity>(find.ancestor(of: find.byType(CanvasDock), matching: find.byType(AnimatedOpacity)))
+      .first
+      .opacity;
   const desktop = Size(1440, 900);
   const phone = Size(375, 740);
 
@@ -137,27 +141,24 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
     expect(saved.penColor, 0xFF188038);
+    expect(dockOpacity(tester), 1, reason: 'the controls come back after a pick from a stylus hold');
   });
 
   testWidgets('quiet mode fades the dock 150 ms into a stroke and brings it back when the pen lifts', (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-    double dockOpacity() => tester
-        .widgetList<AnimatedOpacity>(find.ancestor(of: find.byType(CanvasDock), matching: find.byType(AnimatedOpacity)))
-        .first
-        .opacity;
     final pen = await tester.startGesture(const Offset(700, 400), kind: PointerDeviceKind.mouse);
     await tester.pump(const Duration(milliseconds: 16));
     await pen.moveBy(const Offset(20, 0));
     await tester.pump(const Duration(milliseconds: 120));
-    expect(dockOpacity(), 1, reason: 'still shown before 150 ms');
+    expect(dockOpacity(tester), 1, reason: 'still shown before 150 ms');
     await pen.moveBy(const Offset(20, 0));
     await tester.pump(const Duration(milliseconds: 40));
     await tester.pump();
-    expect(dockOpacity(), 0, reason: 'quiet after 150 ms');
+    expect(dockOpacity(tester), 0, reason: 'quiet after 150 ms');
     await pen.up();
     await tester.pump();
     await tester.pump();
-    expect(dockOpacity(), 1, reason: 'back as soon as the pen lifts');
+    expect(dockOpacity(tester), 1, reason: 'back as soon as the pen lifts');
   });
 
   testWidgets('the ink ring hint shows once and stays dismissed', (tester) async {

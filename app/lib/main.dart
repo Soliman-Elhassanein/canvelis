@@ -33,6 +33,7 @@ import 'screens/ink_ring.dart';
 import 'screens/minimap.dart';
 import 'screens/new_canvas_screen.dart';
 import 'screens/pages_panel.dart';
+import 'screens/paper_cover_controls.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -386,7 +387,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<void> _openCanvasPath(String path) async {
+  Future<void> _openCanvasPath(String path, {Rect? origin}) async {
     if (_openingCanvas) return;
     _openingCanvas = true;
     try {
@@ -403,6 +404,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       final root = _settings.canvasFolder;
       setState(() {
         _activeSession = session;
+        _zoomOrigin = origin;
         _activeTitle = CanvasFolder.stripCanvasExtension(
           path.split(Platform.pathSeparator).last,
         );
@@ -553,16 +555,16 @@ class _CanvelisAppState extends State<CanvelisApp> {
       onRootMissing: () {
         if (mounted) setState(() => _rootMissing = true);
       },
-      onZoomOrigin: (rect) => _zoomOrigin = rect,
     );
   }
 
   /// Puts an opened canvas at the front of the Desk's Recent row.
   void _rememberRecent(String path, String? idHex) {
     final root = _settings.canvasFolder;
-    if (root == null || idHex == null || !CanvasFolder.isInsideRoot(root, File(path).parent.path)) return;
-    final relative = path.substring(root.length).replaceFirst(RegExp(r'^[/\\]+'), '');
-    if (relative.isEmpty) return;
+    if (root == null || idHex == null) return;
+    final prefix = root.endsWith(Platform.pathSeparator) ? root : '$root${Platform.pathSeparator}';
+    if (!path.startsWith(prefix) || path.length == prefix.length) return;
+    final relative = path.substring(prefix.length);
     final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
     unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {
       developer.log('Saving the recent list failed', error: error, stackTrace: stack);
@@ -684,6 +686,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _pressAt;
   final _stackKey = GlobalKey();
   final _screenFocus = FocusNode(debugLabel: 'canvas');
+  final _bookmarkNameFocus = FocusNode(debugLabel: 'bookmark name');
 
   /// The open inspector section, or null when it's closed.
   InspectorSection? _inspector;
@@ -723,6 +726,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   core.SpaceKind _spaceKind = core.SpaceKind.infinite;
   int _activePageIndex = 0;
   int _pageCount = 0;
+
+  /// Bumps whenever pages, paper or the active page may have changed, so open inspector
+  /// sections reread the core.
+  int _spaceRevision = 0;
   double? _trackedLastBottomY;
   double _pullOverscrollPx = 0.0;
 
@@ -1061,6 +1068,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _autosave?.edited();
     if (mounted) {
       setState(() {
+        _spaceRevision++;
         final info = core.canvasSpaceInfo();
         _spaceKind = info.spaceKind;
         _activePageIndex = info.activePageIndex;
@@ -1088,6 +1096,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           canvasTitle: widget.title,
           assetImages: _assetImages,
           onMutated: _onSpaceMutated,
+          revision: _spaceRevision,
           pickImagePath: widget.pickImageFile,
           cover: section == InspectorSection.cover,
         );
@@ -1096,6 +1105,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           canvasTitle: widget.title,
           assetImages: _assetImages,
           onMutated: _onSpaceMutated,
+          revision: _spaceRevision,
           onOpenCanvasOptions: () => _openInspector(InspectorSection.paper),
         );
       case InspectorSection.view:
@@ -1155,6 +1165,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           KeyedSubtree(key: _bookmarksKey, child: bookmarksSection(
             canViewBack: core.canViewBack(),
             loadBookmarks: core.bookmarks,
+            nameFocus: _bookmarkNameFocus,
             onSaveBookmark: (name) {
               final error = core.saveBookmark(name: name);
               if (error == null) {
@@ -1192,18 +1203,13 @@ class _CanvasScreenState extends State<CanvasScreen>
     final current = pages && info.pageCount > 0
         ? core.listPages()[info.activePageIndex.clamp(0, info.pageCount - 1)].paper
         : info.defaultPaper;
-    final next = core.PaperSpecOut(
-      pattern: pattern,
-      paperColor: current.paperColor,
-      basePattern: current.basePattern,
-      spacingMm: current.spacingMm,
-      marginEnabled: current.marginEnabled,
-      marginMm: current.marginMm,
-      lineColor: current.lineColor,
-      imageAssetId: current.imageAssetId,
-      imageCoverFit: current.imageCoverFit,
-    );
-    if (core.setPaper(spec: next, allPages: !pages) == null) _onSpaceMutated();
+    final next = paperWithPattern(current, pattern);
+    final error = core.setPaper(spec: next, allPages: !pages);
+    if (error == null) {
+      _onSpaceMutated();
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 
   void _openCommandBar() {
@@ -1238,7 +1244,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         ],
         CommandItem(kind: CommandKind.command, label: 'Previous view', keywords: const ['back'], run: _handleViewBack),
         CommandItem(kind: CommandKind.command, label: 'Home', keywords: const ['reset'], run: _handleHome),
-        CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _openBookmarks),
+        CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _addBookmark),
         CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
           run: () => unawaited(_setMinimapVisible(!_settings.minimapVisible))),
         CommandItem(kind: CommandKind.command, label: 'Toggle Infinite zoom', keywords: const ['zoom', 'infinite', 'deep'],
@@ -1280,11 +1286,14 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _jumpBookmark(int index) => _runNavigation(() => core.jumpToBookmark(index: index));
 
-  void _openBookmarks() {
+  void _addBookmark() => _showBookmarks(focusName: true);
+
+  void _showBookmarks({bool focusName = false}) {
     _openInspector(InspectorSection.view);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _bookmarksKey.currentContext;
       if (target != null && target.mounted) unawaited(Scrollable.ensureVisible(target));
+      if (focusName) _bookmarkNameFocus.requestFocus();
     });
   }
 
@@ -1481,8 +1490,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pressAt = at;
     _longPress = Timer(const Duration(milliseconds: 500), () async {
       if (!mounted) return;
-      _queue.takeCutoff();
-      _input.cancel();
+      _cancelInput();
       final paste = await showMenu<bool>(
         context: context,
         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
@@ -1652,11 +1660,22 @@ class _CanvasScreenState extends State<CanvasScreen>
         });
       } else if ((sample.kind == InputKind.up || sample.kind == InputKind.cancel ||
           sample.kind == InputKind.finish) && sample.pointer == _quietPointer) {
-        _quietTimer?.cancel();
-        _quietPointer = null;
-        _quiet.value = false;
+        _endQuiet();
       }
     }
+  }
+
+  void _endQuiet() {
+    _quietTimer?.cancel();
+    _quietPointer = null;
+    _quiet.value = false;
+  }
+
+  /// Drops queued input and the stroke in progress, as if every pointer had lifted.
+  void _cancelInput() {
+    _queue.takeCutoff();
+    _input.cancel();
+    _endQuiet();
   }
 
   /// Extra pinch-out travel past the lowest zoom; at [_pinchExitTravelPx], letting go returns to the Desk.
@@ -1744,8 +1763,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _ringPressAt = at;
     _ringHold = Timer(const Duration(milliseconds: 500), () {
       if (!mounted) return;
-      _queue.takeCutoff();
-      _input.cancel();
+      _cancelInput();
       _openInkRing(at, stylusPointer: event.pointer);
     });
   }
@@ -1784,6 +1802,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _ringHold?.cancel();
     _quiet.dispose();
     _screenFocus.dispose();
+    _bookmarkNameFocus.dispose();
     if (_brushSaveTimer?.isActive ?? false) {
       _brushSaveTimer!.cancel();
       _saveBrushes();
@@ -1848,6 +1867,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
         coreWatch.stop();
+        if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
         _activePageIndex = frame.activePageIndex;
         _pageCount = frame.pageCount;
@@ -1910,6 +1930,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             _pullOverscrollPx = 0.0;
             setState(() {
               core.undo();
+              _spaceRevision++;
               _bookmarkNames = _readBookmarkNames();
             });
             _closeStyle();
@@ -1919,6 +1940,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             _pullOverscrollPx = 0.0;
             setState(() {
               core.redo();
+              _spaceRevision++;
               _bookmarkNames = _readBookmarkNames();
             });
             _closeStyle();
@@ -2134,7 +2156,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpBookmark: _jumpBookmark,
               onPage: (page) => _runNavigation(() => core.jumpToPage(index: page, fitMode: 0)),
               onPageMarker: _openPagesPanel,
-              onAddBookmark: _openBookmarks,
+              onAddBookmark: _addBookmark,
               onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
               onAction: (action) => switch (action) {
                 GaugeAction.home => _handleHome(),
@@ -2142,7 +2164,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 GaugeAction.viewBack => _handleViewBack(),
                 GaugeAction.fitPage => _handleFitPage(),
                 GaugeAction.fitWidth => _handleFitWidth(),
-                GaugeAction.bookmarks => _openBookmarks(),
+                GaugeAction.bookmarks => _showBookmarks(),
               },
             )),
           ),
@@ -2240,13 +2262,15 @@ class _CanvasScreenState extends State<CanvasScreen>
               bottom: 0,
               right: gaugeOnLeft && viewport.width >= 720 ? null : 0,
               left: !gaugeOnLeft && viewport.width >= 720 ? null : 0,
-              child: Inspector(
-                section: section,
-                isPages: _spaceKind == core.SpaceKind.pages,
-                wide: viewport.width >= 720,
-                onSection: (next) => setState(() => _inspector = next),
-                onClose: _closeInspector,
-                builder: (s) => _inspectorBody(s, toolPosition),
+              child: DefaultTextEditingShortcuts(
+                child: Inspector(
+                  section: section,
+                  isPages: _spaceKind == core.SpaceKind.pages,
+                  wide: viewport.width >= 720,
+                  onSection: (next) => setState(() => _inspector = next),
+                  onClose: _closeInspector,
+                  builder: (s) => _inspectorBody(s, toolPosition),
+                ),
               ),
             ),
           if (_ringAt case final at?)

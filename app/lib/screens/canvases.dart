@@ -34,15 +34,12 @@ class CanvasesScreen extends StatefulWidget {
     this.trashStore,
     this.initialFolder,
     this.refreshToken = 0,
-    this.onZoomOrigin,
   });
-
-  /// Told where on screen a canvas or folder was tapped, just before it opens, so it can zoom out of it.
-  final ValueChanged<Rect>? onZoomOrigin;
 
   final String rootPath;
   final DeviceSettings settings;
-  final Future<void> Function(String path) onOpenCanvas;
+  /// Opens a canvas; [origin] is the tapped sheet's place on screen, for the canvas to zoom out of.
+  final Future<void> Function(String path, {Rect? origin}) onOpenCanvas;
   final Future<void> Function(String folderPath) onNewCanvas;
   final Future<void> Function(String folderPath)? onSetupNewCanvas;
   final Future<void> Function() onOpenFile;
@@ -515,14 +512,14 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
-  Future<void> _openCanvasOrShowInfo(FolderEntry entry, PreviewResult? preview) async {
+  Future<void> _openCanvasOrShowInfo(FolderEntry entry, PreviewResult? preview, {Rect? origin}) async {
     ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
     final status = preview?.status;
     if (entry.kind == FolderEntryKind.canvas &&
         status != PreviewStatus.corrupt &&
         status != PreviewStatus.cantAccess &&
         status != PreviewStatus.newerVersion) {
-      await widget.onOpenCanvas(entry.path);
+      await widget.onOpenCanvas(entry.path, origin: origin);
     } else {
       await _showUnreadableInfo(entry, status);
     }
@@ -1035,8 +1032,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   void _openSheet(BuildContext tileContext, FolderEntry entry, PreviewResult? preview) {
     final box = tileContext.findRenderObject() as RenderBox?;
-    if (box != null && box.hasSize) widget.onZoomOrigin?.call(box.localToGlobal(Offset.zero) & box.size);
-    unawaited(_openCanvasOrShowInfo(entry, preview));
+    final origin = box != null && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+    unawaited(_openCanvasOrShowInfo(entry, preview, origin: origin));
   }
 
   Widget _buildBody() {

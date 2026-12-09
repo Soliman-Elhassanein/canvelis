@@ -61,7 +61,8 @@ class ZoomSwitcher extends StatelessWidget {
   }
 }
 
-/// A screen takes input only once it has fully arrived, and never while it leaves.
+/// A screen takes input only once it has fully arrived, and its tickers stop as soon as it starts
+/// to leave, so a leaving canvas never drives the core under the screen that replaced it.
 class _InputAfterSwitch extends StatelessWidget {
   const _InputAfterSwitch({required this.animation, required this.child});
 
@@ -72,6 +73,9 @@ class _InputAfterSwitch extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: animation,
     child: child,
-    builder: (context, child) => IgnorePointer(ignoring: animation.status != AnimationStatus.completed, child: child),
+    builder: (context, child) => TickerMode(
+      enabled: animation.status == AnimationStatus.forward || animation.status == AnimationStatus.completed,
+      child: IgnorePointer(ignoring: animation.status != AnimationStatus.completed, child: child),
+    ),
   );
 }

@@ -506,7 +506,8 @@ class DeviceSettings {
   final CanvasSetupDefaults setupDefaults;
   final ThemeChoice themeChoice;
 
-  /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID.
+  /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID. Paths are
+  /// relative to [canvasFolder], so changing the folder through [copyWith] clears the list.
   final List<RecentCanvas> recent;
 
   /// One-time hints the user has already dismissed, such as `inkRing` and `pinchExit`.
@@ -569,7 +570,8 @@ class DeviceSettings {
     minimapVisible: minimapVisible ?? this.minimapVisible,
     setupDefaults: setupDefaults ?? this.setupDefaults,
     themeChoice: themeChoice ?? this.themeChoice,
-    recent: recent ?? this.recent,
+    recent: recent ??
+        (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
   );
 

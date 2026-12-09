@@ -9,6 +9,20 @@ import 'paper_painter.dart';
 import '../theme/brand.dart';
 
 /// Reusable paper color, ruling, custom-pattern, and image background picker controls.
+/// [spec] switched to [pattern]. Only image paper keeps its image; the core rejects an image on
+/// any other paper.
+core.PaperSpecOut paperWithPattern(core.PaperSpecOut spec, core.PaperPattern pattern) => core.PaperSpecOut(
+  pattern: pattern,
+  paperColor: spec.paperColor,
+  basePattern: spec.basePattern,
+  spacingMm: spec.spacingMm,
+  marginEnabled: spec.marginEnabled,
+  marginMm: spec.marginMm,
+  lineColor: spec.lineColor,
+  imageAssetId: pattern == core.PaperPattern.customImage ? spec.imageAssetId : null,
+  imageCoverFit: spec.imageCoverFit,
+);
+
 class PaperPickerControls extends StatelessWidget {
   const PaperPickerControls({
     super.key,
@@ -40,18 +54,6 @@ class PaperPickerControls extends StatelessWidget {
     core.PaperPattern.music,
     core.PaperPattern.customPattern,
   ];
-
-  core.PaperSpecOut _withPattern(core.PaperPattern next) => core.PaperSpecOut(
-    pattern: next,
-    paperColor: spec.paperColor,
-    basePattern: spec.basePattern,
-    spacingMm: spec.spacingMm,
-    marginEnabled: spec.marginEnabled,
-    marginMm: spec.marginMm,
-    lineColor: spec.lineColor,
-    imageAssetId: spec.imageAssetId,
-    imageCoverFit: spec.imageCoverFit,
-  );
 
   core.PaperSpecOut _with({
     int? paperColor,
@@ -116,7 +118,7 @@ class PaperPickerControls extends StatelessWidget {
               _PaperCard(
                 key: ValueKey('paper-card-${pattern.name}'),
                 label: paperPatternLabel(pattern),
-                spec: _withPattern(pattern),
+                spec: paperWithPattern(spec, pattern),
                 selected: spec.pattern == pattern,
                 onTap: () {
                   if (pattern == core.PaperPattern.customImage &&
@@ -124,7 +126,7 @@ class PaperPickerControls extends StatelessWidget {
                       onPickImage != null) {
                     onPickImage!();
                   } else {
-                    onChanged(_withPattern(pattern));
+                    onChanged(paperWithPattern(spec, pattern));
                   }
                 },
               ),
