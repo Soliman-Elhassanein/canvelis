@@ -113,8 +113,10 @@ class PaperPickerControls extends StatelessWidget {
           runSpacing: 8,
           children: [
             for (final pattern in patterns)
-              _ChoicePill(
+              _PaperCard(
+                key: ValueKey('paper-card-${pattern.name}'),
                 label: paperPatternLabel(pattern),
+                spec: _withPattern(pattern),
                 selected: spec.pattern == pattern,
                 onTap: () {
                   if (pattern == core.PaperPattern.customImage &&
@@ -524,6 +526,87 @@ class _ColorSwatchTarget extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A paper style shown as a small sheet drawn with that pattern and color, named underneath.
+class _PaperCard extends StatelessWidget {
+  const _PaperCard({
+    super.key,
+    required this.label,
+    required this.spec,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final core.PaperSpecOut spec;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final icon = switch (spec.pattern) {
+      core.PaperPattern.customImage => Icons.image_outlined,
+      core.PaperPattern.customPattern => Icons.tune,
+      _ => null,
+    };
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Paper style $label',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 64,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 56,
+              height: 72,
+              margin: const EdgeInsets.only(top: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: selected ? t.ink : t.line, width: selected ? 2.5 : 1),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1))],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: CustomPaint(
+                painter: _PaperCardPainter(spec),
+                child: icon == null ? null : Center(child: Icon(icon, size: 20, color: BrandTokens.light.graphite)),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: t.ink),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaperCardPainter extends CustomPainter {
+  const _PaperCardPainter(this.spec);
+
+  final core.PaperSpecOut spec;
+
+  @override
+  void paint(Canvas canvas, Size size) => paintPagePaper(
+    canvas,
+    Offset.zero & size,
+    spec,
+    pageWidthMm: 105,
+    pageHeightMm: 135,
+  );
+
+  @override
+  bool shouldRepaint(_PaperCardPainter old) => old.spec != spec;
 }
 
 class _ChoicePill extends StatelessWidget {

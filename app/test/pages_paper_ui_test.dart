@@ -487,10 +487,9 @@ void main() {
       expect(find.byKey(const ValueKey('setup-custom-error')), findsOneWidget, reason: 'rejects $bad');
     }
 
-    await tester.tap(find.byKey(const ValueKey('setup-size-dropdown')));
+    await tester.ensureVisible(find.byKey(const ValueKey('setup-size-chip-a3')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('A3 (297 × 420 mm)').last);
+    await tester.tap(find.byKey(const ValueKey('setup-size-chip-a3')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('setup-orient-landscape')));

@@ -639,24 +639,27 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         ),
         const SizedBox(height: 6),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: _SpaceCard(
                 key: const ValueKey('setup-space-pages'),
-                onPressed: () => setState(() => _spaceKind = core.SpaceKind.pages),
-                style: _modeButtonStyle(_spaceKind == core.SpaceKind.pages),
-                icon: const Icon(Icons.layers_outlined, size: 18),
-                label: const Text('Pages'),
+                label: 'Pages',
+                caption: 'Sheets in order',
+                selected: _spaceKind == core.SpaceKind.pages,
+                picture: const _SpacePicture(pages: true),
+                onTap: () => setState(() => _spaceKind = core.SpaceKind.pages),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             Expanded(
-              child: OutlinedButton.icon(
+              child: _SpaceCard(
                 key: const ValueKey('setup-space-infinite'),
-                onPressed: () => setState(() => _spaceKind = core.SpaceKind.infinite),
-                style: _modeButtonStyle(_spaceKind == core.SpaceKind.infinite),
-                icon: const Icon(Icons.all_inclusive, size: 18),
-                label: const Text('Infinite'),
+                label: 'Infinite',
+                caption: 'One space, no edges',
+                selected: _spaceKind == core.SpaceKind.infinite,
+                picture: const _SpacePicture(pages: false),
+                onTap: () => setState(() => _spaceKind = core.SpaceKind.infinite),
               ),
             ),
           ],
@@ -668,6 +671,35 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in const [
+                PageSizePreset.a5,
+                PageSizePreset.a4,
+                PageSizePreset.a3,
+                PageSizePreset.letter,
+                PageSizePreset.slide16x9,
+              ])
+                ChoiceChip(
+                  key: ValueKey('setup-size-chip-${p.name}'),
+                  label: Text(p == PageSizePreset.slide16x9 ? '16:9' : p.label),
+                  selected: _preset == p,
+                  showCheckmark: false,
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  selectedColor: BrandTokens.of(context).ink,
+                  backgroundColor: BrandTokens.of(context).surface,
+                  side: BorderSide(color: _preset == p ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
+                  labelStyle: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: _preset == p ? BrandTokens.of(context).onInk : BrandTokens.of(context).ink,
+                  ),
+                  onSelected: (_) => _selectPreset(p),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -951,4 +983,100 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       ],
     );
   }
+}
+
+/// Pages or Infinite, chosen by its picture.
+class _SpaceCard extends StatelessWidget {
+  const _SpaceCard({
+    super.key,
+    required this.label,
+    required this.caption,
+    required this.selected,
+    required this.picture,
+    required this.onTap,
+  });
+
+  final String label;
+  final String caption;
+  final bool selected;
+  final Widget picture;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label, $caption',
+      excludeSemantics: true,
+      child: Material(
+        color: t.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 2 : 1),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(height: 40, child: picture),
+              const SizedBox(height: 6),
+              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
+              Text(caption, style: TextStyle(fontSize: 11.5, color: t.graphite)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpacePicture extends StatelessWidget {
+  const _SpacePicture({required this.pages});
+
+  final bool pages;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: const Size(double.infinity, 40),
+    painter: _SpacePicturePainter(pages: pages, tokens: BrandTokens.of(context)),
+  );
+}
+
+class _SpacePicturePainter extends CustomPainter {
+  const _SpacePicturePainter({required this.pages, required this.tokens});
+
+  final bool pages;
+  final BrandTokens tokens;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sheet = Paint()..color = tokens.sheetPlain;
+    final edge = Paint()
+      ..color = tokens.line
+      ..style = PaintingStyle.stroke;
+    if (pages) {
+      for (var i = 0; i < 3; i++) {
+        final r = Rect.fromLTWH(i * 22.0, 6 - i * 3.0, 20, 30);
+        canvas.drawRect(r, sheet);
+        canvas.drawRect(r, edge);
+      }
+      return;
+    }
+    final dot = Paint()..color = tokens.graphite;
+    for (var x = 4.0; x < size.width; x += 8) {
+      for (var y = 4.0; y < size.height; y += 8) {
+        final fade = 1 - ((Offset(x, y) - Offset(size.width * 0.35, size.height / 2)).distance / (size.width * 0.6));
+        if (fade <= 0) continue;
+        dot.color = tokens.graphite.withValues(alpha: fade.clamp(0.0, 1.0) * 0.8);
+        canvas.drawCircle(Offset(x, y), 1.1, dot);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpacePicturePainter old) => old.pages != pages || old.tokens != tokens;
 }
