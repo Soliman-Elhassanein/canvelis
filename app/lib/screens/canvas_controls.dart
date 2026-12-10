@@ -403,10 +403,14 @@ class DrawingStylePopover extends StatelessWidget {
                 const SizedBox(height: 8),
                 Divider(height: 1, color: BrandTokens.of(context).line),
                 const SizedBox(height: 8),
-                ColorPickerPanel(
-                  initial: Color(pickedColor ?? presets.defaultColor),
-                  onAdd: (picked) => onAddColor!(picked.toARGB32()),
-                  onCancel: () => onAdding?.call(false),
+                // Without this wrap the canvas key bindings, which sit closer than the app-wide
+                // default text shortcuts, take keys such as Ctrl+Z from the hex field.
+                DefaultTextEditingShortcuts(
+                  child: ColorPickerPanel(
+                    initial: Color(pickedColor ?? presets.defaultColor),
+                    onAdd: (picked) => onAddColor!(picked.toARGB32()),
+                    onCancel: () => onAdding?.call(false),
+                  ),
                 ),
               ],
             ],

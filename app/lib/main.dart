@@ -1485,6 +1485,10 @@ class _CanvasScreenState extends State<CanvasScreen>
       });
       return;
     }
+    _activateTool(tool);
+  }
+
+  void _activateTool(core.Tool tool) {
     core.setTool(tool: tool);
     setState(() {
       _tool = tool;
@@ -1494,6 +1498,14 @@ class _CanvasScreenState extends State<CanvasScreen>
     _syncInk();
   }
 
+  /// A tool key switches to that tool, but leaves a focused text field alone so typing keeps its
+  /// letters, and never toggles the controls of the tool already in use.
+  void _shortcutTool(core.Tool tool) {
+    final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+    if (typing || _tool == tool) return;
+    _activateTool(tool);
+  }
+
   void _closeStyle() {
     if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
       setState(() {
@@ -1501,6 +1513,30 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = null;
       });
     }
+  }
+
+  void _undo() {
+    if (!core.canUndo()) return;
+    _pullOverscrollPx = 0.0;
+    setState(() {
+      core.undo();
+      _spaceRevision++;
+      _bookmarkNames = _readBookmarkNames();
+    });
+    _closeStyle();
+    _autosave?.edited();
+  }
+
+  void _redo() {
+    if (!core.canRedo()) return;
+    _pullOverscrollPx = 0.0;
+    setState(() {
+      core.redo();
+      _spaceRevision++;
+      _bookmarkNames = _readBookmarkNames();
+    });
+    _closeStyle();
+    _autosave?.edited();
   }
 
   static bool _isEraser(core.Tool tool) => tool == core.Tool.erasePart || tool == core.Tool.eraseStroke;
@@ -1603,6 +1639,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     for (final key in AppShortcuts.fitAll.keys) key: _handleFitAll,
     for (final key in AppShortcuts.previousPage.keys) key: () => _stepPage(-1),
     for (final key in AppShortcuts.nextPage.keys) key: () => _stepPage(1),
+    for (final key in AppShortcuts.undo.keys) key: _undo,
+    for (final key in AppShortcuts.redo.keys) key: _redo,
+    for (final key in AppShortcuts.pen.keys) key: () => _shortcutTool(core.Tool.draw),
+    for (final key in AppShortcuts.eraser.keys) key: () => _shortcutTool(_settings.eraserMode.tool),
+    for (final key in AppShortcuts.select.keys) key: () => _shortcutTool(core.Tool.select),
     for (final key in AppShortcuts.commandBar.keys) key: _openCommandBar,
     for (final key in AppShortcuts.copy.keys) key: core.copySelection,
     for (final key in AppShortcuts.cut.keys) key: () => _selectionAction(core.cutSelection),
@@ -1998,26 +2039,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
             if (box != null) _openInkRing(box.globalToLocal(global));
           },
-          onUndo: () {
-            _pullOverscrollPx = 0.0;
-            setState(() {
-              core.undo();
-              _spaceRevision++;
-              _bookmarkNames = _readBookmarkNames();
-            });
-            _closeStyle();
-            _autosave?.edited();
-          },
-          onRedo: () {
-            _pullOverscrollPx = 0.0;
-            setState(() {
-              core.redo();
-              _spaceRevision++;
-              _bookmarkNames = _readBookmarkNames();
-            });
-            _closeStyle();
-            _autosave?.edited();
-          },
+          onUndo: _undo,
+          onRedo: _redo,
         )));
         const dockReach = 64.0;
         final minimapAspect = CanvasMinimapOverlay.aspectForViewport(

@@ -4,11 +4,15 @@ import 'package:canvelis/keyboard_shortcuts.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +31,54 @@ Set<ShortcutActivator> _bound(WidgetTester tester, Finder screen) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  const canvasSize = Size(1440, 900);
+  const canvasSettings = DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'});
+
+  Future<void> onLinux(Future<void> Function() body) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
+  Future<void> openCanvas(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = canvasSize;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      inkLayer: false,
+      settings: canvasSettings,
+      onUpdateSettings: (next) async => next,
+    )));
+    await tester.pump();
+  }
+
+  Future<void> draw(WidgetTester tester, List<Offset> points) async {
+    final gesture = await tester.startGesture(points.first, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    for (final p in points.skip(1)) {
+      await gesture.moveTo(p);
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+  }
+
+  List<(int, bool)> committedRuns() {
+    core.invalidateTiles();
+    final frame = core.frame(width: canvasSize.width, height: canvasSize.height, frameIntervalUs: BigInt.from(16_667));
+    return [
+      for (final tile in frame.tiles)
+        for (final run in tile.changedStyles ?? const <Never>[]) (run.color, run.isHighlighter),
+    ];
+  }
+
+  core.Tool activeTool(WidgetTester tester) => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
   test('keys show as Ctrl or ⌘, and the four arrows as Arrow keys', () {
     expect(AppShortcuts.display(AppShortcuts.commandBar, apple: false), [['Ctrl', 'K']]);
@@ -112,4 +164,82 @@ void main() {
     }
     semantics.dispose();
   });
+
+  testWidgets('Ctrl+Z undoes the last stroke and Ctrl+Shift+Z redoes it', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    await draw(tester, const [Offset(600, 450), Offset(700, 450), Offset(800, 450)]);
+    expect(core.canUndo(), isTrue, reason: 'the drawn stroke is on the undo stack');
+    expect(committedRuns(), isNotEmpty);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(core.canUndo(), isFalse);
+    expect(core.canRedo(), isTrue);
+    expect(committedRuns(), isEmpty, reason: 'the stroke is gone');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(core.canRedo(), isFalse);
+    expect(committedRuns(), isNotEmpty, reason: 'the stroke is back');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('P, E and S switch tools, and the key of the tool in use opens nothing', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    expect(activeTool(tester), core.Tool.draw, reason: 'the pen is the default tool');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.erasePart, reason: 'E picks the eraser in its saved part mode');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.select);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.draw);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.draw);
+    expect(find.byType(DrawingStylePopover), findsNothing,
+      reason: 'pressing the key of the tool already in use never toggles its controls');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('while a text field has focus, tool keys and Ctrl+Z leave the canvas alone', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    await draw(tester, const [Offset(600, 450), Offset(700, 450), Offset(800, 450)]);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('add-color')));
+    await tester.pump();
+    final hex = find.byKey(const ValueKey('color-picker-hex'));
+    await tester.tap(hex);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>(), isNotNull,
+      reason: 'the hex field has focus');
+    expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.draw, reason: 'E types into the field instead of picking the eraser');
+    expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(committedRuns(), isNotEmpty, reason: 'Ctrl+Z stays the field\'s own text undo and does not undo the stroke');
+    expect(find.byKey(const ValueKey('color-picker')), findsOneWidget,
+      reason: 'the canvas undo would have closed the picker');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
 }

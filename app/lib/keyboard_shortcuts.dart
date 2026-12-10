@@ -32,6 +32,17 @@ abstract final class AppShortcuts {
     [SingleActivator(LogicalKeyboardKey.digit0, control: true)]);
   static const previousPage = KeyboardShortcut('Previous page', [SingleActivator(LogicalKeyboardKey.pageUp)]);
   static const nextPage = KeyboardShortcut('Next page', [SingleActivator(LogicalKeyboardKey.pageDown)]);
+  static const undo = KeyboardShortcut('Undo', [
+    SingleActivator(LogicalKeyboardKey.keyZ, control: true),
+    SingleActivator(LogicalKeyboardKey.keyZ, meta: true),
+  ]);
+  static const redo = KeyboardShortcut('Redo', [
+    SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true),
+    SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true),
+  ]);
+  static const pen = KeyboardShortcut('Pen', [SingleActivator(LogicalKeyboardKey.keyP)]);
+  static const eraser = KeyboardShortcut('Eraser', [SingleActivator(LogicalKeyboardKey.keyE)]);
+  static const select = KeyboardShortcut('Select', [SingleActivator(LogicalKeyboardKey.keyS)]);
   static const copy = KeyboardShortcut('Copy', [SingleActivator(LogicalKeyboardKey.keyC, control: true)]);
   static const cut = KeyboardShortcut('Cut', [SingleActivator(LogicalKeyboardKey.keyX, control: true)]);
   static const paste = KeyboardShortcut('Paste', [SingleActivator(LogicalKeyboardKey.keyV, control: true)]);
@@ -60,7 +71,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage]),
+    ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage, undo, redo, pen, eraser, select]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar]),
   ];
 
