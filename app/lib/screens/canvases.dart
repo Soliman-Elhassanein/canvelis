@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../canvas_folder.dart';
 import '../previews.dart';
+import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import '../trash_store.dart';
@@ -612,11 +612,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _enterSearch,
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _enterSearch,
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandBar,
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandBar,
-        if (_searching) const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
+        for (final key in AppShortcuts.search.keys) key: _enterSearch,
+        for (final key in AppShortcuts.commandBar.keys) key: _openCommandBar,
+        if (_searching)
+          for (final key in AppShortcuts.leaveSearch.keys) key: _exitSearch,
       },
       child: FocusScope(
         node: _deskFocus,

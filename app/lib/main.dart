@@ -20,6 +20,7 @@ import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as plat
 import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
+import 'keyboard_shortcuts.dart';
 import 'screens/canvas_controls.dart';
 import 'screens/canvas_dock.dart';
 import 'screens/depth_gauge.dart';
@@ -1586,9 +1587,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   late final Map<ShortcutActivator, VoidCallback> _shortcuts = {
-    const SingleActivator(LogicalKeyboardKey.delete): () => _selectionAction(core.deleteSelection),
-    const SingleActivator(LogicalKeyboardKey.backspace): () => _selectionAction(core.deleteSelection),
-    const SingleActivator(LogicalKeyboardKey.escape): () {
+    for (final key in AppShortcuts.delete.keys) key: () => _selectionAction(core.deleteSelection),
+    for (final key in AppShortcuts.closeOrClear.keys) key: () {
       if (_ringAt != null) {
         _closeInkRing();
       } else if (_inspector != null) {
@@ -1599,25 +1599,23 @@ class _CanvasScreenState extends State<CanvasScreen>
         setState(core.clearSelection);
       }
     },
-    const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): _handleViewBack,
-    const SingleActivator(LogicalKeyboardKey.digit0, control: true): _handleFitAll,
-    const SingleActivator(LogicalKeyboardKey.pageUp): () => _stepPage(-1),
-    const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openCommandBar,
-    const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openCommandBar,
-    const SingleActivator(LogicalKeyboardKey.pageDown): () => _stepPage(1),
-    const SingleActivator(LogicalKeyboardKey.keyC, control: true): core.copySelection,
-    const SingleActivator(LogicalKeyboardKey.keyX, control: true): () => _selectionAction(core.cutSelection),
-    const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => _selectionAction(core.cloneSelection),
-    const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
+    for (final key in AppShortcuts.previousView.keys) key: _handleViewBack,
+    for (final key in AppShortcuts.fitAll.keys) key: _handleFitAll,
+    for (final key in AppShortcuts.previousPage.keys) key: () => _stepPage(-1),
+    for (final key in AppShortcuts.nextPage.keys) key: () => _stepPage(1),
+    for (final key in AppShortcuts.commandBar.keys) key: _openCommandBar,
+    for (final key in AppShortcuts.copy.keys) key: core.copySelection,
+    for (final key in AppShortcuts.cut.keys) key: () => _selectionAction(core.cutSelection),
+    for (final key in AppShortcuts.duplicate.keys) key: () => _selectionAction(core.cloneSelection),
+    for (final key in AppShortcuts.paste.keys) key: () {
       if (core.canPaste()) _paste();
     },
-    for (final (key, dx, dy) in [
-      (LogicalKeyboardKey.arrowLeft, -1.0, 0.0), (LogicalKeyboardKey.arrowRight, 1.0, 0.0),
-      (LogicalKeyboardKey.arrowUp, 0.0, -1.0), (LogicalKeyboardKey.arrowDown, 0.0, 1.0),
-    ]) ...{
-      SingleActivator(key): () => _selectionAction(() => core.nudgeSelection(dx: dx, dy: dy)),
-      SingleActivator(key, shift: true): () => _selectionAction(() => core.nudgeSelection(dx: dx * 10, dy: dy * 10)),
-    },
+    for (final (shortcut, scale) in [(AppShortcuts.nudge, 1.0), (AppShortcuts.nudgeFar, 10.0)])
+      for (final key in shortcut.keys)
+        key: () {
+          final step = AppShortcuts.step(key.trigger) * scale;
+          _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
+        },
   };
 
   /// The dock and the open style controls; a press anywhere else closes the controls and still
