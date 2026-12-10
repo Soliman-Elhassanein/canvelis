@@ -1,0 +1,166 @@
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  const size = Size(1440, 900);
+  const settings = DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'});
+
+  Future<void> onLinux(Future<void> Function() body) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
+  Future<void> open(WidgetTester tester, [DeviceSettings start = settings]) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      inkLayer: false, settings: start, onUpdateSettings: (next) async => next,
+    )));
+    await tester.pump();
+  }
+
+  Future<TestGesture> leftDown(WidgetTester tester, Offset at) async {
+    final gesture = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    return gesture;
+  }
+
+  Future<TestGesture> rightDown(WidgetTester tester, Offset at) async {
+    final gesture = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await tester.pump();
+    return gesture;
+  }
+
+  Future<void> move(WidgetTester tester, TestGesture gesture, Offset to) async {
+    await gesture.moveTo(to);
+    await tester.pump();
+  }
+
+  List<(int, bool)> committedRuns() {
+    core.invalidateTiles();
+    final frame = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16_667));
+    return [
+      for (final tile in frame.tiles)
+        for (final run in tile.changedStyles ?? const <Never>[]) (run.color, run.isHighlighter),
+    ];
+  }
+
+  core.Tool activeTool(WidgetTester tester) =>
+    tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
+
+  testWidgets('a right drag selects strokes and leaves the pen active', (tester) => onLinux(() async {
+    await open(tester);
+    final pen = await leftDown(tester, const Offset(600, 450));
+    await move(tester, pen, const Offset(700, 450));
+    await move(tester, pen, const Offset(800, 450));
+    await pen.up();
+    await tester.pump();
+    expect(committedRuns(), isNotEmpty, reason: 'a line was drawn first');
+
+    final right = await rightDown(tester, const Offset(580, 420));
+    await move(tester, right, const Offset(820, 420));
+    await move(tester, right, const Offset(820, 480));
+    await move(tester, right, const Offset(580, 480));
+    await right.up();
+    await tester.pump();
+    expect(core.selectionCount(), 1, reason: 'the right drag selected the line');
+    expect(committedRuns(), isNotEmpty, reason: 'the right drag drew nothing');
+    expect(activeTool(tester), core.Tool.draw, reason: 'the pen stays the active tool');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('a right click without a drag picks the stroke under the cursor', (tester) => onLinux(() async {
+    await open(tester);
+    final pen = await leftDown(tester, const Offset(600, 450));
+    await move(tester, pen, const Offset(700, 450));
+    await move(tester, pen, const Offset(800, 450));
+    await pen.up();
+    await tester.pump();
+
+    final right = await rightDown(tester, const Offset(700, 450));
+    await right.up();
+    await tester.pump();
+    expect(core.selectionCount(), 1, reason: 'the tap picked the line');
+    expect(activeTool(tester), core.Tool.draw);
+
+    final empty = await rightDown(tester, const Offset(1100, 200));
+    await empty.up();
+    await tester.pump();
+    expect(core.selectionCount(), 0, reason: 'a tap on empty canvas selects nothing');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('a right press during a live stroke is swallowed and the stroke survives', (tester) => onLinux(() async {
+    await open(tester);
+    final pen = await leftDown(tester, const Offset(600, 450));
+    await move(tester, pen, const Offset(700, 450));
+    final right = await rightDown(tester, const Offset(750, 430));
+    await right.up();
+    await tester.pump();
+    expect(core.selectionCount(), 0, reason: 'no one-off select during a live stroke');
+    expect(activeTool(tester), core.Tool.draw);
+    await move(tester, pen, const Offset(800, 450));
+    await pen.up();
+    await tester.pump();
+    expect(committedRuns(), isNotEmpty, reason: 'the interrupted stroke still committed');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('the right gesture follows the saved lasso mode', (tester) => onLinux(() async {
+    await open(tester, const DeviceSettings(
+      penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}, selectMode: core.SelectMode.lasso));
+    final pen = await leftDown(tester, const Offset(600, 450));
+    await move(tester, pen, const Offset(700, 450));
+    await move(tester, pen, const Offset(800, 450));
+    await pen.up();
+    await tester.pump();
+
+    final right = await rightDown(tester, const Offset(580, 400));
+    await move(tester, right, const Offset(840, 410));
+    await move(tester, right, const Offset(830, 500));
+    await move(tester, right, const Offset(590, 490));
+    await move(tester, right, const Offset(581, 401));
+    await right.up();
+    await tester.pump();
+    expect(core.selectionCount(), 1, reason: 'the lasso loop caught the line');
+    expect(activeTool(tester), core.Tool.draw);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('with the Select tool active, right-click keeps its usual behavior', (tester) => onLinux(() async {
+    await open(tester);
+    final pen = await leftDown(tester, const Offset(600, 450));
+    await move(tester, pen, const Offset(700, 450));
+    await move(tester, pen, const Offset(800, 450));
+    await pen.up();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+
+    final right = await rightDown(tester, const Offset(580, 420));
+    await move(tester, right, const Offset(820, 420));
+    await move(tester, right, const Offset(820, 480));
+    await right.up();
+    await tester.pump();
+    expect(core.selectionCount(), 1, reason: 'right-click selects with the Select tool as before');
+    expect(activeTool(tester), core.Tool.select);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+}

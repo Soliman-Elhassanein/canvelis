@@ -719,6 +719,12 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _pressAt;
   final _stackKey = GlobalKey();
   final _screenFocus = FocusNode(debugLabel: 'canvas');
+  final _heldPointers = <int>{};
+  int? _quickSelectPointer;
+  core.Tool? _quickSelectTool;
+
+  static bool _isSecondaryButton(int buttons) =>
+    buttons & kSecondaryMouseButton != 0 || buttons & kSecondaryStylusButton != 0;
   final _bookmarkNameFocus = FocusNode(debugLabel: 'bookmark name');
 
   /// The open inspector section, or null when it's closed.
@@ -1622,12 +1628,21 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
+  /// Ends a right-press selection and puts the interrupted tool back without clearing what was
+  /// selected.
+  void _finishQuickSelect() {
+    final tool = _quickSelectTool;
+    _quickSelectPointer = null;
+    _quickSelectTool = null;
+    if (tool != null) core.setToolKeepSelection(tool: tool);
+  }
+
   /// Recomputed on every build, so a change on the Keyboard page reaches the canvas on the next
   /// rebuild; caching this map again would freeze the user's own keys in place.
   Map<ShortcutActivator, VoidCallback> get _shortcuts {
     Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) =>
       AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
-      return {
+    return {
       for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
       for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
         if (_ringAt != null) {
@@ -2121,14 +2136,31 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
+              final secondary = _isSecondaryButton(event.buttons);
+              // A right press selects for one gesture while the Select tool is not in use. Other
+              // right presses are swallowed, so they can never start a stray stroke.
+              final quick = secondary && _tool != core.Tool.select
+                && _quickSelectPointer == null && _heldPointers.isEmpty;
+              final swallowed = secondary && _tool != core.Tool.select && !quick;
+              if (quick) {
+                _quickSelectPointer = event.pointer;
+                _quickSelectTool = _tool;
+                core.setTool(tool: core.Tool.select);
+              }
+              if (swallowed) return;
+              _heldPointers.add(event.pointer);
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.down, arrival);
               _lastPointer = event.localPosition;
-              _startLongPress(event);
-              _startInkRingHold(event);
+              if (!quick) {
+                _startLongPress(event);
+                _startInkRingHold(event);
+              }
             },
             onPointerMove: (event) {
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
+              final quick = event.pointer == _quickSelectPointer;
+              if (!quick && _isSecondaryButton(event.buttons) && _tool != core.Tool.select) return;
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.move, arrival);
               _lastPointer = event.localPosition;
@@ -2138,6 +2170,14 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
+              _heldPointers.remove(event.pointer);
+              if (event.pointer == _quickSelectPointer) {
+                final arrival = _records.nowUs();
+                _enqueue(event, InputKind.up, arrival);
+                _finishQuickSelect();
+                return;
+              }
+              if (_isSecondaryButton(event.buttons) && _tool != core.Tool.select) return;
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.up, arrival);
               _trackLongPress(event);
@@ -2145,6 +2185,14 @@ class _CanvasScreenState extends State<CanvasScreen>
             },
             onPointerCancel: (event) {
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
+              _heldPointers.remove(event.pointer);
+              if (event.pointer == _quickSelectPointer) {
+                final arrival = _records.nowUs();
+                _enqueue(event, InputKind.cancel, arrival);
+                _finishQuickSelect();
+                return;
+              }
+              if (_isSecondaryButton(event.buttons) && _tool != core.Tool.select) return;
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.cancel, arrival);
               _trackLongPress(event);
