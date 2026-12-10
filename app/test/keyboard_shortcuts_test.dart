@@ -17,15 +17,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Set<SingleActivator> _listed(List<String> groups) => {
-  for (final (group, shortcuts) in AppShortcuts.groups)
+String _activatorId(SingleActivator key) =>
+  '${key.control}|${key.meta}|${key.alt}|${key.shift}|${key.trigger.keyId}';
+
+Set<String> _listed(List<String> groups, [Map<String, List<StoredKey>> overrides = const {}]) => {
+  for (final (group, shortcuts) in AppShortcuts.groupsFor(overrides))
     if (groups.contains(group))
-      for (final shortcut in shortcuts) ...shortcut.keys,
+      for (final shortcut in shortcuts)
+        for (final key in shortcut.keys) _activatorId(key),
 };
 
-Set<ShortcutActivator> _bound(WidgetTester tester, Finder screen) => {
+Set<String> _bound(WidgetTester tester, Finder screen) => {
   for (final shortcuts in tester.widgetList<CallbackShortcuts>(find.descendant(of: screen, matching: find.byType(CallbackShortcuts))))
-    ...shortcuts.bindings.keys,
+    for (final activator in shortcuts.bindings.keys) _activatorId(activator as SingleActivator),
 };
 
 void main() {
@@ -80,6 +84,22 @@ void main() {
 
   core.Tool activeTool(WidgetTester tester) => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
+  Future<void> openKeyboardPage(WidgetTester tester, Future<DeviceSettings> Function(DeviceSettings) onSave) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SettingsSheetContent(
+      initialSettings: const DeviceSettings(),
+      viewportWidth: 1440,
+      onSettingsChanged: onSave,
+      onPickFolder: () async => null,
+      onClose: () {},
+    ))));
+    await tester.tap(find.byKey(const ValueKey('settings-tab-keyboard')));
+    await tester.pumpAndSettle();
+  }
+
   test('keys show as Ctrl or ⌘, and the four arrows as Arrow keys', () {
     expect(AppShortcuts.display(AppShortcuts.commandBar, apple: false), [['Ctrl', 'K']]);
     expect(AppShortcuts.display(AppShortcuts.commandBar, apple: true), [['⌘', 'K']]);
@@ -102,6 +122,77 @@ void main() {
     expect(_bound(tester, find.byType(CanvasScreen)), _listed(['Anywhere', 'Canvas', 'Selection']));
   });
 
+  testWidgets('the canvas binds the user\'s own keys once remapped', (tester) async {
+    final overrides = <String, List<StoredKey>>{
+      'undo': [StoredKey(keyId: LogicalKeyboardKey.keyB.keyId, control: true)],
+      'pen': [
+        StoredKey(keyId: LogicalKeyboardKey.keyP.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.f2.keyId),
+      ],
+      'nudge': [
+        StoredKey(keyId: LogicalKeyboardKey.keyA.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.arrowRight.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.arrowUp.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.arrowDown.keyId),
+      ],
+    };
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      inkLayer: false,
+      settings: DeviceSettings(penPopupShown: true, shortcutOverrides: overrides),
+      onUpdateSettings: (next) async => next,
+    )));
+    await tester.pump();
+    final bound = _bound(tester, find.byType(CanvasScreen));
+    expect(bound, _listed(['Anywhere', 'Canvas', 'Selection'], overrides));
+    expect(bound.contains(_activatorId(const SingleActivator(LogicalKeyboardKey.keyZ, control: true))), isFalse,
+      reason: 'the default Ctrl+Z is gone once Undo is remapped');
+  });
+
+  testWidgets('the Desk binds the user\'s own keys once remapped', (tester) async {
+    final overrides = <String, List<StoredKey>>{
+      'search': [StoredKey(keyId: LogicalKeyboardKey.keyG.keyId, control: true)],
+    };
+    final root = Directory.systemTemp.createTempSync('canvelis-keys-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    Directory('${root.path}/Canvases').createSync();
+    final settings = DeviceSettings(canvasFolder: '${root.path}/Canvases', shortcutOverrides: overrides);
+    final store = SettingsStore(directory: '${root.path}/settings');
+    await tester.runAsync(() => store.save(settings));
+    await tester.pumpWidget(CanvelisApp(
+      initialSettings: settings,
+      settingsStore: store,
+      previewCache: PreviewCache(cacheDirectory: '${root.path}/cache'),
+      journalDirectory: '${root.path}/journal',
+      inkLayer: false,
+    ));
+    for (var i = 0; i < 40 && find.byType(CanvasesScreen).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    final desk = _bound(tester, find.byType(CanvasesScreen));
+    expect(desk, _listed(['Anywhere', 'Desk'], overrides)..removeAll(
+      [for (final key in AppShortcuts.effective(AppShortcuts.leaveSearch, overrides).keys) _activatorId(key)]));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('shortcut overrides round-trip through settings json', () {
+    final settings = DeviceSettings(shortcutOverrides: {
+      'undo': [StoredKey(keyId: LogicalKeyboardKey.keyB.keyId, control: true)],
+    });
+    final back = DeviceSettings.fromJson(settings.toJson());
+    final key = back.shortcutOverrides['undo']!.single.activator!;
+    expect(key.trigger, LogicalKeyboardKey.keyB);
+    expect(key.control, isTrue);
+    final effective = AppShortcuts.effective(AppShortcuts.undo, back.shortcutOverrides).keys;
+    expect(effective.single.trigger, LogicalKeyboardKey.keyB);
+    expect(effective.single.control, isTrue);
+    expect(AppShortcuts.effective(AppShortcuts.undo, {'undo': const <StoredKey>[]}).keys,
+      AppShortcuts.undo.keys, reason: 'an empty override list falls back to the defaults');
+    expect(AppShortcuts.effective(AppShortcuts.undo, {'nonsense': const [StoredKey(keyId: 66)]}).keys,
+      AppShortcuts.undo.keys, reason: 'an unknown id changes nothing');
+  });
+
   testWidgets('the Desk binds exactly the Anywhere and Desk shortcuts the page lists', (tester) async {
     final root = Directory.systemTemp.createTempSync('canvelis-keys-');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -121,7 +212,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     final desk = find.byType(CanvasesScreen);
-    expect(_bound(tester, desk), _listed(['Anywhere', 'Desk'])..removeAll(AppShortcuts.leaveSearch.keys),
+    expect(_bound(tester, desk), _listed(['Anywhere', 'Desk'])
+        ..removeAll([for (final key in AppShortcuts.leaveSearch.keys) _activatorId(key)]),
       reason: 'Esc leaves search only while searching');
     await tester.sendKeyEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -242,4 +334,65 @@ void main() {
       reason: 'the canvas undo would have closed the picker');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
+
+  testWidgets('recording a new key on the Keyboard page saves it and shows it', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next);
+    await tester.tap(find.byTooltip('Change the Undo key').first);
+    await tester.pump();
+    expect(find.text('Press the keys…'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('^Undo: Ctrl plus B')), findsOneWidget);
+    final stored = saved.shortcutOverrides['undo']!;
+    expect(stored.length, 2, reason: 'the ⌘Z twin stays as the second key');
+    expect(stored.first.activator!.trigger, LogicalKeyboardKey.keyB);
+    expect(stored.first.activator!.control, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a conflicting key trades places, and Esc cancels', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next);
+    await tester.tap(find.byTooltip('Change the Undo key').first);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(find.textContaining('already used by Duplicate.'), findsOneWidget);
+    await tester.tap(find.text('Swap keys'));
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('^Undo: Ctrl plus D')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Duplicate: Ctrl plus Z')), findsOneWidget);
+    expect(saved.shortcutOverrides['duplicate']!.single.activator!.trigger, LogicalKeyboardKey.keyZ);
+
+    await tester.tap(find.byTooltip('Change the Redo key').first);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Press the keys…'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('+ Add gives an action a second key, and Restore all defaults clears every change', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next);
+    await tester.tap(find.byTooltip('Add a second key for Pen'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('^Pen: P or F2')), findsOneWidget);
+    expect(find.byTooltip('Add a second key for Pen'), findsNothing, reason: 'two keys is the limit');
+    await tester.ensureVisible(find.text('Restore all defaults'));
+    await tester.tap(find.text('Restore all defaults'));
+    await tester.pump();
+    expect(saved.shortcutOverrides, isEmpty);
+    expect(find.bySemanticsLabel(RegExp('^Pen: P')), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Restore all defaults')).onPressed,
+      isNull, reason: 'the button rests once nothing is changed');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
