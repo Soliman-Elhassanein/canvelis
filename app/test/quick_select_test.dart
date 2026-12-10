@@ -5,6 +5,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -65,7 +66,7 @@ void main() {
   core.Tool activeTool(WidgetTester tester) =>
     tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
-  testWidgets('a right drag selects strokes and leaves the pen active', (tester) => onLinux(() async {
+  testWidgets('a right drag selects and keeps the Select tool until the selection clears', (tester) => onLinux(() async {
     await open(tester);
     final pen = await leftDown(tester, const Offset(600, 450));
     await move(tester, pen, const Offset(700, 450));
@@ -84,7 +85,13 @@ void main() {
     await tester.pump();
     expect(core.selectionCount(), 1, reason: 'the right drag selected the line');
     expect(committedRuns(), isNotEmpty, reason: 'the right drag drew nothing');
-    expect(activeTool(tester), core.Tool.draw, reason: 'the interrupted pen comes back on release');
+    expect(activeTool(tester), core.Tool.select,
+      reason: 'releasing keeps the Select tool while something is selected');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+    expect(core.selectionCount(), 0);
+    expect(activeTool(tester), core.Tool.draw, reason: 'the interrupted pen comes back once nothing is selected');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -101,12 +108,15 @@ void main() {
     await right.up();
     await tester.pump();
     expect(core.selectionCount(), 1, reason: 'the tap picked the line');
-    expect(activeTool(tester), core.Tool.draw);
+    expect(activeTool(tester), core.Tool.select, reason: 'the Select tool stays with the selection');
 
     final empty = await rightDown(tester, const Offset(1100, 200));
     await empty.up();
     await tester.pump();
+    await tester.pump();
+    await tester.pump();
     expect(core.selectionCount(), 0, reason: 'a tap on empty canvas selects nothing');
+    expect(activeTool(tester), core.Tool.draw, reason: 'deselecting brings the interrupted pen back');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -143,6 +153,10 @@ void main() {
     await right.up();
     await tester.pump();
     expect(core.selectionCount(), 1, reason: 'the lasso loop caught the line');
+    expect(activeTool(tester), core.Tool.select, reason: 'the Select tool stays with the selection');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
     expect(activeTool(tester), core.Tool.draw);
     await tester.pumpWidget(const SizedBox.shrink());
   }));

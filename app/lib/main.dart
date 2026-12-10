@@ -1500,6 +1500,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _tool = tool;
       _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
       _restyleTool = null;
+      _quickSelectTool = null;
     });
     _syncInk();
   }
@@ -1628,16 +1629,25 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// Ends a right-press selection and puts the interrupted tool back, selected in the dock as
-  /// before, without clearing what was selected.
+  /// Ends the right press itself. The Select tool stays with the selection it made, and
+  /// [_maybeRestoreQuickSelectTool] brings the interrupted tool back once nothing is selected.
   void _finishQuickSelect() {
-    final tool = _quickSelectTool;
     _quickSelectPointer = null;
-    _quickSelectTool = null;
-    if (tool == null) return;
-    setState(() => _tool = tool);
-    core.setToolKeepSelection(tool: tool);
-    _syncInk();
+  }
+
+  /// A right-press selection keeps the Select tool for as long as something is selected; when the
+  /// selection goes away, the tool the right press interrupted returns on its own. Picking a tool
+  /// yourself cancels that return.
+  void _maybeRestoreQuickSelectTool() {
+    if (_quickSelectTool == null || _quickSelectPointer != null || core.selectionCount() > 0) return;
+    final tool = _quickSelectTool!;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _tool != core.Tool.select || core.selectionCount() > 0) return;
+      _quickSelectTool = null;
+      setState(() => _tool = tool);
+      core.setTool(tool: tool);
+      _syncInk();
+    });
   }
 
   /// Recomputed on every build, so a change on the Keyboard page reaches the canvas on the next
@@ -1962,6 +1972,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   Widget build(BuildContext context) {
+    _maybeRestoreQuickSelectTool();
     final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _screenFocus, autofocus: true, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
