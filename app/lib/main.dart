@@ -713,6 +713,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _restyleMerge = false;
   bool _selectModeOpen = false;
   bool _eraserModeOpen = false;
+  bool _addingColor = false;
   Timer? _longPress;
   Offset? _pressAt;
   final _stackKey = GlobalKey();
@@ -859,6 +860,31 @@ class _CanvasScreenState extends State<CanvasScreen>
     _syncInk();
     _brushSaveTimer?.cancel();
     _brushSaveTimer = Timer(const Duration(milliseconds: 400), _saveBrushes);
+  }
+
+  List<int> _palette() =>
+      [for (final (_, value) in (_tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets).colors) value];
+
+  DeviceSettings _withPalette(List<int> palette) => _tool == core.Tool.highlight
+      ? _settings.copyWith(highlighterPalette: palette)
+      : _settings.copyWith(penPalette: palette);
+
+  /// Adds a picked color to the end of the current tool's row, unless it is there already, and draws with it.
+  void _addColor(int color) {
+    final palette = _palette();
+    if (!palette.contains(color)) palette.add(color);
+    _settings = _withPalette(palette);
+    _addingColor = false;
+    _setBrush(color, _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
+  }
+
+  /// Moves the color at [from] so it ends up at index [to].
+  void _moveColor(int from, int to) {
+    final palette = _palette();
+    palette.insert(to, palette.removeAt(from));
+    setState(() => _settings = _withPalette(palette));
+    _brushSaveTimer?.cancel();
+    _saveBrushes();
   }
 
   void _setOverlap(HighlighterOverlap overlap) {
@@ -1449,6 +1475,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       setState(() {
         if (brush) {
           _styleOpen = !_styleOpen;
+          _addingColor = false;
         } else if (tool == core.Tool.select) {
           _selectModeOpen = !_selectModeOpen;
         } else {
@@ -1460,7 +1487,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.setTool(tool: tool);
     setState(() {
       _tool = tool;
-      _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+      _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
       _restyleTool = null;
     });
     _syncInk();
@@ -1469,7 +1496,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _closeStyle() {
     if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
       setState(() {
-        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
         _restyleTool = null;
       });
     }
@@ -1827,7 +1854,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     final center = _ringAt;
     if (center == null) return;
     final fitted = InkRing.fit(center, _viewport ?? MediaQuery.sizeOf(context));
-    final presets = _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen;
+    final presets = _tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets;
     final item = InkRing.itemAt(event.localPosition, fitted, presets);
     if (event is PointerUpEvent || event is PointerCancelEvent) {
       if (item != null && event is PointerUpEvent) {
@@ -2029,7 +2056,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             : _eraserModeOpen
             ? EraserModePopover(mode: _settings.eraserMode, onChanged: _setEraserMode)
             : DrawingStylePopover(
-                presets: highlighting ? DrawingPresets.highlighter : DrawingPresets.pen,
+                presets: highlighting ? _settings.highlighterPresets : _settings.penPresets,
                 color: restyling != null ? _selectionStyle.$1
                     : highlighting ? _settings.highlighterColor : _settings.penColor,
                 width: restyling != null ? _selectionStyle.$2
@@ -2040,6 +2067,10 @@ class _CanvasScreenState extends State<CanvasScreen>
                 overlap: _settings.highlighterOverlap,
                 onOverlapChanged: _setOverlap,
                 forSelection: restyling != null,
+                onAddColor: restyling != null ? null : _addColor,
+                onMoveColor: restyling != null ? null : _moveColor,
+                adding: _addingColor,
+                onAdding: (adding) => setState(() => _addingColor = adding),
               );
         final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || restyling != null;
         final box = frame.selection?.bounds;
@@ -2257,22 +2288,6 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
-          if (popoverOpen)
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-              top: topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0),
-              child: Align(
-                alignment: switch (toolPosition) {
-                  ToolPosition.left => Alignment.topLeft,
-                  ToolPosition.right => Alignment.topRight,
-                  ToolPosition.top => Alignment.topCenter,
-                  ToolPosition.bottom => Alignment.bottomCenter,
-                },
-                child: _styleRegion(popover),
-              ),
-            ),
           if (minimapSnapshot case final snap?)
             CanvasMinimapOverlay(
               viewportWidth: viewport.width,
@@ -2295,6 +2310,23 @@ class _CanvasScreenState extends State<CanvasScreen>
               onFitAll: _handleFitAll,
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,
+            ),
+          // Above the minimap: on small screens the open controls reach down over it.
+          if (popoverOpen)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+              top: topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0),
+              child: Align(
+                alignment: switch (toolPosition) {
+                  ToolPosition.left => Alignment.topLeft,
+                  ToolPosition.right => Alignment.topRight,
+                  ToolPosition.top => Alignment.topCenter,
+                  ToolPosition.bottom => Alignment.bottomCenter,
+                },
+                child: _styleRegion(popover),
+              ),
             ),
           if (_hintOpen('inkRing') && _brushTool && _ringAt == null)
             Positioned(
@@ -2327,7 +2359,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             Positioned.fill(
               child: InkRing(
                 center: at,
-                presets: _tool == core.Tool.highlight ? DrawingPresets.highlighter : DrawingPresets.pen,
+                presets: _tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets,
                 color: _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor,
                 width: _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth,
                 hover: _ringHover,

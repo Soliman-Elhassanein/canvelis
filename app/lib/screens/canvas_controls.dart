@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../canvas.dart' show paintHighlighter;
@@ -102,9 +103,23 @@ class DrawingStylePopover extends StatelessWidget {
     this.forSelection = false,
     this.onColor,
     this.onWidth,
+    this.onAddColor,
+    this.onMoveColor,
+    this.adding = false,
+    this.onAdding,
   });
 
   final BrushPresets presets;
+
+  /// Adds a picked color to the row; null hides the + button and the picker.
+  final ValueChanged<int>? onAddColor;
+
+  /// Moves the color at the first index to the second; null turns off dragging.
+  final void Function(int from, int to)? onMoveColor;
+
+  /// Whether the color picker is open under the controls.
+  final bool adding;
+  final ValueChanged<bool>? onAdding;
   /// Edits the selected strokes of this kind instead of the tool: retitled, no overlap choice.
   final bool forSelection;
   /// When set, a color or size pick reports only what was picked, not the other value too.
@@ -129,6 +144,42 @@ class DrawingStylePopover extends StatelessWidget {
     final a = ink.computeLuminance(), b = panel.computeLuminance();
     final contrast = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
     return a <= 0.85 && contrast < 3;
+  }
+
+  /// Lets a color be dragged onto another to move it there: right away with a mouse, after a short hold on touch.
+  Widget _movable(BuildContext context, int index, int value, Widget child) {
+    final move = onMoveColor;
+    if (move == null) return child;
+    final feedback = Material(
+      type: MaterialType.circle,
+      color: Color(value),
+      elevation: 6,
+      child: const SizedBox.square(dimension: 34),
+    );
+    final dragging = Opacity(opacity: 0.25, child: child);
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) => details.data != index,
+      onAcceptWithDetails: (details) => move(details.data, index),
+      builder: (context, candidates, _) => AnimatedScale(
+        scale: candidates.isEmpty ? 1 : 1.15,
+        duration: const Duration(milliseconds: 120),
+        child: _DeviceDraggable(
+          key: ValueKey('drag-color-$index'),
+          data: index,
+          devices: const {PointerDeviceKind.mouse, PointerDeviceKind.trackpad},
+          feedback: feedback,
+          childWhenDragging: dragging,
+          child: _DeviceDraggable(
+            data: index,
+            hold: const Duration(milliseconds: 300),
+            devices: const {PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus},
+            feedback: feedback,
+            childWhenDragging: dragging,
+            child: child,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -168,8 +219,8 @@ class DrawingStylePopover extends StatelessWidget {
                 ),
               ]),
               Wrap(children: [
-                for (final (name, value) in presets.colors)
-                  Tooltip(
+                for (final (index, (name, value)) in presets.colors.indexed)
+                  _movable(context, index, value, Tooltip(
                     message: name,
                     child: Semantics(
                       button: true,
@@ -211,6 +262,31 @@ class DrawingStylePopover extends StatelessWidget {
                                   : null,
                             ),
                           ),
+                        ),
+                      ),
+                    ),
+                  )),
+                if (onAddColor != null)
+                  Tooltip(
+                    message: 'Add a color',
+                    child: Semantics(
+                      button: true,
+                      selected: adding,
+                      label: 'Add a ${toolName.toLowerCase()} color',
+                      excludeSemantics: true,
+                      child: InkResponse(
+                        key: const ValueKey('add-color'),
+                        radius: 24,
+                        onTap: () => onAdding?.call(!adding),
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Center(child: CustomPaint(
+                            size: const Size.square(26),
+                            painter: _DashedCircle(BrandTokens.of(context).graphite),
+                            child: SizedBox.square(
+                              dimension: 26,
+                              child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
+                          )),
                         ),
                       ),
                     ),
@@ -323,11 +399,219 @@ class DrawingStylePopover extends StatelessWidget {
                   ),
                 ),
               ),
+              if (adding && onAddColor != null) ...[
+                const SizedBox(height: 8),
+                Divider(height: 1, color: BrandTokens.of(context).line),
+                const SizedBox(height: 8),
+                ColorPickerPanel(
+                  initial: Color(pickedColor ?? presets.defaultColor),
+                  onAdd: (picked) => onAddColor!(picked.toARGB32()),
+                  onCancel: () => onAdding?.call(false),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
+  }
+}
+
+/// A [Draggable] that only answers [devices], starting at once or after [hold].
+class _DeviceDraggable extends Draggable<int> {
+  const _DeviceDraggable({
+    super.key,
+    required super.data,
+    required this.devices,
+    this.hold,
+    required super.feedback,
+    required super.childWhenDragging,
+    required super.child,
+  });
+
+  final Set<PointerDeviceKind> devices;
+  final Duration? hold;
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) {
+    final wait = hold;
+    return (wait == null
+        ? ImmediateMultiDragGestureRecognizer(supportedDevices: devices)
+        : DelayedMultiDragGestureRecognizer(delay: wait, supportedDevices: devices))
+      ..onStart = onStart;
+  }
+}
+
+class _DashedCircle extends CustomPainter {
+  const _DashedCircle(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final circle = Path()..addOval(Offset.zero & size);
+    for (final metric in circle.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 6) {
+        canvas.drawPath(metric.extractPath(d, d + 3.5), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedCircle old) => old.color != color;
+}
+
+/// A color square, a hue bar and a hex code, with Cancel and Add.
+class ColorPickerPanel extends StatefulWidget {
+  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel});
+
+  final Color initial;
+  final ValueChanged<Color> onAdd;
+  final VoidCallback onCancel;
+
+  @override
+  State<ColorPickerPanel> createState() => _ColorPickerPanelState();
+}
+
+class _ColorPickerPanelState extends State<ColorPickerPanel> {
+  late HSVColor _hsv = HSVColor.fromColor(widget.initial.withValues(alpha: 1));
+  late final _hex = TextEditingController(text: _hexOf(_hsv.toColor()));
+
+  static String _hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  @override
+  void dispose() {
+    _hex.dispose();
+    super.dispose();
+  }
+
+  void _set(HSVColor next) => setState(() {
+    _hsv = next;
+    _hex.text = _hexOf(next.toColor());
+  });
+
+  void _typed(String text) {
+    final digits = text.trim().replaceFirst('#', '');
+    if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(digits)) return;
+    setState(() => _hsv = HSVColor.fromColor(Color(int.parse(digits, radix: 16)).withValues(alpha: 1)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final color = _hsv.toColor();
+    Widget knob(Color fill) => Container(
+      width: 18,
+      height: 18,
+      decoration: BoxDecoration(
+        color: fill,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 1, spreadRadius: 0.5)],
+      ),
+    );
+    return Column(key: const ValueKey('color-picker'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      LayoutBuilder(builder: (context, box) {
+        const height = 120.0;
+        void pick(Offset at) => _set(_hsv
+            .withSaturation((at.dx / box.maxWidth).clamp(0.0, 1.0))
+            .withValue(1 - (at.dy / height).clamp(0.0, 1.0)));
+        return Semantics(
+          label: 'Color shade',
+          child: GestureDetector(
+            key: const ValueKey('color-picker-shade'),
+            onPanDown: (d) => pick(d.localPosition),
+            onPanUpdate: (d) => pick(d.localPosition),
+            child: SizedBox(
+              height: height,
+              child: Stack(clipBehavior: Clip.none, children: [
+                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor(),
+                ))),
+                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: const LinearGradient(colors: [Colors.white, Colors.transparent]),
+                ))),
+                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: const LinearGradient(
+                    begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.black, Colors.transparent]),
+                ))),
+                Positioned(left: _hsv.saturation * box.maxWidth - 9, top: (1 - _hsv.value) * height - 9, child: knob(color)),
+              ]),
+            ),
+          ),
+        );
+      }),
+      LayoutBuilder(builder: (context, box) {
+        void pick(Offset at) => _set(_hsv.withHue((at.dx / box.maxWidth).clamp(0.0, 1.0) * 360));
+        return Semantics(
+          label: 'Hue',
+          child: GestureDetector(
+            key: const ValueKey('color-picker-hue'),
+            onPanDown: (d) => pick(d.localPosition),
+            onPanUpdate: (d) => pick(d.localPosition),
+            child: SizedBox(
+              height: 32,
+              child: Stack(alignment: Alignment.centerLeft, clipBehavior: Clip.none, children: [
+                Container(height: 14, decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(7),
+                  gradient: LinearGradient(colors: [
+                    for (var hue = 0.0; hue <= 360; hue += 60) HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
+                  ]),
+                )),
+                Positioned(left: _hsv.hue / 360 * box.maxWidth - 9, child: knob(HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor())),
+              ]),
+            ),
+          ),
+        );
+      }),
+      Row(children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(color: t.graphite.withValues(alpha: 0.6), width: 1.5),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: TextField(
+          key: const ValueKey('color-picker-hex'),
+          controller: _hex,
+          onChanged: _typed,
+          style: TextStyle(fontSize: 13, color: t.ink, fontFamily: 'monospace'),
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: 'Hex',
+            filled: true,
+            fillColor: t.desk,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        )),
+        const SizedBox(width: 6),
+        OutlinedButton(
+          onPressed: widget.onCancel,
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
+            foregroundColor: t.ink, side: BorderSide(color: t.line)),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 6),
+        FilledButton(
+          key: const ValueKey('color-picker-add'),
+          onPressed: () => widget.onAdd(_hsv.toColor()),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
+            backgroundColor: t.ink, foregroundColor: t.onInk),
+          child: const Text('Add'),
+        ),
+      ]),
+    ]);
   }
 }
 

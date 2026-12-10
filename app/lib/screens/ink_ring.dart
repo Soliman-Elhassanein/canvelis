@@ -44,6 +44,11 @@ class InkRing extends StatelessWidget {
     center.dy.clamp(radius + 4, math.max(radius + 4, bounds.height - radius - 4)),
   );
 
+  /// The most colors that fit around the orbit without touching; the ring shows the first ones in row order.
+  static const maxColors = 10;
+
+  static List<(String, int)> _colors(BrushPresets presets) => presets.colors.take(maxColors).toList();
+
   static Offset _colorOffset(int i, int count) {
     final a = -math.pi / 2 + i * 2 * math.pi / count;
     return Offset(_colorOrbit * math.cos(a), _colorOrbit * math.sin(a));
@@ -54,9 +59,10 @@ class InkRing extends StatelessWidget {
   /// The item at [point] (stack coordinates) for a ring centered at [center], or null.
   static InkRingItem? itemAt(Offset point, Offset center, BrushPresets presets) {
     final local = point - center;
-    for (var i = 0; i < presets.colors.length; i++) {
-      if ((local - _colorOffset(i, presets.colors.length)).distance <= _swatch / 2 + 4) {
-        return InkRingItem.color(presets.colors[i].$2);
+    final colors = _colors(presets);
+    for (var i = 0; i < colors.length; i++) {
+      if ((local - _colorOffset(i, colors.length)).distance <= _swatch / 2 + 4) {
+        return InkRingItem.color(colors[i].$2);
       }
     }
     for (var i = 0; i < presets.sizes.length; i++) {
@@ -92,14 +98,14 @@ class InkRing extends StatelessWidget {
           ),
         ),
       ),
-      for (var i = 0; i < presets.colors.length; i++)
-        _place(c + _colorOffset(i, presets.colors.length), _swatch, _ColorDot(
-          key: ValueKey('ink-ring-color-${presets.colors[i].$1}'),
-          name: presets.colors[i].$1,
-          value: presets.colors[i].$2,
-          selected: presets.colors[i].$2 == color,
-          hovered: hover == InkRingItem.color(presets.colors[i].$2),
-          onTap: () => onColor(presets.colors[i].$2),
+      for (final (i, (name, value)) in _colors(presets).indexed)
+        _place(c + _colorOffset(i, math.min(presets.colors.length, maxColors)), _swatch, _ColorDot(
+          key: ValueKey('ink-ring-color-$name'),
+          name: name,
+          value: value,
+          selected: value == color,
+          hovered: hover == InkRingItem.color(value),
+          onTap: () => onColor(value),
         )),
       for (var i = 0; i < sizes.length; i++)
         _place(c + _sizeOffset(i), _sizeTarget, _SizeDot(

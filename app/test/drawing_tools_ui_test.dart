@@ -227,7 +227,9 @@ void main() {
             ...find.descendant(of: popover, matching: find.byType(InkResponse)).evaluate(),
             ...find.descendant(of: popover, matching: find.byType(OutlinedButton)).evaluate(),
           ];
-          expect(targets.length, (tool == 'Pen' ? 7 : 5) + 4, reason: where);
+          expect(targets.length, (tool == 'Pen' ? 7 : 5) + 4 + 1, reason: '$where: colors, sizes and +');
+          expect(find.descendant(of: popover, matching: find.byTooltip('Add a color')), findsOneWidget, reason: where);
+          expect(find.bySemanticsLabel('Add a ${tool.toLowerCase()} color'), findsOneWidget, reason: where);
           for (final target in targets) {
             final rect = tester.getRect(find.byWidget(target.widget));
             expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$where target $rect');

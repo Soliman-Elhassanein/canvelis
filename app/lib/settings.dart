@@ -83,7 +83,39 @@ class BrushPresets {
     for (final (name, value) in colors) {
       if (value == color) return name;
     }
-    return 'Custom';
+    return customName(color);
+  }
+
+  /// A name for a color someone added: its hex code.
+  static String customName(int color) =>
+      'Custom #${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  /// These presets with the colors in [palette]'s order, including added ones; null keeps the built-in row.
+  BrushPresets withPalette(List<int>? palette) => palette == null ? this : BrushPresets(
+    name: name,
+    isHighlighter: isHighlighter,
+    colors: [
+      for (final value in palette)
+        (colors.where((entry) => entry.$2 == value).firstOrNull?.$1 ?? customName(value), value),
+    ],
+    sizes: sizes,
+    minWidth: minWidth,
+    maxWidth: maxWidth,
+    defaultColor: defaultColor,
+    defaultWidth: defaultWidth,
+  );
+
+  /// A saved palette: opaque colors without repeats, and never missing a built-in color.
+  List<int>? readPalette(Object? raw) {
+    if (raw is! List) return null;
+    final palette = <int>[];
+    for (final value in raw) {
+      if (value is int && value >= 0xFF000000 && value <= 0xFFFFFFFF && !palette.contains(value)) palette.add(value);
+    }
+    for (final (_, value) in colors) {
+      if (!palette.contains(value)) palette.add(value);
+    }
+    return palette;
   }
 
   int readColor(Object? raw) =>
@@ -491,6 +523,8 @@ class DeviceSettings {
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
+    this.penPalette,
+    this.highlighterPalette,
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
@@ -512,6 +546,13 @@ class DeviceSettings {
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
+
+  /// The pen and highlighter color rows in the user's order, with added colors; null is the built-in row.
+  final List<int>? penPalette;
+  final List<int>? highlighterPalette;
+
+  BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette);
+  BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette);
   final core.SelectMode selectMode;
   final EraserMode eraserMode;
   final bool minimapVisible;
@@ -561,6 +602,8 @@ class DeviceSettings {
     int? highlighterColor,
     double? highlighterWidth,
     HighlighterOverlap? highlighterOverlap,
+    List<int>? penPalette,
+    List<int>? highlighterPalette,
     core.SelectMode? selectMode,
     EraserMode? eraserMode,
     bool? minimapVisible,
@@ -583,6 +626,8 @@ class DeviceSettings {
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
+    penPalette: penPalette ?? this.penPalette,
+    highlighterPalette: highlighterPalette ?? this.highlighterPalette,
     selectMode: selectMode ?? this.selectMode,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
@@ -608,6 +653,8 @@ class DeviceSettings {
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
+    if (penPalette != null) 'penPalette': penPalette,
+    if (highlighterPalette != null) 'highlighterPalette': highlighterPalette,
     'selectMode': selectMode.name,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
@@ -651,6 +698,8 @@ class DeviceSettings {
         }
       }
     }
+    final penPalette = DrawingPresets.pen.readPalette(json['penPalette']);
+    final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette']);
     return DeviceSettings(
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
@@ -658,9 +707,11 @@ class DeviceSettings {
       fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
-      penColor: DrawingPresets.pen.readColor(json['penColor']),
+      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor']),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
-      highlighterColor: DrawingPresets.highlighter.readColor(json['highlighterColor']),
+      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor']),
+      penPalette: penPalette,
+      highlighterPalette: highlighterPalette,
       highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
       highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
         HighlighterOverlap.blend,
