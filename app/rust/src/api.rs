@@ -1462,6 +1462,12 @@ impl Core {
         self.tool = tool;
     }
 
+    /// Like [Self::set_tool], but keeps the current selection, so a one-off selection gesture can
+    /// restore the tool it interrupted.
+    pub fn set_tool_keep_selection(&mut self, tool: Tool) {
+        self.tool = tool;
+    }
+
     /// Pen color (made opaque) and width in pixels, from the next stroke.
     pub fn set_pen_style(&mut self, color: u32, width_px: f32) {
         if let Some(style) = brush(color, width_px, 64.0) {
@@ -3135,6 +3141,8 @@ pub fn set_prediction(on: bool) { core().lock().unwrap().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_tool(tool: Tool) { core().lock().unwrap().set_tool(tool); }
 #[flutter_rust_bridge::frb(sync)]
+pub fn set_tool_keep_selection(tool: Tool) { core().lock().unwrap().set_tool_keep_selection(tool); }
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_pen_style(color: u32, width_px: f32) { core().lock().unwrap().set_pen_style(color, width_px); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_highlighter_style(color: u32, width_px: f32) {
@@ -4413,6 +4421,19 @@ mod selection_tests {
         lasso(&mut core, 700.0, 100.0, 900.0, 200.0);
         assert_eq!(core.selection_count(), 0);
         assert_eq!(core.undo.len(), 3, "selecting adds no undo step");
+    }
+
+    #[test]
+    fn restoring_the_tool_keeps_a_one_off_selection() {
+        let mut core = three_lines();
+        gesture(&mut core, &[[450.0, 502.0]]);
+        assert_eq!(core.selection_count(), 1);
+        core.set_tool_keep_selection(Tool::Draw);
+        assert_eq!(core.tool, Tool::Draw);
+        assert_eq!(core.selection_count(), 1, "restoring the tool keeps the selection");
+        assert_eq!(core.undo.len(), 3, "a one-off selection adds no undo step");
+        core.set_tool(Tool::Draw);
+        assert_eq!(core.selection_count(), 0, "the plain set_tool still clears");
     }
 
     #[test]
