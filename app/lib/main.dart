@@ -1628,13 +1628,16 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// Ends a right-press selection and puts the interrupted tool back without clearing what was
-  /// selected.
+  /// Ends a right-press selection and puts the interrupted tool back, selected in the dock as
+  /// before, without clearing what was selected.
   void _finishQuickSelect() {
     final tool = _quickSelectTool;
     _quickSelectPointer = null;
     _quickSelectTool = null;
-    if (tool != null) core.setToolKeepSelection(tool: tool);
+    if (tool == null) return;
+    setState(() => _tool = tool);
+    core.setToolKeepSelection(tool: tool);
+    _syncInk();
   }
 
   /// Recomputed on every build, so a change on the Keyboard page reaches the canvas on the next
@@ -2146,6 +2149,8 @@ class _CanvasScreenState extends State<CanvasScreen>
                 _quickSelectPointer = event.pointer;
                 _quickSelectTool = _tool;
                 core.setTool(tool: core.Tool.select);
+                setState(() => _tool = core.Tool.select);
+                _syncInk();
               }
               if (swallowed) return;
               _heldPointers.add(event.pointer);
