@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../canvas.dart' show paintHighlighter;
@@ -121,11 +123,21 @@ class DrawingStylePopover extends StatelessWidget {
   static TextStyle _label(BuildContext context) =>
       TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink);
 
+  /// Ink below 3:1 contrast with the panel (WCAG non-text minimum) is previewed on paper, as it is drawn.
+  /// Near-white ink keeps its own dark backing.
+  static bool previewOnPaper(Color ink, Color panel) {
+    final a = ink.computeLuminance(), b = panel.computeLuminance();
+    final contrast = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
+    return a <= 0.85 && contrast < 3;
+  }
+
   @override
   Widget build(BuildContext context) {
     final pickedColor = color;
     final colorName = pickedColor == null ? null : presets.colorName(pickedColor);
     final toolName = presets.name;
+    final t = BrandTokens.of(context);
+    final paper = !presets.isHighlighter && previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
     return Material(
       color: BrandTokens.of(context).surface,
       surfaceTintColor: Colors.transparent,
@@ -231,14 +243,21 @@ class DrawingStylePopover extends StatelessWidget {
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             Container(
-                              width: (size / presets.sizes.last * 14).clamp(4, 14),
-                              height: (size / presets.sizes.last * 14).clamp(4, 14),
-                              decoration: BoxDecoration(
-                                color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
-                                shape: BoxShape.circle,
-                                border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
-                                    ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
-                                    : null,
+                              key: ValueKey('size-dot-$index'),
+                              width: paper ? 22 : null,
+                              height: paper ? 22 : null,
+                              alignment: paper ? Alignment.center : null,
+                              decoration: paper ? BoxDecoration(color: t.sheetPlain, shape: BoxShape.circle) : null,
+                              child: Container(
+                                width: (size / presets.sizes.last * 14).clamp(4, 14),
+                                height: (size / presets.sizes.last * 14).clamp(4, 14),
+                                decoration: BoxDecoration(
+                                  color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
+                                  shape: BoxShape.circle,
+                                  border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
+                                      ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
+                                      : null,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -287,12 +306,13 @@ class DrawingStylePopover extends StatelessWidget {
               ],
               if (!forSelection) ExcludeSemantics(
                 child: Container(
+                  key: const ValueKey('sample-stroke'),
                   height: 32,
                   decoration: BoxDecoration(
                     color: (!presets.isHighlighter &&
                             Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
                         ? const Color(PaperPalette.darkCharcoal)
-                        : null,
+                        : paper ? t.sheetPlain : null,
                     border: Border.all(color: BrandTokens.of(context).desk),
                     borderRadius: BorderRadius.circular(7),
                   ),
