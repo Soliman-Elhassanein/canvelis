@@ -27,6 +27,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
     required this.onNight,
     required this.danger,
     required this.onDanger,
+    required this.dock,
+    required this.dockTool,
+    required this.dockToolEdge,
+    required this.dockChip,
   });
 
   /// Main text and main buttons.
@@ -74,6 +78,18 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
   /// Text and icons on a [danger] fill.
   final Color onDanger;
 
+  /// The drawing dock behind the tools; near-black in the dark theme so the white tools stand out.
+  final Color dock;
+
+  /// The fill of a tool drawn in the dock.
+  final Color dockTool;
+
+  /// The outline of a tool drawn in the dock.
+  final Color dockToolEdge;
+
+  /// The circle under the Eraser or Select tool while it is in use.
+  final Color dockChip;
+
   static const light = BrandTokens(
     ink: Color(0xFF1B2340),
     onInk: Color(0xFFF6F2E9),
@@ -90,6 +106,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
     onNight: Color(0xFFF6F2E9),
     danger: Color(0xFFB3261E),
     onDanger: Color(0xFFFFFFFF),
+    dock: Color(0xFFF6F2E9),
+    dockTool: Color(0xFFFFFFFF),
+    dockToolEdge: Color(0xFF111111),
+    dockChip: Color(0xFF5B6072),
   );
 
   static const dark = BrandTokens(
@@ -108,6 +128,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
     onNight: Color(0xFFF6F2E9),
     danger: Color(0xFFF2B8B5),
     onDanger: Color(0xFF601410),
+    dock: Color(0xFF0B0C10),
+    dockTool: Color(0xFFFFFFFF),
+    dockToolEdge: Color(0xFF111111),
+    dockChip: Color(0xFFD9D4C7),
   );
 
   static BrandTokens of(BuildContext context) =>
@@ -130,6 +154,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
     Color? onNight,
     Color? danger,
     Color? onDanger,
+    Color? dock,
+    Color? dockTool,
+    Color? dockToolEdge,
+    Color? dockChip,
   }) =>
       BrandTokens(
         ink: ink ?? this.ink,
@@ -147,6 +175,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
         onNight: onNight ?? this.onNight,
         danger: danger ?? this.danger,
         onDanger: onDanger ?? this.onDanger,
+        dock: dock ?? this.dock,
+        dockTool: dockTool ?? this.dockTool,
+        dockToolEdge: dockToolEdge ?? this.dockToolEdge,
+        dockChip: dockChip ?? this.dockChip,
       );
 
   @override
@@ -169,6 +201,10 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
       onNight: mix(onNight, other.onNight),
       danger: mix(danger, other.danger),
       onDanger: mix(onDanger, other.onDanger),
+      dock: mix(dock, other.dock),
+      dockTool: mix(dockTool, other.dockTool),
+      dockToolEdge: mix(dockToolEdge, other.dockToolEdge),
+      dockChip: mix(dockChip, other.dockChip),
     );
   }
 }

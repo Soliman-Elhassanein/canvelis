@@ -99,7 +99,7 @@ void main() {
     expect(find.text('Yellow'), findsOneWidget);
     await tester.tap(find.byTooltip('40 px'));
     await tester.pump();
-    await tester.tap(find.byTooltip('Erase part'));
+    await tester.tap(find.byTooltip('Eraser'));
     await tester.pump();
     expect(popover, findsNothing, reason: 'choosing the eraser closes the controls');
     await tester.tap(find.byTooltip('Pen'));

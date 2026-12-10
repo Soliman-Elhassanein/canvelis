@@ -8,6 +8,15 @@ import 'src/rust/canvas_file.dart';
 
 enum ToolPosition { left, right, top, bottom }
 
+/// What the one Eraser tool removes: the part it touches, or every stroke it touches.
+enum EraserMode {
+  part(core.Tool.erasePart),
+  stroke(core.Tool.eraseStroke);
+
+  const EraserMode(this.tool);
+  final core.Tool tool;
+}
+
 /// The app theme the user picked. [system] follows the device.
 enum ThemeChoice { system, light, dark }
 
@@ -483,6 +492,7 @@ class DeviceSettings {
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
     this.selectMode = core.SelectMode.lasso,
+    this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
     this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
@@ -503,6 +513,7 @@ class DeviceSettings {
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
   final core.SelectMode selectMode;
+  final EraserMode eraserMode;
   final bool minimapVisible;
 
   /// Download updates in the background and install them when the app closes; off means ask first.
@@ -551,6 +562,7 @@ class DeviceSettings {
     double? highlighterWidth,
     HighlighterOverlap? highlighterOverlap,
     core.SelectMode? selectMode,
+    EraserMode? eraserMode,
     bool? minimapVisible,
     bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
@@ -572,6 +584,7 @@ class DeviceSettings {
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
     selectMode: selectMode ?? this.selectMode,
+    eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
     autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
@@ -596,6 +609,7 @@ class DeviceSettings {
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
     'selectMode': selectMode.name,
+    'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
@@ -651,6 +665,7 @@ class DeviceSettings {
       highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
         HighlighterOverlap.blend,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
+      eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),

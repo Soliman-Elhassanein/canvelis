@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -5,9 +7,10 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import '../theme/brand.dart';
 
-/// The drawing tools as a dock of pen tips. Pen and Highlighter tips show their current color; the
-/// active tool sits higher than the rest with a pen-tip red dot under it. Holding the active Pen or
-/// Highlighter for 400 ms asks for the ink ring through [onHoldTool].
+/// The drawing tools as a dock of standing tools, drawn white with a black outline and pointed toward the
+/// canvas. Only the tool in use sits on a circle: Pen and Highlighter circles show their current color, the
+/// Eraser and Select circles are neutral. Holding the active Pen or Highlighter for 400 ms asks for the ink
+/// ring through [onHoldTool].
 class CanvasDock extends StatelessWidget {
   const CanvasDock({
     super.key,
@@ -22,6 +25,7 @@ class CanvasDock extends StatelessWidget {
     required this.highlighter,
     this.onHoldTool,
     this.selectMode = core.SelectMode.lasso,
+    this.eraserMode = EraserMode.part,
     this.dockKey,
   });
 
@@ -30,22 +34,22 @@ class CanvasDock extends StatelessWidget {
   final (int, double) pen;
   final (int, double) highlighter;
   final core.SelectMode selectMode;
+  final EraserMode eraserMode;
   final bool canUndo;
   final bool canRedo;
   final ValueChanged<core.Tool> onSelectTool;
   final VoidCallback? onUndo;
   final VoidCallback? onRedo;
 
-  /// Called with the tool and the tip's center in global coordinates after a 400 ms hold.
+  /// Called with the tool and the tool's center in global coordinates after a 400 ms hold.
   final void Function(core.Tool tool, Offset globalCenter)? onHoldTool;
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
-  static const lift = 8.0;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
-  /// Quarter turns that point a tip toward the canvas from this edge.
+  /// Quarter turns that point a tool toward the canvas from this edge.
   int get _turns => switch (position) {
     ToolPosition.bottom => 0,
     ToolPosition.left => 1,
@@ -53,42 +57,39 @@ class CanvasDock extends StatelessWidget {
     ToolPosition.right => 3,
   };
 
-  Offset get _liftOffset => switch (position) {
-    ToolPosition.bottom => const Offset(0, -lift),
-    ToolPosition.top => const Offset(0, lift),
-    ToolPosition.left => const Offset(lift, 0),
-    ToolPosition.right => const Offset(-lift, 0),
-  };
-
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
+    final neutral = t.dockChip;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
-    final tools = <(core.Tool, PenTipKind, String, String, int?)>[
-      (core.Tool.draw, PenTipKind.pen, 'Pen',
-        'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', pen.$1),
-      (core.Tool.highlight, PenTipKind.highlighter, 'Highlighter',
-        'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px', highlighter.$1),
-      (core.Tool.erasePart, PenTipKind.erasePart, 'Erase part', 'Erase part', null),
-      (core.Tool.eraseStroke, PenTipKind.eraseStroke, 'Erase stroke', 'Erase stroke', null),
-      (core.Tool.select, selectMode == core.SelectMode.lasso ? PenTipKind.lasso : PenTipKind.rectangle, 'Select',
-        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', null),
+    final erasing = selectedTool == core.Tool.erasePart || selectedTool == core.Tool.eraseStroke;
+    final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase whole stroke';
+    final tools = <(core.Tool, DockToolKind, String, String, Color, bool)>[
+      (core.Tool.draw, DockToolKind.pen, 'Pen',
+        'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
+        selectedTool == core.Tool.draw),
+      (core.Tool.highlight, DockToolKind.highlighter, 'Highlighter',
+        'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px',
+        Color(highlighter.$1).withValues(alpha: 1), selectedTool == core.Tool.highlight),
+      (eraserMode.tool, eraserMode == EraserMode.part ? DockToolKind.erasePart : DockToolKind.eraseStroke, 'Eraser',
+        'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, erasing),
+      (core.Tool.select, selectMode == core.SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
+        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == core.Tool.select),
     ];
     final items = <Widget>[
-      for (final (tool, kind, tooltip, label, color) in tools)
+      for (final (tool, kind, tooltip, label, chip, active) in tools)
         _DockTip(
-          key: ValueKey('dock-tip-${tool.name}'),
+          key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
           kind: kind,
-          color: color,
-          active: tool == selectedTool,
+          chip: chip,
+          active: active,
           turns: _turns,
-          liftOffset: _liftOffset,
           tooltip: tooltip,
-          semanticLabel: tool == selectedTool && color != null
+          semanticLabel: active && (tool == core.Tool.draw || tool == core.Tool.highlight)
               ? '$label, tap again for color and size, hold for the ink ring'
               : label,
           onTap: () => onSelectTool(tool),
-          onHold: color != null && tool == selectedTool && onHoldTool != null
+          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && active && onHoldTool != null
               ? (center) => onHoldTool!(tool, center)
               : null,
         ),
@@ -100,7 +101,7 @@ class CanvasDock extends StatelessWidget {
     ];
     return Material(
       key: dockKey,
-      color: t.surface.withValues(alpha: 0.97),
+      color: t.dock.withValues(alpha: 0.97),
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       shadowColor: Colors.black.withValues(alpha: 0.35),
@@ -109,7 +110,7 @@ class CanvasDock extends StatelessWidget {
         side: BorderSide(color: t.line),
       ),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: _vertical ? 2 : 8, vertical: _vertical ? 8 : 2),
+        padding: EdgeInsets.symmetric(horizontal: _vertical ? 4 : 8, vertical: _vertical ? 8 : 4),
         child: _vertical
             ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: items))
             : SingleChildScrollView(
@@ -121,27 +122,25 @@ class CanvasDock extends StatelessWidget {
   }
 }
 
-enum PenTipKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle }
+enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle }
 
 class _DockTip extends StatelessWidget {
   const _DockTip({
     super.key,
     required this.kind,
-    required this.color,
+    required this.chip,
     required this.active,
     required this.turns,
-    required this.liftOffset,
     required this.tooltip,
     required this.semanticLabel,
     required this.onTap,
     this.onHold,
   });
 
-  final PenTipKind kind;
-  final int? color;
+  final DockToolKind kind;
+  final Color chip;
   final bool active;
   final int turns;
-  final Offset liftOffset;
   final String tooltip;
   final String semanticLabel;
   final VoidCallback onTap;
@@ -149,38 +148,21 @@ class _DockTip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
     final tip = SizedBox(
-      width: 44,
+      width: 52,
       height: 52,
       child: Stack(alignment: Alignment.center, children: [
-        AnimatedSlide(
-          offset: active ? Offset(liftOffset.dx / 44, liftOffset.dy / 52) : Offset.zero,
+        AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
-          child: RotatedBox(
-            quarterTurns: turns,
-            child: CustomPaint(
-              size: const Size(24, 46),
-              painter: PenTipPainter(kind: kind, color: color, tokens: t),
-            ),
-          ),
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(color: active ? chip : chip.withValues(alpha: 0), shape: BoxShape.circle),
         ),
-        if (active)
-          Align(
-            alignment: switch (turns) {
-              1 => Alignment.centerLeft,
-              2 => Alignment.topCenter,
-              3 => Alignment.centerRight,
-              _ => Alignment.bottomCenter,
-            },
-            child: Container(
-              width: 5,
-              height: 5,
-              margin: const EdgeInsets.all(1),
-              decoration: BoxDecoration(color: t.penTip, shape: BoxShape.circle),
-            ),
-          ),
+        RotatedBox(
+          quarterTurns: turns,
+          child: CustomPaint(size: const Size(22, 40), painter: DockToolPainter(kind: kind, tokens: BrandTokens.of(context))),
+        ),
       ]),
     );
     return Semantics(
@@ -234,80 +216,109 @@ class _DockButton extends StatelessWidget {
   }
 }
 
-/// Draws one tool as a pen seen from the side, tip up, in a 26 × 50 box.
-class PenTipPainter extends CustomPainter {
-  const PenTipPainter({required this.kind, required this.tokens, this.color});
+/// Draws one tool standing tip up, white with a black outline, in a 30 x 64 box scaled to the paint size.
+class DockToolPainter extends CustomPainter {
+  const DockToolPainter({required this.kind, required this.tokens});
 
-  final PenTipKind kind;
-  final int? color;
+  final DockToolKind kind;
   final BrandTokens tokens;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 26, size.height / 50);
-    final body = Paint()..color = tokens.desk;
+    final scale = math.min(size.width / 30, size.height / 64);
+    canvas.translate((size.width - 30 * scale) / 2, (size.height - 64 * scale) / 2);
+    canvas.scale(scale);
+    final body = Paint()..color = tokens.dockTool;
     final edge = Paint()
-      ..color = tokens.line
+      ..color = tokens.dockToolEdge
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final ink = Paint()..color = tokens.ink;
+      ..strokeWidth = 1.2
+      ..strokeJoin = StrokeJoin.round;
+    void shape(Path path) {
+      canvas.drawPath(path, body);
+      canvas.drawPath(path, edge);
+    }
+
     switch (kind) {
-      case PenTipKind.pen:
-        final nib = Path()
-          ..moveTo(6, 22)
-          ..lineTo(13, 4)
-          ..lineTo(20, 22)
-          ..close();
-        canvas.drawRect(const Rect.fromLTWH(6, 22, 14, 28), ink);
-        canvas.drawPath(nib, body);
-        canvas.drawPath(nib, edge);
-        canvas.drawPath(
-          Path()
-            ..moveTo(10.5, 10.5)
-            ..lineTo(13, 4)
-            ..lineTo(15.5, 10.5)
-            ..close(),
-          Paint()..color = color != null ? Color(color!) : tokens.ink,
-        );
-      case PenTipKind.highlighter:
-        canvas.drawRRect(RRect.fromLTRBR(5, 20, 21, 50, const Radius.circular(2)), body);
-        canvas.drawRRect(RRect.fromLTRBR(5, 20, 21, 50, const Radius.circular(2)), edge);
-        canvas.drawPath(
-          Path()
-            ..moveTo(6, 20)
-            ..lineTo(9, 10)
-            ..lineTo(17, 10)
-            ..lineTo(20, 20)
-            ..close(),
-          body,
-        );
-        canvas.drawRect(const Rect.fromLTWH(9, 3, 8, 8), Paint()..color = color != null ? Color(color!) : tokens.ink);
-      case PenTipKind.erasePart || PenTipKind.eraseStroke:
-        canvas.drawRRect(RRect.fromLTRBR(5, 18, 21, 50, const Radius.circular(2)), body);
-        canvas.drawRRect(RRect.fromLTRBR(5, 18, 21, 50, const Radius.circular(2)), edge);
-        canvas.drawRRect(RRect.fromLTRBR(5, 6, 21, 19, const Radius.circular(3)), Paint()..color = tokens.danger.withValues(alpha: 0.45));
-        if (kind == PenTipKind.eraseStroke) {
-          canvas.drawLine(const Offset(8, 30), const Offset(18, 30), ink..strokeWidth = 2);
-          canvas.drawLine(const Offset(8, 36), const Offset(18, 36), ink..strokeWidth = 2);
-        }
-      case PenTipKind.lasso || PenTipKind.rectangle:
-        canvas.drawRRect(RRect.fromLTRBR(5, 22, 21, 50, const Radius.circular(2)), body);
-        canvas.drawRRect(RRect.fromLTRBR(5, 22, 21, 50, const Radius.circular(2)), edge);
-        final outline = Paint()
-          ..color = tokens.ink
+      case DockToolKind.pen:
+        shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));
+        shape(Path()
+          ..moveTo(8, 28)
+          ..lineTo(15, 8)
+          ..lineTo(22, 28)
+          ..close());
+        shape(Path()
+          ..moveTo(12.6, 14.8)
+          ..lineTo(15, 8)
+          ..lineTo(17.4, 14.8)
+          ..close());
+      case DockToolKind.highlighter:
+        shape(Path()..addRRect(RRect.fromLTRBR(4, 28, 26, 62, const Radius.circular(4))));
+        shape(Path()
+          ..moveTo(7, 28)
+          ..lineTo(9, 17)
+          ..lineTo(21, 17)
+          ..lineTo(23, 28)
+          ..close());
+        shape(Path()
+          ..moveTo(10, 17)
+          ..lineTo(11, 9)
+          ..lineTo(20, 12)
+          ..lineTo(20, 17)
+          ..close());
+      case DockToolKind.erasePart:
+        shape(Path()
+          ..moveTo(5, 62)
+          ..lineTo(5, 17)
+          ..arcToPoint(const Offset(25, 17), radius: const Radius.circular(10))
+          ..lineTo(25, 62)
+          ..close());
+      case DockToolKind.eraseStroke:
+        shape(Path()
+          ..moveTo(5, 62)
+          ..lineTo(5, 24)
+          ..lineTo(25, 10)
+          ..lineTo(25, 62)
+          ..close());
+      case DockToolKind.lasso:
+        canvas.translate(-3.3, 11);
+        canvas.scale(1.2);
+        _dashed(canvas, lasso, edge..strokeWidth = 2.2, body);
+      case DockToolKind.rectangle:
+        canvas.translate(-3, 11.6);
+        canvas.scale(1.2);
+        _dashed(canvas, Path()..addRect(const Rect.fromLTWH(3, 6, 24, 22)), edge..strokeWidth = 2, body);
+        final handle = Paint()
+          ..color = tokens.dockToolEdge
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6;
-        final path = kind == PenTipKind.lasso
-            ? (Path()..addOval(const Rect.fromLTWH(4, 5, 18, 12)))
-            : (Path()..addRect(const Rect.fromLTWH(5, 5, 16, 12)));
-        for (final metric in path.computeMetrics()) {
-          for (var d = 0.0; d < metric.length; d += 5.5) {
-            canvas.drawPath(metric.extractPath(d, d + 3), outline);
-          }
+          ..strokeWidth = 1.4;
+        for (final c in const [Offset(3, 6), Offset(27, 6), Offset(3, 28), Offset(27, 28)]) {
+          final r = Rect.fromCenter(center: c, width: 4.8, height: 4.8);
+          canvas.drawRect(r, body);
+          canvas.drawRect(r, handle);
         }
     }
   }
 
+  /// A freehand loop, uneven on purpose so it reads as a lasso and not a circle.
+  static final lasso = Path()
+    ..moveTo(14, 30)
+    ..cubicTo(7, 30.5, 2, 26, 3, 19)
+    ..cubicTo(3.5, 12, 6, 6, 12, 5)
+    ..cubicTo(16, 4.5, 17, 8.5, 21, 6.5)
+    ..cubicTo(26, 4, 29, 10, 27, 17)
+    ..cubicTo(25.5, 23, 23, 29.5, 14, 30)
+    ..close();
+
+  static void _dashed(Canvas canvas, Path path, Paint stroke, Paint fill) {
+    canvas.drawPath(path, fill);
+    for (final metric in path.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 6.2) {
+        canvas.drawPath(metric.extractPath(d, d + 3.6), stroke);
+      }
+    }
+  }
+
   @override
-  bool shouldRepaint(PenTipPainter old) => old.kind != kind || old.color != color || old.tokens != tokens;
+  bool shouldRepaint(DockToolPainter old) => old.kind != kind || old.tokens != tokens;
 }

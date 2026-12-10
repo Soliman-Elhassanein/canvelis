@@ -1,4 +1,5 @@
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/ink_ring.dart';
 import 'package:canvelis/settings.dart';
@@ -45,7 +46,7 @@ void main() {
   testWidgets('the dock holds the same tools as before, in order, at the bottom by default', (tester) async {
     for (final size in [phone, desktop]) {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-      final order = ['Pen', 'Highlighter', 'Erase part', 'Erase stroke', 'Select', 'Undo', 'Redo'];
+      final order = ['Pen', 'Highlighter', 'Eraser', 'Select', 'Undo', 'Redo'];
       final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
       for (var i = 1; i < xs.length; i++) {
         expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
@@ -71,19 +72,60 @@ void main() {
     }
   });
 
-  testWidgets('the pen tip shows the current pen color', (tester) async {
+  Color? circle(WidgetTester tester, String key) {
+    final box = tester
+        .widget<AnimatedContainer>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(AnimatedContainer)))
+        .decoration! as BoxDecoration;
+    return box.color!.a == 0 ? null : box.color;
+  }
+
+  testWidgets('only the tool in use sits on a circle, and the pen circle shows the current pen color', (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-    PenTipPainter penTip() => tester
-        .widgetList<CustomPaint>(find.descendant(of: find.byKey(const ValueKey('dock-tip-draw')), matching: find.byType(CustomPaint)))
-        .map((p) => p.painter)
-        .whereType<PenTipPainter>()
-        .single;
-    expect(penTip().color, DrawingPresets.darkInk);
+    expect(circle(tester, 'dock-tip-draw'), Color(DrawingPresets.darkInk));
+    for (final other in ['dock-tip-highlight', 'dock-tip-erase', 'dock-tip-select']) {
+      expect(circle(tester, other), isNull, reason: '$other is not in use');
+    }
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
     await tester.tap(find.byTooltip('Blue'));
     await tester.pump();
-    expect(penTip().color, 0xFF1E64E8);
+    expect(circle(tester, 'dock-tip-draw'), const Color(0xFF1E64E8));
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(circle(tester, 'dock-tip-draw'), isNull, reason: 'the pen circle goes when the pen is not in use');
+    expect(circle(tester, 'dock-tip-highlight'), Color(DrawingPresets.yellow));
+  });
+
+  testWidgets('one Eraser holds both modes; tapping it again picks one and it is remembered', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    expect(find.byTooltip('Erase part'), findsNothing);
+    expect(find.byTooltip('Erase stroke'), findsNothing);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    expect(find.byType(EraserModePopover), findsNothing, reason: 'the first tap only picks the eraser');
+    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase part')), findsOneWidget);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    expect(find.byType(EraserModePopover), findsOneWidget);
+    final whole = find.bySemanticsLabel('Erase whole stroke');
+    expect(tester.getSize(whole).height, greaterThanOrEqualTo(48));
+    await tester.tap(whole);
+    await tester.pump();
+    expect(find.byType(EraserModePopover), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase whole stroke')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.eraserMode, EraserMode.stroke);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester, desktop, saved);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase whole stroke')), findsOneWidget,
+      reason: 'the chosen mode survives a restart');
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('holding the active pen tip for 400 ms opens the ink ring; a pick applies and closes it', (tester) async {
