@@ -8,6 +8,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/trash_store.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
@@ -66,7 +67,7 @@ void main() {
   });
 
   testWidgets(
-      'minimap tap/slide/expand, bookmarks, Fit all, Return, Options, locks, and 4 sizes work in Linux app',
+      'minimap navigation, Previous view, bookmarks, Fit all, Options, locks, and 4 sizes work in Linux app',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1180, 820);
@@ -109,9 +110,13 @@ void main() {
     await slide.up();
     await _settle(tester);
 
-    expect(find.byKey(const ValueKey('minimap-return-chip')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
+    expect(core.canViewBack(), isTrue);
+    expect(find.text('Return'), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await _settle(tester);
+    expect(core.canViewBack(), isFalse);
 
     await tester.tap(find.byTooltip('Add bookmark'));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('bookmark-name-field')));

@@ -272,7 +272,10 @@ void main() {
     core.redo();
     expect(core.canUndo(), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('minimap-return-chip')));
+    expect(find.text('Return'), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await tester.pump();
     expect(core.canViewBack(), isFalse);
 
@@ -494,12 +497,11 @@ void main() {
 
           final dockRect = tester.getRect(find.byType(CanvasDock));
           final mmRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
-          final retRect = tester.getRect(find.byKey(const ValueKey('minimap-return-chip')));
+          expect(core.canViewBack(), isTrue);
+          expect(find.text('Return'), findsNothing, reason: '$size $pos');
           expect(mmRect.overlaps(dockRect), isFalse, reason: '$size $pos minimap overlaps dock');
-          expect(retRect.overlaps(dockRect), isFalse, reason: '$size $pos return overlaps dock');
           expect(mmRect.right <= size.width && mmRect.bottom <= size.height, isTrue);
-          expect(retRect.left >= 0 && mmRect.left >= 0, isTrue);
-          expect(retRect.width >= 48 && retRect.height >= 48, isTrue);
+          expect(mmRect.left, greaterThanOrEqualTo(0));
 
           for (final element in find.byType(IconButton).evaluate()) {
             final rect = tester.getRect(find.byWidget(element.widget));

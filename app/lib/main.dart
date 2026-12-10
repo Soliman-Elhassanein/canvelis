@@ -2397,7 +2397,6 @@ class _CanvasScreenState extends State<CanvasScreen>
                 setState(() => _minimapExpanded = true);
               },
               onCollapse: () => setState(() => _minimapExpanded = false),
-              onViewBack: _handleViewBack,
               onFitAll: _handleFitAll,
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,

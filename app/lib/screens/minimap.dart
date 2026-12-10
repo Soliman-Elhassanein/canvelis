@@ -10,8 +10,7 @@ import '../src/rust/api.dart' as core;
 import 'paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
 
-/// Bottom-right colored minimap card with tap/slide navigation, brief grow+bounce animation,
-/// Return chip, and centered Canvas map overlay.
+/// Bottom-right minimap card and expandable Canvas map.
 class CanvasMinimapOverlay extends StatefulWidget {
   const CanvasMinimapOverlay({
     super.key,
@@ -28,7 +27,6 @@ class CanvasMinimapOverlay extends StatefulWidget {
     required this.onEndNavigation,
     required this.onExpand,
     required this.onCollapse,
-    required this.onViewBack,
     required this.onFitAll,
     required this.onHome,
     required this.onJumpBookmark,
@@ -74,7 +72,6 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final VoidCallback onEndNavigation;
   final VoidCallback onExpand;
   final VoidCallback onCollapse;
-  final VoidCallback onViewBack;
   final VoidCallback onFitAll;
   final VoidCallback onHome;
   final void Function(int bookmarkIndex) onJumpBookmark;
@@ -204,124 +201,74 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
     return Positioned(
       right: cornerRight,
       bottom: cornerBottom,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (widget.snapshot.canViewBack) ...[
-            Tooltip(
-              message: 'Return to previous view',
-              child: Semantics(
-                button: true,
-                label: 'Return to previous view',
-                excludeSemantics: true,
-                child: Material(
-                  key: const ValueKey('minimap-return-chip'),
-                  color: BrandTokens.of(context).surface,
-                  elevation: 2,
-                  shape: StadiumBorder(
-                    side: BorderSide(color: BrandTokens.of(context).line),
-                  ),
-                  child: InkWell(
-                    customBorder: const StadiumBorder(),
-                    onTap: widget.onViewBack,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.u_turn_left, size: 18, color: BrandTokens.of(context).ink),
-                            SizedBox(width: 6),
-                            Text(
-                              'Return',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: BrandTokens.of(context).ink,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+      child: ScaleTransition(
+        key: const ValueKey('minimap-bounce-scale'),
+        scale: _scale,
+        alignment: Alignment.bottomRight,
+        child: Semantics(
+          container: true,
+          label: 'Canvas minimap, tap to jump or slide to pan',
+          child: Container(
+            key: const ValueKey('minimap-card'),
+            width: cardSize.width,
+            height: cardSize.height,
+            decoration: BoxDecoration(
+              color: BrandTokens.of(context).surface.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: BrandTokens.of(context).line, width: 1.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(width: 8),
-          ],
-          ScaleTransition(
-            key: const ValueKey('minimap-bounce-scale'),
-            scale: _scale,
-            alignment: Alignment.bottomRight,
-            child: Semantics(
-              container: true,
-              label: 'Canvas minimap, tap to jump or slide to pan',
-              child: Container(
-                key: const ValueKey('minimap-card'),
-                width: cardSize.width,
-                height: cardSize.height,
-                decoration: BoxDecoration(
-                  color: BrandTokens.of(context).surface.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: BrandTokens.of(context).line, width: 1.0),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 10,
-                      offset: Offset(0, 3),
-                    ),
-                  ],
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: _buildMapSurface(
+                    key: const ValueKey('minimap-surface'),
+                    size: cardSize,
+                    drawPins: true,
+                    animateBounce: true,
+                  ),
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: _buildMapSurface(
-                        key: const ValueKey('minimap-surface'),
-                        size: cardSize,
-                        drawPins: true,
-                        animateBounce: true,
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  child: IconButton(
+                    key: const ValueKey('minimap-expand'),
+                    tooltip: 'Expand canvas map',
+                    alignment: Alignment.topLeft,
+                    padding: const EdgeInsets.only(left: 6, top: 6),
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: widget.onExpand,
+                    icon: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: BrandTokens.of(context).surface.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: BrandTokens.of(context).line),
+                      ),
+                      child: Icon(
+                        Icons.open_in_full,
+                        size: 15,
+                        color: BrandTokens.of(context).ink,
+                        semanticLabel: 'Expand canvas map',
                       ),
                     ),
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      child: IconButton(
-                        key: const ValueKey('minimap-expand'),
-                        tooltip: 'Expand canvas map',
-                        alignment: Alignment.topLeft,
-                        padding: const EdgeInsets.only(left: 6, top: 6),
-                        style: IconButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          minimumSize: const Size(48, 48),
-                        ),
-                        onPressed: widget.onExpand,
-                        icon: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: BrandTokens.of(context).surface.withValues(alpha: 0.94),
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(color: BrandTokens.of(context).line),
-                          ),
-                          child: Icon(
-                            Icons.open_in_full,
-                            size: 15,
-                            color: BrandTokens.of(context).ink,
-                            semanticLabel: 'Expand canvas map',
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
