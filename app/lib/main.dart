@@ -712,6 +712,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   (int?, double) _selectionStyle = (null, 0);
   bool _restyleMerge = false;
   bool _selectModeOpen = false;
+  bool _eraserModeOpen = false;
   Timer? _longPress;
   Offset? _pressAt;
   final _stackKey = GlobalKey();
@@ -1440,16 +1441,18 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = _restyleTool == tool ? null : tool;
         _restyleMerge = false;
         _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _styleOpen = _selectModeOpen = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
       });
       return;
     }
-    if (tool == _tool && (brush || tool == core.Tool.select)) {
+    if (tool == _tool && (brush || tool == core.Tool.select || _isEraser(tool))) {
       setState(() {
         if (brush) {
           _styleOpen = !_styleOpen;
-        } else {
+        } else if (tool == core.Tool.select) {
           _selectModeOpen = !_selectModeOpen;
+        } else {
+          _eraserModeOpen = !_eraserModeOpen;
         }
       });
       return;
@@ -1457,19 +1460,32 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.setTool(tool: tool);
     setState(() {
       _tool = tool;
-      _styleOpen = _selectModeOpen = false;
+      _styleOpen = _selectModeOpen = _eraserModeOpen = false;
       _restyleTool = null;
     });
     _syncInk();
   }
 
   void _closeStyle() {
-    if (_styleOpen || _selectModeOpen || _restyleTool != null) {
+    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
       setState(() {
-        _styleOpen = _selectModeOpen = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
         _restyleTool = null;
       });
     }
+  }
+
+  static bool _isEraser(core.Tool tool) => tool == core.Tool.erasePart || tool == core.Tool.eraseStroke;
+
+  void _setEraserMode(EraserMode mode) {
+    core.setTool(tool: mode.tool);
+    final next = _settings.copyWith(eraserMode: mode);
+    setState(() {
+      _settings = next;
+      _tool = mode.tool;
+      _eraserModeOpen = false;
+    });
+    unawaited(_persistSettings(next));
   }
 
   void _setSelectMode(core.SelectMode mode) {
@@ -1947,6 +1963,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           position: toolPosition,
           selectedTool: _tool,
           selectMode: _settings.selectMode,
+          eraserMode: _settings.eraserMode,
           canUndo: core.canUndo(),
           canRedo: core.canRedo(),
           pen: (_settings.penColor, _settings.penWidth),
@@ -2009,6 +2026,8 @@ class _CanvasScreenState extends State<CanvasScreen>
         final highlighting = (restyling ?? _tool) == core.Tool.highlight;
         final Widget popover = _selectModeOpen
             ? SelectModePopover(mode: _settings.selectMode, onChanged: _setSelectMode)
+            : _eraserModeOpen
+            ? EraserModePopover(mode: _settings.eraserMode, onChanged: _setEraserMode)
             : DrawingStylePopover(
                 presets: highlighting ? DrawingPresets.highlighter : DrawingPresets.pen,
                 color: restyling != null ? _selectionStyle.$1
@@ -2022,7 +2041,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 onOverlapChanged: _setOverlap,
                 forSelection: restyling != null,
               );
-        final popoverOpen = _styleOpen || _selectModeOpen || restyling != null;
+        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || restyling != null;
         final box = frame.selection?.bounds;
         _selectionBox = box != null && box.length == 4 ? ui.Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
         final selectionBox = _selectionBox;

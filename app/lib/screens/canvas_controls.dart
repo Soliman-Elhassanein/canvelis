@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
+import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'settings_sheet.dart';
 import '../theme/brand.dart';
 
@@ -1018,49 +1019,85 @@ class SelectModePopover extends StatelessWidget {
   final ValueChanged<core.SelectMode> onChanged;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: BrandTokens.of(context).surface,
-    surfaceTintColor: Colors.transparent,
-    elevation: 6,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: BorderSide(color: BrandTokens.of(context).line),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(10),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Select with', style: DrawingStylePopover._label(context)),
-        const SizedBox(height: 6),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final (option, icon, label) in [
-            (core.SelectMode.lasso, Icons.gesture, 'Lasso'),
-            (core.SelectMode.rectangle, Icons.crop_free, 'Rectangle'),
-          ]) ...[
-            if (option == core.SelectMode.rectangle) const SizedBox(width: 4),
-            Semantics(
-              button: true,
-              selected: option == mode,
-              label: 'Select with $label',
-              excludeSemantics: true,
-              child: OutlinedButton.icon(
-                onPressed: () => onChanged(option),
-                icon: Icon(icon),
-                label: Text(label),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
-                  backgroundColor: option == mode ? BrandTokens.of(context).desk : null,
-                  foregroundColor: option == mode ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-                  side: BorderSide(color: option == mode ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  Widget build(BuildContext context) => _ModePopover(
+    title: 'Select with',
+    selected: mode,
+    onChanged: onChanged,
+    options: const [
+      (core.SelectMode.lasso, DockToolKind.lasso, 'Lasso', 'Select with Lasso'),
+      (core.SelectMode.rectangle, DockToolKind.rectangle, 'Rectangle', 'Select with Rectangle'),
+    ],
+  );
+}
+
+/// Erase part or Erase whole stroke, opened by tapping the active Eraser.
+class EraserModePopover extends StatelessWidget {
+  const EraserModePopover({super.key, required this.mode, required this.onChanged});
+
+  final EraserMode mode;
+  final ValueChanged<EraserMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) => _ModePopover(
+    title: 'Eraser',
+    selected: mode,
+    onChanged: onChanged,
+    options: const [
+      (EraserMode.part, DockToolKind.erasePart, 'Erase part', 'Erase part'),
+      (EraserMode.stroke, DockToolKind.eraseStroke, 'Erase whole stroke', 'Erase whole stroke'),
+    ],
+  );
+}
+
+class _ModePopover<T> extends StatelessWidget {
+  const _ModePopover({required this.title, required this.selected, required this.onChanged, required this.options});
+
+  final String title;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final List<(T, DockToolKind, String, String)> options;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: DrawingStylePopover._label(context)),
+          const SizedBox(height: 6),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final (i, (option, kind, label, semantics)) in options.indexed) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Semantics(
+                button: true,
+                selected: option == selected,
+                label: semantics,
+                excludeSemantics: true,
+                child: OutlinedButton.icon(
+                  onPressed: () => onChanged(option),
+                  icon: CustomPaint(size: const Size(14, 26), painter: DockToolPainter(kind: kind, tokens: t)),
+                  label: Text(label),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.standard,
+                    minimumSize: const Size(48, 48),
+                    backgroundColor: option == selected ? t.desk : null,
+                    foregroundColor: t.ink,
+                    side: BorderSide(color: option == selected ? t.ink : t.line),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ]),
         ]),
-      ]),
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// Clone, Cut, Copy and Delete for the current selection.
