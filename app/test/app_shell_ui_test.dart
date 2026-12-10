@@ -326,6 +326,8 @@ void main() {
 
     await tester.tap(find.byTooltip('Settings'));
     await _pumpRealIo(tester);
+    await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
+    await _pumpRealIo(tester);
     await tester.tap(find.text('Right'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Palm rejection'));
@@ -701,6 +703,8 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await tester.tap(find.byTooltip('Settings'));
     await _pumpUntilFound(tester, find.byType(SettingsSheetContent));
+    await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
+    await tester.pump();
 
     await tester.tap(find.text('Palm rejection'));
     await tester.pump();
@@ -790,6 +794,8 @@ void main() {
     expect(checks, 1);
 
     await tester.tap(find.byTooltip('Settings'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Palm rejection'));
     await _pumpRealIo(tester);

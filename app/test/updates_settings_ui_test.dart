@@ -56,7 +56,9 @@ void main() {
       ));
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -1800));
+      await tester.tap(find.byKey(const ValueKey('settings-tab-about')));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(const ValueKey('settings-page-about')), const Offset(0, -1800));
       await tester.pumpAndSettle();
     }
 
