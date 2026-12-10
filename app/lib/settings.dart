@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/canvas_file.dart';
 
@@ -533,6 +534,7 @@ class DeviceSettings {
     this.themeChoice = ThemeChoice.system,
     this.recent = const [],
     this.seenHints = const {},
+    this.shortcutOverrides = const {},
   });
 
   final String? canvasFolder;
@@ -568,6 +570,9 @@ class DeviceSettings {
 
   /// One-time hints the user has already dismissed, such as `inkRing` and `pinchExit`.
   final Set<String> seenHints;
+
+  /// The user's own keys per shortcut id, as recorded on the Keyboard page.
+  final Map<String, List<StoredKey>> shortcutOverrides;
 
   static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
 
@@ -612,6 +617,7 @@ class DeviceSettings {
     ThemeChoice? themeChoice,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
+    Map<String, List<StoredKey>>? shortcutOverrides,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -637,6 +643,7 @@ class DeviceSettings {
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
+    shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
   );
 
   Map<String, Object?> toJson() => {
@@ -663,6 +670,7 @@ class DeviceSettings {
     'themeMode': themeChoice.name,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
+    'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -725,6 +733,7 @@ class DeviceSettings {
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
           : const {},
+      shortcutOverrides: StoredKey.overridesFromJson(json['shortcutOverrides']),
     );
   }
 }

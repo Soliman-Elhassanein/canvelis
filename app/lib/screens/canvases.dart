@@ -610,12 +610,14 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     final breadcrumbs = CanvasFolder.breadcrumbs(widget.rootPath, _currentPath);
     final currentLabel = breadcrumbs.isEmpty ? 'Canvases' : breadcrumbs.last.label;
 
+    Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) =>
+      AppShortcuts.effective(shortcut, widget.settings.shortcutOverrides).keys;
     return CallbackShortcuts(
       bindings: {
-        for (final key in AppShortcuts.search.keys) key: _enterSearch,
-        for (final key in AppShortcuts.commandBar.keys) key: _openCommandBar,
+        for (final key in keysOf(AppShortcuts.search)) key: _enterSearch,
+        for (final key in keysOf(AppShortcuts.commandBar)) key: _openCommandBar,
         if (_searching)
-          for (final key in AppShortcuts.leaveSearch.keys) key: _exitSearch,
+          for (final key in keysOf(AppShortcuts.leaveSearch)) key: _exitSearch,
       },
       child: FocusScope(
         node: _deskFocus,

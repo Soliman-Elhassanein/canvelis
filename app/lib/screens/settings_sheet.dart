@@ -1,5 +1,5 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
@@ -96,6 +96,17 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   String? _error;
   String? _updateError;
   late SettingsSection? _section = widget.viewportWidth < 600 ? null : SettingsSection.general;
+  final _recordFocus = FocusNode(debugLabel: 'record-shortcut');
+  String? _listeningId;
+  int? _listeningSlot;
+  SingleActivator? _pendingKey;
+  String? _conflictId;
+
+  @override
+  void dispose() {
+    _recordFocus.dispose();
+    super.dispose();
+  }
 
   Future<void> _save(DeviceSettings next) async {
     final seq = ++_saveSeq;
@@ -167,7 +178,14 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ...switch (section) {
             SettingsSection.general => _general(t),
             SettingsSection.drawing => _drawing(t),
-            SettingsSection.keyboard => _keyboard(t),
+            SettingsSection.keyboard => [
+              Focus(
+                focusNode: _recordFocus,
+                onKeyEvent: _recordKey,
+                includeSemantics: false,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
+              ),
+            ],
             SettingsSection.about => _about(t),
           },
         ],
@@ -338,8 +356,121 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 
   /// Every shortcut the app binds, from the same list the Desk and canvas use.
+  List<StoredKey> _storedKeys(KeyboardShortcut shortcut) =>
+    _settings.shortcutOverrides[shortcut.id]
+      ?? [for (final key in shortcut.keys) StoredKey.fromActivator(key)];
+
+  static KeyboardShortcut? _shortcutById(String id) => [
+    for (final (_, shortcuts) in AppShortcuts.groups) ...shortcuts,
+  ].where((shortcut) => shortcut.id == id).firstOrNull;
+
+  static bool _sameKey(SingleActivator a, SingleActivator b) =>
+    a.trigger == b.trigger && a.control == b.control && a.meta == b.meta && a.alt == b.alt && a.shift == b.shift;
+
+  static bool _sameStored(StoredKey a, StoredKey b) =>
+    a.keyId == b.keyId && a.control == b.control && a.meta == b.meta && a.alt == b.alt && a.shift == b.shift;
+
+  /// Starts recording for [slot] (null to add a second key), or stops when the same one is tapped.
+  void _startListening(String id, int? slot) {
+    if (_listeningId == id && _listeningSlot == slot) return _stopListening();
+    _listeningId = id;
+    _listeningSlot = slot;
+    _pendingKey = null;
+    _conflictId = null;
+    _recordFocus.requestFocus();
+    setState(() {});
+  }
+
+  void _stopListening() {
+    if (_listeningId == null) return;
+    _recordFocus.unfocus();
+    setState(() {
+      _listeningId = null;
+      _pendingKey = null;
+      _conflictId = null;
+    });
+  }
+
+  KeyEventResult _recordKey(FocusNode node, KeyEvent event) {
+    if (_listeningId == null) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      _stopListening();
+      return KeyEventResult.handled;
+    }
+    final modifiers = {
+      LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight,
+      LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight,
+      LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight,
+      LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight,
+    };
+    if (modifiers.contains(key)) return KeyEventResult.handled;
+    final pressed = SingleActivator(key,
+      control: HardwareKeyboard.instance.isControlPressed,
+      shift: HardwareKeyboard.instance.isShiftPressed,
+      alt: HardwareKeyboard.instance.isAltPressed,
+      meta: HardwareKeyboard.instance.isMetaPressed);
+    final shortcut = _shortcutById(_listeningId!);
+    String? conflict;
+    if (shortcut != null) {
+      for (final (_, shortcuts) in AppShortcuts.groupsFor(_settings.shortcutOverrides)) {
+        for (final other in shortcuts) {
+          if (other.id != shortcut.id && other.keys.any((k) => _sameKey(k, pressed))) conflict ??= other.id;
+        }
+      }
+    }
+    if (conflict != null) {
+      setState(() {
+        _pendingKey = pressed;
+        _conflictId = conflict;
+      });
+      return KeyEventResult.handled;
+    }
+    _pendingKey = pressed;
+    _conflictId = null;
+    _applyPending();
+    return KeyEventResult.handled;
+  }
+
+  /// Stores the recorded key in its slot. With a conflict on record, the other action trades the
+  /// pressed key for this action's old one.
+  void _applyPending() {
+    final shortcut = _shortcutById(_listeningId!);
+    final pressed = _pendingKey;
+    if (shortcut == null || pressed == null) return;
+    final slot = _listeningSlot;
+    final mine = [..._storedKeys(shortcut)];
+    final next = Map<String, List<StoredKey>>.from(_settings.shortcutOverrides);
+    if (slot != null && slot < mine.length) {
+      final old = mine[slot];
+      mine[slot] = StoredKey.fromActivator(pressed);
+      final conflictId = _conflictId;
+      if (conflictId != null) {
+        final other = _shortcutById(conflictId);
+        if (other != null) {
+          final theirs = [..._storedKeys(other)];
+          final at = theirs.indexWhere((stored) {
+            final activator = stored.activator;
+            return activator != null && _sameKey(activator, pressed);
+          });
+          if (at >= 0) theirs[at] = old;
+          next[other.id] = List.unmodifiable(theirs);
+        }
+      }
+    } else {
+      mine.add(StoredKey.fromActivator(pressed));
+    }
+    final unique = <StoredKey>[];
+    for (final (i, stored) in mine.indexed) {
+      if (mine.indexWhere((k) => _sameStored(k, stored)) == i) unique.add(stored);
+    }
+    next[shortcut.id] = List.unmodifiable(unique);
+    _stopListening();
+    _save(_settings.copyWith(shortcutOverrides: next));
+  }
+
   List<Widget> _keyboard(BrandTokens t) {
-    final apple = defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
     Widget cap(String name) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       constraints: const BoxConstraints(minWidth: 26),
@@ -355,39 +486,144 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
     );
     Widget joiner(String word) => Text(word, style: TextStyle(fontSize: 12, color: t.graphite));
+    Widget keyRow(List<Widget> children) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: children)),
+    );
+    Widget slotButton(KeyboardShortcut shortcut, int slot, SingleActivator key) => Tooltip(
+      message: 'Change the ${shortcut.label} key',
+      child: InkWell(
+        onTap: () => _startListening(shortcut.id, slot),
+        borderRadius: BorderRadius.circular(8),
+        child: keyRow([
+          for (final (j, name) in AppShortcuts.capNames(key).indexed) ...[if (j > 0) joiner('+'), cap(name)],
+        ]),
+      ),
+    );
+    Widget addButton(KeyboardShortcut shortcut) => Tooltip(
+      message: 'Add a second key for ${shortcut.label}',
+      child: InkWell(
+        onTap: () => _startListening(shortcut.id, null),
+        borderRadius: BorderRadius.circular(6),
+        child: keyRow([
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            constraints: const BoxConstraints(minWidth: 26),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: t.graphite),
+            ),
+            child: Text('+ Add', textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: t.graphite)),
+          ),
+        ]),
+      ),
+    );
+    Widget row(KeyboardShortcut shortcut) {
+      final keys = AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
+      final slots = _storedKeys(shortcut);
+      final listening = _listeningId == shortcut.id && _conflictId == null;
+      final conflict = _listeningId == shortcut.id && _conflictId != null;
+      final caps = listening
+        ? keyRow([
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: t.ink, width: 2),
+              ),
+              child: Text('Press the keys…',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
+            ),
+            const SizedBox(width: 6),
+            Text('Esc cancels', style: TextStyle(fontSize: 12, color: t.graphite)),
+          ])
+        : Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final (i, key) in keys.indexed) ...[
+                if (i > 0) joiner('or'),
+                slotButton(shortcut, i, key),
+              ],
+              if (!conflict && slots.length == 1) ...[joiner('or'), addButton(shortcut)],
+            ],
+          );
+      final summary = keys
+        .map((key) => AppShortcuts.capNames(key).join(' plus '))
+        .join(' or ');
+      return Column(children: [
+        Semantics(
+          label: '${shortcut.label}: $summary',
+          excludeSemantics: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Row(children: [
+              Expanded(child: Text(shortcut.label, style: TextStyle(fontSize: 14, color: t.ink))),
+              const SizedBox(width: 12),
+              Flexible(child: Align(alignment: AlignmentDirectional.centerEnd, child: caps)),
+            ]),
+          ),
+        ),
+        if (conflict) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: t.desk,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: t.ink, width: 1.5),
+            ),
+            child: Row(children: [
+              Expanded(child: Text(
+                '${AppShortcuts.capNames(_pendingKey!).join(' + ')} is already used by '
+                '${_shortcutById(_conflictId!)!.label}.',
+                style: TextStyle(fontSize: 13, color: t.ink))),
+              const SizedBox(width: 8),
+              if (_listeningSlot != null && slots.length > _listeningSlot!)
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size(64, 36)),
+                  onPressed: _applyPending,
+                  child: const Text('Swap keys', style: TextStyle(fontSize: 13)))
+              else
+                Text('Pick another key', style: TextStyle(fontSize: 12, color: t.graphite)),
+              const SizedBox(width: 6),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(56, 36)),
+                onPressed: _stopListening,
+                child: const Text('Cancel', style: TextStyle(fontSize: 13))),
+            ]),
+          ),
+          const SizedBox(height: 6),
+        ],
+        Divider(height: 1, color: t.line),
+      ]);
+    }
     return [
-      for (final (index, (group, shortcuts)) in AppShortcuts.groups.indexed) ...[
+      Text('Tap any key to change it, or + to add a second one.',
+        style: TextStyle(fontSize: 13, color: t.graphite)),
+      const SizedBox(height: 12),
+      for (final (index, (group, shortcuts)) in AppShortcuts.groupsFor(_settings.shortcutOverrides).indexed) ...[
         if (index > 0) const SizedBox(height: 18),
         Text(group, style: _heading(t)),
         const SizedBox(height: 4),
-        for (final shortcut in shortcuts) ...[
-          Semantics(
-            label: '${shortcut.label}: '
-              '${AppShortcuts.display(shortcut, apple: apple).map((combo) => combo.join(' plus ')).join(' or ')}',
-            excludeSemantics: true,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 40),
-              child: Row(children: [
-                Expanded(child: Text(shortcut.label, style: TextStyle(fontSize: 14, color: t.ink))),
-                const SizedBox(width: 12),
-                Flexible(child: Align(alignment: AlignmentDirectional.centerEnd, child: Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    for (final (i, combo) in AppShortcuts.display(shortcut, apple: apple).indexed) ...[
-                      if (i > 0) joiner('or'),
-                      for (final (j, name) in combo.indexed) ...[if (j > 0) joiner('+'), cap(name)],
-                    ],
-                  ],
-                ))),
-              ]),
-            ),
-          ),
-          Divider(height: 1, color: t.line),
-        ],
+        for (final shortcut in shortcuts) row(shortcut),
       ],
+      const SizedBox(height: 20),
+      Row(children: [
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(150, 48)),
+          onPressed: _settings.shortcutOverrides.isEmpty ? null : () {
+            _stopListening();
+            _save(_settings.copyWith(shortcutOverrides: const {}));
+          },
+          child: const Text('Restore all defaults', style: TextStyle(fontSize: 13))),
+        const SizedBox(width: 10),
+        Expanded(child: Text('Every shortcut goes back to its original keys.',
+          style: TextStyle(fontSize: 12, color: t.graphite))),
+      ]),
     ];
   }
 
@@ -452,7 +688,10 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           leading: Icon(section.icon, color: t.graphite),
           title: Text(section.label, style: TextStyle(fontSize: 16, color: t.ink)),
           subtitle: Text(section.summary, style: TextStyle(fontSize: 13, color: t.graphite)),
-          onTap: () => setState(() => _section = section),
+          onTap: () {
+            _stopListening();
+            setState(() => _section = section);
+          },
         ),
     ],
   );

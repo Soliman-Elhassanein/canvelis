@@ -1622,42 +1622,48 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  late final Map<ShortcutActivator, VoidCallback> _shortcuts = {
-    for (final key in AppShortcuts.delete.keys) key: () => _selectionAction(core.deleteSelection),
-    for (final key in AppShortcuts.closeOrClear.keys) key: () {
-      if (_ringAt != null) {
-        _closeInkRing();
-      } else if (_inspector != null) {
-        _closeInspector();
-      } else if (_minimapExpanded) {
-        setState(() => _minimapExpanded = false);
-      } else {
-        setState(core.clearSelection);
-      }
-    },
-    for (final key in AppShortcuts.previousView.keys) key: _handleViewBack,
-    for (final key in AppShortcuts.fitAll.keys) key: _handleFitAll,
-    for (final key in AppShortcuts.previousPage.keys) key: () => _stepPage(-1),
-    for (final key in AppShortcuts.nextPage.keys) key: () => _stepPage(1),
-    for (final key in AppShortcuts.undo.keys) key: _undo,
-    for (final key in AppShortcuts.redo.keys) key: _redo,
-    for (final key in AppShortcuts.pen.keys) key: () => _shortcutTool(core.Tool.draw),
-    for (final key in AppShortcuts.eraser.keys) key: () => _shortcutTool(_settings.eraserMode.tool),
-    for (final key in AppShortcuts.select.keys) key: () => _shortcutTool(core.Tool.select),
-    for (final key in AppShortcuts.commandBar.keys) key: _openCommandBar,
-    for (final key in AppShortcuts.copy.keys) key: core.copySelection,
-    for (final key in AppShortcuts.cut.keys) key: () => _selectionAction(core.cutSelection),
-    for (final key in AppShortcuts.duplicate.keys) key: () => _selectionAction(core.cloneSelection),
-    for (final key in AppShortcuts.paste.keys) key: () {
-      if (core.canPaste()) _paste();
-    },
-    for (final (shortcut, scale) in [(AppShortcuts.nudge, 1.0), (AppShortcuts.nudgeFar, 10.0)])
-      for (final key in shortcut.keys)
-        key: () {
-          final step = AppShortcuts.step(key.trigger) * scale;
-          _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
-        },
-  };
+  /// Recomputed on every build, so a change on the Keyboard page reaches the canvas on the next
+  /// rebuild; caching this map again would freeze the user's own keys in place.
+  Map<ShortcutActivator, VoidCallback> get _shortcuts {
+    Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) =>
+      AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
+      return {
+      for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
+      for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
+        if (_ringAt != null) {
+          _closeInkRing();
+        } else if (_inspector != null) {
+          _closeInspector();
+        } else if (_minimapExpanded) {
+          setState(() => _minimapExpanded = false);
+        } else {
+          setState(core.clearSelection);
+        }
+      },
+      for (final key in keysOf(AppShortcuts.previousView)) key: _handleViewBack,
+      for (final key in keysOf(AppShortcuts.fitAll)) key: _handleFitAll,
+      for (final key in keysOf(AppShortcuts.previousPage)) key: () => _stepPage(-1),
+      for (final key in keysOf(AppShortcuts.nextPage)) key: () => _stepPage(1),
+      for (final key in keysOf(AppShortcuts.undo)) key: _undo,
+      for (final key in keysOf(AppShortcuts.redo)) key: _redo,
+      for (final key in keysOf(AppShortcuts.pen)) key: () => _shortcutTool(core.Tool.draw),
+      for (final key in keysOf(AppShortcuts.eraser)) key: () => _shortcutTool(_settings.eraserMode.tool),
+      for (final key in keysOf(AppShortcuts.select)) key: () => _shortcutTool(core.Tool.select),
+      for (final key in keysOf(AppShortcuts.commandBar)) key: _openCommandBar,
+      for (final key in keysOf(AppShortcuts.copy)) key: core.copySelection,
+      for (final key in keysOf(AppShortcuts.cut)) key: () => _selectionAction(core.cutSelection),
+      for (final key in keysOf(AppShortcuts.duplicate)) key: () => _selectionAction(core.cloneSelection),
+      for (final key in keysOf(AppShortcuts.paste)) key: () {
+        if (core.canPaste()) _paste();
+      },
+      for (final (shortcut, scale) in [(AppShortcuts.nudge, 1.0), (AppShortcuts.nudgeFar, 10.0)])
+        for (final (i, key) in keysOf(shortcut).indexed)
+          key: () {
+            final step = AppShortcuts.stepFor(i) * scale;
+            _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
+          },
+    };
+  }
 
   /// The dock and the open style controls; a press anywhere else closes the controls and still
   /// reaches whatever was pressed, so a stroke started on the canvas is drawn. Presses inside a
