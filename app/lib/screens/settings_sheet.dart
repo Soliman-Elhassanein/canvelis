@@ -44,11 +44,23 @@ Future<void> showSettingsSheet({
     context: context,
     builder: (context) => Dialog(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
         child: buildBody(context),
       ),
     ),
   );
+}
+
+/// The pages of Settings, in the order they are listed.
+enum SettingsSection {
+  general('General', 'Canvas folder, theme', Icons.settings_outlined),
+  drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
+  about('About', 'Version, updates', Icons.info_outline);
+
+  const SettingsSection(this.label, this.summary, this.icon);
+  final String label;
+  final String summary;
+  final IconData icon;
 }
 
 /// Interactive body of the Settings dialog/sheet.
@@ -81,6 +93,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   bool _busy = false;
   String? _error;
   String? _updateError;
+  late SettingsSection? _section = widget.viewportWidth < 600 ? null : SettingsSection.general;
 
   Future<void> _save(DeviceSettings next) async {
     final seq = ++_saveSeq;
@@ -124,185 +137,268 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final heading = TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);
-    final activePosition = _settings.effectiveDefaultPosition(widget.viewportWidth);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text('Settings', style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
+    final phone = widget.viewportWidth < 600;
+    final section = _section;
+    final page = section == null ? null : SingleChildScrollView(
+      key: ValueKey('settings-page-${section.name}'),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_error != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: t.desk,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: t.danger),
               ),
-              IconButton(
-                tooltip: 'Close',
-                style: IconButton.styleFrom(
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
-                ),
-                onPressed: widget.onClose,
-                icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(children: [
+                Icon(Icons.error_outline, size: 18, color: t.danger),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_error!, style: TextStyle(fontSize: 13, color: t.ink))),
+              ]),
+            ),
+          ],
+          ...switch (section) {
+            SettingsSection.general => _general(t),
+            SettingsSection.drawing => _drawing(t),
+            SettingsSection.about => _about(t),
+          },
+        ],
+      ),
+    );
+    return PopScope(
+      canPop: !phone || section == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _section = null);
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(phone && section != null ? 4 : 20, 12, 8, 8),
+            child: Row(
               children: [
-                if (_error != null) ...[
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: t.desk,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: t.danger),
+                if (phone && section != null)
+                  IconButton(
+                    tooltip: 'Back',
+                    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
+                    onPressed: () => setState(() => _section = null),
+                    icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
+                  ),
+                Expanded(
+                  child: Text(phone && section != null ? section.label : 'Settings',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
+                ),
+                if (!phone || section == null)
+                  IconButton(
+                    tooltip: 'Close',
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
                     ),
-                    child: Row(children: [
-                      Icon(Icons.error_outline, size: 18, color: t.danger),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(_error!, style: TextStyle(fontSize: 13, color: t.ink))),
-                    ]),
+                    onPressed: widget.onClose,
+                    icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
                   ),
-                ],
-                Text('Canvas folder', style: heading),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: t.desk,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: t.line),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _settings.canvasFolder ?? 'Not set',
-                          style: TextStyle(fontSize: 13, color: t.ink),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Semantics(
-                        button: true,
-                        label: 'Change canvas folder',
-                        child: Tooltip(
-                          message: 'Change canvas folder',
-                          child: OutlinedButton(
-                            onPressed: _busy ? null : _changeFolder,
-                            style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48)),
-                            child: const Text('Change'),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text('Default tool position', style: heading),
-                const SizedBox(height: 8),
-                ToolPositionSelector(
-                  selected: activePosition,
-                  onSelected: (pos) => _save(_settings.copyWith(defaultToolPosition: pos)),
-                ),
-                const SizedBox(height: 20),
-                const Divider(height: 1),
-                const SizedBox(height: 8),
-                Semantics(
-                  toggled: _settings.palmRejection,
-                  label: 'Palm rejection',
-                  child: Tooltip(
-                    message: 'Ignore touch while your pen is active',
-                    child: SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Palm rejection',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-                      ),
-                      subtitle: Text(
-                        'Ignore touch while your pen is near or drawing',
-                        style: TextStyle(fontSize: 13, color: t.graphite),
-                      ),
-                      value: _settings.palmRejection,
-                      onChanged: (value) => _save(_settings.copyWith(palmRejection: value)),
-                    ),
-                  ),
-                ),
-                Semantics(
-                  toggled: _settings.fingerToPan,
-                  label: 'Finger to pan',
-                  child: Tooltip(
-                    message: 'Pan with one finger instead of drawing',
-                    child: SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Finger to pan',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-                      ),
-                      subtitle: Text(
-                        'Drag with one finger to move around the canvas',
-                        style: TextStyle(fontSize: 13, color: t.graphite),
-                      ),
-                      value: _settings.fingerToPan,
-                      onChanged: (value) => _save(_settings.copyWith(fingerToPan: value)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Divider(height: 1),
-                const SizedBox(height: 20),
-                Text('Theme', style: heading),
-                const SizedBox(height: 8),
-                OptionRow<ThemeChoice>(
-                  values: ThemeChoice.values,
-                  selected: _settings.themeChoice,
-                  label: (choice) => switch (choice) {
-                    ThemeChoice.system => 'System',
-                    ThemeChoice.light => 'Light',
-                    ThemeChoice.dark => 'Dark',
-                  },
-                  semanticsPrefix: 'Theme',
-                  tooltipPrefix: 'Use theme',
-                  onSelected: (choice) => _save(_settings.copyWith(themeChoice: choice)),
-                ),
-                const SizedBox(height: 24),
-                const Divider(height: 1),
-                const SizedBox(height: 20),
-                Text('About', style: heading),
-                const SizedBox(height: 12),
-                const Wordmark(size: 32),
-                const SizedBox(height: 6),
-                Text(
-                  FirstRunScreen.slogan,
-                  style: TextStyle(fontFamily: 'InstrumentSerif', fontStyle: FontStyle.italic, fontSize: 20, color: t.ink),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Every page has room around it, and every canvas goes deeper.',
-                  style: TextStyle(fontSize: 13, height: 1.45, color: t.graphite),
-                ),
-                if (widget.updates case final updates?) ...[
-                  const SizedBox(height: 20),
-                  ValueListenableBuilder(
-                    valueListenable: updates.status,
-                    builder: (context, status, _) => _buildUpdates(updates, status),
-                  ),
-                ],
               ],
             ),
           ),
-        ),
-      ],
+          const Divider(height: 1),
+          Flexible(
+            child: phone
+                ? page ?? _sectionList(t)
+                : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    SizedBox(width: 180, child: _sectionRail(t)),
+                    VerticalDivider(width: 1, color: t.line),
+                    Expanded(child: page!),
+                  ]),
+          ),
+        ],
+      ),
     );
   }
+
+  TextStyle _heading(BrandTokens t) => TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);
+
+  List<Widget> _general(BrandTokens t) {
+    final heading = _heading(t);
+    return [
+      Text('Canvas folder', style: heading),
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: t.desk,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: t.line),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _settings.canvasFolder ?? 'Not set',
+                style: TextStyle(fontSize: 13, color: t.ink),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Semantics(
+              button: true,
+              label: 'Change canvas folder',
+              child: Tooltip(
+                message: 'Change canvas folder',
+                child: OutlinedButton(
+                  onPressed: _busy ? null : _changeFolder,
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48)),
+                  child: const Text('Change'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 24),
+      Text('Theme', style: heading),
+      const SizedBox(height: 8),
+      OptionRow<ThemeChoice>(
+        values: ThemeChoice.values,
+        selected: _settings.themeChoice,
+        label: (choice) => switch (choice) {
+          ThemeChoice.system => 'System',
+          ThemeChoice.light => 'Light',
+          ThemeChoice.dark => 'Dark',
+        },
+        semanticsPrefix: 'Theme',
+        tooltipPrefix: 'Use theme',
+        onSelected: (choice) => _save(_settings.copyWith(themeChoice: choice)),
+      ),
+    ];
+  }
+
+  List<Widget> _drawing(BrandTokens t) {
+    final heading = _heading(t);
+    final activePosition = _settings.effectiveDefaultPosition(widget.viewportWidth);
+    return [
+      Text('Default tool position', style: heading),
+      const SizedBox(height: 8),
+      ToolPositionSelector(
+        selected: activePosition,
+        onSelected: (pos) => _save(_settings.copyWith(defaultToolPosition: pos)),
+      ),
+      const SizedBox(height: 20),
+      const Divider(height: 1),
+      const SizedBox(height: 8),
+      Semantics(
+        toggled: _settings.palmRejection,
+        label: 'Palm rejection',
+        child: Tooltip(
+          message: 'Ignore touch while your pen is active',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Palm rejection',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              'Ignore touch while your pen is near or drawing',
+              style: TextStyle(fontSize: 13, color: t.graphite),
+            ),
+            value: _settings.palmRejection,
+            onChanged: (value) => _save(_settings.copyWith(palmRejection: value)),
+          ),
+        ),
+      ),
+      Semantics(
+        toggled: _settings.fingerToPan,
+        label: 'Finger to pan',
+        child: Tooltip(
+          message: 'Pan with one finger instead of drawing',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Finger to pan',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              'Drag with one finger to move around the canvas',
+              style: TextStyle(fontSize: 13, color: t.graphite),
+            ),
+            value: _settings.fingerToPan,
+            onChanged: (value) => _save(_settings.copyWith(fingerToPan: value)),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _about(BrandTokens t) => [
+    const Wordmark(size: 32),
+    const SizedBox(height: 6),
+    Text(
+      FirstRunScreen.slogan,
+      style: TextStyle(fontFamily: 'InstrumentSerif', fontStyle: FontStyle.italic, fontSize: 20, color: t.ink),
+    ),
+    const SizedBox(height: 4),
+    Text(
+      'Every page has room around it, and every canvas goes deeper.',
+      style: TextStyle(fontSize: 13, height: 1.45, color: t.graphite),
+    ),
+    if (widget.updates case final updates?) ...[
+      const SizedBox(height: 20),
+      ValueListenableBuilder(
+        valueListenable: updates.status,
+        builder: (context, status, _) => _buildUpdates(updates, status),
+      ),
+    ],
+  ];
+
+  /// Wide screens: the sections as a list on the left; the chosen one is highlighted.
+  Widget _sectionRail(BrandTokens t) => ListView(
+    padding: const EdgeInsets.all(8),
+    children: [
+      for (final section in SettingsSection.values)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Semantics(
+            selected: section == _section,
+            child: ListTile(
+              key: ValueKey('settings-tab-${section.name}'),
+              minTileHeight: 48,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              selected: section == _section,
+              selectedTileColor: t.desk,
+              selectedColor: t.ink,
+              iconColor: t.graphite,
+              textColor: t.ink,
+              leading: Icon(section.icon, size: 20),
+              title: Text(section.label,
+                style: TextStyle(fontSize: 14, fontWeight: section == _section ? FontWeight.w700 : FontWeight.w500)),
+              onTap: () => setState(() => _section = section),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  /// Phones: the sections as a list with what each holds; tapping one opens its page.
+  Widget _sectionList(BrandTokens t) => ListView(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    children: [
+      for (final section in SettingsSection.values)
+        ListTile(
+          key: ValueKey('settings-tab-${section.name}'),
+          minTileHeight: 72,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          leading: Icon(section.icon, color: t.graphite),
+          title: Text(section.label, style: TextStyle(fontSize: 16, color: t.ink)),
+          subtitle: Text(section.summary, style: TextStyle(fontSize: 13, color: t.graphite)),
+          onTap: () => setState(() => _section = section),
+        ),
+    ],
+  );
 
   Future<void> _installUpdate(AppUpdates updates) async {
     setState(() => _updateError = null);

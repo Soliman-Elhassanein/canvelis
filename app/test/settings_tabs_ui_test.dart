@@ -1,0 +1,89 @@
+import 'package:canvelis/screens/settings_sheet.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  Future<void> open(WidgetTester tester, Size size, ThemeData theme) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: theme,
+      home: Builder(builder: (context) => Scaffold(body: Center(child: TextButton(
+        onPressed: () => showSettingsSheet(
+          context: context,
+          initialSettings: const DeviceSettings(canvasFolder: '/notes'),
+          viewportWidth: size.width,
+          onSettingsChanged: (settings) async => settings,
+          onPickFolder: () async => null,
+        ),
+        child: const Text('Open Settings'),
+      )))),
+    ));
+    await tester.tap(find.text('Open Settings'));
+    await tester.pumpAndSettle();
+  }
+
+  Finder tab(SettingsSection section) => find.byKey(ValueKey('settings-tab-${section.name}'));
+
+  testWidgets('wide screens list the sections on the left, open on General and switch pages', (tester) async {
+    for (final size in const [Size(820, 1180), Size(1180, 820), Size(1440, 900)]) {
+      for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+        await open(tester, size, theme);
+        for (final section in SettingsSection.values) {
+          expect(tab(section), findsOneWidget, reason: '$size');
+          expect(tester.getSize(tab(section)).height, greaterThanOrEqualTo(48));
+        }
+        expect(find.text('Canvas folder'), findsOneWidget, reason: 'opens on General at $size');
+        expect(find.text('Palm rejection'), findsNothing);
+        await tester.tap(tab(SettingsSection.drawing));
+        await tester.pumpAndSettle();
+        expect(find.text('Palm rejection'), findsOneWidget);
+        expect(find.text('Canvas folder'), findsNothing);
+        await tester.tap(tab(SettingsSection.about));
+        await tester.pumpAndSettle();
+        expect(find.text('Every page has room around it, and every canvas goes deeper.'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: '$size ${theme.brightness}');
+        expect(find.byTooltip('Back'), findsNothing);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsSheetContent), findsNothing);
+      }
+    }
+  });
+
+  testWidgets('phones list the sections with what each holds; a page has Back, and system back returns to the list',
+    (tester) async {
+    for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+      await open(tester, const Size(375, 740), theme);
+      for (final section in SettingsSection.values) {
+        expect(find.text(section.summary), findsOneWidget);
+        expect(tester.getSize(tab(section)).height, greaterThanOrEqualTo(48));
+      }
+      expect(find.text('Canvas folder'), findsNothing, reason: 'phones open on the list');
+      await tester.tap(tab(SettingsSection.drawing));
+      await tester.pumpAndSettle();
+      expect(find.text('Palm rejection'), findsOneWidget);
+      expect(find.text('Drawing'), findsOneWidget, reason: 'the page title names the section');
+      expect(find.byTooltip('Close'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text(SettingsSection.general.summary), findsOneWidget);
+
+      await tester.tap(tab(SettingsSection.general));
+      await tester.pumpAndSettle();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).last);
+      await navigator.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsSheetContent), findsOneWidget, reason: 'system back leaves the page, not Settings');
+      expect(find.text(SettingsSection.general.summary), findsOneWidget);
+      await navigator.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsSheetContent), findsNothing, reason: 'back on the list closes Settings');
+    }
+  });
+}
