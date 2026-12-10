@@ -136,8 +136,12 @@ void main() {
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilGone(tester, find.byType(CanvasScreen));
-    await _pumpUntilFound(tester, find.text('Untitled canvas'));
-    await tester.tap(find.text('Untitled canvas'));
+    final recentCanvas = find.descendant(
+      of: find.byKey(const ValueKey('desk-recent-row')),
+      matching: find.text('Untitled canvas'),
+    );
+    await _pumpUntilFound(tester, recentCanvas);
+    await tester.tap(recentCanvas);
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _settle(tester);
     expect(core.bookmarks().map((b) => b.name), ['Lecture 1']);
