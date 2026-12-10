@@ -75,6 +75,8 @@ void main() {
     expect(committedRuns(), isNotEmpty, reason: 'a line was drawn first');
 
     final right = await rightDown(tester, const Offset(580, 420));
+    expect(activeTool(tester), core.Tool.select,
+      reason: 'the Select tool shows in the dock while the right button is held');
     await move(tester, right, const Offset(820, 420));
     await move(tester, right, const Offset(820, 480));
     await move(tester, right, const Offset(580, 480));
@@ -82,7 +84,7 @@ void main() {
     await tester.pump();
     expect(core.selectionCount(), 1, reason: 'the right drag selected the line');
     expect(committedRuns(), isNotEmpty, reason: 'the right drag drew nothing');
-    expect(activeTool(tester), core.Tool.draw, reason: 'the pen stays the active tool');
+    expect(activeTool(tester), core.Tool.draw, reason: 'the interrupted pen comes back on release');
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -95,6 +97,7 @@ void main() {
     await tester.pump();
 
     final right = await rightDown(tester, const Offset(700, 450));
+    expect(activeTool(tester), core.Tool.select, reason: 'a right tap also shows the Select tool');
     await right.up();
     await tester.pump();
     expect(core.selectionCount(), 1, reason: 'the tap picked the line');
@@ -115,7 +118,7 @@ void main() {
     await right.up();
     await tester.pump();
     expect(core.selectionCount(), 0, reason: 'no one-off select during a live stroke');
-    expect(activeTool(tester), core.Tool.draw);
+    expect(activeTool(tester), core.Tool.draw, reason: 'a swallowed right press switches nothing');
     await move(tester, pen, const Offset(800, 450));
     await pen.up();
     await tester.pump();
