@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/gestures.dart';
@@ -28,7 +29,7 @@ void main() {
 
   late DeviceSettings saved;
 
-  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings) async {
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings, {ThemeData? theme}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -36,6 +37,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(MaterialApp(
+      theme: theme,
       home: CanvasScreen(
         inkLayer: false,
         settings: settings,
@@ -202,12 +204,16 @@ void main() {
     const sizes = [Size(375, 740), Size(820, 1180), Size(1180, 820), Size(1440, 900)];
     for (final size in sizes) {
       for (final position in ToolPosition.values) {
-        for (final tool in ['Pen', 'Highlighter']) {
-          await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position));
+        for (final (tool, theme) in [
+          ('Pen', CanvelisTheme.light()),
+          ('Pen', CanvelisTheme.dark()),
+          ('Highlighter', CanvelisTheme.light()),
+        ]) {
+          await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position), theme: theme);
           await tester.tap(find.byTooltip(tool));
           if (tool == 'Highlighter') await tester.tap(find.byTooltip(tool));
           await tester.pump();
-          final where = '$size ${position.name} $tool';
+          final where = '$size ${position.name} $tool ${theme.brightness.name}';
           expect(tester.takeException(), isNull, reason: where);
           final box = tester.getRect(popover);
           final dock = tester.getRect(find.byType(CanvasDock));
