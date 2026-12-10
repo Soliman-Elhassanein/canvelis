@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-
+import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 import '../theme/wordmark.dart';
@@ -55,6 +56,7 @@ Future<void> showSettingsSheet({
 enum SettingsSection {
   general('General', 'Canvas folder, theme', Icons.settings_outlined),
   drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
+  keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -165,6 +167,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ...switch (section) {
             SettingsSection.general => _general(t),
             SettingsSection.drawing => _drawing(t),
+            SettingsSection.keyboard => _keyboard(t),
             SettingsSection.about => _about(t),
           },
         ],
@@ -331,6 +334,60 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         ),
       ),
+    ];
+  }
+
+  /// Every shortcut the app binds, from the same list the Desk and canvas use.
+  List<Widget> _keyboard(BrandTokens t) {
+    final apple = defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
+    Widget cap(String name) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      constraints: const BoxConstraints(minWidth: 26),
+      decoration: BoxDecoration(
+        color: t.desk,
+        borderRadius: BorderRadius.circular(6),
+        border: Border(
+          top: BorderSide(color: t.line), left: BorderSide(color: t.line), right: BorderSide(color: t.line),
+          bottom: BorderSide(color: t.line, width: 2),
+        ),
+      ),
+      child: Text(name, textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
+    );
+    Widget joiner(String word) => Text(word, style: TextStyle(fontSize: 12, color: t.graphite));
+    return [
+      for (final (index, (group, shortcuts)) in AppShortcuts.groups.indexed) ...[
+        if (index > 0) const SizedBox(height: 18),
+        Text(group, style: _heading(t)),
+        const SizedBox(height: 4),
+        for (final shortcut in shortcuts) ...[
+          Semantics(
+            label: '${shortcut.label}: '
+              '${AppShortcuts.display(shortcut, apple: apple).map((combo) => combo.join(' plus ')).join(' or ')}',
+            excludeSemantics: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
+              child: Row(children: [
+                Expanded(child: Text(shortcut.label, style: TextStyle(fontSize: 14, color: t.ink))),
+                const SizedBox(width: 12),
+                Flexible(child: Align(alignment: AlignmentDirectional.centerEnd, child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final (i, combo) in AppShortcuts.display(shortcut, apple: apple).indexed) ...[
+                      if (i > 0) joiner('or'),
+                      for (final (j, name) in combo.indexed) ...[if (j > 0) joiner('+'), cap(name)],
+                    ],
+                  ],
+                ))),
+              ]),
+            ),
+          ),
+          Divider(height: 1, color: t.line),
+        ],
+      ],
     ];
   }
 
