@@ -834,10 +834,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           subtitle: Text(
-            'Off uses 1/10× to 16× zoom. Switch anytime in Canvas options.',
+            'Off uses 1/10× to 16× zoom. This choice is fixed after creation.',
             style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
           ),
-          activeThumbColor: BrandTokens.of(context).ink,
           value: _infiniteZoom,
           onChanged: (value) => setState(() => _infiniteZoom = value),
         ),

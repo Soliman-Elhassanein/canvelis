@@ -28,6 +28,7 @@ Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, cor
         activePage: active,
         canViewBack: false,
         minimapOpen: true,
+        zoomLocked: false,
         onJumpBookmark: (i) => calls.add('flag $i'),
         onPage: (p) => calls.add(p),
         onPageMarker: () => calls.add('marker'),

@@ -4,54 +4,37 @@ import '../src/rust/api.dart' as core;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
-/// The bookmarks list in the inspector's View section: save, rename, delete and jump.
 Widget bookmarksSection({
-  required bool canViewBack,
   required List<core.BookmarkOut> Function() loadBookmarks,
   required String? Function(String name) onSaveBookmark,
   required String? Function(int index, String newName) onRenameBookmark,
   required void Function(int index) onDeleteBookmark,
   required void Function(int index) onJumpBookmark,
-  required VoidCallback onFitAll,
-  required VoidCallback onViewBack,
-  required VoidCallback onHome,
   FocusNode? nameFocus,
 }) => _BookmarksBody(
-    initialCanViewBack: canViewBack,
     loadBookmarks: loadBookmarks,
     onSaveBookmark: onSaveBookmark,
     onRenameBookmark: onRenameBookmark,
     onDeleteBookmark: onDeleteBookmark,
     onJumpBookmark: onJumpBookmark,
-    onFitAll: onFitAll,
-    onViewBack: onViewBack,
-    onHome: onHome,
     nameFocus: nameFocus,
   );
 
 class _BookmarksBody extends StatefulWidget {
   const _BookmarksBody({
-    required this.initialCanViewBack,
     required this.loadBookmarks,
     required this.onSaveBookmark,
     required this.onRenameBookmark,
     required this.onDeleteBookmark,
     required this.onJumpBookmark,
-    required this.onFitAll,
-    required this.onViewBack,
-    required this.onHome,
     this.nameFocus,
   });
 
-  final bool initialCanViewBack;
   final List<core.BookmarkOut> Function() loadBookmarks;
   final String? Function(String name) onSaveBookmark;
   final String? Function(int index, String newName) onRenameBookmark;
   final void Function(int index) onDeleteBookmark;
   final void Function(int index) onJumpBookmark;
-  final VoidCallback onFitAll;
-  final VoidCallback onViewBack;
-  final VoidCallback onHome;
 
   /// Focus for the new bookmark's name field, so a caller can put the cursor there.
   final FocusNode? nameFocus;
@@ -156,46 +139,6 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
           child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: widget.onFitAll,
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          minimumSize: const Size(88, 48),
-                          foregroundColor: BrandTokens.of(context).ink,
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                        ),
-                        icon: const Icon(Icons.fit_screen_outlined, size: 18),
-                        label: const Text('Fit all'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: widget.initialCanViewBack ? widget.onViewBack : null,
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          minimumSize: const Size(88, 48),
-                          foregroundColor: BrandTokens.of(context).ink,
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                        ),
-                        icon: const Icon(Icons.u_turn_left, size: 18),
-                        label: const Text('Previous'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: widget.onHome,
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          minimumSize: const Size(80, 48),
-                          foregroundColor: BrandTokens.of(context).ink,
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                        ),
-                        icon: const Icon(Icons.center_focus_strong, size: 18),
-                        label: const Text('Home'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

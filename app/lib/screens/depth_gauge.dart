@@ -7,7 +7,7 @@ import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
 /// Actions in the gauge's menu.
-enum GaugeAction { home, fitAll, viewBack, fitPage, fitWidth, bookmarks }
+enum GaugeAction { zoomIn, zoomOut, home, fitAll, viewBack, fitPage, fitWidth, bookmarks }
 
 /// A slim ruler on the canvas edge. On an Infinite canvas it shows how deep you are, with a flag for
 /// each bookmark; on a Pages canvas it shows page numbers. The minimap opens from its top handle.
@@ -22,6 +22,7 @@ class DepthGauge extends StatelessWidget {
     required this.activePage,
     required this.canViewBack,
     required this.minimapOpen,
+    required this.zoomLocked,
     required this.onJumpBookmark,
     required this.onPage,
     required this.onPageMarker,
@@ -41,6 +42,7 @@ class DepthGauge extends StatelessWidget {
   final int activePage;
   final bool canViewBack;
   final bool minimapOpen;
+  final bool zoomLocked;
   final ValueChanged<int> onJumpBookmark;
   final ValueChanged<int> onPage;
   final VoidCallback onPageMarker;
@@ -165,6 +167,9 @@ class DepthGauge extends StatelessWidget {
             icon: Icon(Icons.more_horiz, color: t.ink, size: 20, semanticLabel: 'View'),
             onSelected: onAction,
             itemBuilder: (_) => [
+              PopupMenuItem(value: GaugeAction.zoomIn, height: 48, enabled: !zoomLocked, child: const Text('Zoom in')),
+              PopupMenuItem(value: GaugeAction.zoomOut, height: 48, enabled: !zoomLocked, child: const Text('Zoom out')),
+              const PopupMenuDivider(),
               const PopupMenuItem(value: GaugeAction.home, height: 48, child: Text('Home')),
               const PopupMenuItem(value: GaugeAction.fitAll, height: 48, child: Text('Fit everything')),
               PopupMenuItem(value: GaugeAction.viewBack, height: 48, enabled: canViewBack, child: const Text('Previous view')),

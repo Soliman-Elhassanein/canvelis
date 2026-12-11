@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
@@ -147,7 +148,18 @@ void main() {
     expect(core.bookmarks().map((b) => b.name), ['Lecture 1']);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-body-view')));
+    expect(find.byKey(const ValueKey('bookmark-name-field')), findsNothing);
+    expect(find.text('Fit everything'), findsNothing);
+    final position = find.byKey(const ValueKey('canvas-tool-position'));
+    await tester.tap(position);
+    await _settle(tester);
+    await tester.tap(find.text('Right').last);
+    await _settle(tester);
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.right);
+    await tester.tap(find.text('Use default'));
+    await _settle(tester);
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.bottom);
     await tester.tap(find.text('Lock zoom'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.text('Lock pan'));
@@ -156,6 +168,13 @@ void main() {
     await _pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     expect(find.text('View locked'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await _pumpUntilFound(tester, find.text('Zoom in'));
+    expect(tester.widget<PopupMenuItem<GaugeAction>>(
+      find.widgetWithText(PopupMenuItem<GaugeAction>, 'Zoom in'),
+    ).enabled, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
     await tester.tap(find.text('Unlock'));
     await _pumpUntilGone(tester, find.byKey(const ValueKey('view-lock-pill')));
 

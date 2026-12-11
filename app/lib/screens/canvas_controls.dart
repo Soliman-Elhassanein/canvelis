@@ -7,7 +7,6 @@ import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
-import 'settings_sheet.dart';
 import '../theme/brand.dart';
 
 /// The canvas's top chips: Back and the title on the left, canvas settings on the right.
@@ -714,472 +713,128 @@ class ViewLockPill extends StatelessWidget {
   }
 }
 
-/// The View section of the inspector: navigation, minimap, locks, tool position and tuning.
 Widget canvasViewSection({
-  required ToolPosition effectivePosition,
+  required ToolPosition toolPosition,
   required bool hasPositionOverride,
   required double smoothing,
   required bool prediction,
   required bool showInkToggle,
   required bool inkWanted,
+  required bool minimapVisible,
+  required bool lockZoom,
+  required bool lockPan,
+  required ValueChanged<ToolPosition> onSelectToolPosition,
+  required VoidCallback onResetToolPosition,
   required ValueChanged<double> onSmoothingChanged,
   required ValueChanged<bool> onPredictionChanged,
   required ValueChanged<bool> onInkChanged,
-  required Future<void> Function() onExport,
-  Future<void> Function(ToolPosition)? onSelectToolPosition,
-  Future<void> Function()? onResetToolPosition,
-  bool canViewBack = false,
-  bool minimapVisible = true,
-  bool lockZoom = false,
-  bool lockPan = false,
-  int bookmarkCount = 0,
-  String? canvasSummary,
-  int? pageCount,
-  VoidCallback? onOpenCanvasOptions,
-  VoidCallback? onOpenPages,
-  VoidCallback? onFitPage,
-  VoidCallback? onFitWidth,
-  VoidCallback? onFitAll,
-  VoidCallback? onViewBack,
-  VoidCallback? onOpenBookmarks,
-  ValueChanged<bool>? onMinimapVisibleChanged,
-  ValueChanged<bool>? onLockZoomChanged,
-  ValueChanged<bool>? onLockPanChanged,
-}) => _CanvasMoreBody(
-    effectivePosition: effectivePosition,
-    hasPositionOverride: hasPositionOverride,
-    smoothing: smoothing,
-    prediction: prediction,
-    showInkToggle: showInkToggle,
-    inkWanted: inkWanted,
-    onSelectToolPosition: onSelectToolPosition,
-    onResetToolPosition: onResetToolPosition,
-    onSmoothingChanged: onSmoothingChanged,
-    onPredictionChanged: onPredictionChanged,
-    onInkChanged: onInkChanged,
-    onExport: onExport,
-    canViewBack: canViewBack,
-    minimapVisible: minimapVisible,
-    lockZoom: lockZoom,
-    lockPan: lockPan,
-    bookmarkCount: bookmarkCount,
-    canvasSummary: canvasSummary,
-    pageCount: pageCount,
-    onOpenCanvasOptions: onOpenCanvasOptions,
-    onOpenPages: onOpenPages,
-    onFitPage: onFitPage,
-    onFitWidth: onFitWidth,
-    onFitAll: onFitAll,
-    onViewBack: onViewBack,
-    onOpenBookmarks: onOpenBookmarks,
-    onMinimapVisibleChanged: onMinimapVisibleChanged,
-    onLockZoomChanged: onLockZoomChanged,
-    onLockPanChanged: onLockPanChanged,
-  );
-
-class _CanvasMoreBody extends StatefulWidget {
-  const _CanvasMoreBody({
-    required this.effectivePosition,
-    required this.hasPositionOverride,
-    required this.smoothing,
-    required this.prediction,
-    required this.showInkToggle,
-    required this.inkWanted,
-    required this.onSelectToolPosition,
-    required this.onResetToolPosition,
-    required this.onSmoothingChanged,
-    required this.onPredictionChanged,
-    required this.onInkChanged,
-    required this.onExport,
-    required this.canViewBack,
-    required this.minimapVisible,
-    required this.lockZoom,
-    required this.lockPan,
-    required this.bookmarkCount,
-    required this.onFitAll,
-    required this.onViewBack,
-    required this.onOpenBookmarks,
-    required this.onMinimapVisibleChanged,
-    required this.onLockZoomChanged,
-    required this.onLockPanChanged,
-    required this.canvasSummary,
-    required this.pageCount,
-    required this.onOpenCanvasOptions,
-    required this.onOpenPages,
-    required this.onFitPage,
-    required this.onFitWidth,
-  });
-
-  final ToolPosition effectivePosition;
-  final bool hasPositionOverride;
-  final double smoothing;
-  final bool prediction;
-  final bool showInkToggle;
-  final bool inkWanted;
-  final Future<void> Function(ToolPosition)? onSelectToolPosition;
-  final Future<void> Function()? onResetToolPosition;
-  final ValueChanged<double> onSmoothingChanged;
-  final ValueChanged<bool> onPredictionChanged;
-  final ValueChanged<bool> onInkChanged;
-  final Future<void> Function() onExport;
-  final bool canViewBack;
-  final bool minimapVisible;
-  final bool lockZoom;
-  final bool lockPan;
-  final int bookmarkCount;
-  final String? canvasSummary;
-  final int? pageCount;
-  final VoidCallback? onOpenCanvasOptions;
-  final VoidCallback? onOpenPages;
-  final VoidCallback? onFitPage;
-  final VoidCallback? onFitWidth;
-  final VoidCallback? onFitAll;
-  final VoidCallback? onViewBack;
-  final VoidCallback? onOpenBookmarks;
-  final ValueChanged<bool>? onMinimapVisibleChanged;
-  final ValueChanged<bool>? onLockZoomChanged;
-  final ValueChanged<bool>? onLockPanChanged;
-
-
-  @override
-  State<_CanvasMoreBody> createState() => _CanvasMoreBodyState();
-}
-
-class _CanvasMoreBodyState extends State<_CanvasMoreBody> {
-  late ToolPosition _position = widget.effectivePosition;
-  late bool _hasOverride = widget.hasPositionOverride;
-  late double _smoothing = widget.smoothing;
-  late bool _prediction = widget.prediction;
-  late bool _inkWanted = widget.inkWanted;
-  late bool _minimapVisible = widget.minimapVisible;
-  late bool _lockZoom = widget.lockZoom;
-  late bool _lockPan = widget.lockPan;
-
-  bool get _hasNavigationSection =>
-      widget.onFitAll != null ||
-      widget.onViewBack != null ||
-      widget.onOpenBookmarks != null ||
-      widget.onMinimapVisibleChanged != null ||
-      widget.onLockZoomChanged != null ||
-      widget.onLockPanChanged != null;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+  required ValueChanged<bool> onMinimapVisibleChanged,
+  required ValueChanged<bool> onLockZoomChanged,
+  required ValueChanged<bool> onLockPanChanged,
+  required VoidCallback onExport,
+}) => Builder(builder: (context) {
+  final tokens = BrandTokens.of(context);
+  final sectionTitle = Theme.of(context).textTheme.titleSmall;
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.onOpenCanvasOptions != null) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('more-canvas-options'),
-                      onPressed: () {
-                        widget.onOpenCanvasOptions!();
-                      },
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.standard,
-                        minimumSize: const Size(0, 48),
-                        alignment: Alignment.centerLeft,
-                        foregroundColor: BrandTokens.of(context).ink,
-                        side: BorderSide(color: BrandTokens.of(context).line),
-                      ),
-                      icon: const Icon(Icons.tune, size: 18),
-                      label: Text(
-                        widget.canvasSummary != null
-                            ? 'Canvas options · ${widget.canvasSummary}'
-                            : 'Canvas options',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  if (widget.onOpenPages != null) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('more-pages-button'),
-                        onPressed: () {
-                          widget.onOpenPages!();
-                        },
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          minimumSize: const Size(0, 48),
-                          alignment: Alignment.centerLeft,
-                          foregroundColor: BrandTokens.of(context).ink,
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                        ),
-                        icon: const Icon(Icons.layers_outlined, size: 18),
-                        label: Text(
-                          widget.pageCount != null ? 'Pages (${widget.pageCount})' : 'Pages',
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Divider(height: 1, color: BrandTokens.of(context).line),
-                  const SizedBox(height: 10),
-                ],
-                if (_hasNavigationSection) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Navigation',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: BrandTokens.of(context).ink,
-                          ),
-                        ),
-                      ),
-                      if (widget.onOpenBookmarks != null)
-                        TextButton.icon(
-                          onPressed: () {
-                            widget.onOpenBookmarks!();
-                          },
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.standard,
-                            minimumSize: const Size(64, 48),
-                            foregroundColor: BrandTokens.of(context).ink,
-                          ),
-                          icon: const Icon(Icons.bookmark_outline, size: 18),
-                          label: Text('Bookmarks (${widget.bookmarkCount})'),
-                        ),
-                    ],
-                  ),
-                  if (widget.onFitAll != null || widget.onViewBack != null)
-                    Row(
-                      children: [
-                        if (widget.onFitAll != null)
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                widget.onFitAll!();
-                              },
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.standard,
-                                minimumSize: const Size(0, 48),
-                                foregroundColor: BrandTokens.of(context).ink,
-                                side: BorderSide(color: BrandTokens.of(context).line),
-                              ),
-                              icon: const Icon(Icons.fit_screen_outlined, size: 18),
-                              label: const Text('Fit everything', maxLines: 1, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                        if (widget.onFitAll != null && widget.onViewBack != null)
-                          const SizedBox(width: 8),
-                        if (widget.onViewBack != null)
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: widget.canViewBack
-                                  ? () {
-                                      widget.onViewBack!();
-                                    }
-                                  : null,
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.standard,
-                                minimumSize: const Size(0, 48),
-                                foregroundColor: BrandTokens.of(context).ink,
-                                side: BorderSide(color: BrandTokens.of(context).line),
-                              ),
-                              icon: const Icon(Icons.u_turn_left, size: 18),
-                              label: const Text('Previous view', maxLines: 1, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                      ],
-                    ),
-                  if (widget.onFitPage != null || widget.onFitWidth != null) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        if (widget.onFitPage != null)
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const ValueKey('more-fit-page'),
-                              onPressed: () {
-                                widget.onFitPage!();
-                              },
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.standard,
-                                minimumSize: const Size(0, 48),
-                                foregroundColor: BrandTokens.of(context).ink,
-                                side: BorderSide(color: BrandTokens.of(context).line),
-                              ),
-                              icon: const Icon(Icons.crop_portrait, size: 18),
-                              label: const Text('Fit page', maxLines: 1, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                        if (widget.onFitPage != null && widget.onFitWidth != null)
-                          const SizedBox(width: 8),
-                        if (widget.onFitWidth != null)
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const ValueKey('more-fit-width'),
-                              onPressed: () {
-                                widget.onFitWidth!();
-                              },
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.standard,
-                                minimumSize: const Size(0, 48),
-                                foregroundColor: BrandTokens.of(context).ink,
-                                side: BorderSide(color: BrandTokens.of(context).line),
-                              ),
-                              icon: const Icon(Icons.swap_horiz, size: 18),
-                              label: const Text('Fit width', maxLines: 1, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                  for (final (label, value, handler, assign) in [
-                    (
-                      'Show minimap',
-                      _minimapVisible,
-                      widget.onMinimapVisibleChanged,
-                      (bool v) => _minimapVisible = v,
-                    ),
-                    (
-                      'Lock zoom',
-                      _lockZoom,
-                      widget.onLockZoomChanged,
-                      (bool v) => _lockZoom = v,
-                    ),
-                    (
-                      'Lock pan',
-                      _lockPan,
-                      widget.onLockPanChanged,
-                      (bool v) => _lockPan = v,
-                    ),
-                  ])
-                    if (handler != null)
-                      SwitchListTile(
-                        dense: true,
-                        visualDensity: VisualDensity.compact,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(label),
-                        activeThumbColor: BrandTokens.of(context).ink,
-                        value: value,
-                        onChanged: (next) {
-                          setState(() => assign(next));
-                          handler(next);
-                        },
-                      ),
-                  Divider(height: 12, color: BrandTokens.of(context).line),
-                ],
-                if (widget.onSelectToolPosition != null) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Tools for this canvas',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: BrandTokens.of(context).ink,
-                          ),
-                        ),
-                      ),
-                      if (_hasOverride && widget.onResetToolPosition != null)
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.standard,
-                            minimumSize: const Size(64, 48),
-                          ),
-                          onPressed: () async {
-                            await widget.onResetToolPosition!();
-                            if (mounted) setState(() => _hasOverride = false);
-                          },
-                          child: const Text('Use default'),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ToolPositionSelector(
-                    selected: _position,
-                    onSelected: (pos) async {
-                      setState(() {
-                        _position = pos;
-                        _hasOverride = true;
-                      });
-                      await widget.onSelectToolPosition!(pos);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Divider(height: 1, color: BrandTokens.of(context).line),
-                  const SizedBox(height: 12),
-                ],
-                Text(
-                  'Smoothing',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: BrandTokens.of(context).ink,
-                  ),
+        Text('Display', style: sectionTitle),
+        for (final (label, value, onChanged) in [
+          ('Show minimap', minimapVisible, onMinimapVisibleChanged),
+          ('Lock zoom', lockZoom, onLockZoomChanged),
+          ('Lock pan', lockPan, onLockPanChanged),
+        ])
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(label),
+            value: value,
+            onChanged: onChanged,
+          ),
+        Divider(height: 24, color: tokens.line),
+        Row(
+          children: [
+            Expanded(child: Text('Tool position', style: sectionTitle)),
+            Semantics(
+              label: 'Tool position',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  border: Border.all(color: tokens.line),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                Slider(
-                  value: _smoothing,
-                  activeColor: BrandTokens.of(context).ink,
-                  onChanged: (value) {
-                    setState(() => _smoothing = value);
-                    widget.onSmoothingChanged(value);
+                child: DropdownButton<ToolPosition>(
+                  key: const ValueKey('canvas-tool-position'),
+                  value: toolPosition,
+                  underline: const SizedBox.shrink(),
+                  borderRadius: BorderRadius.circular(9),
+                  items: const [
+                    DropdownMenuItem(value: ToolPosition.top, child: Text('Top')),
+                    DropdownMenuItem(value: ToolPosition.bottom, child: Text('Bottom')),
+                    DropdownMenuItem(value: ToolPosition.left, child: Text('Left')),
+                    DropdownMenuItem(value: ToolPosition.right, child: Text('Right')),
+                  ],
+                  onChanged: (position) {
+                    if (position != null) onSelectToolPosition(position);
                   },
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Prediction'),
-                  activeThumbColor: BrandTokens.of(context).ink,
-                  value: _prediction,
-                  onChanged: (value) {
-                    setState(() => _prediction = value);
-                    widget.onPredictionChanged(value);
-                  },
-                ),
-                if (widget.showInkToggle)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Ink layer'),
-                    activeThumbColor: BrandTokens.of(context).ink,
-                    value: _inkWanted,
-                    onChanged: (value) {
-                      setState(() => _inkWanted = value);
-                      widget.onInkChanged(value);
-                    },
-                  ),
-                const SizedBox(height: 8),
-                Semantics(
-                  button: true,
-                  label: 'Export run records',
-                  child: Tooltip(
-                    message: 'Export run records',
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: widget.onExport,
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.standard,
-                          foregroundColor: BrandTokens.of(context).ink,
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                          minimumSize: const Size(120, 48),
-                        ),
-                        icon: const Icon(Icons.upload_file_outlined),
-                        label: const Text('Export'),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
+          ],
+        ),
+        if (hasPositionOverride)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: onResetToolPosition,
+              child: const Text('Use default'),
+            ),
+          ),
+        Divider(height: 24, color: tokens.line),
+        Text('Smoothing', style: sectionTitle),
+        Row(
+          children: [
+            Expanded(child: Slider(
+              value: smoothing,
+              onChanged: onSmoothingChanged,
+            )),
+            Text('${(smoothing * 100).round()}%'),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Prediction'),
+          value: prediction,
+          onChanged: onPredictionChanged,
+        ),
+        if (showInkToggle)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Ink layer'),
+            value: inkWanted,
+            onChanged: onInkChanged,
+          ),
+        const SizedBox(height: 8),
+        Tooltip(
+          message: 'Export run records',
+          child: OutlinedButton.icon(
+            onPressed: onExport,
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              foregroundColor: tokens.ink,
+              side: BorderSide(color: tokens.line),
+              minimumSize: const Size(120, 48),
+            ),
+            icon: const Icon(Icons.upload_file_outlined),
+            label: const Text('Export'),
+          ),
         ),
       ],
-    );
-  }
-}
+    ),
+  );
+});
 
 /// One-time device popup shown after the first pen stroke lifts.
 Future<void> showPenDetectedDialog({

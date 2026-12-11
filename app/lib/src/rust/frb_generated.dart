@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1565279760;
+  int get rustContentHash => 1325191102;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -313,6 +313,8 @@ abstract class RustLibApi extends BaseApi {
   ZoomGaugeOut crateApiZoomGauge();
 
   String crateApiZoomReadout();
+
+  bool crateApiZoomStep({required double factor});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -2415,6 +2417,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiZoomReadoutConstMeta =>
       const TaskConstMeta(debugName: "zoom_readout", argNames: []);
+
+  @override
+  bool crateApiZoomStep({required double factor}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_f_64(factor, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiZoomStepConstMeta,
+        argValues: [factor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiZoomStepConstMeta =>
+      const TaskConstMeta(debugName: "zoom_step", argNames: ["factor"]);
 
   @protected
   String dco_decode_String(dynamic raw) {

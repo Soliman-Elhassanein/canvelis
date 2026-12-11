@@ -729,7 +729,6 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   /// The open inspector section, or null when it's closed.
   InspectorSection? _inspector;
-  final _bookmarksKey = GlobalKey();
 
   /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
   final _quiet = ValueNotifier<bool>(false);
@@ -1173,91 +1172,70 @@ class _CanvasScreenState extends State<CanvasScreen>
           onOpenCanvasOptions: () => _openInspector(InspectorSection.paper),
         );
       case InspectorSection.view:
-        final info = core.canvasSpaceInfo();
-        final summary = info.spaceKind == core.SpaceKind.pages
-            ? describePageDimensions(info.pageWidthMm, info.pageHeightMm)
-            : 'Infinite space';
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          canvasViewSection(
-            effectivePosition: toolPosition,
-            hasPositionOverride: _hasPerCanvasOverride,
-            smoothing: _smoothing,
-            prediction: _prediction,
-            showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
-            inkWanted: _inkWanted,
-            canViewBack: core.canViewBack(),
-            minimapVisible: _settings.minimapVisible,
-            lockZoom: _lockZoom,
-            lockPan: _lockPan,
-            bookmarkCount: core.bookmarks().length,
-            canvasSummary: summary,
-            pageCount: info.spaceKind == core.SpaceKind.pages ? info.pageCount : null,
-            onOpenCanvasOptions: _openCanvasOptions,
-            onOpenPages: info.spaceKind == core.SpaceKind.pages ? _openPagesPanel : null,
-            onFitPage: info.spaceKind == core.SpaceKind.pages ? _handleFitPage : null,
-            onFitWidth: info.spaceKind == core.SpaceKind.pages ? _handleFitWidth : null,
-            onFitAll: _handleFitAll,
-            onViewBack: _handleViewBack,
-            onOpenBookmarks: () => _openInspector(InspectorSection.view),
-            onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
-            onLockZoomChanged: _setLockZoom,
-            onLockPanChanged: _setLockPan,
-            onSelectToolPosition: _setCanvasToolPosition,
-            onResetToolPosition: _resetCanvasToolPosition,
-            onSmoothingChanged: (value) {
-              core.setSmoothing(strength: value);
-              setState(() => _smoothing = value);
-            },
-            onPredictionChanged: (value) {
-              core.setPrediction(on_: value && !_ink.enabled);
-              _ink.setPrediction(value);
-              setState(() => _prediction = value);
-            },
-            onInkChanged: (value) {
-              _inkWanted = value;
-              _syncInk();
-            },
-            onExport: () async {
-              try {
-                await _records.export();
-              } catch (error, stack) {
-                developer.log('Record export failed', error: error, stackTrace: stack);
-              }
-            },
-          ),
-          Divider(height: 1, color: BrandTokens.of(context).line),
-          KeyedSubtree(key: _bookmarksKey, child: bookmarksSection(
-            canViewBack: core.canViewBack(),
-            loadBookmarks: core.bookmarks,
-            nameFocus: _bookmarkNameFocus,
-            onSaveBookmark: (name) {
-              final error = core.saveBookmark(name: name);
-              if (error == null) {
-                _autosave?.edited();
-                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-              }
-              return error;
-            },
-            onRenameBookmark: (index, newName) {
-              final error = core.renameBookmark(index: index, newName: newName);
-              if (error == null) {
-                _autosave?.edited();
-                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-              }
-              return error;
-            },
-            onDeleteBookmark: (index) {
-              if (core.deleteBookmark(index: index)) {
-                _autosave?.edited();
-                if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-              }
-            },
-            onJumpBookmark: _jumpBookmark,
-            onFitAll: _handleFitAll,
-            onViewBack: _handleViewBack,
-            onHome: _handleHome,
-          )),
-        ]);
+        return canvasViewSection(
+          toolPosition: toolPosition,
+          hasPositionOverride: _hasPerCanvasOverride,
+          smoothing: _smoothing,
+          prediction: _prediction,
+          showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
+          inkWanted: _inkWanted,
+          minimapVisible: _settings.minimapVisible,
+          lockZoom: _lockZoom,
+          lockPan: _lockPan,
+          onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+          onLockZoomChanged: _setLockZoom,
+          onLockPanChanged: _setLockPan,
+          onSelectToolPosition: _setCanvasToolPosition,
+          onResetToolPosition: _resetCanvasToolPosition,
+          onSmoothingChanged: (value) {
+            core.setSmoothing(strength: value);
+            setState(() => _smoothing = value);
+          },
+          onPredictionChanged: (value) {
+            core.setPrediction(on_: value && !_ink.enabled);
+            _ink.setPrediction(value);
+            setState(() => _prediction = value);
+          },
+          onInkChanged: (value) {
+            setState(() => _inkWanted = value);
+            _syncInk();
+          },
+          onExport: () async {
+            try {
+              await _records.export();
+            } catch (error, stack) {
+              developer.log('Record export failed', error: error, stackTrace: stack);
+            }
+          },
+        );
+      case InspectorSection.bookmarks:
+        return bookmarksSection(
+          loadBookmarks: core.bookmarks,
+          nameFocus: _bookmarkNameFocus,
+          onSaveBookmark: (name) {
+            final error = core.saveBookmark(name: name);
+            if (error == null) {
+              _autosave?.edited();
+              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+            }
+            return error;
+          },
+          onRenameBookmark: (index, newName) {
+            final error = core.renameBookmark(index: index, newName: newName);
+            if (error == null) {
+              _autosave?.edited();
+              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+            }
+            return error;
+          },
+          onDeleteBookmark: (index) {
+            if (core.deleteBookmark(index: index)) {
+              _autosave?.edited();
+              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+            }
+          },
+          onJumpBookmark: _jumpBookmark,
+        );
     }
   }
 
@@ -1311,15 +1289,6 @@ class _CanvasScreenState extends State<CanvasScreen>
         CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _addBookmark),
         CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
           run: () => unawaited(_setMinimapVisible(!_settings.minimapVisible))),
-        CommandItem(kind: CommandKind.command, label: 'Toggle Infinite zoom', keywords: const ['zoom', 'infinite', 'deep'],
-          run: () {
-            final error = core.setInfiniteZoom(enable: !core.canvasSpaceInfo().infiniteZoom);
-            if (error != null) {
-              _openInspector(InspectorSection.paper);
-            } else {
-              _onSpaceMutated();
-            }
-          }),
         CommandItem(kind: CommandKind.command, label: 'Lock zoom', keywords: const ['lock'], run: () => _setLockZoom(!_lockZoom)),
         CommandItem(kind: CommandKind.command, label: 'Lock pan', keywords: const ['lock'], run: () => _setLockPan(!_lockPan)),
         CommandItem(kind: CommandKind.command, label: 'Canvas settings', keywords: const ['inspector', 'options'],
@@ -1342,8 +1311,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     ));
   }
 
-  void _openCanvasOptions() => _openInspector(InspectorSection.paper);
-
   void _openPagesPanel() => _openInspector(InspectorSection.pages);
 
   void _handleViewBack() => _runNavigation(core.viewBack);
@@ -1353,12 +1320,18 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _addBookmark() => _showBookmarks(focusName: true);
 
   void _showBookmarks({bool focusName = false}) {
-    _openInspector(InspectorSection.view);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _bookmarksKey.currentContext;
-      if (target != null && target.mounted) unawaited(Scrollable.ensureVisible(target));
-      if (focusName) _bookmarkNameFocus.requestFocus();
-    });
+    _openInspector(InspectorSection.bookmarks);
+    if (focusName) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _inspector == InspectorSection.bookmarks) {
+          _bookmarkNameFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  void _zoomFromMenu(double factor) {
+    if (!_lockZoom) _runNavigation(() => core.zoomStep(factor: factor));
   }
 
   Future<void> _setMinimapVisible(bool visible) async {
@@ -2323,6 +2296,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               activePage: _activePageIndex,
               canViewBack: core.canViewBack(),
               minimapOpen: _settings.minimapVisible,
+              zoomLocked: _lockZoom,
               labelsOnLeft: !gaugeOnLeft,
               onJumpBookmark: _jumpBookmark,
               onPage: (page) => _runNavigation(() => core.jumpToPage(index: page, fitMode: 0)),
@@ -2330,6 +2304,8 @@ class _CanvasScreenState extends State<CanvasScreen>
               onAddBookmark: _addBookmark,
               onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
               onAction: (action) => switch (action) {
+                GaugeAction.zoomIn => _zoomFromMenu(1.5),
+                GaugeAction.zoomOut => _zoomFromMenu(1 / 1.5),
                 GaugeAction.home => _handleHome(),
                 GaugeAction.fitAll => _handleFitAll(),
                 GaugeAction.viewBack => _handleViewBack(),

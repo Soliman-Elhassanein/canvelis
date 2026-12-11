@@ -57,7 +57,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   late core.CanvasSpaceInfo _info;
   late core.PaperSpecOut _paper;
   bool _applyAllPages = false;
-  String? _infiniteZoomError;
   String? _paperImageError;
   bool _pickingPaperImage = false;
   String? _paperFileName;
@@ -91,17 +90,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
       _paper = pages[idx].paper;
     } else {
       _paper = _info.defaultPaper;
-    }
-  }
-
-  void _toggleInfiniteZoom(bool enable) {
-    final err = core.setInfiniteZoom(enable: enable);
-    setState(() {
-      _infiniteZoomError = err;
-      _info = core.canvasSpaceInfo();
-    });
-    if (err == null) {
-      widget.onMutated();
     }
   }
 
@@ -268,73 +256,20 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Padding(
-                        padding: EdgeInsets.only(top: 2),
-                        child: Icon(Icons.lock_outline, size: 18, color: BrandTokens.of(context).graphite),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isPages ? 'Space: Pages' : 'Space: Infinite space',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: BrandTokens.of(context).ink,
-                              ),
-                            ),
-                            if (isPages) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                'Size: ${describePageDimensions(_info.pageWidthMm, _info.pageHeightMm)}',
-                                style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
-                              ),
-                            ],
-                            const SizedBox(height: 2),
-                            Text(
-                              'Fixed when this canvas was created.',
-                              style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
-                            ),
-                          ],
-                        ),
-                      ),
+                      Expanded(child: _CanvasFact(
+                        label: 'Canvas space',
+                        value: isPages
+                            ? describePageDimensions(_info.pageWidthMm, _info.pageHeightMm)
+                            : 'Infinite space',
+                      )),
+                      const SizedBox(width: 12),
+                      Expanded(child: _CanvasFact(
+                        label: 'Zoom range',
+                        value: _info.infiniteZoom ? 'Infinite' : '1/10× to 16×',
+                      )),
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const ValueKey('infinite-zoom-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    'Infinite zoom',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
-                  ),
-                  subtitle: Text(
-                    'Off uses 1/10× to 16× zoom. On unlocks unlimited zoom.',
-                    style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
-                  ),
-                  activeThumbColor: BrandTokens.of(context).ink,
-                  value: _info.infiniteZoom,
-                  onChanged: _toggleInfiniteZoom,
-                ),
-                if (_infiniteZoomError != null) ...[
-                  Container(
-                    key: const ValueKey('infinite-zoom-blocked-banner'),
-                    padding: const EdgeInsets.all(10),
-                    margin: const EdgeInsets.only(bottom: 8),
-                    decoration: BoxDecoration(
-                      color: BrandTokens.of(context).desk,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: BrandTokens.of(context).danger),
-                    ),
-                    child: Text(
-                      _infiniteZoomError!,
-                      style: TextStyle(fontSize: 13, color: BrandTokens.of(context).danger),
-                    ),
-                  ),
-                ],
                 Divider(height: 20, color: BrandTokens.of(context).line),
                 if (isPages && _info.pageCount > 1) ...[
                   Row(
@@ -410,3 +345,21 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   );
 }
 
+
+class _CanvasFact extends StatelessWidget {
+  const _CanvasFact({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 12, color: tokens.graphite)),
+        Text(value, style: TextStyle(fontWeight: FontWeight.w600, color: tokens.ink)),
+      ],
+    );
+  }
+}

@@ -572,48 +572,15 @@ void main() {
     expect(core.canUndo(), isFalse);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
-    expect(find.text('Space: Pages'), findsOneWidget);
+    expect(find.text('Canvas space'), findsOneWidget);
     expect(find.textContaining('A4 Portrait'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _pumpFrames(tester);
-    expect(core.canvasSpaceInfo().infiniteZoom, isTrue);
-
-    await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
-
-    for (var i = 0; i < 16; i++) {
-      core.zoomAt(x: 590, y: 410, factor: 2.0);
-    }
-    await _pumpFrames(tester);
-    final deepStroke = await tester.startGesture(const Offset(560, 410), kind: PointerDeviceKind.mouse);
-    await deepStroke.moveTo(const Offset(620, 410));
-    await deepStroke.up();
-    await _pumpFrames(tester);
-
-    await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('infinite-zoom-switch')));
-
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _pumpFrames(tester);
-    expect(find.byKey(const ValueKey('infinite-zoom-blocked-banner')), findsOneWidget);
-    expect(core.canvasSpaceInfo().infiniteZoom, isTrue);
-    await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
-
-    await tester.tap(find.byTooltip('Undo'));
-    await _pumpFrames(tester);
-    await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('infinite-zoom-switch')));
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _pumpFrames(tester);
+    expect(find.text('Zoom range'), findsOneWidget);
+    expect(find.text('1/10× to 16×'), findsOneWidget);
+    expect(find.byKey(const ValueKey('infinite-zoom-switch')), findsNothing);
     expect(core.canvasSpaceInfo().infiniteZoom, isFalse);
     await tester.tap(find.byTooltip('Close'));
     await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
@@ -848,7 +815,7 @@ void main() {
       await tester.tap(find.byTooltip('More'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
+      await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byKey(const ValueKey('locked-structure-card')), findsOneWidget);
