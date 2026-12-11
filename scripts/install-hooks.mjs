@@ -16,5 +16,5 @@ if (result.error) {
   process.exitCode = result.status ?? 1;
 } else {
   console.log(`Configured git core.hooksPath=.githooks for ${repoRoot}`);
-  console.log('Active hooks: pre-commit and pre-merge-commit (refuse production and staging), commit-msg (attribution check), pre-push (refuses production and staging, then local gates).');
+  console.log('Active hooks: pre-commit and pre-merge-commit (refuse main), commit-msg (attribution check), pre-push (refuses main, then local gates).');
 }

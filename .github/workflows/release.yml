@@ -1,9 +1,5 @@
 name: Release
 
-# Run it from Actions > Release > Run workflow, on production, with a version such as 0.1.0.
-# It builds every download and attaches them to a draft release, which a developer reviews,
-# writes notes for and publishes. Pull requests that change the release setup build without
-# releasing, to prove the builds still work.
 on:
   workflow_dispatch:
     inputs:
@@ -119,10 +115,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Releases come from production only
-        if: github.ref != 'refs/heads/production'
+      - name: Releases come from main only
+        if: github.ref != 'refs/heads/main'
         run: |
-          echo "This run is on $GITHUB_REF. Fix: run the Release workflow on production."
+          echo "This run is on $GITHUB_REF. Fix: run the Release workflow on main."
           exit 1
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

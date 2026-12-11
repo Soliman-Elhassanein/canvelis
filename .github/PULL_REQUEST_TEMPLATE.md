@@ -10,5 +10,5 @@
 
 ## Checklist
 
-- [ ] Targets `staging` (only `staging` may open a pull request into `production`)
+- [ ] Targets `main`
 - [ ] `node scripts/gates.mjs` passed locally

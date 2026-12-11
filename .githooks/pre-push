@@ -3,10 +3,10 @@ set -eu
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
-    refs/heads/production|refs/heads/staging)
+    refs/heads/main)
       echo "Refusing push to '${remote_ref#refs/heads/}'." >&2
-      echo "Rule: production and staging change only through pull requests." >&2
-      echo "Fix: push a work branch, then open a pull request into staging." >&2
+      echo "Rule: main changes only through pull requests." >&2
+      echo "Fix: push a work branch, then open a pull request into main." >&2
       exit 1
       ;;
   esac
