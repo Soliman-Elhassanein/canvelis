@@ -80,7 +80,7 @@ void main() {
   testWidgets('Pages canvases get Paper, Pages, View and Cover; paper changes apply at once', (tester) async {
     await open(tester, const Size(1440, 900), pages: true);
     await openInspector(tester);
-    for (final s in InspectorSection.values) {
+    for (final s in [InspectorSection.paper, InspectorSection.pages, InspectorSection.view, InspectorSection.cover]) {
       expect(find.byKey(ValueKey('inspector-section-${s.name}')), findsOneWidget);
     }
     await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
@@ -108,10 +108,9 @@ void main() {
 
   testWidgets('typing a bookmark name edits the text, not the canvas', (tester) async {
     await open(tester, const Size(1440, 900));
-    await openInspector(tester);
+    await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
+    await tester.pump(const Duration(milliseconds: 250));
     final field = find.byKey(const ValueKey('bookmark-name-field'));
-    await tester.ensureVisible(field);
-    await tester.tap(field);
     await tester.pump();
     await tester.enterText(field, 'Intro');
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
@@ -139,7 +138,7 @@ void main() {
     expect(find.byKey(const ValueKey('page-item-1')), findsNothing);
   });
 
-  testWidgets("the gauge's Add bookmark opens View with the cursor in the name field", (tester) async {
+  testWidgets("the gauge's Add bookmark opens Bookmarks with the cursor in the name field", (tester) async {
     await open(tester, const Size(1440, 900));
     await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
     await tester.pump();

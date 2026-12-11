@@ -16,6 +16,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+Finder _recent(Finder matching) => find.descendant(
+  of: find.byKey(const ValueKey('desk-recent-row')),
+  matching: matching,
+);
+
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 25));
@@ -147,10 +152,12 @@ void main() {
     expect(core.canUndo(), isFalse);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('tile-page-badge')));
-    expect(find.byKey(const ValueKey('tile-page-badge')), findsOneWidget);
+    await _pumpUntilFound(tester, _recent(find.byKey(const ValueKey('tile-page-badge'))));
+    expect(_recent(find.byKey(const ValueKey('tile-page-badge'))), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
+    final setup = find.byKey(const ValueKey('new-canvas-setup-button')).hitTestable();
+    await _pumpUntilFound(tester, setup);
+    await tester.tap(setup);
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
 
     await tester.enterText(find.byKey(const ValueKey('setup-title-field')), 'Studio Notes');
@@ -204,9 +211,9 @@ void main() {
     expect(core.canUndo(), isTrue);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.text('Studio Notes'));
+    await _pumpUntilFound(tester, _recent(find.text('Studio Notes')));
     await _settle(tester);
-    await tester.tap(find.text('Studio Notes'));
+    await tester.tap(_recent(find.text('Studio Notes')));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _settle(tester);
 
@@ -218,47 +225,15 @@ void main() {
     expect(reopened.defaultPaper.paperColor, 0xFF23262E);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
-    expect(find.text('Space: Pages'), findsOneWidget);
+    expect(find.text('Canvas space'), findsOneWidget);
     expect(find.textContaining('A3 Landscape'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _settle(tester);
-    expect(core.canvasSpaceInfo().infiniteZoom, isTrue);
-    await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
-
-    for (var i = 0; i < 16; i++) {
-      core.zoomAt(x: 590, y: 410, factor: 2.0);
-    }
-    await _settle(tester);
-    final deepReadout = core.zoomReadout();
-    expect(deepReadout.contains('%'), isFalse);
-    expect(deepReadout.contains('×'), isTrue);
-
-    await _drawStroke(tester, const Offset(560, 410), const Offset(620, 410));
-
-    await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('infinite-zoom-switch')));
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _settle(tester);
-    expect(find.byKey(const ValueKey('infinite-zoom-blocked-banner')), findsOneWidget);
-    expect(core.canvasSpaceInfo().infiniteZoom, isTrue);
-    await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
-
-    await tester.tap(find.byTooltip('Undo'));
-    await _settle(tester);
-    await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('infinite-zoom-switch')));
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _settle(tester);
+    expect(find.text('Zoom range'), findsOneWidget);
+    expect(find.text('1/10× to 16×'), findsOneWidget);
+    expect(find.byKey(const ValueKey('infinite-zoom-switch')), findsNothing);
     expect(core.canvasSpaceInfo().infiniteZoom, isFalse);
     await tester.tap(find.byTooltip('Close'));
     await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
@@ -278,8 +253,8 @@ void main() {
     await _pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('paper-scope-current')));
     await tester.tap(find.byKey(const ValueKey('paper-scope-current')));
     await tester.tap(find.text('Lined'));
@@ -330,9 +305,11 @@ void main() {
     await _settle(tester);
     expect(find.text('2 / 2'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-fit-width')));
-    await tester.tap(find.byKey(const ValueKey('more-fit-width')));
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    final fitWidth = find.text('Fit width').hitTestable();
+    await _pumpUntilFound(tester, fitWidth);
+    await tester.tap(fitWidth);
+    await _pumpUntilGone(tester, find.text('Fit width'));
     await _settle(tester);
 
     core.jumpToPage(index: 1, fitMode: 1);
@@ -352,11 +329,11 @@ void main() {
     expect(core.listPages().length, 2);
 
     final commitPull = await tester.startGesture(
-      const Offset(590, 720),
+      const Offset(590, 620),
       kind: PointerDeviceKind.mouse,
       buttons: kMiddleMouseButton,
     );
-    await commitPull.moveBy(const Offset(0, -160));
+    await commitPull.moveBy(const Offset(0, -180));
     await _settle(tester);
     expect(find.text('Release to add page'), findsOneWidget);
     await commitPull.up();
@@ -391,12 +368,18 @@ void main() {
     ));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('new-canvas-setup-button')));
 
-    await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
+    final setup = find.byKey(const ValueKey('new-canvas-setup-button')).hitTestable();
+    await _pumpUntilFound(tester, setup);
+    await tester.tap(setup);
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
     await tester.enterText(find.byKey(const ValueKey('setup-title-field')), 'Endless Dotted');
     await tester.tap(find.byKey(const ValueKey('setup-space-infinite')));
     await _settle(tester);
     await tester.tap(find.text('Dotted'));
+    await _settle(tester);
+    final infiniteZoom = find.byKey(const ValueKey('setup-infinite-zoom-switch'));
+    await tester.ensureVisible(infiniteZoom);
+    await tester.tap(infiniteZoom);
     await _settle(tester);
     await tester.tap(find.byKey(const ValueKey('setup-create-button')));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
@@ -414,21 +397,13 @@ void main() {
     await infPull.up();
     await _settle(tester);
 
-    for (var i = 0; i < 8; i++) {
-      core.zoomAt(x: 590, y: 410, factor: 0.25);
-    }
-    await _settle(tester);
-    final clampedReadout = core.zoomReadout();
-    expect(clampedReadout.contains('%'), isFalse);
-    expect(clampedReadout.contains('×'), isTrue);
-
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-    await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('infinite-zoom-switch')));
-    expect(find.text('Space: Infinite space'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('infinite-zoom-switch')));
-    await _settle(tester);
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
+    await _pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
+    expect(find.text('Infinite space'), findsOneWidget);
+    expect(find.text('Infinite'), findsOneWidget);
+    expect(core.canvasSpaceInfo().infiniteZoom, isTrue);
     await tester.tap(find.byTooltip('Close'));
     await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
 
@@ -458,10 +433,11 @@ void main() {
     expect(inPattern.fineAlpha, inInclusiveRange(0.0, 1.0));
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('tile-infinite-badge')));
-    expect(find.byKey(const ValueKey('tile-infinite-badge')), findsOneWidget);
+    await _pumpUntilFound(tester, _recent(find.byKey(const ValueKey('tile-infinite-badge'))));
+    expect(_recent(find.byKey(const ValueKey('tile-infinite-badge'))), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
+    await _pumpUntilFound(tester, setup);
+    await tester.tap(setup);
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-space-pages')));
     await tester.tap(find.byKey(const ValueKey('setup-space-pages')));
     await _settle(tester);
@@ -498,8 +474,8 @@ void main() {
       await _pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
 
       await tester.tap(find.byTooltip('More'));
-      await _pumpUntilFound(tester, find.byKey(const ValueKey('more-canvas-options')));
-      await tester.tap(find.byKey(const ValueKey('more-canvas-options')));
+      await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+      await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
       await _pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
       await _settle(tester);
       await tester.tap(find.byTooltip('Close'));

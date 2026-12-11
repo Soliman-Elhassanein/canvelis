@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 
-enum InspectorSection { paper, pages, view, cover }
+enum InspectorSection { paper, pages, view, cover, bookmarks }
 
 /// Canvas settings in one panel with no dark overlay, so changes show on the canvas as you pick:
 /// a side panel on wide windows, a bottom sheet on narrow ones that drags between 60% and full
@@ -34,6 +34,7 @@ class Inspector extends StatefulWidget {
     InspectorSection.pages => 'Pages',
     InspectorSection.view => 'View',
     InspectorSection.cover => 'Cover',
+    InspectorSection.bookmarks => 'Bookmarks',
   };
 
   @override
@@ -68,17 +69,19 @@ class _InspectorState extends State<Inspector> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final section = _sections.contains(widget.section) ? widget.section : InspectorSection.paper;
+    final bookmarks = widget.section == InspectorSection.bookmarks;
+    final section = bookmarks || _sections.contains(widget.section) ? widget.section : InspectorSection.paper;
+    final title = bookmarks ? 'Bookmarks' : 'Canvas';
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 8, 4),
       child: Row(children: [
         Expanded(
-          child: Text('Canvas', style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
+          child: Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
         ),
         IconButton(
           tooltip: 'Close',
           style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
-          icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close canvas settings'),
+          icon: Icon(Icons.close, color: t.ink, semanticLabel: bookmarks ? 'Close bookmarks' : 'Close canvas settings'),
           onPressed: widget.onClose,
         ),
       ]),
@@ -183,7 +186,7 @@ class _InspectorState extends State<Inspector> {
               ),
             ),
           header,
-          tabs,
+          if (!bookmarks) tabs,
           Divider(height: 1, color: t.line),
           body,
         ]),

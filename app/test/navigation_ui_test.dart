@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 
 class _RecordingSink implements InputSink {
   int draws = 0;
@@ -359,6 +360,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('No bookmarks yet.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('inspector-body-bookmarks')), findsOneWidget);
+    expect(find.byKey(const ValueKey('inspector-section-view')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
     await tester.pump();
@@ -427,7 +430,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const ValueKey('inspector')), findsOneWidget);
-    expect(find.byKey(const ValueKey('inspector-body-view')), findsOneWidget);
+    final view = find.byKey(const ValueKey('inspector-body-view'));
+    expect(view, findsOneWidget);
+    expect(find.descendant(of: view, matching: find.text('Fit everything')), findsNothing);
+    expect(find.descendant(of: view, matching: find.byKey(const ValueKey('bookmark-name-field'))), findsNothing);
 
     await tester.tap(find.text('Lock zoom'));
     await tester.pump();
@@ -455,6 +461,15 @@ void main() {
     ));
     await tester.pump();
     expect(core.zoomReadout(), beforeWheel);
+
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final zoomIn = find.widgetWithText(PopupMenuItem<GaugeAction>, 'Zoom in');
+    expect(tester.widget<PopupMenuItem<GaugeAction>>(zoomIn).enabled, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     await tester.tap(find.text('Unlock'));
     await tester.pump();

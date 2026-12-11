@@ -1643,27 +1643,39 @@ impl Core {
     }
 
     pub fn zoom_at(&mut self, x: f64, y: f64, factor: f64) {
+        self.zoom_view(x, y, factor, false);
+    }
+
+    pub fn zoom_step(&mut self, factor: f64) -> bool {
+        self.zoom_view(self.viewport[0] / 2.0, self.viewport[1] / 2.0, factor, true)
+    }
+
+    fn zoom_view(&mut self, x: f64, y: f64, factor: f64, keep_history: bool) -> bool {
         if self.selecting.is_some() || !factor.is_finite() || factor <= 0.0 {
-            return;
+            return false;
         }
         self.needs_initial_fit = false;
         let effective_factor = if !self.infinite_zoom {
             let (min_mag, max_mag) = self.normal_zoom_bounds();
             let cur_mag = cell_scale(0, self.camera.view_level, self.camera.zoom);
             if !cur_mag.is_finite() || cur_mag <= 0.0 {
-                return;
+                return false;
             }
             let target_mag = (cur_mag * factor).clamp(min_mag, max_mag);
             let clamped = target_mag / cur_mag;
             if (clamped - 1.0).abs() <= 1e-12 {
-                return;
+                return false;
             }
             clamped
         } else {
             factor
         };
+        if keep_history {
+            self.push_view_history();
+        }
         self.camera.zoom_at(x, y, effective_factor, self.viewport[0], self.viewport[1]);
         self.bump_nav();
+        true
     }
 
     pub fn navigation_revision(&self) -> u64 {
@@ -3086,6 +3098,9 @@ pub fn cancel_stroke() { core().lock().unwrap().cancel_stroke(); }
 pub fn pan(dx: f64, dy: f64) { core().lock().unwrap().pan(dx, dy); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_at(x: f64, y: f64, factor: f64) { core().lock().unwrap().zoom_at(x, y, factor); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn zoom_step(factor: f64) -> bool { core().lock().unwrap().zoom_step(factor) }
 #[flutter_rust_bridge::frb(sync)]
 pub fn home() { core().lock().unwrap().home(); }
 #[flutter_rust_bridge::frb(sync)]

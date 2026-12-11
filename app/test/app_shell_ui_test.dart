@@ -354,7 +354,10 @@ void main() {
 
     await tester.tap(find.byTooltip('More'));
     await _pumpRealIo(tester);
-    await tester.tap(find.text('Bottom'));
+    await tester.tap(find.byKey(const ValueKey('canvas-tool-position')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Bottom').last);
     await _pumpRealIo(tester);
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
@@ -389,6 +392,21 @@ void main() {
     await tester.pump();
 
     String marker() => tester.widget<DepthGauge>(find.byType(DepthGauge)).readout;
+    expect(marker(), '1×');
+
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Zoom in'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(marker(), '1.5×');
+    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Previous view'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(marker(), '1×');
 
     final center = tester.getCenter(find.byType(CanvasScreen));
