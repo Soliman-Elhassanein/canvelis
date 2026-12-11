@@ -2,9 +2,9 @@ name: Gates
 
 on:
   pull_request:
-    branches: [staging, production]
+    branches: [main]
   push:
-    branches: [staging, production]
+    branches: [main]
 
 permissions:
   contents: read

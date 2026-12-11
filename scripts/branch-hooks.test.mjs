@@ -24,8 +24,7 @@ function setup(t) {
   ok('config', 'user.name', 'Test');
   ok('config', 'user.email', 'test@example.invalid');
   ok('commit', '-q', '--allow-empty', '-m', 'Start');
-  ok('branch', 'staging');
-  ok('branch', 'production');
+  ok('branch', 'main');
   ok('init', '-q', '--bare', '../remote.git');
   ok('remote', 'add', 'origin', '../remote.git');
   const hooks = path.join(repo, '.githooks');
@@ -40,20 +39,18 @@ function setup(t) {
   return { git, ok };
 }
 
-for (const branch of ['production', 'staging']) {
-  test(`${branch} refuses direct commits, merges and pushes`, (t) => {
-    const { git, ok } = setup(t);
-    ok('commit', '-q', '--allow-empty', '-m', 'Work');
-    ok('switch', '-q', branch);
-    assert.match(git('commit', '--allow-empty', '-m', 'Direct').stderr, /Refusing commit/);
-    assert.match(git('merge', '--no-ff', '--no-edit', 'work').stderr, /Refusing commit/);
-    assert.equal(ok('rev-list', '--count', branch).stdout.trim(), '1');
-    for (const refspec of [`work:${branch}`, `:${branch}`]) {
-      ok('push', '-q', '--no-verify', '-f', 'origin', `production:${branch}`);
-      assert.match(git('push', 'origin', refspec).stderr, /Refusing push/);
-    }
-  });
-}
+test('main refuses direct commits, merges and pushes', (t) => {
+  const { git, ok } = setup(t);
+  ok('commit', '-q', '--allow-empty', '-m', 'Work');
+  ok('switch', '-q', 'main');
+  assert.match(git('commit', '--allow-empty', '-m', 'Direct').stderr, /Refusing commit/);
+  assert.match(git('merge', '--no-ff', '--no-edit', 'work').stderr, /Refusing commit/);
+  assert.equal(ok('rev-list', '--count', 'main').stdout.trim(), '1');
+  for (const refspec of ['work:main', ':main']) {
+    ok('push', '-q', '--no-verify', '-f', 'origin', 'main:main');
+    assert.match(git('push', 'origin', refspec).stderr, /Refusing push/);
+  }
+});
 
 test('work branches allow commits, merges and pushes', (t) => {
   const { ok } = setup(t);
