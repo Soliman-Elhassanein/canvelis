@@ -306,8 +306,10 @@ void main() {
     expect(find.text('2 / 2'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await _pumpUntilFound(tester, find.text('Fit width'));
-    await tester.tap(find.text('Fit width'));
+    final fitWidth = find.text('Fit width').hitTestable();
+    await _pumpUntilFound(tester, fitWidth);
+    await tester.tap(fitWidth);
+    await _pumpUntilGone(tester, find.text('Fit width'));
     await _settle(tester);
 
     core.jumpToPage(index: 1, fitMode: 1);
