@@ -329,11 +329,11 @@ void main() {
     expect(core.listPages().length, 2);
 
     final commitPull = await tester.startGesture(
-      const Offset(590, 720),
+      const Offset(590, 620),
       kind: PointerDeviceKind.mouse,
       buttons: kMiddleMouseButton,
     );
-    await commitPull.moveBy(const Offset(0, -160));
+    await commitPull.moveBy(const Offset(0, -180));
     await _settle(tester);
     expect(find.text('Release to add page'), findsOneWidget);
     await commitPull.up();
