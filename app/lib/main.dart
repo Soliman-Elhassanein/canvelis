@@ -2029,8 +2029,9 @@ class _CanvasScreenState extends State<CanvasScreen>
         final leftSafe = pad.left + 8;
         final rightSafe = pad.right + 8;
         final bottomSafe = pad.bottom + 8;
-        final topDockTop = topSafe + 62;
         final toolPosition = _effectiveToolPosition(viewport.width);
+        final topDockTop = topSafe + CanvasTopBar.actionSize +
+            (toolPosition == ToolPosition.top ? 8 : 14);
         final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
         final dock = _quietLayer(_styleRegion(CanvasDock(

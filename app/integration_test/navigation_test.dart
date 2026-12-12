@@ -160,6 +160,11 @@ void main() {
     await tester.tap(find.text('Use default'));
     await _settle(tester);
     expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.bottom);
+    await tester.tap(position);
+    await _settle(tester);
+    await tester.tap(find.text('Top').last);
+    await _settle(tester);
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.top);
     await tester.tap(find.text('Lock zoom'));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(find.text('Lock pan'));
@@ -189,6 +194,9 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Canvas at $size');
 
       final dockRect = tester.getRect(find.byType(CanvasDock));
+      final headerBottom = tester.getRect(find.byTooltip('More')).bottom;
+      expect(dockRect.top - headerBottom, 8, reason: 'Top dock gap at $size');
+      expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: 'Pen at $size');
       final mmCardRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
       expect(mmCardRect.overlaps(dockRect), isFalse, reason: 'Overlap at $size');
       expect(mmCardRect.right <= size.width && mmCardRect.bottom <= size.height, isTrue);

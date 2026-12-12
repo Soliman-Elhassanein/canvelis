@@ -19,6 +19,8 @@ class CanvasTopBar extends StatelessWidget {
     this.cardKey,
   });
 
+  static const actionSize = 48.0;
+
   final String title;
   final VoidCallback? onBack;
   final VoidCallback onMore;
@@ -36,7 +38,7 @@ class CanvasTopBar extends StatelessWidget {
       shape: StadiumBorder(side: BorderSide(color: t.line)),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: child),
     );
-    final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48));
+    final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size.square(actionSize));
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
