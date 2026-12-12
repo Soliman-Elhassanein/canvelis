@@ -529,6 +529,29 @@ class _CanvelisAppState extends State<CanvelisApp> {
     await _openCanvasPath(picked);
   }
 
+  Future<void> _renameActiveCanvas() async {
+    final session = _activeSession;
+    final title = _activeTitle;
+    final navContext = _navigatorKey.currentContext;
+    if (session == null || title == null || navContext == null) return;
+
+    await showRenameCanvasDialog(
+      context: navContext,
+      initialName: title,
+      onRename: (name) async {
+        final result = await session.rename(CanvasFolder.withCanvasExtension(name));
+        final path = session.path;
+        if (result.status == core.RenameStatus.ok && path != null &&
+            mounted && identical(_activeSession, session)) {
+          final updatedTitle = CanvasFolder.stripCanvasExtension(path.split(Platform.pathSeparator).last);
+          setState(() => _activeTitle = updatedTitle);
+          _rememberRecent(path, _activeCanvasIdHex);
+        }
+        return result;
+      },
+    );
+  }
+
   void _closeActiveCanvas() {
     setState(() {
       _activeSession = null;
@@ -556,6 +579,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         canvasIdHex: _activeCanvasIdHex,
         settings: _settings,
         onBack: _closeActiveCanvas,
+        onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
         onUpdateSettings: _updateSettings,
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
@@ -594,8 +618,12 @@ class _CanvelisAppState extends State<CanvelisApp> {
     final root = _settings.canvasFolder;
     if (root == null || idHex == null) return;
     final prefix = root.endsWith(Platform.pathSeparator) ? root : '$root${Platform.pathSeparator}';
-    if (!path.startsWith(prefix) || path.length == prefix.length) return;
-    final relative = path.substring(prefix.length);
+    final relative = path.startsWith(prefix)
+        ? path.substring(prefix.length)
+        : platform.isLinuxCanvasFileSupported
+            ? CanvasFolder.relativePathFrom(CanvasFolder.resolveDir(root), path)
+            : '';
+    if (relative.isEmpty) return;
     final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
     unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {
       developer.log('Saving the recent list failed', error: error, stackTrace: stack);
@@ -662,6 +690,7 @@ class CanvasScreen extends StatefulWidget {
     this.canvasIdHex,
     this.settings,
     this.onBack,
+    this.onRename,
     this.onUpdateSettings,
     this.onOpenPath,
     this.pickImageFile,
@@ -675,6 +704,7 @@ class CanvasScreen extends StatefulWidget {
   final String? canvasIdHex;
   final DeviceSettings? settings;
   final VoidCallback? onBack;
+  final VoidCallback? onRename;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
 
   /// Opens another canvas by path, from the command bar.
@@ -2205,6 +2235,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               cardKey: _toolbar,
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
+              onRename: widget.onRename,
               onMore: () => _openInspector(InspectorSection.view),
             )),
           ),

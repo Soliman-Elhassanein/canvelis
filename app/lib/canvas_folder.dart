@@ -165,6 +165,8 @@ class CanvasFolder {
 
   static bool isCanvasFileName(String name) => name.toLowerCase().endsWith('.cnvl');
 
+  static String withCanvasExtension(String name) => isCanvasFileName(name) ? name : '$name.cnvl';
+
   static String stripCanvasExtension(String name) =>
       isCanvasFileName(name) ? name.substring(0, name.length - 5) : name;
 
@@ -486,8 +488,7 @@ class CanvasFolder {
     if (!isValidEntryName(newBaseName)) {
       return const core.RenameFileOut(status: core.RenameStatus.invalid);
     }
-    final trimmed = newBaseName.trim();
-    final fileName = isCanvasFileName(trimmed) ? trimmed : '$trimmed.cnvl';
+    final fileName = withCanvasExtension(newBaseName.trim());
     if (!platform.isLinuxCanvasFileSupported) {
       return const core.RenameFileOut(status: core.RenameStatus.unsupported);
     }

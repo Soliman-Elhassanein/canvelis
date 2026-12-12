@@ -16,6 +16,7 @@ class CanvasTopBar extends StatelessWidget {
     required this.title,
     required this.onMore,
     this.onBack,
+    this.onRename,
     this.cardKey,
   });
 
@@ -23,6 +24,7 @@ class CanvasTopBar extends StatelessWidget {
 
   final String title;
   final VoidCallback? onBack;
+  final VoidCallback? onRename;
   final VoidCallback onMore;
   final Key? cardKey;
 
@@ -39,6 +41,12 @@ class CanvasTopBar extends StatelessWidget {
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: child),
     );
     final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size.square(actionSize));
+    final titleLabel = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -60,12 +68,15 @@ class CanvasTopBar extends StatelessWidget {
                 Flexible(
                   child: Padding(
                     padding: EdgeInsets.only(left: onBack == null ? 16 : 2, right: 16),
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
-                    ),
+                    child: onRename == null
+                        ? titleLabel
+                        : Tooltip(
+                            message: 'Double-click to rename',
+                            child: Semantics(
+                              onTap: onRename,
+                              child: GestureDetector(onDoubleTap: onRename, child: titleLabel),
+                            ),
+                          ),
                   ),
                 ),
               ]),
