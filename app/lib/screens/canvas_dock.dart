@@ -23,6 +23,8 @@ class CanvasDock extends StatelessWidget {
     required this.onRedo,
     required this.pen,
     required this.highlighter,
+    required this.handSelected,
+    required this.onSelectHand,
     this.onHoldTool,
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
@@ -31,6 +33,8 @@ class CanvasDock extends StatelessWidget {
 
   final ToolPosition position;
   final core.Tool selectedTool;
+  final bool handSelected;
+  final VoidCallback onSelectHand;
   final (int, double) pen;
   final (int, double) highlighter;
   final core.SelectMode selectMode;
@@ -61,6 +65,9 @@ class CanvasDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final neutral = t.dockChip;
+    final padding = MediaQuery.paddingOf(context);
+    final compact = !_vertical && MediaQuery.sizeOf(context).width - padding.horizontal < 398;
+    final tipSize = compact ? 48.0 : 52.0;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == core.Tool.erasePart || selectedTool == core.Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase whole stroke';
@@ -82,17 +89,29 @@ class CanvasDock extends StatelessWidget {
           key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
           kind: kind,
           chip: chip,
-          active: active,
+          active: active && !handSelected,
+          size: tipSize,
           turns: _turns,
           tooltip: tooltip,
-          semanticLabel: active && (tool == core.Tool.draw || tool == core.Tool.highlight)
+          semanticLabel: active && !handSelected && (tool == core.Tool.draw || tool == core.Tool.highlight)
               ? '$label, tap again for color and size, hold for the ink ring'
               : label,
           onTap: () => onSelectTool(tool),
-          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && active && onHoldTool != null
+          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && active && !handSelected && onHoldTool != null
               ? (center) => onHoldTool!(tool, center)
               : null,
         ),
+      _DockTip(
+        key: const ValueKey('dock-tip-hand'),
+        kind: DockToolKind.hand,
+        chip: neutral,
+        active: handSelected,
+        size: tipSize,
+        turns: 0,
+        tooltip: 'Hand',
+        semanticLabel: 'Hand',
+        onTap: onSelectHand,
+      ),
       _vertical
           ? SizedBox(width: 30, child: Divider(height: 10, color: t.line))
           : SizedBox(height: 30, child: VerticalDivider(width: 10, color: t.line)),
@@ -110,7 +129,7 @@ class CanvasDock extends StatelessWidget {
         side: BorderSide(color: t.line),
       ),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: _vertical ? 4 : 8, vertical: _vertical ? 8 : 4),
+        padding: EdgeInsets.symmetric(horizontal: _vertical || compact ? 4 : 8, vertical: _vertical ? 8 : 4),
         child: _vertical
             ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: items))
             : SingleChildScrollView(
@@ -122,7 +141,7 @@ class CanvasDock extends StatelessWidget {
   }
 }
 
-enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle }
+enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle, hand }
 
 class _DockTip extends StatelessWidget {
   const _DockTip({
@@ -130,6 +149,7 @@ class _DockTip extends StatelessWidget {
     required this.kind,
     required this.chip,
     required this.active,
+    required this.size,
     required this.turns,
     required this.tooltip,
     required this.semanticLabel,
@@ -140,6 +160,7 @@ class _DockTip extends StatelessWidget {
   final DockToolKind kind;
   final Color chip;
   final bool active;
+  final double size;
   final int turns;
   final String tooltip;
   final String semanticLabel;
@@ -149,8 +170,8 @@ class _DockTip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tip = SizedBox(
-      width: 52,
-      height: 52,
+      width: size,
+      height: size,
       child: Stack(alignment: Alignment.center, children: [
         AnimatedContainer(
           duration: const Duration(milliseconds: 160),
@@ -161,7 +182,10 @@ class _DockTip extends StatelessWidget {
         ),
         RotatedBox(
           quarterTurns: turns,
-          child: CustomPaint(size: const Size(22, 40), painter: DockToolPainter(kind: kind, tokens: BrandTokens.of(context))),
+          child: CustomPaint(
+            size: kind == DockToolKind.hand ? const Size.square(28) : const Size(22, 40),
+            painter: DockToolPainter(kind: kind, tokens: BrandTokens.of(context)),
+          ),
         ),
       ]),
     );
@@ -225,8 +249,9 @@ class DockToolPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scale = math.min(size.width / 30, size.height / 64);
-    canvas.translate((size.width - 30 * scale) / 2, (size.height - 64 * scale) / 2);
+    final artwork = kind == DockToolKind.hand ? const Size.square(24) : const Size(30, 64);
+    final scale = math.min(size.width / artwork.width, size.height / artwork.height);
+    canvas.translate((size.width - artwork.width * scale) / 2, (size.height - artwork.height * scale) / 2);
     canvas.scale(scale);
     final body = Paint()..color = tokens.dockTool;
     final edge = Paint()
@@ -297,6 +322,32 @@ class DockToolPainter extends CustomPainter {
           canvas.drawRect(r, body);
           canvas.drawRect(r, handle);
         }
+      case DockToolKind.hand:
+        const fingertip = Radius.circular(1.4);
+        edge
+          ..strokeWidth = 1.25
+          ..strokeCap = StrokeCap.round;
+        shape(Path()
+          ..moveTo(8, 12)
+          ..lineTo(8, 5)
+          ..arcToPoint(const Offset(10.8, 5), radius: fingertip)
+          ..lineTo(10.8, 10)
+          ..lineTo(10.8, 3)
+          ..arcToPoint(const Offset(13.6, 3), radius: fingertip)
+          ..lineTo(13.6, 10)
+          ..lineTo(13.6, 4)
+          ..arcToPoint(const Offset(16.4, 4), radius: fingertip)
+          ..lineTo(16.4, 11)
+          ..lineTo(16.4, 7)
+          ..arcToPoint(const Offset(19.2, 7), radius: fingertip)
+          ..lineTo(19.2, 14.6)
+          ..relativeCubicTo(0, 4, -2.6, 7, -6.5, 7)
+          ..relativeLineTo(-0.3, 0)
+          ..relativeCubicTo(-2.5, 0, -4.3, -1.5, -5.7, -3.5)
+          ..relativeLineTo(-3.5, -5)
+          ..relativeArcToPoint(const Offset(2.1, -2.1), radius: const Radius.circular(1.5))
+          ..relativeLineTo(2.7, 2.5)
+          ..close());
     }
   }
 
