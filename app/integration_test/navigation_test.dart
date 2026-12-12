@@ -243,6 +243,17 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Expanded map at $size');
       await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
       await _pumpUntilGone(tester, find.byKey(const ValueKey('minimap-expanded-card')));
+
+      await tester.tap(find.byTooltip('More'));
+      final inspector = find.byKey(const ValueKey('inspector'));
+      await _pumpUntilFound(tester, inspector);
+      await _settle(tester);
+      final canvasPoint = Offset(size.width * 0.25, size.height * 0.2);
+      expect(tester.getRect(inspector).contains(canvasPoint), isFalse);
+      await tester.tapAt(canvasPoint,
+          kind: size.width < 1000 ? PointerDeviceKind.touch : PointerDeviceKind.mouse);
+      await _pumpUntilGone(tester, inspector);
+      expect(inspector, findsNothing, reason: 'Outside press dismisses Settings at $size');
     }
 
     await tester.tap(find.byTooltip('More'));

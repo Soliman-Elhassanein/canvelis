@@ -2219,6 +2219,14 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
+              final settingsOpen = switch (_inspector) {
+                InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
+                _ => false,
+              };
+              if (settingsOpen && event.buttons & kPrimaryButton != 0) {
+                _closeInspector();
+                return;
+              }
               _middleClick = _heldPointers.isEmpty &&
                   event.kind == PointerDeviceKind.mouse &&
                   event.buttons == kMiddleMouseButton
@@ -2261,7 +2269,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 _middleClick = null;
               }
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
-              if (_handSelected && !_heldPointers.contains(event.pointer)) return;
+              if (!_heldPointers.contains(event.pointer)) return;
               final quick = event.pointer == _quickSelectPointer;
               if (!_handSelected && !quick && _isSecondaryButton(event) && _tool != core.Tool.select) return;
               final arrival = _records.nowUs();
@@ -2281,15 +2289,11 @@ class _CanvasScreenState extends State<CanvasScreen>
                   (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop;
               if (middleClick?.pointer == event.pointer) _middleClick = null;
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
-              if (_handSelected && !held) return;
+              if (!held) return;
               if (event.pointer == _quickSelectPointer) {
                 final arrival = _records.nowUs();
                 _enqueue(event, InputKind.up, arrival);
                 _finishQuickSelect();
-                return;
-              }
-              if (!held && !_handSelected && _isSecondaryButton(event) &&
-                  _tool != core.Tool.select) {
                 return;
               }
               final arrival = _records.nowUs();
@@ -2302,15 +2306,11 @@ class _CanvasScreenState extends State<CanvasScreen>
               final held = _heldPointers.remove(event.pointer);
               if (_middleClick?.pointer == event.pointer) _middleClick = null;
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
-              if (_handSelected && !held) return;
+              if (!held) return;
               if (event.pointer == _quickSelectPointer) {
                 final arrival = _records.nowUs();
                 _enqueue(event, InputKind.cancel, arrival);
                 _finishQuickSelect();
-                return;
-              }
-              if (!held && !_handSelected && _isSecondaryButton(event) &&
-                  _tool != core.Tool.select) {
                 return;
               }
               final arrival = _records.nowUs();

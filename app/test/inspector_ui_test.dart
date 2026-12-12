@@ -46,6 +46,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
   }
 
+  for (final (device, size, point, kind) in [
+    ('desktop', const Size(1440, 900), const Offset(400, 450), PointerDeviceKind.mouse),
+    ('tablet', const Size(768, 1024), const Offset(200, 250), PointerDeviceKind.touch),
+    ('phone', const Size(375, 740), const Offset(160, 180), PointerDeviceKind.touch),
+  ]) {
+    testWidgets('$device: pressing the canvas dismisses Settings without drawing', (tester) async {
+      await open(tester, size);
+      await openInspector(tester);
+      final inspector = find.byKey(const ValueKey('inspector'));
+      expect(inspector, findsOneWidget);
+      expect(tester.getRect(inspector).contains(point), isFalse);
+      expect(core.canUndo(), isFalse);
+      final navigation = core.navigationRevision();
+
+      final dismiss = await tester.startGesture(point, kind: kind);
+      await tester.pump();
+      await dismiss.up();
+      await tester.pump();
+
+      expect(inspector, findsNothing);
+      expect(core.canUndo(), isFalse);
+      expect(core.navigationRevision(), navigation);
+
+      final stroke = await tester.startGesture(point, kind: kind);
+      await stroke.moveBy(const Offset(50, 0));
+      await stroke.up();
+      await tester.pump();
+      expect(core.canUndo(), isTrue);
+      await tester.tap(find.byTooltip('Undo'));
+      await tester.pump();
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
   testWidgets('wide: a 360–420 px side panel with no overlay; the canvas still pans', (tester) async {
     await open(tester, const Size(1440, 900));
     await openInspector(tester);
@@ -104,6 +138,9 @@ void main() {
     expect(find.byKey(const ValueKey('inspector-section-pages')), findsNothing);
     expect(find.byKey(const ValueKey('inspector-section-cover')), findsNothing);
     expect(find.byKey(const ValueKey('inspector-section-view')), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('inspector')), findsNothing);
   });
 
   testWidgets('typing a bookmark name edits the text, not the canvas', (tester) async {
