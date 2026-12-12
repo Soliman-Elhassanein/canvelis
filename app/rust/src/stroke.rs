@@ -6,6 +6,10 @@ pub const HIGHLIGHTER_WIDTH_PX: f32 = 20.0;
 pub const DEFAULT_PEN_COLOR: u32 = 0xFF20_2020;
 pub const DEFAULT_HIGHLIGHTER_COLOR: u32 = 0xFFF5_C518;
 
+/// Joins turning this much or more are round; gentler ones keep a miter within 1.08 half-widths.
+/// One degree under 45° so float error cannot leave a 45° turn mitered.
+const ROUND_JOIN_TURN: f32 = 44.0_f32.to_radians();
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushKind {
     Pen,
@@ -86,6 +90,7 @@ impl Mesh {
         }).collect();
         let mut previous = self.edges(first,
             normals[0].map(|n| n * first.width / 2.0), offset);
+        let miter_above = (ROUND_JOIN_TURN / 2.0).cos();
         for i in 1..points.len() {
             let p = points[i];
             let incoming = normals[i - 1];
@@ -95,7 +100,7 @@ impl Mesh {
                 let sum = [incoming[0] + next[0], incoming[1] + next[1]];
                 let length = sum[0].hypot(sum[1]);
                 let cosine = length / 2.0;
-                if cosine >= 0.5 {
+                if cosine > miter_above {
                     sum.map(|n| n / length * p.width / 2.0 / cosine)
                 } else {
                     outgoing = Some(next);
@@ -273,6 +278,40 @@ mod tests {
                 assert!(covers(&mesh, [0.49 * theta.cos(), 0.49 * theta.sin()]));
             }
         }
+    }
+
+    fn two_wide_turn(degrees: f32) -> (Mesh, [[f32; 2]; 3]) {
+        let angle = degrees.to_radians();
+        let line = [[-10.0, 0.0], [0.0, 0.0], [10.0 * angle.cos(), 10.0 * angle.sin()]];
+        let mut stroke = Stroke::new(CanvasPos::default(), 2.0, 1.0);
+        for (t, [x, y]) in line.into_iter().enumerate() { stroke.push(x, y, None, t as u64); }
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, None);
+        (mesh, line)
+    }
+
+    fn farthest_from_line(mesh: &Mesh, line: &[[f32; 2]]) -> f32 {
+        mesh.vertices.as_chunks::<2>().0.iter().map(|&[x, y]| {
+            line.windows(2).map(|pair| {
+                let [a, b] = [pair[0], pair[1]];
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let t = (((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0.0, 1.0);
+                (x - a[0] - t * d[0]).hypot(y - a[1] - t * d[1])
+            }).fold(f32::INFINITY, f32::min)
+        }).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn sharp_turns_stay_round_and_gentle_curves_keep_their_miter() {
+        for degrees in [45.0_f32, 60.0, 90.0, 119.0, 121.0, 170.0] {
+            let (mesh, line) = two_wide_turn(degrees);
+            let reach = farthest_from_line(&mesh, &line);
+            assert!(reach <= 1.0 + 1e-4, "a {degrees}° turn pokes {reach} half-widths out");
+        }
+        let (mesh, line) = two_wide_turn(22.5);
+        assert_eq!(mesh.indices.len(), 2 * 6 + 2 * 27, "a 22.5° turn joins without a fan");
+        let miter = 1.0 / 11.25_f32.to_radians().cos();
+        assert!((farthest_from_line(&mesh, &line) - miter).abs() < 1e-4);
     }
 
     #[test]
