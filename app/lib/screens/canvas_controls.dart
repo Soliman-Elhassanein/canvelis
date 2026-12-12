@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
@@ -124,7 +125,7 @@ String _px(double width) =>
     width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
 
 /// Color swatches, preset sizes, a fine size slider and a sample stroke for one drawing tool.
-class DrawingStylePopover extends StatelessWidget {
+class DrawingStylePopover extends StatefulWidget {
   const DrawingStylePopover({
     super.key,
     required this.presets,
@@ -138,6 +139,9 @@ class DrawingStylePopover extends StatelessWidget {
     this.onWidth,
     this.onAddColor,
     this.onMoveColor,
+    this.onMoveSize,
+    this.onAddSize,
+    this.onClose,
     this.adding = false,
     this.onAdding,
   });
@@ -147,8 +151,10 @@ class DrawingStylePopover extends StatelessWidget {
   /// Adds a picked color to the row; null hides the + button and the picker.
   final ValueChanged<int>? onAddColor;
 
-  /// Moves the color at the first index to the second; null turns off dragging.
-  final void Function(int from, int to)? onMoveColor;
+  final void Function(int from, int? to)? onMoveColor;
+  final void Function(int from, int? to)? onMoveSize;
+  final VoidCallback? onAddSize;
+  final VoidCallback? onClose;
 
   /// Whether the color picker is open under the controls.
   final bool adding;
@@ -159,17 +165,14 @@ class DrawingStylePopover extends StatelessWidget {
   final ValueChanged<int>? onColor;
   final ValueChanged<double>? onWidth;
 
-  void _color(int value) => onColor != null ? onColor!(value) : onChanged(value, width);
-
-  void _width(double value) => onWidth != null ? onWidth!(value) : onChanged(color ?? presets.defaultColor, value);
   final int? color;
   final double width;
   final void Function(int color, double width) onChanged;
   final HighlighterOverlap overlap;
   final ValueChanged<HighlighterOverlap> onOverlapChanged;
 
-  static TextStyle _label(BuildContext context) =>
-      TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink);
+  @override
+  State<DrawingStylePopover> createState() => _DrawingStylePopoverState();
 
   /// Ink below 3:1 contrast with the panel (WCAG non-text minimum) is previewed on paper, as it is drawn.
   /// Near-white ink keeps its own dark backing.
@@ -178,42 +181,180 @@ class DrawingStylePopover extends StatelessWidget {
     final contrast = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
     return a <= 0.85 && contrast < 3;
   }
+}
 
-  /// Lets a color be dragged onto another to move it there: right away with a mouse, after a short hold on touch.
-  Widget _movable(BuildContext context, int index, int value, Widget child) {
-    final move = onMoveColor;
-    if (move == null) return child;
-    final feedback = Material(
-      type: MaterialType.circle,
-      color: Color(value),
-      elevation: 6,
-      child: const SizedBox.square(dimension: 34),
-    );
+enum _PresetKind { color, size }
+
+typedef _PresetDrag = ({_PresetKind kind, int index});
+
+TextStyle _popoverLabelStyle(BuildContext context) =>
+    TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink);
+
+class _DrawingStylePopoverState extends State<DrawingStylePopover> {
+  _PresetDrag? _drag;
+  final _presetFocus = <_PresetDrag, FocusNode>{};
+  bool _showHelp = false;
+  bool _sizeAlreadySaved = false;
+
+  @override
+  void didUpdateWidget(DrawingStylePopover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.width != widget.width) _sizeAlreadySaved = false;
+  }
+
+  @override
+  void dispose() {
+    for (final node in _presetFocus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  BrushPresets get presets => widget.presets;
+  int? get color => widget.color;
+  double get width => widget.width;
+  bool get forSelection => widget.forSelection;
+  bool get adding => widget.adding;
+  ValueChanged<int>? get onAddColor => widget.onAddColor;
+
+  void _color(int value) => widget.onColor != null
+      ? widget.onColor!(value) : widget.onChanged(value, width);
+
+  void _width(double value) => widget.onWidth != null
+      ? widget.onWidth!(value) : widget.onChanged(color ?? presets.defaultColor, value);
+
+  void _drop(_PresetDrag drag, int? to) {
+    if (drag.index == to) return;
+    (drag.kind == _PresetKind.color ? widget.onMoveColor : widget.onMoveSize)?.call(drag.index, to);
+  }
+
+  void _endDrag(_PresetDrag drag) {
+    if (mounted && _drag == drag) setState(() => _drag = null);
+  }
+
+  Widget _movable(_PresetKind kind, int index, Widget child, Widget feedback) {
+    if ((kind == _PresetKind.color ? widget.onMoveColor : widget.onMoveSize) == null) return child;
+    final drag = (kind: kind, index: index);
+    final focus = _presetFocus.putIfAbsent(drag, FocusNode.new);
     final dragging = Opacity(opacity: 0.25, child: child);
-    return DragTarget<int>(
-      onWillAcceptWithDetails: (details) => details.data != index,
-      onAcceptWithDetails: (details) => move(details.data, index),
-      builder: (context, candidates, _) => AnimatedScale(
-        scale: candidates.isEmpty ? 1 : 1.15,
-        duration: const Duration(milliseconds: 120),
-        child: _DeviceDraggable(
-          key: ValueKey('drag-color-$index'),
-          data: index,
-          devices: const {PointerDeviceKind.mouse, PointerDeviceKind.trackpad},
-          feedback: feedback,
+
+    Widget draggable(Set<PointerDeviceKind> devices, Widget contents, {Duration? hold}) =>
+        _DeviceDraggable(
+          key: hold == null ? ValueKey('drag-${kind.name}-$index') : null,
+          data: drag,
+          devices: devices,
+          hold: hold,
+          feedback: Material(type: MaterialType.transparency, child: feedback),
           childWhenDragging: dragging,
-          child: _DeviceDraggable(
-            data: index,
+          onDragStarted: () => setState(() => _drag ??= drag),
+          onDragCompleted: () => _endDrag(drag),
+          onDraggableCanceled: (_, _) => _endDrag(drag),
+          child: contents,
+        );
+
+    return DragTarget<_PresetDrag>(
+      onWillAcceptWithDetails: (details) => _drag == details.data
+          && details.data.kind == kind,
+      onAcceptWithDetails: (details) => _drop(details.data, index),
+      builder: (context, candidates, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: candidates.isEmpty ? null : BrandTokens.of(context).line,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: draggable(
+          const {PointerDeviceKind.mouse, PointerDeviceKind.trackpad},
+          draggable(
+            const {PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus},
+            Focus(
+              focusNode: focus,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => _presetKey(event, drag),
+              child: child,
+            ),
             hold: const Duration(milliseconds: 300),
-            devices: const {PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus},
-            feedback: feedback,
-            childWhenDragging: dragging,
-            child: child,
           ),
         ),
       ),
     );
   }
+
+  KeyEventResult _presetKey(KeyEvent event, _PresetDrag item) {
+    if (_drag != null || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final count = item.kind == _PresetKind.color ? presets.colors.length : presets.sizes.length;
+    final int next;
+    if (key == LogicalKeyboardKey.delete) {
+      _drop(item, null);
+      next = math.min(item.index, count - 2);
+    } else if (HardwareKeyboard.instance.isAltPressed) {
+      final step = switch (key) {
+        LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowUp => -1,
+        LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowDown => 1,
+        _ => 0,
+      };
+      if (step == 0) return KeyEventResult.ignored;
+      next = (item.index + step).clamp(0, count - 1).toInt();
+      _drop(item, next);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _presetFocus[(kind: item.kind, index: next)];
+      target?.traversalDescendants.firstOrNull?.requestFocus();
+    });
+    return KeyEventResult.handled;
+  }
+
+  List<Widget> _group(_PresetKind kind, int limit, List<Widget> items, double slotWidth, double slotHeight) {
+    if (forSelection) return items;
+    final count = math.min(limit, items.length);
+    int destination(_PresetDrag drag) => math.min(count, limit - 1) -
+        (count < limit && drag.index < count ? 1 : 0);
+    return [
+      DragTarget<_PresetDrag>(
+        onWillAcceptWithDetails: (details) => _drag == details.data
+            && details.data.kind == kind && details.data.index != destination(details.data),
+        onAcceptWithDetails: (details) => _drop(details.data, destination(details.data)),
+        builder: (context, candidates, _) => Semantics(
+          container: true,
+          label: kind == _PresetKind.color ? 'Quick colors' : 'Quick sizes',
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: candidates.isEmpty ? BrandTokens.of(context).desk : BrandTokens.of(context).line,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Wrap(
+              children: [
+                ...items.take(count),
+                if (count < limit) SizedBox(width: slotWidth, height: slotHeight),
+              ],
+            ),
+          ),
+        ),
+      ),
+      ...items.skip(count),
+    ];
+  }
+
+  Widget _trash(BrandTokens t) => DragTarget<_PresetDrag>(
+    onWillAcceptWithDetails: (details) => _drag == details.data,
+    onAcceptWithDetails: (details) => _drop(details.data, null),
+    builder: (context, candidates, _) => Tooltip(
+      message: 'Drop to remove preset',
+      child: Container(
+        key: const ValueKey('remove-preset'),
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: candidates.isEmpty ? t.desk : t.line,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(Icons.delete_outline, size: 19),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +362,7 @@ class DrawingStylePopover extends StatelessWidget {
     final colorName = pickedColor == null ? null : presets.colorName(pickedColor);
     final toolName = presets.name;
     final t = BrandTokens.of(context);
-    final paper = !presets.isHighlighter && previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
+    final paper = !presets.isHighlighter && DrawingStylePopover.previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
     return Material(
       color: BrandTokens.of(context).surface,
       surfaceTintColor: Colors.transparent,
@@ -232,7 +373,7 @@ class DrawingStylePopover extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 308),
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.all(10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -240,212 +381,274 @@ class DrawingStylePopover extends StatelessWidget {
             children: [
               Row(children: [
                 Expanded(child: Text(
-                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color', style: _label(context))),
-                if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor))) Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: BrandTokens.of(context).desk,
-                    borderRadius: BorderRadius.circular(999),
+                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color',
+                  style: _popoverLabelStyle(context),
+                )),
+                if (_drag != null) _trash(t),
+                if (!forSelection)
+                  IconButton(
+                    tooltip: 'How presets work',
+                    icon: const Icon(Icons.info_outline, size: 18),
+                    onPressed: () => setState(() => _showHelp = !_showHelp),
                   ),
-                  child: Text(colorName!,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink)),
-                ),
+                if (widget.onClose case final close?)
+                  IconButton(
+                    tooltip: 'Close presets',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: close,
+                  ),
               ]),
-              Wrap(children: [
-                for (final (index, (name, value)) in presets.colors.indexed)
-                  _movable(context, index, value, Tooltip(
-                    message: name,
-                    child: Semantics(
-                      button: true,
-                      selected: value == color,
-                      label: '$toolName color $name',
-                      excludeSemantics: true,
-                      child: InkResponse(
-                        radius: 24,
-                        onTap: () => _color(value),
-                        child: SizedBox.square(
-                          dimension: 48,
-                          child: Center(
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: Color(value),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
-                                  width: 1.5,
-                                ),
-                                boxShadow: value == color
-                                    ? [
-                                        BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
-                                        BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
-                                      ]
-                                    : null,
-                              ),
-                              child: value == color
-                                  ? Icon(
-                                      Icons.check,
-                                      size: 16,
-                                      color: (presets.isHighlighter ||
-                                              Color(value).computeLuminance() > 0.7)
-                                          ? BrandTokens.light.ink
-                                          : Colors.white,
-                                    )
-                                  : null,
-                            ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_showHelp && !forSelection)
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(color: t.desk, borderRadius: BorderRadius.circular(8)),
+                          child: const Text(
+                            'Drag colors or sizes to change their order. The shaded groups hold the first six colors '
+                            'and first four sizes shown in the floating palette. Drag an item to the trash to remove it.',
                           ),
                         ),
-                      ),
-                    ),
-                  )),
-                if (onAddColor != null)
-                  Tooltip(
-                    message: 'Add a color',
-                    child: Semantics(
-                      button: true,
-                      selected: adding,
-                      label: 'Add a ${toolName.toLowerCase()} color',
-                      excludeSemantics: true,
-                      child: InkResponse(
-                        key: const ValueKey('add-color'),
-                        radius: 24,
-                        onTap: () => onAdding?.call(!adding),
-                        child: SizedBox.square(
-                          dimension: 48,
-                          child: Center(child: CustomPaint(
-                            size: const Size.square(26),
-                            painter: _DashedCircle(BrandTokens.of(context).graphite),
-                            child: SizedBox.square(
-                              dimension: 26,
-                              child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
+                      if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor))) Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: BrandTokens.of(context).desk,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(colorName ?? '',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink)),
+                        ),
+                      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        ..._group(_PresetKind.color, BrushPresets.quickColorCount, [
+                        for (final (index, (name, value)) in presets.colors.indexed)
+                          _movable(_PresetKind.color, index, Tooltip(
+                            message: name,
+                            child: Semantics(
+                              button: true,
+                              selected: value == color,
+                              label: '$toolName color $name',
+                              excludeSemantics: true,
+                              child: InkResponse(
+                                radius: 24,
+                                onTap: () => _color(value),
+                                child: SizedBox.square(
+                                  dimension: 48,
+                                  child: Center(
+                                    child: Container(
+                                      width: 26,
+                                      height: 26,
+                                      decoration: BoxDecoration(
+                                        color: Color(value),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
+                                          width: 1.5,
+                                        ),
+                                        boxShadow: value == color
+                                            ? [
+                                                BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
+                                                BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
+                                              ]
+                                            : null,
+                                      ),
+                                      child: value == color
+                                          ? Icon(
+                                              Icons.check,
+                                              size: 16,
+                                              color: (presets.isHighlighter ||
+                                                      Color(value).computeLuminance() > 0.7)
+                                                  ? BrandTokens.light.ink
+                                                  : Colors.white,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ), Material(
+                            type: MaterialType.circle,
+                            color: Color(value),
+                            elevation: 6,
+                            child: const SizedBox.square(dimension: 28),
                           )),
-                        ),
-                      ),
-                    ),
-                  ),
-              ]),
-              const SizedBox(height: 4),
-              Text('Size', style: _label(context)),
-              const SizedBox(height: 4),
-              Row(children: [
-                for (final (index, size) in presets.sizes.indexed) ...[
-                  if (index > 0) const SizedBox(width: 6),
-                  Expanded(
-                    child: Tooltip(
-                      message: '${_px(size)} px',
-                      child: Semantics(
-                        button: true,
-                        selected: size == width,
-                        label: '$toolName size ${_px(size)} px',
-                        excludeSemantics: true,
-                        child: OutlinedButton(
-                          onPressed: () => _width(size),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            padding: EdgeInsets.zero,
-                            backgroundColor: size == width ? BrandTokens.of(context).desk : BrandTokens.of(context).desk,
-                            foregroundColor: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-                            side: BorderSide(
-                              color: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Container(
-                              key: ValueKey('size-dot-$index'),
-                              width: paper ? 22 : null,
-                              height: paper ? 22 : null,
-                              alignment: paper ? Alignment.center : null,
-                              decoration: paper ? BoxDecoration(color: t.sheetPlain, shape: BoxShape.circle) : null,
-                              child: Container(
-                                width: (size / presets.sizes.last * 14).clamp(4, 14),
-                                height: (size / presets.sizes.last * 14).clamp(4, 14),
-                                decoration: BoxDecoration(
-                                  color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
-                                  shape: BoxShape.circle,
-                                  border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
-                                      ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
-                                      : null,
+                        ], 48, 48),
+                        if (onAddColor != null)
+                          Tooltip(
+                            message: 'Add a color',
+                            child: Semantics(
+                              button: true,
+                              selected: adding,
+                              label: 'Add a ${toolName.toLowerCase()} color',
+                              excludeSemantics: true,
+                              child: InkResponse(
+                                key: const ValueKey('add-color'),
+                                radius: 24,
+                                onTap: () => widget.onAdding?.call(!adding),
+                                child: SizedBox.square(
+                                  dimension: 48,
+                                  child: Center(child: CustomPaint(
+                                    size: const Size.square(26),
+                                    painter: _DashedCircle(BrandTokens.of(context).graphite),
+                                    child: SizedBox.square(
+                                      dimension: 26,
+                                      child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
+                                  )),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 4),
-                            Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                          ]),
+                          ),
+                      ]),
+                      const SizedBox(height: 4),
+                      Row(children: [
+                        Expanded(child: Text('Size', style: _popoverLabelStyle(context))),
+                        if (!forSelection)
+                          Text('${presets.sizes.length} of ${BrushPresets.savedSizeLimit} saved',
+                            style: TextStyle(color: t.graphite, fontSize: 12)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        ..._group(_PresetKind.size, BrushPresets.quickSizeCount, [
+                          for (final (index, size) in presets.sizes.indexed)
+                            _movable(_PresetKind.size, index, SizedBox(width: 64, child: Tooltip(
+                              message: '${_px(size)} px',
+                              child: Semantics(
+                                button: true,
+                                selected: size == width,
+                                label: '$toolName size ${_px(size)} px',
+                                excludeSemantics: true,
+                                child: OutlinedButton(
+                                  onPressed: () => _width(size),
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(48, 48),
+                                    padding: EdgeInsets.zero,
+                                    backgroundColor: t.desk,
+                                    foregroundColor: t.ink,
+                                    side: BorderSide(
+                                      color: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Container(
+                                      key: ValueKey('size-dot-$index'),
+                                      width: paper ? 22 : null,
+                                      height: paper ? 22 : null,
+                                      alignment: paper ? Alignment.center : null,
+                                      decoration: paper ? BoxDecoration(color: t.sheetPlain, shape: BoxShape.circle) : null,
+                                      child: Container(
+                                        width: (size / presets.maxWidth * 18).clamp(4, 14),
+                                        height: (size / presets.maxWidth * 18).clamp(4, 14),
+                                        decoration: BoxDecoration(
+                                          color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
+                                          shape: BoxShape.circle,
+                                          border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
+                                              ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                    )),
+                                  ]),
+                                ),
+                              ),
+                            ),
+                            ), Chip(label: Text('${_px(size)} px'))),
+                        ], 64, 48),
+                        if (widget.onAddSize case final add?)
+                          IconButton(
+                            key: const ValueKey('add-size'),
+                            tooltip: 'Save current size',
+                            onPressed: () {
+                              if (presets.sizes.contains(width)) {
+                                setState(() => _sizeAlreadySaved = true);
+                              } else {
+                                add();
+                              }
+                            },
+                            icon: const Icon(Icons.add),
+                          ),
+                      ]),
+                      if (_sizeAlreadySaved && presets.sizes.contains(width))
+                        const Text('This size is already saved. Choose a new size with the slider.'),
+                      Row(children: [
+                        Expanded(
+                          child: Slider(
+                            value: width.clamp(presets.minWidth, presets.maxWidth),
+                            min: presets.minWidth,
+                            max: presets.maxWidth,
+                            activeColor: BrandTokens.of(context).ink,
+                            semanticFormatterCallback: (value) => '${_px(value)} px',
+                            label: '$toolName size',
+                            onChanged: (value) => _width((value * 2).roundToDouble() / 2),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 44,
+                          child: Text('${_px(width)} px', textAlign: TextAlign.right,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite)),
+                        ),
+                      ]),
+                      if (presets.isHighlighter && !forSelection) ...[
+                        const SizedBox(height: 4),
+                        Text('When highlighters overlap', style: _popoverLabelStyle(context)),
+                        DropdownButton<HighlighterOverlap>(
+                          value: widget.overlap,
+                          isExpanded: true,
+                          underline: Divider(height: 1, color: BrandTokens.of(context).line),
+                          items: [
+                            for (final option in HighlighterOverlap.values)
+                              DropdownMenuItem(value: option, child: Text(option.label)),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) widget.onOverlapChanged(value);
+                          },
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      if (!forSelection) ExcludeSemantics(
+                        child: Container(
+                          key: const ValueKey('sample-stroke'),
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: (!presets.isHighlighter &&
+                                    Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
+                                ? const Color(PaperPalette.darkCharcoal)
+                                : paper ? t.sheetPlain : null,
+                            border: Border.all(color: BrandTokens.of(context).desk),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(7),
+                            child: CustomPaint(
+                              painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, widget.overlap)),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
-              ]),
-              Row(children: [
-                Expanded(
-                  child: Slider(
-                    value: width.clamp(presets.minWidth, presets.maxWidth),
-                    min: presets.minWidth,
-                    max: presets.maxWidth,
-                    activeColor: BrandTokens.of(context).ink,
-                    semanticFormatterCallback: (value) => '${_px(value)} px',
-                    label: '$toolName size',
-                    onChanged: (value) => _width((value * 2).roundToDouble() / 2),
-                  ),
-                ),
-                SizedBox(
-                  width: 44,
-                  child: Text('${_px(width)} px', textAlign: TextAlign.right,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite)),
-                ),
-              ]),
-              if (presets.isHighlighter && !forSelection) ...[
-                const SizedBox(height: 4),
-                Text('When highlighters overlap', style: _label(context)),
-                DropdownButton<HighlighterOverlap>(
-                  value: overlap,
-                  isExpanded: true,
-                  underline: Divider(height: 1, color: BrandTokens.of(context).line),
-                  items: [
-                    for (final option in HighlighterOverlap.values)
-                      DropdownMenuItem(value: option, child: Text(option.label)),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) onOverlapChanged(value);
-                  },
-                ),
-                const SizedBox(height: 6),
-              ],
-              if (!forSelection) ExcludeSemantics(
-                child: Container(
-                  key: const ValueKey('sample-stroke'),
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: (!presets.isHighlighter &&
-                            Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
-                        ? const Color(PaperPalette.darkCharcoal)
-                        : paper ? t.sheetPlain : null,
-                    border: Border.all(color: BrandTokens.of(context).desk),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(7),
-                    child: CustomPaint(
-                      painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, overlap)),
+                      if (adding && onAddColor != null) ...[
+                        const SizedBox(height: 8),
+                        Divider(height: 1, color: BrandTokens.of(context).line),
+                        const SizedBox(height: 8),
+                        // Without this wrap the canvas key bindings, which sit closer than the app-wide
+                        // default text shortcuts, take keys such as Ctrl+Z from the hex field.
+                        DefaultTextEditingShortcuts(
+                          child: ColorPickerPanel(
+                            initial: Color(pickedColor ?? presets.defaultColor),
+                            onAdd: (picked) => onAddColor!(picked.toARGB32()),
+                            onCancel: () => widget.onAdding?.call(false),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
-              if (adding && onAddColor != null) ...[
-                const SizedBox(height: 8),
-                Divider(height: 1, color: BrandTokens.of(context).line),
-                const SizedBox(height: 8),
-                // Without this wrap the canvas key bindings, which sit closer than the app-wide
-                // default text shortcuts, take keys such as Ctrl+Z from the hex field.
-                DefaultTextEditingShortcuts(
-                  child: ColorPickerPanel(
-                    initial: Color(pickedColor ?? presets.defaultColor),
-                    onAdd: (picked) => onAddColor!(picked.toARGB32()),
-                    onCancel: () => onAdding?.call(false),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
@@ -455,7 +658,7 @@ class DrawingStylePopover extends StatelessWidget {
 }
 
 /// A [Draggable] that only answers [devices], starting at once or after [hold].
-class _DeviceDraggable extends Draggable<int> {
+class _DeviceDraggable extends Draggable<_PresetDrag> {
   const _DeviceDraggable({
     super.key,
     required super.data,
@@ -463,8 +666,11 @@ class _DeviceDraggable extends Draggable<int> {
     this.hold,
     required super.feedback,
     required super.childWhenDragging,
+    required super.onDragStarted,
+    required super.onDragCompleted,
+    required super.onDraggableCanceled,
     required super.child,
-  });
+  }) : super(dragAnchorStrategy: pointerDragAnchorStrategy, maxSimultaneousDrags: 1);
 
   final Set<PointerDeviceKind> devices;
   final Duration? hold;
@@ -1102,7 +1308,7 @@ class _ModePopover<T> extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: DrawingStylePopover._label(context)),
+          Text(title, style: _popoverLabelStyle(context)),
           const SizedBox(height: 6),
           Row(mainAxisSize: MainAxisSize.min, children: [
             for (final (i, (option, kind, label, semantics)) in options.indexed) ...[

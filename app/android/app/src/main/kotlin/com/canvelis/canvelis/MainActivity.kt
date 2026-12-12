@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private var gesture = false
     private var penMode = false
     private var canvasTop: Float? = null
+    private var paletteBounds: List<Double>? = null
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -118,6 +119,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "setCanvasTop" -> {
                     canvasTop = (call.arguments as Number).toFloat()
+                    result.success(null)
+                }
+                "setPaletteBounds" -> {
+                    paletteBounds = call.arguments<List<Double>>()
                     result.success(null)
                 }
                 "clear" -> {
@@ -235,7 +240,14 @@ class MainActivity : FlutterActivity() {
             points.clear()
             val top = canvasTop?.let { it * density }
                 ?: ((surface.rootWindowInsets?.systemWindowInsetTop ?: 0) + 48 * density)
-            val inCanvas = event.y + offsetY >= top &&
+            val x = event.getX(index) + offsetX
+            val y = event.getY(index) + offsetY
+            val overPalette = paletteBounds?.let { (cx, cy, rx, ry) ->
+                val dx = (x / density - cx) / rx
+                val dy = (y / density - cy) / ry
+                dx * dx + dy * dy <= 1
+            } ?: false
+            val inCanvas = y >= top && !overPalette &&
                 event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
             activePointer = if (inCanvas &&
                 (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))

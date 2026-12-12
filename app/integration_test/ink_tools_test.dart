@@ -188,12 +188,30 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
       await tester.pump();
       final canvas = tester.getRect(find.byType(CanvasScreen));
+      final palette = find.byKey(const ValueKey('floating-palette'));
+      final grip = find.byKey(const ValueKey('floating-palette-grip'));
+      final initial = tester.getRect(palette);
+      final navigation = core.navigationRevision();
+      await tester.drag(grip, const Offset(0, -100), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      final moved = tester.getRect(palette);
+      expect(moved.top, lessThan(initial.top));
+      expect(canvas.contains(moved.center), isTrue);
+      expect(core.canUndo(), isFalse);
+      expect(core.navigationRevision(), navigation);
+      await tester.tap(find.byTooltip('Hand'));
+      await tester.pump();
+      expect(palette, findsNothing);
+      await tester.tap(find.byTooltip('Pen'));
+      await tester.pump();
+      expect(palette, findsOneWidget);
       await stroke(tester, canvas.center - const Offset(80, -60), canvas.center + const Offset(80, 100));
       await tester.pump();
       final toolbar = tester.getRect(find.byType(CanvasDock));
       expect(toolbar.left, greaterThanOrEqualTo(0));
       expect(toolbar.right, lessThanOrEqualTo(size.width));
-      for (final tip in ['Pen', 'Erase part', 'Erase stroke', 'Undo', 'Redo']) {
+      for (final tip in ['Pen', 'Eraser', 'Hand', 'Undo', 'Redo']) {
         final rect = tester.getRect(find.byTooltip(tip));
         expect(rect.width, greaterThanOrEqualTo(40), reason: '$tip tap target');
         expect(toolbar.contains(rect.center), isTrue, reason: '$tip inside the toolbar');

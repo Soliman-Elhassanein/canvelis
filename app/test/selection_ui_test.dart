@@ -103,8 +103,11 @@ void main() {
             await tester.tap(find.byTooltip('Pen'));
             await tester.pump();
           }
-          await drawAndSelect(tester, Offset(c.dx - 60, y), Offset(c.dx + 60, y));
-          final why = '$size, dock $position, line at $y';
+          final palette = tester.getRect(find.byKey(const ValueKey('floating-palette')));
+          final start = Offset(c.dx - 60, y);
+          final lineY = (start - palette.center).distance < palette.width / 2 ? palette.bottom + 12 : y;
+          await drawAndSelect(tester, Offset(start.dx, lineY), Offset(c.dx + 60, lineY));
+          final why = '$size, dock $position, line at $lineY';
           expect(core.selectionCount(), 1, reason: why);
           expect(bar, findsOneWidget, reason: why);
           final rect = tester.getRect(bar);

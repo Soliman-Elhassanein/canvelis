@@ -68,8 +68,8 @@ Future<void> _writeStrokeCanvas(String path, {double xEnd = 600}) async {
 Future<void> _drawOnScreen(
   WidgetTester tester, {
   PointerDeviceKind kind = PointerDeviceKind.mouse,
-  Offset from = const Offset(200, 300),
-  Offset to = const Offset(300, 340),
+  Offset from = const Offset(280, 300),
+  Offset to = const Offset(310, 340),
   int pointer = 1,
 }) async {
   final gesture = await tester.startGesture(from, kind: kind, pointer: pointer);
@@ -659,7 +659,7 @@ void main() {
       await _pumpUntilFound(tester, find.byType(CanvasScreen));
 
       await tester.runAsync(() => _chmod(path, '444'));
-      await _drawOnScreen(tester, from: const Offset(200, 300), to: const Offset(280, 320));
+      await _drawOnScreen(tester);
       await tester.tap(find.byTooltip('Back'));
       await _pumpUntilFound(tester, find.text('Unsaved ink'));
 

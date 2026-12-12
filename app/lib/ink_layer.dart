@@ -40,6 +40,13 @@ class InkLayer {
     }
   }
 
+  Future<void> setPaletteBounds(Rect? bounds) async {
+    if (!supported) return;
+    await channel.invokeMethod<void>('setPaletteBounds', bounds == null ? null : [
+      bounds.center.dx, bounds.center.dy, bounds.width / 2, bounds.height / 2,
+    ]);
+  }
+
   Future<void> clear() async {
     if (supported && enabled) await channel.invokeMethod<void>('clear');
   }

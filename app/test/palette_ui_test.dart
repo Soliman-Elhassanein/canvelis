@@ -1,5 +1,6 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/ink_ring.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -111,6 +112,121 @@ void main() {
     await tester.tap(find.byTooltip('Red'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(saved.penColor, 0xFFD93025, reason: 'a tap still picks the color');
+  });
+
+  testWidgets('reordered quick colors and removed presets survive reopening', (tester) async {
+    await open(tester, desktop, settings.copyWith(
+      penSizes: [3, 5, 8, 9, 10, 11, 12, 13, 14, 15],
+    ));
+    expect(find.byKey(const ValueKey('add-size')), findsNothing);
+    expect(find.byTooltip('Quick color White'), findsNothing);
+    await dragColor(tester, 6, 5, PointerDeviceKind.mouse);
+    expect(find.byTooltip('Quick color White'), findsOneWidget);
+    expect(find.byTooltip('Quick color Orange'), findsNothing);
+
+    Future<void> remove(String item) async {
+      final start = tester.getCenter(find.byKey(ValueKey(item)));
+      final gesture = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      final trash = find.byKey(const ValueKey('remove-preset'));
+      expect(trash, findsOneWidget);
+      await gesture.moveTo(tester.getCenter(trash));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(trash, findsNothing);
+    }
+
+    await remove('drag-color-0');
+    await remove('drag-size-0');
+    expect(find.byKey(const ValueKey('add-size')), findsOneWidget);
+    expect(find.byTooltip('Quick size 10 px'), findsOneWidget);
+    final reloaded = DeviceSettings.fromJson(saved.toJson());
+    expect(reloaded.penPresets.colors.map((entry) => entry.$1),
+      ['Blue', 'Red', 'Green', 'Purple', 'White', 'Orange']);
+    expect(reloaded.penPresets.sizes, [5, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(reloaded.penColor, DrawingPresets.darkInk, reason: 'removing a preset keeps the current brush');
+    expect(reloaded.highlighterPresets.sizes, DrawingPresets.highlighter.sizes);
+    await tester.tap(find.byKey(const ValueKey('add-size')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('add-size')), findsNothing);
+    expect(saved.penSizes!.last, 3);
+  });
+
+  testWidgets('the grip stays reachable and dragging does not reach the canvas', (tester) async {
+    final palette = find.byKey(const ValueKey('floating-palette'));
+    final grip = find.byKey(const ValueKey('floating-palette-grip'));
+    for (final size in [phone, const Size(834, 1112), desktop, const Size(375, 300)]) {
+      await open(tester, size, size == desktop ? settings.copyWith(
+        defaultToolPosition: ToolPosition.left,
+        zoomGaugePosition: ZoomGaugePosition.right,
+      ) : settings);
+      await tester.tap(find.byTooltip('Close presets'));
+      await tester.pump();
+      final revision = core.navigationRevision();
+      final original = tester.getRect(palette);
+      await tester.fling(grip, const Offset(-260, -320), 1800);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final moved = tester.getRect(palette);
+      expect(moved.top, lessThan(original.top), reason: 'the grip moves the palette at $size');
+      expect((Offset.zero & size).contains(moved.topLeft), isTrue);
+      expect((Offset.zero & size).contains(moved.bottomRight), isTrue);
+      expect(moved.contains(tester.getCenter(grip)), isTrue);
+      if (size == desktop) {
+        final gauge = tester.getRect(find.byType(DepthGauge));
+        await tester.drag(grip, Offset(size.width, gauge.center.dy - moved.center.dy));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final atEdge = tester.getRect(palette);
+        expect(atEdge.right, closeTo(size.width - 15, 0.1));
+        expect(atEdge.overlaps(gauge), isTrue);
+      }
+      expect(core.canUndo(), isFalse);
+      expect(core.navigationRevision(), revision);
+      await tester.tap(find.byTooltip('Select'));
+      await tester.pump();
+      expect(palette, findsNothing);
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.byTooltip('Quick color Yellow'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hand'));
+      await tester.pump();
+      expect(palette, findsNothing);
+    }
+  });
+
+  testWidgets('only the painted palette intercepts canvas input', (tester) async {
+    await open(tester, desktop, settings);
+    await tester.tap(find.byTooltip('Close presets'));
+    await tester.pump();
+    final palette = tester.getRect(find.byKey(const ValueKey('floating-palette')));
+    await tester.tapAt(palette.center);
+    await tester.pump();
+    expect(core.canUndo(), isFalse);
+
+    final corner = palette.topLeft + const Offset(3, 3);
+    final stroke = await tester.startGesture(corner, kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    await stroke.moveBy(const Offset(0, 16));
+    await tester.pump();
+    await stroke.up();
+    await tester.pump();
+    expect(core.canUndo(), isTrue);
+  });
+
+  test('new preset rows preserve empty lists and validate saved sizes', () {
+    final read = DeviceSettings.fromJson({
+      'paletteVersion': 2,
+      'penPalette': [],
+      'penSizes': [],
+      'highlighterSizes': [20, 20.0, double.nan, 4, 49, 12, 32],
+    });
+    expect(read.penPresets.colors, isEmpty);
+    expect(read.penPresets.sizes, isEmpty);
+    expect(read.highlighterPresets.sizes, [20, 12, 32]);
+    expect(DeviceSettings.fromJson(read.toJson()).penPresets.colors, isEmpty);
   });
 
   test('a saved row drops bad and repeated entries and never loses a built-in color', () {

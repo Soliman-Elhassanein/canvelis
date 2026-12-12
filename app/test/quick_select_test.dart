@@ -83,7 +83,7 @@ void main() {
         await tester.tap(find.byTooltip('Pen'));
         await tester.pump();
       }
-      const at = Offset(150, 320);
+      const at = Offset(270, 320);
       final middle = await tester.startGesture(at,
         kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
       await tester.pump();
