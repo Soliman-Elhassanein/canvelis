@@ -43,10 +43,10 @@ void main() {
   const desktop = Size(1440, 900);
   const phone = Size(375, 740);
 
-  testWidgets('the dock holds the same tools as before, in order, at the bottom by default', (tester) async {
-    for (final size in [phone, desktop]) {
+  testWidgets('the bottom dock puts Hand after Select at phone, tablet and desktop sizes', (tester) async {
+    for (final size in [phone, const Size(820, 1180), desktop]) {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-      final order = ['Pen', 'Highlighter', 'Eraser', 'Select', 'Undo', 'Redo'];
+      final order = ['Pen', 'Highlighter', 'Eraser', 'Select', 'Hand', 'Undo', 'Redo'];
       final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
       for (var i = 1; i < xs.length; i++) {
         expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
@@ -55,20 +55,24 @@ void main() {
       expect(dock.bottom, greaterThan(size.height - 80), reason: 'bottom dock at $size');
       for (final name in order) {
         final r = tester.getRect(find.byTooltip(name));
-        expect(r.width >= 44 && r.height >= 48, isTrue, reason: '$name target at $size is $r');
+        expect(r.width >= 48 && r.height >= 48, isTrue, reason: '$name target at $size is $r');
+        expect(dock.contains(r.center), isTrue, reason: '$name is visible at $size');
       }
     }
   });
 
-  testWidgets('saved left, right and top positions still apply', (tester) async {
+  testWidgets('Hand stays reachable with saved left, right and top positions on a phone', (tester) async {
     for (final (position, test) in <(ToolPosition, bool Function(Rect))>[
       (ToolPosition.left, (r) => r.center.dx < 200),
-      (ToolPosition.right, (r) => r.center.dx > desktop.width - 200),
+      (ToolPosition.right, (r) => r.center.dx > phone.width - 200),
       (ToolPosition.top, (r) => r.center.dy < 200),
     ]) {
-      await open(tester, desktop,
+      await open(tester, phone,
         DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: quietHints));
       expect(test(tester.getRect(find.byType(CanvasDock))), isTrue, reason: '$position');
+      await tester.tap(find.byTooltip('Hand').hitTestable());
+      await tester.pump();
+      expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
     }
   });
 
@@ -94,10 +98,40 @@ void main() {
     return box.color!.a == 0 ? null : box.color;
   }
 
+  testWidgets('switching tools finishes queued ink and releases the active Hand drag', (tester) async {
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
+    final pen = await tester.startGesture(const Offset(600, 430), kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(70, 0));
+    await tester.tap(find.byTooltip('Hand'));
+    await tester.pump();
+    expect(core.canUndo(), isTrue);
+    expect(circle(tester, 'dock-tip-draw'), isNull);
+    expect(circle(tester, 'dock-tip-hand'), isNotNull);
+    await pen.up();
+    await tester.pump();
+
+    core.undo();
+    final hand = await tester.startGesture(const Offset(600, 430), kind: PointerDeviceKind.stylus);
+    await hand.moveBy(const Offset(70, 0));
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    expect(dockOpacity(tester), 1);
+    expect(core.canUndo(), isFalse);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    final camera = core.navigationRevision();
+    await hand.moveBy(const Offset(70, 0));
+    await hand.up();
+    await tester.pump();
+    expect(core.navigationRevision(), camera);
+    expect(core.canUndo(), isFalse);
+    expect(circle(tester, 'dock-tip-hand'), isNull);
+  });
+
   testWidgets('only the tool in use sits on a circle, and the pen circle shows the current pen color', (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
     expect(circle(tester, 'dock-tip-draw'), Color(DrawingPresets.darkInk));
-    for (final other in ['dock-tip-highlight', 'dock-tip-erase', 'dock-tip-select']) {
+    for (final other in ['dock-tip-highlight', 'dock-tip-erase', 'dock-tip-select', 'dock-tip-hand']) {
       expect(circle(tester, other), isNull, reason: '$other is not in use');
     }
     await tester.tap(find.byTooltip('Pen'));

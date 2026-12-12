@@ -6,7 +6,8 @@ enum InputDevice { touch, pen, mouse }
 class InputSample {
   const InputSample({required this.id, required this.kind, this.pointer = 0,
     this.device = InputDevice.touch, this.x = 0, this.y = 0,
-    this.pressure, this.timeUs = 0, this.middleButton = false, this.scrollDy = 0});
+    this.pressure, this.timeUs = 0, this.middleButton = false, this.handPan = false,
+    this.scrollDy = 0});
 
   final int id;
   final InputKind kind;
@@ -17,6 +18,7 @@ class InputSample {
   final double? pressure;
   final int timeUs;
   final bool middleButton;
+  final bool handPan;
   final double scrollDy;
 }
 
@@ -84,6 +86,8 @@ class CanvasInput {
   final Map<int, InputSample> _touches = {};
   InputSample? _drawing;
   InputSample? _panning;
+  bool _handPan = false;
+  bool get handPanning => _panning != null && _handPan;
   bool _touchGesture = false;
   bool _panActive = false;
   bool _touchPanCancelled = false;
@@ -123,14 +127,17 @@ class CanvasInput {
          _touches.isNotEmpty)) {
       return (lockZoom && lockPan) ? 'ignored' : 'zoom';
     }
+    if (sample.handPan || _panning?.pointer == sample.pointer) {
+      return lockPan ? 'ignored' : 'pan';
+    }
     if (_penDetected && sample.device == InputDevice.touch) {
-      if (fingerToPan || _panning?.pointer == sample.pointer) {
+      if (fingerToPan) {
         return lockPan ? 'ignored' : 'pan';
       }
       if (palmRejection) return 'ignored';
       return 'draw';
     }
-    if (sample.middleButton || _panning?.pointer == sample.pointer) {
+    if (sample.middleButton) {
       return lockPan ? 'ignored' : 'pan';
     }
     return 'draw';
@@ -138,24 +145,27 @@ class CanvasInput {
 
   void cancel() {
     sink.cancel();
+    _clearGesture();
+    _penDown = false;
+  }
+
+  void finishGesture() {
+    sink.finish();
+    _clearGesture();
+  }
+
+  void _clearGesture() {
     _drawing = null;
     _panning = null;
     _touches.clear();
     _touchGesture = false;
     _touchPanCancelled = false;
     _finishPan(cancelled: true);
-    _penDown = false;
   }
 
   void consume(InputSample sample) {
     if (sample.kind == InputKind.finish) {
-      sink.finish();
-      _drawing = null;
-      _panning = null;
-      _touches.clear();
-      _touchGesture = false;
-      _touchPanCancelled = false;
-      _finishPan(cancelled: true);
+      finishGesture();
       _penDown = false;
       return;
     }
@@ -209,9 +219,11 @@ class CanvasInput {
     switch (sample.kind) {
       case InputKind.down:
         if (_touchGesture) return;
-        if (sample.middleButton || (_penDetected && fingerToPan && sample.device == InputDevice.touch)) {
+        if (sample.handPan || sample.middleButton ||
+            (_penDetected && fingerToPan && sample.device == InputDevice.touch)) {
           if (!lockPan && _panning == null && (_drawing == null || !palmRejection && _drawing!.device == InputDevice.pen)) {
             _panning = sample;
+            _handPan = sample.handPan;
             _panActive = false;
           }
           return;
@@ -228,7 +240,7 @@ class CanvasInput {
         if (_panning?.pointer == sample.pointer) {
           if (!lockPan) {
             sink.pan(sample.x - _panning!.x, sample.y - _panning!.y);
-            _panActive = true;
+            _panActive = !_handPan;
           }
           _panning = sample;
         } else if (_drawing?.pointer == sample.pointer) {
