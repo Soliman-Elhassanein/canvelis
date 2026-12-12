@@ -751,6 +751,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   final _stackKey = GlobalKey();
   final _screenFocus = FocusNode(debugLabel: 'canvas');
   final _heldPointers = <int>{};
+  ({int pointer, Offset origin})? _middleClick;
   int? _quickSelectPointer;
   core.Tool? _quickSelectTool;
 
@@ -1529,6 +1530,10 @@ class _CanvasScreenState extends State<CanvasScreen>
     _activateTool(tool);
   }
 
+  void _selectHand() {
+    if (!_handSelected) _activateTool(null);
+  }
+
   void _activateTool(core.Tool? tool) {
     _longPress?.cancel();
     _pressAt = null;
@@ -1803,6 +1808,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// Ends any live gesture and applies the queued edits now, instead of at the next frame.
   /// Drained input marks the autosave dirty, so a following flush persists it.
   void _drainQueue({bool keepPenContact = false}) {
+    _middleClick = null;
     final samples = _queue.takeCutoff();
     _consume(samples);
     if (keepPenContact) {
@@ -1872,6 +1878,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   /// Drops queued input and the stroke in progress, as if every pointer had lifted.
   void _cancelInput() {
+    _middleClick = null;
     _queue.takeCutoff();
     _input.cancel();
     _endQuiet();
@@ -2118,9 +2125,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           position: toolPosition,
           selectedTool: _tool,
           handSelected: _handSelected,
-          onSelectHand: () {
-            if (!_handSelected) _activateTool(null);
-          },
+          onSelectHand: _selectHand,
           selectMode: _settings.selectMode,
           eraserMode: _settings.eraserMode,
           canUndo: core.canUndo(),
@@ -2225,6 +2230,11 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
+              _middleClick = _heldPointers.isEmpty &&
+                  event.kind == PointerDeviceKind.mouse &&
+                  event.buttons == kMiddleMouseButton
+                  ? (pointer: event.pointer, origin: event.position)
+                  : null;
               final secondary = _isSecondaryButton(event);
               if (_handSelected && (secondary || (event.kind != PointerDeviceKind.touch &&
                   event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0))) {
@@ -2252,6 +2262,15 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
             },
             onPointerMove: (event) {
+              final middleClick = _middleClick;
+              if (middleClick != null && middleClick.pointer == event.pointer) {
+                if (event.buttons == kMiddleMouseButton &&
+                    (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop) {
+                  _lastPointer = event.localPosition;
+                  return;
+                }
+                _middleClick = null;
+              }
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               if (_handSelected && !_heldPointers.contains(event.pointer)) return;
               final quick = event.pointer == _quickSelectPointer;
@@ -2265,6 +2284,13 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
               final held = _heldPointers.remove(event.pointer);
+              final middleClick = _middleClick;
+              final selectHand = held &&
+                  middleClick != null &&
+                  middleClick.pointer == event.pointer &&
+                  event.buttons == 0 &&
+                  (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop;
+              if (middleClick?.pointer == event.pointer) _middleClick = null;
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               if (_handSelected && !held) return;
               if (event.pointer == _quickSelectPointer) {
@@ -2273,14 +2299,19 @@ class _CanvasScreenState extends State<CanvasScreen>
                 _finishQuickSelect();
                 return;
               }
-              if (!_handSelected && _isSecondaryButton(event) && _tool != core.Tool.select) return;
+              if (!held && !_handSelected && _isSecondaryButton(event) &&
+                  _tool != core.Tool.select) {
+                return;
+              }
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.up, arrival);
               _trackLongPress(event);
               _trackInkRingHold(event);
+              if (selectHand) _selectHand();
             },
             onPointerCancel: (event) {
               final held = _heldPointers.remove(event.pointer);
+              if (_middleClick?.pointer == event.pointer) _middleClick = null;
               if (event.pointer == _ringPointer) return _ringStylusEvent(event);
               if (_handSelected && !held) return;
               if (event.pointer == _quickSelectPointer) {
@@ -2289,7 +2320,10 @@ class _CanvasScreenState extends State<CanvasScreen>
                 _finishQuickSelect();
                 return;
               }
-              if (!_handSelected && _isSecondaryButton(event) && _tool != core.Tool.select) return;
+              if (!held && !_handSelected && _isSecondaryButton(event) &&
+                  _tool != core.Tool.select) {
+                return;
+              }
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.cancel, arrival);
               _trackLongPress(event);
