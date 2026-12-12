@@ -1206,7 +1206,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       case InspectorSection.view:
         return canvasViewSection(
           toolPosition: toolPosition,
-          hasPositionOverride: _hasPerCanvasOverride,
+          toolPositionOverride: _toolPositionOverride,
           smoothing: _smoothing,
           prediction: _prediction,
           showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
@@ -1230,7 +1230,6 @@ class _CanvasScreenState extends State<CanvasScreen>
           onLockZoomChanged: _setLockZoom,
           onLockPanChanged: _setLockPan,
           onSelectToolPosition: _setCanvasToolPosition,
-          onResetToolPosition: _resetCanvasToolPosition,
           onSmoothingChanged: (value) {
             core.setSmoothing(strength: value);
             setState(() => _smoothing = value);
@@ -1446,32 +1445,22 @@ class _CanvasScreenState extends State<CanvasScreen>
     );
   }
 
-  bool get _hasPerCanvasOverride {
-    if (widget.canvasIdHex == null) return _localToolPosition != null;
-    return _settings.perCanvasPositions.containsKey(widget.canvasIdHex);
-  }
+  ToolPosition? get _toolPositionOverride => widget.canvasIdHex == null
+      ? _localToolPosition
+      : _settings.perCanvasPositions[widget.canvasIdHex];
 
-  Future<void> _setCanvasToolPosition(ToolPosition pos) async {
+  Future<void> _setCanvasToolPosition(ToolPosition? pos) async {
     final idHex = widget.canvasIdHex;
     if (idHex == null) {
       setState(() => _localToolPosition = pos);
       return;
     }
-    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions)
-      ..[idHex] = pos;
-    final next = _settings.copyWith(perCanvasPositions: nextMap);
-    setState(() => _settings = next);
-    await _persistSettings(next);
-  }
-
-  Future<void> _resetCanvasToolPosition() async {
-    final idHex = widget.canvasIdHex;
-    if (idHex == null) {
-      setState(() => _localToolPosition = null);
-      return;
+    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions);
+    if (pos == null) {
+      nextMap.remove(idHex);
+    } else {
+      nextMap[idHex] = pos;
     }
-    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions)
-      ..remove(idHex);
     final next = _settings.copyWith(perCanvasPositions: nextMap);
     setState(() => _settings = next);
     await _persistSettings(next);

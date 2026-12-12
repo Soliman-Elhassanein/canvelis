@@ -84,6 +84,27 @@ void main() {
       final dock = tester.getRect(find.byType(CanvasDock));
       expect(dock.top - header.bottom, 8, reason: '$size');
       expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: '$size');
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final position = find.byKey(const ValueKey('canvas-tool-position'));
+      expect(find.descendant(of: position, matching: find.text('Default')), findsOneWidget);
+      await tester.ensureVisible(position);
+
+      Future<void> choosePosition(String label) async {
+        await tester.tap(position);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(find.text(label).hitTestable().last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await choosePosition('Bottom');
+      expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.bottom);
+      await choosePosition('Default');
+      expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.top);
     }
   });
 

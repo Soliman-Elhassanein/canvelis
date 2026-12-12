@@ -749,7 +749,7 @@ class ViewLockPill extends StatelessWidget {
 
 Widget canvasViewSection({
   required ToolPosition toolPosition,
-  required bool hasPositionOverride,
+  required ToolPosition? toolPositionOverride,
   required double smoothing,
   required bool prediction,
   required bool showInkToggle,
@@ -759,8 +759,7 @@ Widget canvasViewSection({
   required bool keepHeaderHidden,
   required bool lockZoom,
   required bool lockPan,
-  required ValueChanged<ToolPosition> onSelectToolPosition,
-  required VoidCallback onResetToolPosition,
+  required ValueChanged<ToolPosition?> onSelectToolPosition,
   required ValueChanged<double> onSmoothingChanged,
   required ValueChanged<bool> onPredictionChanged,
   required ValueChanged<bool> onInkChanged,
@@ -816,33 +815,24 @@ Widget canvasViewSection({
                   border: Border.all(color: tokens.line),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: DropdownButton<ToolPosition>(
+                child: DropdownButton<ToolPosition?>(
                   key: const ValueKey('canvas-tool-position'),
-                  value: toolPosition,
+                  value: toolPositionOverride,
                   underline: const SizedBox.shrink(),
                   borderRadius: BorderRadius.circular(9),
                   items: const [
+                    DropdownMenuItem(value: null, child: Text('Default')),
                     DropdownMenuItem(value: ToolPosition.top, child: Text('Top')),
                     DropdownMenuItem(value: ToolPosition.bottom, child: Text('Bottom')),
                     DropdownMenuItem(value: ToolPosition.left, child: Text('Left')),
                     DropdownMenuItem(value: ToolPosition.right, child: Text('Right')),
                   ],
-                  onChanged: (position) {
-                    if (position != null) onSelectToolPosition(position);
-                  },
+                  onChanged: onSelectToolPosition,
                 ),
               ),
             ),
           ],
         ),
-        if (hasPositionOverride)
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              onPressed: onResetToolPosition,
-              child: const Text('Use default'),
-            ),
-          ),
         placement('Zoom gauge', zoomGaugePosition, [
           DropdownMenuItem(
             value: ZoomGaugePosition.left,
