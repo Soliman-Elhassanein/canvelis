@@ -315,6 +315,23 @@ void main() {
     core.jumpToPage(index: 1, fitMode: 1);
     await _settle(tester);
 
+    await tester.tap(find.byTooltip('Hand'));
+    await _settle(tester);
+    final beforeHand = core.navigationRevision();
+    final handDrag = await tester.startGesture(
+      const Offset(590, 620),
+      kind: PointerDeviceKind.mouse,
+    );
+    await handDrag.moveBy(const Offset(0, -180));
+    await _settle(tester);
+    expect(core.navigationRevision(), isNot(beforeHand));
+    expect(find.byKey(const ValueKey('pull-to-add-indicator')), findsNothing);
+    await handDrag.up();
+    await _settle(tester);
+    expect(core.listPages().length, 2);
+    core.jumpToPage(index: 1, fitMode: 1);
+    await _settle(tester);
+
     final cancelPull = await tester.startGesture(
       const Offset(590, 620),
       kind: PointerDeviceKind.mouse,
@@ -454,6 +471,11 @@ void main() {
       tester.view.physicalSize = size;
       await _settle(tester);
       expect(tester.takeException(), isNull, reason: 'Canvas at $size');
+      final hand = find.byTooltip('Hand').hitTestable();
+      expect(hand, findsOneWidget, reason: 'Hand is reachable at $size');
+      await tester.tap(hand);
+      await _settle(tester);
+      expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
 
       final pillFinder = find.byKey(const ValueKey('page-indicator-pill'));
       expect(pillFinder, findsOneWidget);

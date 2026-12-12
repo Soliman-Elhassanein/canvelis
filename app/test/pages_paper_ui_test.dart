@@ -589,6 +589,26 @@ void main() {
     await _pumpFrames(tester);
     expect(core.saveBookmark(name: 'Chapter 1'), isNull);
 
+    await tester.tap(find.byTooltip('Hand'));
+    await _pumpFrames(tester);
+    double? lastPageBottom() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single.frame.lastPageBottomY;
+    final beforeHand = lastPageBottom()!;
+    final handPull = await tester.startGesture(
+      const Offset(590, 700),
+      kind: PointerDeviceKind.mouse,
+    );
+    await handPull.moveBy(const Offset(0, -180));
+    await _pumpFrames(tester, 2);
+    expect(lastPageBottom(), lessThan(beforeHand));
+    expect(find.byKey(const ValueKey('pull-to-add-indicator')), findsNothing);
+    await handPull.up();
+    await _pumpFrames(tester);
+    expect(core.listPages().length, 1);
+    expect(core.canUndo(), isFalse);
+    core.jumpToPage(index: 0, fitMode: 1);
+    await _pumpFrames(tester);
+
     final partialPull = await tester.startGesture(
       const Offset(590, 500),
       kind: PointerDeviceKind.mouse,
@@ -609,6 +629,12 @@ void main() {
     await _pumpFrames(tester);
     expect(core.listPages().length, 1);
 
+    await tester.tap(find.byTooltip('Highlighter'));
+    await _pumpFrames(tester);
+    CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));
+    expect(dock().selectedTool, core.Tool.highlight);
+    expect(dock().handSelected, isFalse);
+
     final fullPull = await tester.startGesture(
       const Offset(590, 700),
       kind: PointerDeviceKind.mouse,
@@ -620,6 +646,8 @@ void main() {
     await fullPull.up();
     await _pumpFrames(tester);
     expect(core.listPages().length, 2);
+    expect(dock().handSelected, isFalse);
+    expect(dock().selectedTool, core.Tool.highlight);
     expect(find.text('2 / 2'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);

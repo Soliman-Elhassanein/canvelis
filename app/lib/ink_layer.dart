@@ -25,8 +25,8 @@ class InkLayer {
 
   Future<void> setEnabled(bool value) async {
     if (!supported) return;
-    await channel.invokeMethod<void>('setEnabled', value);
     enabled = value;
+    await channel.invokeMethod<void>('setEnabled', value);
   }
 
   Future<void> setPrediction(bool value) async {

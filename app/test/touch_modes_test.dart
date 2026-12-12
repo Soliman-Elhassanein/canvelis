@@ -36,6 +36,7 @@ InputSample _s(
   double x = 0,
   double y = 0,
   int? timeUs,
+  bool handPan = false,
 }) => InputSample(
   id: id,
   kind: kind,
@@ -44,9 +45,63 @@ InputSample _s(
   x: x,
   y: y,
   timeUs: timeUs ?? id * 1000,
+  handPan: handPan,
 );
 
 void main() {
+  for (final device in InputDevice.values) {
+    test('Hand owns only the ${device.name} drag and skips navigation pan completion', () {
+      final sink = _Sink();
+      var panEnds = 0;
+      final input = CanvasInput(sink, fingerToPan: false, onPanEnd: () => panEnds++);
+      final down = _s(1, InputKind.down, device: device, handPan: true);
+      expect(input.gestureFor(down), 'pan');
+      input.consume(down);
+      input.consume(_s(2, InputKind.move, device: device, pointer: 5, x: 30));
+      input.consume(_s(3, InputKind.move, device: device, x: 20, y: -8));
+      input.consume(_s(4, InputKind.up, device: device));
+      expect(sink.calls, ['pan']);
+      expect(sink.pans.single, [20, -8]);
+      expect(input.handPanning, isFalse);
+      expect(panEnds, 0);
+    });
+  }
+
+  test('a locked Hand drag stays ignored, and a second finger can still pinch', () {
+    final sink = _Sink();
+    final input = CanvasInput(sink, lockPan: true);
+    final down = _s(1, InputKind.down, handPan: true);
+    expect(input.gestureFor(down), 'ignored');
+    input.consume(down);
+    input.lockPan = false;
+    input.consume(_s(2, InputKind.move, x: 5));
+    expect(sink.calls, isEmpty);
+    input.lockPan = true;
+    input.consume(_s(3, InputKind.down, pointer: 2, x: 20, handPan: true));
+    input.consume(_s(4, InputKind.move, pointer: 2, x: 30));
+    expect(sink.calls, ['zoom']);
+  });
+
+  test('tool switches finish Hand ownership and preserve palm rejection until the pen lifts', () {
+    final sink = _Sink();
+    final input = CanvasInput(sink, fingerToPan: false);
+    input.consume(_s(1, InputKind.down, device: InputDevice.pen, handPan: true));
+    input.consume(_s(2, InputKind.move, device: InputDevice.pen, x: 10));
+    input.finishGesture();
+    input.consume(_s(3, InputKind.move, device: InputDevice.pen, x: 20));
+    final palm = _s(4, InputKind.down, pointer: 2, handPan: true);
+    expect(input.gestureFor(palm), 'ignored');
+    input.consume(palm);
+    input.consume(_s(5, InputKind.up, device: InputDevice.pen));
+    expect(input.gestureFor(_s(6, InputKind.down, handPan: true)), 'ignored');
+    final finger = _s(7, InputKind.down, handPan: true, timeUs: 300000);
+    expect(input.gestureFor(finger), 'pan');
+    input.consume(finger);
+    input.consume(_s(8, InputKind.cancel, timeUs: 301000));
+    expect(input.handPanning, isFalse);
+    expect(sink.calls, ['pan', 'finish']);
+  });
+
   test('until a pen is detected, one finger draws and two fingers pinch/pan', () {
     final sink = _Sink();
     final input = CanvasInput(sink);

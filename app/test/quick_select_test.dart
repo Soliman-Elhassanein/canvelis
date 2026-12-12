@@ -66,6 +66,95 @@ void main() {
   core.Tool activeTool(WidgetTester tester) =>
     tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
+  bool handSelected(WidgetTester tester) =>
+    tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected;
+
+  testWidgets('middle click selects Hand on release and leaves it selected on a second click',
+      (tester) => onLinux(() async {
+    await open(tester);
+    for (final size in [
+      const Size(375, 740),
+      const Size(820, 1180),
+      const Size(1440, 900),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pump();
+      if (handSelected(tester)) {
+        await tester.tap(find.byTooltip('Pen'));
+        await tester.pump();
+      }
+      const at = Offset(150, 320);
+      final middle = await tester.startGesture(at,
+        kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await tester.pump();
+      expect(handSelected(tester), isFalse);
+      await middle.moveBy(const Offset(0.5, 0));
+      await middle.up();
+      await tester.pump();
+      expect(handSelected(tester), isTrue);
+      expect(core.canUndo(), isFalse);
+
+      final again = await tester.startGesture(at,
+        kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await again.up();
+      await tester.pump();
+      expect(handSelected(tester), isTrue);
+      expect(tester.takeException(), isNull);
+    }
+  }));
+
+  testWidgets('cancel, chording, overlapping presses, a return drag, and secondary stylus leave Hand inactive',
+      (tester) => onLinux(() async {
+    await open(tester);
+    const at = Offset(600, 450);
+    Future<TestGesture> middleDown() => tester.startGesture(at,
+      kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+
+    final cancelled = await middleDown();
+    await cancelled.cancel();
+    await tester.pump();
+    expect(handSelected(tester), isFalse);
+
+    const chordPointer = 42;
+    final chord = await tester.startGesture(at, pointer: chordPointer,
+      kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+    await chord.updateWithCustomEvent(const PointerMoveEvent(
+      pointer: chordPointer,
+      device: 1,
+      kind: PointerDeviceKind.mouse,
+      position: at,
+      buttons: kPrimaryMouseButton | kMiddleMouseButton,
+    ));
+    await chord.up();
+    await tester.pump();
+    expect(handSelected(tester), isFalse);
+
+    final first = await middleDown();
+    final second = await middleDown();
+    await first.up();
+    await second.up();
+    await tester.pump();
+    expect(handSelected(tester), isFalse);
+
+    final drag = await middleDown();
+    await drag.moveBy(const Offset(40, 0));
+    await drag.moveTo(at);
+    await drag.up();
+    await tester.pump();
+    expect(handSelected(tester), isFalse);
+
+    final stylus = await tester.startGesture(at,
+      kind: PointerDeviceKind.stylus, buttons: kSecondaryStylusButton);
+    await stylus.up();
+    await tester.pump();
+    expect(handSelected(tester), isFalse);
+
+    final middle = await middleDown();
+    await middle.up();
+    await tester.pump();
+    expect(handSelected(tester), isTrue);
+  }));
+
   testWidgets('a right drag selects and keeps the Select tool until the selection clears', (tester) => onLinux(() async {
     await open(tester);
     final pen = await leftDown(tester, const Offset(600, 450));
