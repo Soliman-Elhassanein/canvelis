@@ -130,7 +130,9 @@ class TilePictures {
     }
   }
 
-  void paint(ui.Canvas canvas, FrameOut frame) {
+  /// Paints [frame]. Without [selectionChrome] the selection box, outline and handles are left
+  /// out but selected ink stays, which is what an export of the screen shows.
+  void paint(ui.Canvas canvas, FrameOut frame, {bool selectionChrome = true}) {
     if (frame.spaceKind == SpaceKind.infinite) {
       final paper = frame.infinitePaper;
       final dark = paper != null && isDarkPaper(paper.paperColor);
@@ -145,7 +147,7 @@ class TilePictures {
         frame.activeTransform,
         darkPaper: dark,
       );
-      if (frame.selection case final selection?) _paintSelection(canvas, selection);
+      if (frame.selection case final selection?) _paintSelection(canvas, selection, selectionChrome);
       return;
     }
 
@@ -215,12 +217,12 @@ class TilePictures {
     }
 
     // Keep selection handles and floating drag unclipped above all sheets.
-    if (frame.selection case final selection?) _paintSelection(canvas, selection);
+    if (frame.selection case final selection?) _paintSelection(canvas, selection, selectionChrome);
   }
 
-  void _paintSelection(ui.Canvas canvas, SelectionOut selection) {
+  void _paintSelection(ui.Canvas canvas, SelectionOut selection, bool chrome) {
     final outline = selection.outline;
-    if (outline.length >= 4) {
+    if (chrome && outline.length >= 4) {
       final path = ui.Path()..moveTo(outline[0], outline[1]);
       for (var i = 2; i + 1 < outline.length; i += 2) {
         path.lineTo(outline[i], outline[i + 1]);
@@ -239,6 +241,10 @@ class TilePictures {
       canvas.scale(selection.scale);
       if (_floating case final picture?) canvas.drawPicture(picture);
       canvas.translate(-px, -py);
+    }
+    if (!chrome) {
+      canvas.restore();
+      return;
     }
     final box = ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]);
     final top = ui.Offset(box.center.dx, box.top - selectionRotateHandle);

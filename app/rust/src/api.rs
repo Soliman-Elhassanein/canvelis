@@ -4990,6 +4990,80 @@ mod pages_paper_tests {
     }
 
     #[test]
+    fn a_copy_with_a_new_id_keeps_pages_paper_assets_bookmarks_and_ink_on_three_levels() {
+        let mut core = a4_pages_core(true);
+        assert_eq!(core.add_page(true), 1);
+        let image = core.register_image_asset(tiny_png(), 64, 64, false).unwrap();
+        let cover = core.register_image_asset(tiny_jpeg(), 100, 140, true).unwrap();
+        assert!(core.set_cover(CoverSpecOut {
+            has_cover: true,
+            built_in_design: None,
+            show_title: true,
+            image_asset_id: Some(cover),
+            pdf_page_index: None,
+        }).is_none());
+        let custom = PaperSpecOut {
+            pattern: PaperPattern::CustomImage,
+            paper_color: 0xFF23_262E,
+            image_asset_id: Some(image),
+            image_cover_fit: true,
+            ..PaperSpecOut::default()
+        };
+        assert!(core.set_paper(custom.clone(), false).is_none());
+
+        core.jump_to_page(0, 1);
+        let r = core.frame(1000.0, 1200.0, 16_667).pages[0].rect_screen.clone();
+        let c = [f64::from((r[0] + r[2]) * 0.5), f64::from((r[1] + r[3]) * 0.5)];
+        for (id, zoom) in [(1, 1.0), (2, 1e6), (3, 1e5)] {
+            core.zoom_at(c[0], c[1], zoom);
+            core.frame(1000.0, 1200.0, 16_667);
+            stroke_points(&mut core, id, &[[c[0] - 30.0, c[1]], [c[0], c[1] + 10.0], [c[0] + 30.0, c[1]]]);
+        }
+        assert!(core.save_bookmark("Deep".to_string()).is_none());
+
+        let page_ink = |core: &Core| {
+            let SpaceData::Pages { pages, .. } = &core.space else {
+                panic!("expected a page canvas");
+            };
+            pages.iter().map(|page| {
+                let levels: Vec<_> = page.scene.document().iter().map(|tile| tile.origin.level).collect();
+                (levels, page.scene.snapshot())
+            }).collect::<Vec<_>>()
+        };
+        let ink = page_ink(&core);
+        let mut levels = ink[0].0.clone();
+        levels.sort_unstable();
+        levels.dedup();
+        assert_eq!(levels.len(), 3, "ink on three levels: {levels:?}");
+        assert_eq!(ink[0].1.len(), 3);
+        let pages = core.list_pages();
+        let info = core.canvas_space_info();
+        let bookmarks = core.bookmarks();
+        let original_id = [7_u8; 16];
+        let original = core.save_document(&original_id).unwrap();
+
+        let copy_id = [9_u8; 16];
+        let copy = core.save_document(&copy_id).unwrap();
+        assert_eq!(page_ink(&core), ink, "exporting leaves the open canvas as it was");
+        assert_eq!(core.save_document(&original_id).unwrap(), original, "and its saved bytes too");
+        assert_eq!(
+            crate::document::replace_canvas_id(&copy, &original_id).as_deref(),
+            Some(original.as_slice()),
+            "the copy differs from the canvas only in its ID",
+        );
+
+        let mut reopened = Core::default();
+        assert_eq!(reopened.open_document(&copy).unwrap(), copy_id);
+        assert_eq!(page_ink(&reopened), ink);
+        assert_eq!(reopened.list_pages(), pages);
+        assert_eq!(reopened.list_pages()[1].paper, custom);
+        assert_eq!(reopened.canvas_space_info(), info);
+        assert_eq!(reopened.bookmarks(), bookmarks);
+        assert_eq!(reopened.image_asset_bytes(image).as_deref(), Some(tiny_png().as_slice()));
+        assert_eq!(reopened.image_asset_bytes(cover).as_deref(), Some(tiny_jpeg().as_slice()));
+    }
+
+    #[test]
     fn page_crud_undo_bookmarks_and_last_page_guard() {
         let mut core = a4_pages_core(false);
         assert!(core.delete_page(0).is_some(), "cannot delete last remaining page");
