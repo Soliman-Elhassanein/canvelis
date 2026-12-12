@@ -72,6 +72,21 @@ void main() {
     }
   });
 
+  testWidgets('top dock sits one gutter below the canvas controls', (tester) async {
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      await open(tester, size, const DeviceSettings(
+        penPopupShown: true,
+        defaultToolPosition: ToolPosition.top,
+        seenHints: quietHints,
+      ));
+
+      final header = tester.getRect(find.byType(CanvasTopBar));
+      final dock = tester.getRect(find.byType(CanvasDock));
+      expect(dock.top - header.bottom, 8, reason: '$size');
+      expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: '$size');
+    }
+  });
+
   Color? circle(WidgetTester tester, String key) {
     final box = tester
         .widget<AnimatedContainer>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(AnimatedContainer)))
