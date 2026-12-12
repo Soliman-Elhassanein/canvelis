@@ -9,6 +9,18 @@ import 'src/rust/canvas_file.dart';
 
 enum ToolPosition { left, right, top, bottom }
 
+enum ZoomGaugePosition {
+  left, right, off;
+
+  ZoomGaugePosition availableWith(ToolPosition toolbar) => switch ((this, toolbar)) {
+    (left, ToolPosition.left) => right,
+    (right, ToolPosition.right) => left,
+    _ => this,
+  };
+}
+
+enum MinimapPosition { topLeft, topRight, bottomLeft, bottomRight, off }
+
 /// What the one Eraser tool removes: the part it touches, or every stroke it touches.
 enum EraserMode {
   part(core.Tool.erasePart),
@@ -529,6 +541,9 @@ class DeviceSettings {
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
+    this.minimapCorner = MinimapPosition.bottomRight,
+    this.zoomGaugePosition,
+    this.keepHeaderHidden = false,
     this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
     this.themeChoice = ThemeChoice.system,
@@ -558,6 +573,9 @@ class DeviceSettings {
   final core.SelectMode selectMode;
   final EraserMode eraserMode;
   final bool minimapVisible;
+  final MinimapPosition minimapCorner;
+  final ZoomGaugePosition? zoomGaugePosition;
+  final bool keepHeaderHidden;
 
   /// Download updates in the background and install them when the app closes; off means ask first.
   final bool autoUpdate;
@@ -612,6 +630,9 @@ class DeviceSettings {
     core.SelectMode? selectMode,
     EraserMode? eraserMode,
     bool? minimapVisible,
+    MinimapPosition? minimapCorner,
+    ZoomGaugePosition? zoomGaugePosition,
+    bool? keepHeaderHidden,
     bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
     ThemeChoice? themeChoice,
@@ -637,6 +658,9 @@ class DeviceSettings {
     selectMode: selectMode ?? this.selectMode,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
+    minimapCorner: minimapCorner ?? this.minimapCorner,
+    zoomGaugePosition: zoomGaugePosition ?? this.zoomGaugePosition,
+    keepHeaderHidden: keepHeaderHidden ?? this.keepHeaderHidden,
     autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
     themeChoice: themeChoice ?? this.themeChoice,
@@ -665,6 +689,9 @@ class DeviceSettings {
     'selectMode': selectMode.name,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
+    'minimapCorner': minimapCorner.name,
+    'zoomGaugePosition': zoomGaugePosition?.name,
+    'keepHeaderHidden': keepHeaderHidden,
     'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
     'themeMode': themeChoice.name,
@@ -726,6 +753,12 @@ class DeviceSettings {
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
+      minimapCorner: MinimapPosition.values.where((value) =>
+        value != MinimapPosition.off && value.name == json['minimapCorner']).firstOrNull
+          ?? MinimapPosition.bottomRight,
+      zoomGaugePosition: ZoomGaugePosition.values.where((value) =>
+        value.name == json['zoomGaugePosition']).firstOrNull,
+      keepHeaderHidden: json['keepHeaderHidden'] == true,
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
       themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,

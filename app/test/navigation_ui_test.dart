@@ -159,6 +159,28 @@ void main() {
     expect(reloadedOn.minimapVisible, isTrue);
   });
 
+  test('older profiles keep minimap visibility and placement defaults', () {
+    final hidden = DeviceSettings.fromJson({'minimapVisible': false});
+    expect(hidden.minimapVisible, isFalse);
+    expect(hidden.minimapCorner, MinimapPosition.bottomRight);
+    expect(hidden.zoomGaugePosition, isNull);
+    expect(hidden.keepHeaderHidden, isFalse);
+    expect(DeviceSettings.fromJson({'minimapCorner': 'off'}).minimapCorner, MinimapPosition.bottomRight);
+
+    final placed = DeviceSettings.fromJson(const DeviceSettings().copyWith(
+      minimapCorner: MinimapPosition.topLeft,
+      zoomGaugePosition: ZoomGaugePosition.off,
+      keepHeaderHidden: true,
+    ).toJson());
+    expect(placed.minimapVisible, isTrue);
+    expect(placed.minimapCorner, MinimapPosition.topLeft);
+    expect(placed.zoomGaugePosition, ZoomGaugePosition.off);
+    expect(placed.keepHeaderHidden, isTrue);
+    expect(ZoomGaugePosition.right.availableWith(ToolPosition.right), ZoomGaugePosition.left);
+    expect(ZoomGaugePosition.left.availableWith(ToolPosition.left), ZoomGaugePosition.right);
+    expect(ZoomGaugePosition.off.availableWith(ToolPosition.left), ZoomGaugePosition.off);
+  });
+
   testWidgets('both minimap sizes paint the infinite canvas paper color', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -437,7 +459,27 @@ void main() {
 
     await tester.tap(find.text('Lock zoom'));
     await tester.pump();
-    await tester.tap(find.text('Show minimap'));
+    final minimapSetting = find.byKey(const ValueKey('Minimap'));
+    await tester.ensureVisible(minimapSetting);
+    await tester.tap(minimapSetting);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    await tester.tap(find.text('Off').last);
+    await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 100 && !saveDone; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(saveDone, isTrue);
+    final gaugeSetting = find.byKey(const ValueKey('Zoom gauge'));
+    await tester.ensureVisible(gaugeSetting);
+    await tester.tap(gaugeSetting);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    await tester.tap(find.text('Left').last);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.getRect(find.byKey(const ValueKey('inspector'))).right, 1440,
+        reason: 'the open panel stays put when the gauge moves');
     for (var i = 0; i < 100 && !saveDone; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 20));
@@ -515,6 +557,9 @@ void main() {
           expect(core.canViewBack(), isTrue);
           expect(find.text('Return'), findsNothing, reason: '$size $pos');
           expect(mmRect.overlaps(dockRect), isFalse, reason: '$size $pos minimap overlaps dock');
+          final gauge = tester.getRect(find.byKey(const ValueKey('depth-gauge')));
+          expect(gauge.overlaps(mmRect), isFalse, reason: '$size $pos gauge overlaps minimap');
+          if (pos == ToolPosition.right) expect(gauge.right, lessThan(size.width / 2));
           expect(mmRect.right <= size.width && mmRect.bottom <= size.height, isTrue);
           expect(mmRect.left, greaterThanOrEqualTo(0));
 

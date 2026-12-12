@@ -10,14 +10,14 @@ import '../src/rust/api.dart' as core;
 import 'paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
 
-/// Bottom-right minimap card and expandable Canvas map.
+/// Corner minimap card and expandable Canvas map.
 class CanvasMinimapOverlay extends StatefulWidget {
   const CanvasMinimapOverlay({
     super.key,
     required this.viewportWidth,
     required this.viewportHeight,
-    required this.rightInset,
-    required this.bottomInset,
+    required this.corner,
+    required this.insets,
     required this.snapshot,
     required this.infinitePaperColor,
     this.highlighterOverlap = HighlighterOverlap.blend,
@@ -61,8 +61,8 @@ class CanvasMinimapOverlay extends StatefulWidget {
 
   final double viewportWidth;
   final double viewportHeight;
-  final double rightInset;
-  final double bottomInset;
+  final Alignment corner;
+  final EdgeInsets insets;
   final core.MinimapSnapshot snapshot;
   final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
@@ -195,16 +195,18 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
       return _buildSemiFullscreen(context);
     }
     final cardSize = CanvasMinimapOverlay.compactSizeForWidth(widget.viewportWidth);
-    final cornerRight = widget.rightInset + 6;
-    final cornerBottom = widget.bottomInset + 6;
+    final left = widget.corner.x < 0;
+    final top = widget.corner.y < 0;
 
     return Positioned(
-      right: cornerRight,
-      bottom: cornerBottom,
+      left: left ? widget.insets.left + 6 : null,
+      right: left ? null : widget.insets.right + 6,
+      top: top ? widget.insets.top + 6 : null,
+      bottom: top ? null : widget.insets.bottom + 6,
       child: ScaleTransition(
         key: const ValueKey('minimap-bounce-scale'),
         scale: _scale,
-        alignment: Alignment.bottomRight,
+        alignment: widget.corner,
         child: Semantics(
           container: true,
           label: 'Canvas minimap, tap to jump or slide to pan',
