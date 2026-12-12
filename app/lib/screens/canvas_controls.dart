@@ -18,6 +18,8 @@ class CanvasTopBar extends StatelessWidget {
     this.onBack,
     this.onRename,
     this.cardKey,
+    this.onRevealBack,
+    this.onRevealSettings,
   });
 
   static const actionSize = 48.0;
@@ -27,6 +29,8 @@ class CanvasTopBar extends StatelessWidget {
   final VoidCallback? onRename;
   final VoidCallback onMore;
   final Key? cardKey;
+  final VoidCallback? onRevealBack;
+  final VoidCallback? onRevealSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +51,23 @@ class CanvasTopBar extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
     );
+    Widget revealable(Widget child, VoidCallback? onReveal, String label) {
+      if (onReveal == null) return child;
+      return Stack(children: [
+        Visibility.maintain(visible: false, child: ExcludeSemantics(
+          child: IgnorePointer(child: child),
+        )),
+        Semantics(
+          button: true,
+          label: label,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onReveal,
+            child: const SizedBox.square(dimension: actionSize),
+          ),
+        ),
+      ]);
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -55,7 +76,7 @@ class CanvasTopBar extends StatelessWidget {
             alignment: AlignmentDirectional.centerStart,
             child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: chip(
+            child: revealable(chip(
               key: cardKey,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (onBack != null)
@@ -80,12 +101,12 @@ class CanvasTopBar extends StatelessWidget {
                   ),
                 ),
               ]),
-            ),
+            ), onRevealBack, 'Show Back'),
           ),
           ),
         ),
         const SizedBox(width: 12),
-        chip(
+        revealable(chip(
           child: IconButton(
             key: const ValueKey('inspector-button'),
             tooltip: 'More',
@@ -93,7 +114,7 @@ class CanvasTopBar extends StatelessWidget {
             icon: Icon(Icons.tune, color: t.ink, semanticLabel: 'Canvas settings'),
             onPressed: onMore,
           ),
-        ),
+        ), onRevealSettings, 'Show Canvas settings'),
       ],
     );
   }
@@ -733,7 +754,9 @@ Widget canvasViewSection({
   required bool prediction,
   required bool showInkToggle,
   required bool inkWanted,
-  required bool minimapVisible,
+  required MinimapPosition minimapPosition,
+  required ZoomGaugePosition zoomGaugePosition,
+  required bool keepHeaderHidden,
   required bool lockZoom,
   required bool lockPan,
   required ValueChanged<ToolPosition> onSelectToolPosition,
@@ -741,13 +764,29 @@ Widget canvasViewSection({
   required ValueChanged<double> onSmoothingChanged,
   required ValueChanged<bool> onPredictionChanged,
   required ValueChanged<bool> onInkChanged,
-  required ValueChanged<bool> onMinimapVisibleChanged,
+  required ValueChanged<MinimapPosition> onMinimapPositionChanged,
+  required ValueChanged<ZoomGaugePosition> onZoomGaugePositionChanged,
+  required ValueChanged<bool> onKeepHeaderHiddenChanged,
   required ValueChanged<bool> onLockZoomChanged,
   required ValueChanged<bool> onLockPanChanged,
   required VoidCallback onExport,
 }) => Builder(builder: (context) {
   final tokens = BrandTokens.of(context);
   final sectionTitle = Theme.of(context).textTheme.titleSmall;
+  Widget placement<T>(
+    String label, T value, List<DropdownMenuItem<T>> items, ValueChanged<T> onChanged,
+  ) => Row(children: [
+    Expanded(child: Text(label, style: sectionTitle)),
+    Semantics(
+      label: label,
+      child: DropdownButton<T>(
+        key: ValueKey(label),
+        value: value,
+        items: items,
+        onChanged: (value) { if (value != null) onChanged(value); },
+      ),
+    ),
+  ]);
   return Padding(
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
     child: Column(
@@ -755,7 +794,6 @@ Widget canvasViewSection({
       children: [
         Text('Display', style: sectionTitle),
         for (final (label, value, onChanged) in [
-          ('Show minimap', minimapVisible, onMinimapVisibleChanged),
           ('Lock zoom', lockZoom, onLockZoomChanged),
           ('Lock pan', lockPan, onLockPanChanged),
         ])
@@ -805,6 +843,36 @@ Widget canvasViewSection({
               child: const Text('Use default'),
             ),
           ),
+        placement('Zoom gauge', zoomGaugePosition, [
+          DropdownMenuItem(
+            value: ZoomGaugePosition.left,
+            enabled: toolPosition != ToolPosition.left,
+            child: const Text('Left'),
+          ),
+          DropdownMenuItem(
+            value: ZoomGaugePosition.right,
+            enabled: toolPosition != ToolPosition.right,
+            child: const Text('Right'),
+          ),
+          const DropdownMenuItem(value: ZoomGaugePosition.off, child: Text('Off')),
+        ], onZoomGaugePositionChanged),
+        if (toolPosition == ToolPosition.left || toolPosition == ToolPosition.right)
+          const Text('The gauge cannot have the same position as the drawing toolbar.'),
+        placement('Minimap', minimapPosition, const [
+          DropdownMenuItem(value: MinimapPosition.topLeft, child: Text('Top left')),
+          DropdownMenuItem(value: MinimapPosition.topRight, child: Text('Top right')),
+          DropdownMenuItem(value: MinimapPosition.bottomLeft, child: Text('Bottom left')),
+          DropdownMenuItem(value: MinimapPosition.bottomRight, child: Text('Bottom right')),
+          DropdownMenuItem(value: MinimapPosition.off, child: Text('Off')),
+        ], onMinimapPositionChanged),
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Keep Back and Settings hidden'),
+          subtitle: const Text('Tap either top corner to reveal its button.'),
+          value: keepHeaderHidden,
+          onChanged: onKeepHeaderHiddenChanged,
+        ),
         Divider(height: 24, color: tokens.line),
         Text('Smoothing', style: sectionTitle),
         Row(

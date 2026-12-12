@@ -240,13 +240,73 @@ void main() {
     }
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.text('Show minimap'));
-    await tester.tap(find.text('Show minimap'));
+    final minimapSetting = find.byKey(const ValueKey('Minimap'));
+    await _pumpUntilFound(tester, minimapSetting);
+    await tester.ensureVisible(minimapSetting);
+    await tester.tap(minimapSetting);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    await tester.tap(find.text('Off').last);
+    await tester.pump(const Duration(milliseconds: 250));
     await _settle(tester);
     await tester.tap(find.byTooltip('Close'));
     await _settle(tester);
     expect(find.byKey(const ValueKey('minimap-card')), findsNothing);
     expect((await store.load()).minimapVisible, isFalse);
+
+    await tester.tap(find.byTooltip('More'));
+    await _settle(tester);
+    Future<void> choose(Finder dropdown, String value) async {
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await _settle(tester);
+      await tester.tap(find.text(value).hitTestable().last);
+      await _settle(tester);
+    }
+
+    await choose(find.byKey(const ValueKey('canvas-tool-position')), 'Right');
+    await choose(minimapSetting, 'Top left');
+    final gaugeSetting = find.byKey(const ValueKey('Zoom gauge'));
+    expect(tester.widget<DropdownButton<ZoomGaugePosition>>(gaugeSetting).value,
+        ZoomGaugePosition.left);
+    expect(tester.widget<DropdownButton<ZoomGaugePosition>>(gaugeSetting).items!
+        .singleWhere((item) => item.value == ZoomGaugePosition.right).enabled, isFalse);
+    await choose(gaugeSetting, 'Off');
+    final hideSetting = find.text('Keep Back and Settings hidden');
+    await tester.ensureVisible(hideSetting);
+    await tester.tap(hideSetting);
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _settle(tester);
+
+    final display = await store.load();
+    expect(display.minimapVisible, isTrue);
+    expect(display.minimapCorner, MinimapPosition.topLeft);
+    expect(display.zoomGaugePosition, ZoomGaugePosition.off);
+    expect(display.keepHeaderHidden, isTrue);
+    expect(find.byKey(const ValueKey('depth-gauge')), findsNothing);
+    final topLeftMap = tester.getRect(find.byKey(const ValueKey('minimap-card')));
+    expect(topLeftMap.left, lessThan(30));
+    expect(topLeftMap.top, lessThan(100));
+
+    final more = find.byTooltip('More').hitTestable();
+    final back = find.byTooltip('Back').hitTestable();
+    expect(more, findsOneWidget);
+    expect(back, findsOneWidget);
+    final backCenter = tester.getCenter(back);
+    final moreCenter = tester.getCenter(more);
+    await _drawStroke(tester, const Offset(480, 320), const Offset(700, 320));
+    await _settle(tester);
+    expect(more, findsNothing);
+    expect(back, findsNothing);
+    await tester.tapAt(moreCenter);
+    await _settle(tester);
+    expect(more, findsOneWidget);
+    expect(back, findsNothing);
+    await tester.tapAt(backCenter);
+    await _settle(tester);
+    expect(back, findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

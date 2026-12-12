@@ -764,6 +764,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   final _quiet = ValueNotifier<bool>(false);
   Timer? _quietTimer;
   int? _quietPointer;
+  bool _backHidden = false;
+  bool _settingsHidden = false;
 
   /// The ink ring, opened by holding the dock tip or holding the stylus still.
   Offset? _ringAt;
@@ -1209,10 +1211,22 @@ class _CanvasScreenState extends State<CanvasScreen>
           prediction: _prediction,
           showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
           inkWanted: _inkWanted,
-          minimapVisible: _settings.minimapVisible,
+          minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
+          zoomGaugePosition: _gaugePosition(toolPosition),
+          keepHeaderHidden: _settings.keepHeaderHidden,
           lockZoom: _lockZoom,
           lockPan: _lockPan,
-          onMinimapVisibleChanged: (value) => unawaited(_setMinimapVisible(value)),
+          onMinimapPositionChanged: (position) => unawaited(_setMinimapVisible(
+            position != MinimapPosition.off,
+            corner: position == MinimapPosition.off ? null : position,
+          )),
+          onZoomGaugePositionChanged: (position) => unawaited(
+            _updateCanvasDisplay(_settings.copyWith(zoomGaugePosition: position)),
+          ),
+          onKeepHeaderHiddenChanged: (hidden) {
+            _backHidden = _settingsHidden = false;
+            unawaited(_updateCanvasDisplay(_settings.copyWith(keepHeaderHidden: hidden)));
+          },
           onLockZoomChanged: _setLockZoom,
           onLockPanChanged: _setLockPan,
           onSelectToolPosition: _setCanvasToolPosition,
@@ -1364,8 +1378,17 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (!_lockZoom) _runNavigation(() => core.zoomStep(factor: factor));
   }
 
-  Future<void> _setMinimapVisible(bool visible) async {
-    final next = _settings.copyWith(minimapVisible: visible);
+  ZoomGaugePosition _gaugePosition(ToolPosition toolbar) =>
+      (_settings.zoomGaugePosition ?? (Directionality.of(context) == TextDirection.rtl
+          ? ZoomGaugePosition.left : ZoomGaugePosition.right)).availableWith(toolbar);
+
+  Future<void> _updateCanvasDisplay(DeviceSettings next) async {
+    setState(() => _settings = next);
+    await _persistSettings(next);
+  }
+
+  Future<void> _setMinimapVisible(bool visible, {MinimapPosition? corner}) async {
+    final next = _settings.copyWith(minimapVisible: visible, minimapCorner: corner);
     setState(() {
       _settings = next;
       if (!visible) {
@@ -1802,6 +1825,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _trackQuiet(List<InputSample> samples, Map<int, String> gestures) {
     for (final sample in samples) {
       if (sample.kind == InputKind.down && gestures[sample.id] == 'draw' && _quietPointer == null) {
+        if (_settings.keepHeaderHidden) _backHidden = _settingsHidden = true;
         _quietPointer = sample.pointer;
         _quietTimer?.cancel();
         _quietTimer = Timer(const Duration(milliseconds: 150), () {
@@ -2097,16 +2121,33 @@ class _CanvasScreenState extends State<CanvasScreen>
           minimapSnapshot = _minimapSnap;
         }
         final gauge = core.zoomGauge();
-        final gaugeOnLeft = Directionality.of(context) == TextDirection.rtl;
-        final gaugeTopLimit = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
-        final gaugeBottomLimit = viewport.height - bottomSafe -
-          (toolPosition == ToolPosition.bottom ? dockReach : 0) - (_settings.minimapVisible ? 200 : 8);
+        final gaugePosition = _gaugePosition(toolPosition);
+        final gaugeOnLeft = gaugePosition == ZoomGaugePosition.left;
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        final minimapCorner = switch (_settings.minimapCorner) {
+          MinimapPosition.topLeft => Alignment.topLeft,
+          MinimapPosition.topRight => Alignment.topRight,
+          MinimapPosition.bottomLeft => Alignment.bottomLeft,
+          MinimapPosition.bottomRight || MinimapPosition.off => Alignment.bottomRight,
+        };
+        final minimapOnTop = minimapCorner.y < 0;
+        final minimapOnLeft = minimapCorner.x < 0;
+        final minimapTop = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
+        final minimapBottom = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
+        final minimapInsets = EdgeInsets.fromLTRB(
+          leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+          minimapTop,
+          rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+          minimapBottom,
+        );
+        final mapSharesGaugeEdge = _settings.minimapVisible && minimapOnLeft == gaugeOnLeft;
+        final gaugeTopLimit = minimapTop + (mapSharesGaugeEdge && minimapOnTop
+            ? CanvasMinimapOverlay.compactSizeForWidth(viewport.width).height + 12 : 0);
+        final gaugeBottomLimit = viewport.height - minimapBottom -
+            (mapSharesGaugeEdge && !minimapOnTop ? 200 : 8);
         final gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, gaugeBottomLimit - gaugeTopLimit)));
-        final gaugeTop = math.max(gaugeTopLimit, (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2);
-        final gaugeInset = (gaugeOnLeft ? leftSafe : rightSafe) +
-          (toolPosition == (gaugeOnLeft ? ToolPosition.left : ToolPosition.right) ? dockReach : 0);
-        final minimapRightInset = rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0);
-        final minimapBottomInset = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
+        final gaugeTop = (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2;
+        final gaugeInset = gaugeOnLeft ? leftSafe : rightSafe;
         final selected = core.selectionCount();
         if (selected == 0) _restyleTool = null;
         final restyling = _restyleTool;
@@ -2236,6 +2277,10 @@ class _CanvasScreenState extends State<CanvasScreen>
               title: widget.title,
               onBack: widget.onBack == null ? null : _handleBack,
               onRename: widget.onRename,
+              onRevealBack: _settings.keepHeaderHidden && _backHidden
+                  ? () => setState(() => _backHidden = false) : null,
+              onRevealSettings: _settings.keepHeaderHidden && _settingsHidden
+                  ? () => setState(() => _settingsHidden = false) : null,
               onMore: () => _openInspector(InspectorSection.view),
             )),
           ),
@@ -2315,7 +2360,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               ),
             ),
           ),
-          if (gaugeHeight >= 4 * DepthGauge.width) Positioned(
+          if (gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width) Positioned(
             top: gaugeTop,
             left: gaugeOnLeft ? gaugeInset : null,
             right: gaugeOnLeft ? null : gaugeInset,
@@ -2391,8 +2436,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             CanvasMinimapOverlay(
               viewportWidth: viewport.width,
               viewportHeight: viewport.height,
-              rightInset: minimapRightInset,
-              bottomInset: minimapBottomInset,
+              corner: minimapCorner,
+              insets: minimapInsets,
               snapshot: snap,
               infinitePaperColor: frame.infinitePaper?.paperColor,
               highlighterOverlap: _settings.highlighterOverlap,
@@ -2440,8 +2485,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             Positioned(
               top: 0,
               bottom: 0,
-              right: gaugeOnLeft && viewport.width >= 720 ? null : 0,
-              left: !gaugeOnLeft && viewport.width >= 720 ? null : 0,
+              right: rtl && viewport.width >= 720 ? null : 0,
+              left: !rtl && viewport.width >= 720 ? null : 0,
               child: DefaultTextEditingShortcuts(
                 child: Inspector(
                   section: section,
