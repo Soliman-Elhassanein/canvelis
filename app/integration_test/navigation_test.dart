@@ -79,7 +79,8 @@ void main() {
 
     final store = SettingsStore(directory: settingsDir.path);
     final trashStore = TrashStore();
-    final settings = DeviceSettings(canvasFolder: canvasRoot.path, penPopupShown: true);
+    final canvasLink = Link('${root.path}/Canvas link')..createSync(canvasRoot.path);
+    final settings = DeviceSettings(canvasFolder: canvasLink.path, penPopupShown: true);
     await store.save(settings);
 
     await tester.pumpWidget(CanvelisApp(
@@ -94,6 +95,35 @@ void main() {
     await tester.tap(find.byTooltip('New canvas'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _settle(tester);
+
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+      tester.view.physicalSize = size;
+      await _settle(tester);
+      final title = find.text('Untitled canvas');
+      await tester.tap(title, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(title, kind: PointerDeviceKind.mouse);
+      await _pumpUntilFound(tester, find.text('Rename canvas'));
+      expect(tester.takeException(), isNull, reason: 'Rename dialog at $size');
+      await tester.tap(find.text('Cancel'));
+      await _pumpUntilGone(tester, find.text('Rename canvas'));
+    }
+
+    tester.view.physicalSize = const Size(1180, 820);
+    await _settle(tester);
+    final title = find.text('Untitled canvas');
+    await tester.tap(title, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(title, kind: PointerDeviceKind.mouse);
+    await _pumpUntilFound(tester, find.widgetWithText(TextField, 'Canvas name'));
+    await tester.enterText(find.widgetWithText(TextField, 'Canvas name'), 'Studio notes');
+    await tester.tap(find.text('Rename'));
+    await _pumpUntilGone(tester, find.text('Rename canvas'));
+    await _settle(tester);
+    expect(find.text('Studio notes'), findsOneWidget);
+    expect(File('${canvasRoot.path}/Studio notes.cnvl').existsSync(), isTrue);
+    expect(File('${canvasRoot.path}/Untitled canvas.cnvl').existsSync(), isFalse);
+    expect((await store.load()).recent.first.path, 'Studio notes.cnvl');
 
     await _drawStroke(tester, const Offset(480, 320), const Offset(700, 320));
     expect(core.canUndo(), isTrue);
@@ -139,7 +169,7 @@ void main() {
     await _pumpUntilGone(tester, find.byType(CanvasScreen));
     final recentCanvas = find.descendant(
       of: find.byKey(const ValueKey('desk-recent-row')),
-      matching: find.text('Untitled canvas'),
+      matching: find.text('Studio notes'),
     );
     await _pumpUntilFound(tester, recentCanvas);
     await tester.tap(recentCanvas);

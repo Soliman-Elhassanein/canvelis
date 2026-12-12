@@ -263,20 +263,34 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
 
+    final title = find.text('Untitled canvas');
+    await tester.tap(title, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(title, kind: PointerDeviceKind.mouse);
+    await _pumpUntilFound(tester, find.byType(TextField));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Mechanics');
+    await tester.tap(find.text('Rename'));
+    await _pumpUntilGone(tester, find.byType(AlertDialog));
+    await _pumpUntilFound(tester, find.text('Mechanics'));
+
     await _drawOnScreen(tester);
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await _pumpUntilFound(tester, find.text('Mechanics'));
+    expect(File('${folder.path}/Physics/Mechanics.cnvl').existsSync(), isTrue);
+    expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isFalse);
 
     await tester.tap(find.text('New canvas'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
-    expect(File('${folder.path}/Physics/Untitled canvas 2.cnvl').existsSync(), isTrue);
+    expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-    await _pumpUntilFound(tester, find.text('Untitled canvas 2'));
+    await _pumpUntilFound(tester, find.text('Untitled canvas'));
 
     // Rename canvas via row menu.
-    await tester.tap(find.byTooltip('More actions for Untitled canvas 2'));
+    await tester.tap(find.byTooltip('More actions for Untitled canvas'));
     await _pumpUntilFound(tester, find.text('Rename canvas'));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Rename canvas'));

@@ -299,41 +299,35 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   Future<void> _promptRename(FolderEntry entry) async {
     final isFolder = entry.kind == FolderEntryKind.folder;
-    final initial = isFolder ? entry.name : CanvasFolder.stripCanvasExtension(entry.name);
-    final updated = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _NamePromptDialog(
-        title: isFolder ? 'Rename folder' : 'Rename canvas',
-        initialValue: initial,
-        hintText: isFolder ? 'Folder name' : 'Canvas name',
-        confirmLabel: 'Rename',
-        onSubmit: (value) async {
-          if (value == initial) return null;
-          if (isFolder) {
-            try {
-              await CanvasFolder.renameFolder(widget.rootPath, entry.path, value);
-              return null;
-            } on FormatException catch (error) {
-              return error.message;
-            } on FileSystemException catch (error) {
-              if (error.message.isNotEmpty) return error.message;
-              return error.osError?.message ?? 'Could not rename folder.';
-            } catch (error) {
-              return error.toString();
-            }
-          }
-          final result = await CanvasFolder.renameCanvas(entry.path, value);
-          return switch (result.status) {
-            core.RenameStatus.ok => null,
-            core.RenameStatus.taken => 'A canvas named "$value" already exists here.',
-            core.RenameStatus.invalid => 'Use a valid name without / or \\.',
-            _ => (result.message?.isNotEmpty ?? false)
-                ? result.message!
-                : 'Could not rename that canvas.',
-          };
-        },
-      ),
-    );
+    final updated = isFolder
+        ? await showDialog<String>(
+            context: context,
+            builder: (ctx) => _NamePromptDialog(
+              title: 'Rename folder',
+              initialValue: entry.name,
+              hintText: 'Folder name',
+              confirmLabel: 'Rename',
+              onSubmit: (value) async {
+                if (value == entry.name) return null;
+                try {
+                  await CanvasFolder.renameFolder(widget.rootPath, entry.path, value);
+                  return null;
+                } on FormatException catch (error) {
+                  return error.message;
+                } on FileSystemException catch (error) {
+                  if (error.message.isNotEmpty) return error.message;
+                  return error.osError?.message ?? 'Could not rename folder.';
+                } catch (error) {
+                  return error.toString();
+                }
+              },
+            ),
+          )
+        : await showRenameCanvasDialog(
+            context: context,
+            initialName: CanvasFolder.stripCanvasExtension(entry.name),
+            onRename: (name) => CanvasFolder.renameCanvas(entry.path, name),
+          );
     if (updated != null && mounted) {
       _evictPreviewsUnder(entry.path);
       await _loadCurrentFolder();
@@ -1838,6 +1832,34 @@ class _SplitCreateFab extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<String?> showRenameCanvasDialog({
+  required BuildContext context,
+  required String initialName,
+  required Future<core.RenameFileOut> Function(String name) onRename,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (context) => _NamePromptDialog(
+      title: 'Rename canvas',
+      initialValue: initialName,
+      hintText: 'Canvas name',
+      confirmLabel: 'Rename',
+      onSubmit: (value) async {
+        if (value == initialName) return null;
+        final result = await onRename(value);
+        return switch (result.status) {
+          core.RenameStatus.ok => null,
+          core.RenameStatus.taken => 'A canvas named "$value" already exists here.',
+          core.RenameStatus.invalid => r'Use a valid name without / or \.',
+          _ => (result.message?.isNotEmpty ?? false)
+              ? result.message!
+              : 'Could not rename that canvas.',
+        };
+      },
+    ),
+  );
 }
 
 class _NamePromptDialog extends StatefulWidget {
