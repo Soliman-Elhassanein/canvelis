@@ -833,6 +833,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// sections reread the core.
   int _spaceRevision = 0;
   double? _trackedLastBottomY;
+  double? _trackedLastCenterX;
   double _pullOverscrollPx = 0.0;
 
   void _claimKeyboardFocusAfterFirstFrame() {
@@ -1142,6 +1143,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     final thresholdY = viewport.height - 24.0;
     final nextBottom = prevBottom + dy;
     _trackedLastBottomY = nextBottom;
+    if (_trackedLastCenterX != null && _trackedLastCenterX!.isFinite) {
+      _trackedLastCenterX = _trackedLastCenterX! + dx;
+    }
     if (_input.handPanning) return;
     if (dy < 0 && nextBottom <= thresholdY) {
       final pastDelta = prevBottom > thresholdY ? (thresholdY - nextBottom) : -dy;
@@ -2166,6 +2170,21 @@ class _CanvasScreenState extends State<CanvasScreen>
         _activePageIndex = frame.activePageIndex;
         _pageCount = frame.pageCount;
         _trackedLastBottomY = frame.lastPageBottomY;
+        core.PageFrameOut? lastPageFrame;
+        if (frame.spaceKind == core.SpaceKind.pages) {
+          for (final page in frame.pages) {
+            if (page.pageNumber == frame.pageCount && page.rectScreen.length >= 4) {
+              lastPageFrame = page;
+              break;
+            }
+          }
+          if (lastPageFrame != null) {
+            final centerX = (lastPageFrame.rectScreen[0] + lastPageFrame.rectScreen[2]) / 2.0;
+            if (centerX.isFinite) _trackedLastCenterX = centerX;
+          }
+        } else {
+          _trackedLastCenterX = null;
+        }
         _ensureAssetsDecoded(frame);
         drawWatch.start();
         _pictures.viewport = viewport;
@@ -2278,6 +2297,22 @@ class _CanvasScreenState extends State<CanvasScreen>
           math.max(0.0, viewport.width - paletteInsets.horizontal),
           math.max(0.0, viewport.height - paletteInsets.vertical),
         );
+        const pullIndicatorGap = 14.0;
+        const pullIndicatorSlotWidth = 220.0;
+        final pullSafeLeft = minimapInsets.left;
+        final pullSafeRight = viewport.width - minimapInsets.right;
+        final pullMaxWidth = math.max(0.0, pullSafeRight - pullSafeLeft);
+        final pullSlotWidth = math.min(pullIndicatorSlotWidth, pullMaxWidth);
+        final pullHalfSlot = pullSlotWidth / 2.0;
+        final pullFallbackCenterX = (pullSafeLeft + pullSafeRight) / 2.0;
+        final pullRawCenterX = lastPageFrame != null
+            ? (lastPageFrame.rectScreen[0] + lastPageFrame.rectScreen[2]) / 2.0
+            : (_trackedLastCenterX ?? pullFallbackCenterX);
+        final pullMinCenterX = math.min(pullFallbackCenterX, pullSafeLeft + pullHalfSlot);
+        final pullMaxCenterX = math.max(pullFallbackCenterX, pullSafeRight - pullHalfSlot);
+        final pullCenterX = (pullRawCenterX.isFinite ? pullRawCenterX : pullFallbackCenterX)
+            .clamp(pullMinCenterX, pullMaxCenterX);
+        final pullBottomY = frame.lastPageBottomY ?? _trackedLastBottomY;
         final paletteInitialPosition = Offset(
           (toolPosition == ToolPosition.left ? dockReach : 0) + math.min(64, paletteField.width * 0.055),
           math.max(toolPosition == ToolPosition.top ? topDockTop + dockReach - topSafe : 72.0, paletteField.height * 0.24),
@@ -2455,6 +2490,32 @@ class _CanvasScreenState extends State<CanvasScreen>
             },
             child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
           )),
+          if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0 && pullBottomY != null && pullBottomY.isFinite)
+            Positioned(
+              left: pullCenterX - pullHalfSlot,
+              width: pullSlotWidth,
+              top: math.max(minimapTop, pullBottomY + pullIndicatorGap),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: PullToAddPageIndicator(
+                  overscrollPx: _pullOverscrollPx,
+                  reducedMotion: MediaQuery.disableAnimationsOf(context),
+                ),
+              ),
+            )
+          else if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
+            Positioned(
+              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 12 : 16),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: PullToAddPageIndicator(
+                  overscrollPx: _pullOverscrollPx,
+                  reducedMotion: MediaQuery.disableAnimationsOf(context),
+                ),
+              ),
+            ),
           Positioned(
             top: topSafe,
             left: leftSafe,
@@ -2604,19 +2665,6 @@ class _CanvasScreenState extends State<CanvasScreen>
                   text: 'Pinch out to go back to the Desk',
                   onDismiss: () => _dismissHint('pinchExit'),
                 )),
-              ),
-            ),
-          if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 12 : 16),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: PullToAddPageIndicator(
-                  overscrollPx: _pullOverscrollPx,
-                  reducedMotion: MediaQuery.disableAnimationsOf(context),
-                ),
               ),
             ),
           if (minimapSnapshot case final snap?)

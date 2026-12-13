@@ -862,4 +862,98 @@ void main() {
       semantics.dispose();
     }
   }));
+
+  testWidgets('Pull-to-add-page indicator tracks the last page across phone, tablet, and desktop',
+      (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const sizes = [
+      Size(375, 740),
+      Size(820, 1180),
+      Size(1440, 900),
+    ];
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(
+      canvasFolder: canvasDir.path,
+      penPopupShown: true,
+      seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
+    );
+    await tester.runAsync(() => store.save(settings));
+
+    for (final size in sizes) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(CanvelisApp(
+        key: UniqueKey(),
+        initialSettings: settings,
+        settingsStore: store,
+        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        trashStore: TrashStore(),
+        journalDirectory: journalDir.path,
+        inkLayer: false,
+      ));
+      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await tester.tap(find.text('New canvas'));
+      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      core.jumpToPage(index: 0, fitMode: 1);
+      await _pumpFrames(tester);
+
+      core.FrameOut currentFrame() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<CanvasPainter>()
+          .single
+          .frame;
+
+      final indicator = find.byKey(const ValueKey('pull-to-add-indicator'));
+      final drag = await tester.startGesture(
+        Offset(size.width * 0.5, size.height * 0.65),
+        kind: PointerDeviceKind.mouse,
+        buttons: kMiddleMouseButton,
+      );
+
+      await drag.moveBy(const Offset(0, -110));
+      await _pumpFrames(tester, 2);
+      expect(indicator, findsOneWidget, reason: 'Visible after first pull at $size');
+      final f1 = currentFrame();
+      final bottom1 = f1.lastPageBottomY!;
+      final rect1 = f1.pages.last.rectScreen;
+      final pageCenter1 = (rect1[0] + rect1[2]) / 2.0;
+      final top1 = tester.getTopLeft(indicator).dy;
+      final center1 = tester.getCenter(indicator).dx;
+      expect(top1, closeTo(bottom1 + 14.0, 2.0), reason: 'Below page at step 1 ($size)');
+      expect(center1, closeTo(pageCenter1, 2.0), reason: 'Horizontally centered at step 1 ($size)');
+
+      final dx2 = size.width >= 600 ? 70.0 : 30.0;
+      await drag.moveBy(Offset(dx2, -130));
+      await _pumpFrames(tester, 2);
+      expect(indicator, findsOneWidget, reason: 'Visible after second pull at $size');
+      final f2 = currentFrame();
+      final bottom2 = f2.lastPageBottomY!;
+      final rect2 = f2.pages.last.rectScreen;
+      final pageCenter2 = (rect2[0] + rect2[2]) / 2.0;
+      final top2 = tester.getTopLeft(indicator).dy;
+      final center2 = tester.getCenter(indicator).dx;
+      expect(top2, closeTo(bottom2 + 14.0, 2.0), reason: 'Below page at step 2 ($size)');
+      expect(top2 - top1, closeTo(bottom2 - bottom1, 2.0), reason: 'Moves vertically with page ($size)');
+      expect(center2, closeTo(pageCenter2, 2.0), reason: 'Moves horizontally with page ($size)');
+
+      await drag.moveBy(Offset(0, -size.height));
+      await _pumpFrames(tester, 2);
+      expect(indicator, findsOneWidget, reason: 'Visible when page pulled above top ($size)');
+      expect(
+        tester.getTopLeft(indicator).dy,
+        greaterThanOrEqualTo(8.0 + CanvasTopBar.actionSize),
+        reason: 'Clamped below top bar at $size',
+      );
+      expect(tester.takeException(), isNull, reason: 'No overflow when clamped at $size');
+
+      await drag.cancel();
+      await _pumpFrames(tester);
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
 }
