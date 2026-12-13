@@ -28,6 +28,8 @@ class CanvasDock extends StatelessWidget {
     this.onHoldTool,
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
+    this.onMoreOptions,
+    this.moreOptionsOpen = false,
     this.dockKey,
   });
 
@@ -47,6 +49,8 @@ class CanvasDock extends StatelessWidget {
 
   /// Called with the tool after a 400 ms hold on Pen or Highlighter.
   final ValueChanged<core.Tool>? onHoldTool;
+  final VoidCallback? onMoreOptions;
+  final bool moreOptionsOpen;
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
@@ -117,6 +121,15 @@ class CanvasDock extends StatelessWidget {
           : SizedBox(height: 30, child: VerticalDivider(width: 10, color: t.line)),
       _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, onPressed: onUndo),
       _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, onPressed: onRedo),
+      if (onMoreOptions != null)
+        _DockButton(
+          key: const ValueKey('dock-more-options'),
+          icon: _vertical ? Icons.more_vert : Icons.more_horiz,
+          tooltip: 'More options',
+          enabled: true,
+          selected: moreOptionsOpen,
+          onPressed: onMoreOptions,
+        ),
     ];
     return Material(
       key: dockKey,
@@ -217,18 +230,31 @@ class _DockTip extends StatelessWidget {
 }
 
 class _DockButton extends StatelessWidget {
-  const _DockButton({required this.icon, required this.tooltip, required this.enabled, this.onPressed});
+  const _DockButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.enabled,
+    this.selected = false,
+    this.onPressed,
+  });
 
   final IconData icon;
   final String tooltip;
   final bool enabled;
+  final bool selected;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     return IconButton(
-      style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
+      style: IconButton.styleFrom(
+        visualDensity: VisualDensity.standard,
+        minimumSize: const Size(48, 48),
+        backgroundColor: selected ? t.desk : null,
+        side: selected ? BorderSide(color: t.ink) : null,
+      ),
       icon: Icon(icon, color: enabled ? t.ink : t.graphite.withValues(alpha: 0.5), semanticLabel: tooltip),
       tooltip: tooltip,
       onPressed: enabled ? onPressed : null,

@@ -1470,6 +1470,47 @@ class EraserModePopover extends StatelessWidget {
   );
 }
 
+/// Additional canvas toolbar options, opened by tapping the three-dots button in the dock.
+class DockMoreOptionsPopover extends StatelessWidget {
+  const DockMoreOptionsPopover({
+    super.key,
+    required this.floatingPaletteVisible,
+    required this.onFloatingPaletteChanged,
+  });
+
+  final bool floatingPaletteVisible;
+  final ValueChanged<bool> onFloatingPaletteChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 280),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: SwitchListTile(
+            key: const ValueKey('floating-palette-switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text('Floating palette', style: _popoverLabelStyle(context)),
+            subtitle: Text(
+              'Show quick color & size circle',
+              style: TextStyle(fontSize: 12, color: t.graphite),
+            ),
+            value: floatingPaletteVisible,
+            onChanged: onFloatingPaletteChanged,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ModePopover<T> extends StatelessWidget {
   const _ModePopover({required this.title, required this.selected, required this.onChanged, required this.options});
 

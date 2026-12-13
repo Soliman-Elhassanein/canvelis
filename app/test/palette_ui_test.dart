@@ -4,8 +4,10 @@ import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -403,5 +405,150 @@ void main() {
       'penPalette': [for (var i = 0; i < 8; i++) 0xFF200000 + i * 0x001111],
     });
     expect(legacyFill.penPresets.colors.length, 12);
+  });
+
+  testWidgets('dock More options toggles Floating palette on Pen and Highlighter and hides for Eraser/Select/Hand',
+      (tester) async {
+    Future<void> pumpCanvas(Size size, DeviceSettings start, {ThemeData? theme}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      saved = start;
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: theme ?? CanvelisTheme.light(),
+        home: CanvasScreen(
+          inkLayer: false,
+          settings: start,
+          onUpdateSettings: (next) async => saved = next,
+        ),
+      ));
+      await tester.pump();
+    }
+
+    await pumpCanvas(desktop, settings);
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+    final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+    expect(moreBtn, findsOneWidget);
+
+    // Opens immediately on frame 1 and defaults Floating palette to true.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    final sw = find.byKey(const ValueKey('floating-palette-switch'));
+    expect(sw, findsOneWidget);
+    expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+
+    // Second tap closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Outside canvas tap closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    await tester.tapAt(const Offset(200, 200));
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Escape closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Turning Floating palette off hides the circle on Pen & Highlighter, keeps Pen menu working, and persists.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    await tester.tap(sw);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.floatingPaletteVisible, isFalse);
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+    expect(find.byType(DrawingStylePopover), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+
+    // Survives restart and turns back on while staying hidden for Eraser, Select, and Hand.
+    await pumpCanvas(desktop, DeviceSettings.fromJson(saved.toJson()));
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+    await tester.tap(sw);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.floatingPaletteVisible, isTrue);
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+
+    for (final tip in ['Eraser', 'Select', 'Hand']) {
+      await tester.tap(find.byTooltip(tip));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('floating-palette')), findsNothing, reason: '$tip hides floating palette');
+    }
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+  });
+
+  testWidgets('dock More options icon matches edge orientation and fits phone, tablet, and desktop in light and dark',
+      (tester) async {
+    for (final (pos, icon) in [
+      (ToolPosition.bottom, Icons.more_horiz),
+      (ToolPosition.top, Icons.more_horiz),
+      (ToolPosition.left, Icons.more_vert),
+      (ToolPosition.right, Icons.more_vert),
+    ]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = desktop;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: CanvasScreen(
+          inkLayer: false,
+          settings: settings.copyWith(defaultToolPosition: pos),
+        ),
+      ));
+      await tester.pump();
+      final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+      expect(find.descendant(of: moreBtn, matching: find.byIcon(icon)), findsOneWidget, reason: '$pos');
+    }
+
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(const SizedBox.shrink());
+        core.loadScene(seed: BigInt.zero, strokes: 0);
+        await tester.pumpWidget(MaterialApp(
+          theme: theme,
+          home: CanvasScreen(inkLayer: false, settings: settings),
+        ));
+        await tester.pump();
+        final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+        await tester.ensureVisible(moreBtn);
+        await tester.pump();
+        expect(tester.getSize(moreBtn).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(moreBtn).height, greaterThanOrEqualTo(48));
+        await tester.tap(moreBtn);
+        await tester.pump();
+        expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+        expect(tester.getSize(find.byKey(const ValueKey('floating-palette-switch'))).height, greaterThanOrEqualTo(48));
+        expect(tester.takeException(), isNull, reason: '$size ${theme.brightness}');
+      }
+    }
   });
 }

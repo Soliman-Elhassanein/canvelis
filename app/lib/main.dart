@@ -771,6 +771,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _restyleMerge = false;
   bool _selectModeOpen = false;
   bool _eraserModeOpen = false;
+  bool _dockMoreOpen = false;
   bool _addingColor = false;
   Timer? _longPress;
   Offset? _pressAt;
@@ -915,6 +916,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         penSizes: _settings.penSizes,
         highlighterSizes: _settings.highlighterSizes,
         minimapVisible: _settings.minimapVisible,
+        floatingPaletteVisible: _settings.floatingPaletteVisible,
         exportFormat: _settings.exportFormat,
         exportRange: _settings.exportRange,
         exportDirectory: _settings.exportDirectory,
@@ -1662,12 +1664,13 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = _restyleTool == tool ? null : tool;
         _restyleMerge = false;
         _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = false;
       });
       return;
     }
     if (!_handSelected && tool == _tool && (brush || tool == core.Tool.select || _isEraser(tool))) {
       setState(() {
+        _dockMoreOpen = false;
         if (brush) {
           _styleOpen = !_styleOpen;
           _addingColor = false;
@@ -1689,14 +1692,14 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = tool;
         _restyleMerge = false;
         _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = false;
       });
       return;
     }
     if (_handSelected || _tool != tool) _activateTool(tool);
     setState(() {
       _styleOpen = true;
-      _selectModeOpen = _eraserModeOpen = _addingColor = false;
+      _selectModeOpen = _eraserModeOpen = _dockMoreOpen = _addingColor = false;
     });
   }
 
@@ -1721,7 +1724,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _handSelected = tool == null;
       _handDragging = false;
       if (tool != null) _tool = tool;
-      _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
+      _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = _addingColor = false;
       _restyleTool = null;
       _quickSelectTool = null;
     });
@@ -1737,10 +1740,25 @@ class _CanvasScreenState extends State<CanvasScreen>
     _activateTool(tool);
   }
 
+  void _toggleDockMore() {
+    setState(() {
+      _dockMoreOpen = !_dockMoreOpen;
+      _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
+      _restyleTool = null;
+    });
+  }
+
+  Future<void> _setFloatingPaletteVisible(bool visible) async {
+    if (visible == _settings.floatingPaletteVisible) return;
+    final next = _settings.copyWith(floatingPaletteVisible: visible);
+    setState(() => _settings = next);
+    await _persistSettings(next);
+  }
+
   void _closeStyle() {
-    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
+    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
       setState(() {
-        _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
+        _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = _addingColor = false;
         _restyleTool = null;
       });
     }
@@ -1879,7 +1897,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     return {
       for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
       for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
-        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
+        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
           _closeStyle();
         } else if (_inspector != null) {
           _closeInspector();
@@ -2274,6 +2292,8 @@ class _CanvasScreenState extends State<CanvasScreen>
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
           onHoldTool: _openToolMenu,
+          onMoreOptions: _toggleDockMore,
+          moreOptionsOpen: _dockMoreOpen,
           onUndo: _undo,
           onRedo: _redo,
         )));
@@ -2350,7 +2370,12 @@ class _CanvasScreenState extends State<CanvasScreen>
         if (selected == 0) _restyleTool = null;
         final restyling = _restyleTool;
         final highlighting = (restyling ?? _tool) == core.Tool.highlight;
-        final Widget popover = _selectModeOpen
+        final Widget popover = _dockMoreOpen
+            ? DockMoreOptionsPopover(
+                floatingPaletteVisible: _settings.floatingPaletteVisible,
+                onFloatingPaletteChanged: (visible) => unawaited(_setFloatingPaletteVisible(visible)),
+              )
+            : _selectModeOpen
             ? SelectModePopover(mode: _settings.selectMode, onChanged: _setSelectMode)
             : _eraserModeOpen
             ? EraserModePopover(mode: _settings.eraserMode, onChanged: _setEraserMode)
@@ -2381,7 +2406,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 adding: _addingColor,
                 onAdding: (adding) => setState(() => _addingColor = adding),
               );
-        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || restyling != null;
+        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || restyling != null;
         final overlayOpen = _inspector != null || popoverOpen;
         final cursorScale = MediaQuery.devicePixelRatioOf(context).round().clamp(1, 4);
         final brushCursorDiameter = _isEraser(_tool) ? eraserCursorDiameterPx : _brushWidth;
@@ -2797,7 +2822,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 field: paletteField,
                 initialPosition: paletteInitialPosition,
                 surfaceKey: _paletteSurface,
-                visible: _brushTool,
+                visible: _brushTool && _settings.floatingPaletteVisible,
                 presets: _brushPresets,
                 color: _brushColor,
                 width: _brushWidth,

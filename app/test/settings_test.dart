@@ -323,4 +323,20 @@ void main() {
     expect(nanFallback.penSmoothing, 0.5);
     expect(nanFallback.highlighterSmoothing, 0.5);
   });
+
+  test('floatingPaletteVisible defaults to true and persists across saves', () async {
+    const defaults = DeviceSettings();
+    expect(defaults.floatingPaletteVisible, isTrue);
+    expect(DeviceSettings.fromJson(const {}).floatingPaletteVisible, isTrue);
+    expect(DeviceSettings.fromJson({'floatingPaletteVisible': 'nope'}).floatingPaletteVisible, isTrue);
+
+    final store = SettingsStore(directory: root.path);
+    await store.save((await store.load()).copyWith(floatingPaletteVisible: false));
+    final hidden = await SettingsStore(directory: root.path).load();
+    expect(hidden.floatingPaletteVisible, isFalse);
+
+    await store.save(hidden.copyWith(floatingPaletteVisible: true));
+    final shown = await SettingsStore(directory: root.path).load();
+    expect(shown.floatingPaletteVisible, isTrue);
+  });
 }
