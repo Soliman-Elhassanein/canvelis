@@ -558,6 +558,10 @@ class DeviceSettings {
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
+    this.penSmoothing = 0.5,
+    this.penPrediction = false,
+    this.highlighterSmoothing = 0.5,
+    this.highlighterPrediction = false,
     this.penPalette,
     this.highlighterPalette,
     this.penSizes,
@@ -590,6 +594,10 @@ class DeviceSettings {
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
+  final double penSmoothing;
+  final bool penPrediction;
+  final double highlighterSmoothing;
+  final bool highlighterPrediction;
 
   /// The pen and highlighter color rows in the user's order, with added colors; null is the built-in row.
   final List<int>? penPalette;
@@ -659,6 +667,10 @@ class DeviceSettings {
     int? highlighterColor,
     double? highlighterWidth,
     HighlighterOverlap? highlighterOverlap,
+    double? penSmoothing,
+    bool? penPrediction,
+    double? highlighterSmoothing,
+    bool? highlighterPrediction,
     List<int>? penPalette,
     List<int>? highlighterPalette,
     List<double>? penSizes,
@@ -692,6 +704,10 @@ class DeviceSettings {
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
+    penSmoothing: penSmoothing ?? this.penSmoothing,
+    penPrediction: penPrediction ?? this.penPrediction,
+    highlighterSmoothing: highlighterSmoothing ?? this.highlighterSmoothing,
+    highlighterPrediction: highlighterPrediction ?? this.highlighterPrediction,
     penPalette: penPalette ?? this.penPalette,
     highlighterPalette: highlighterPalette ?? this.highlighterPalette,
     penSizes: penSizes ?? this.penSizes,
@@ -728,6 +744,10 @@ class DeviceSettings {
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
+    'penSmoothing': penSmoothing,
+    'penPrediction': penPrediction,
+    'highlighterSmoothing': highlighterSmoothing,
+    'highlighterPrediction': highlighterPrediction,
     if (penPalette != null) 'penPalette': penPalette,
     if (highlighterPalette != null) 'highlighterPalette': highlighterPalette,
     if (penPalette != null || highlighterPalette != null) 'paletteVersion': 2,
@@ -757,6 +777,9 @@ class DeviceSettings {
     }
     return null;
   }
+
+  static double _parseSmoothing(Object? raw) =>
+      raw is num && raw.isFinite ? raw.toDouble().clamp(0.0, 1.0) : 0.5;
 
   static List<RecentCanvas> _parseRecent(Object? raw) {
     if (raw is! List) return const [];
@@ -803,6 +826,10 @@ class DeviceSettings {
       highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
       highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
         HighlighterOverlap.blend,
+      penSmoothing: _parseSmoothing(json['penSmoothing']),
+      penPrediction: json['penPrediction'] == true,
+      highlighterSmoothing: _parseSmoothing(json['highlighterSmoothing']),
+      highlighterPrediction: json['highlighterPrediction'] == true,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,

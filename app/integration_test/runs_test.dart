@@ -175,11 +175,13 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: cold)));
       await tester.pump();
       if (prediction) {
-        await tester.tap(find.byTooltip('More'));
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(find.byType(Switch).first);
+        await tester.tap(find.byTooltip('Pen'));
         await tester.pump();
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.byTooltip('Pen settings'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('tool-prediction-switch')));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Close presets'));
         await tester.pump(const Duration(milliseconds: 250));
       }
       final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
@@ -243,11 +245,13 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: records)));
       await tester.pump();
       if (prediction) {
-        await tester.tap(find.byTooltip('More'));
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(find.byType(Switch).first);
+        await tester.tap(find.byTooltip('Pen'));
         await tester.pump();
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.byTooltip('Pen settings'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('tool-prediction-switch')));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Close presets'));
         await tester.pump(const Duration(milliseconds: 250));
       }
       final warmed = Stopwatch()..start();

@@ -281,4 +281,46 @@ void main() {
     expect(settings.copyWith(canvasFolder: '/b').recent, isEmpty);
     expect(settings.copyWith(clearCanvasFolder: true).recent, isEmpty);
   });
+
+  test('pen and highlighter smoothing and prediction default, persist independently, and sanitize invalid JSON',
+      () async {
+    const defaults = DeviceSettings();
+    expect(defaults.penSmoothing, 0.5);
+    expect(defaults.penPrediction, isFalse);
+    expect(defaults.highlighterSmoothing, 0.5);
+    expect(defaults.highlighterPrediction, isFalse);
+
+    final store = SettingsStore(directory: root.path);
+    await store.save((await store.load()).copyWith(
+      penSmoothing: 0.25,
+      penPrediction: true,
+      highlighterSmoothing: 0.85,
+      highlighterPrediction: false,
+    ));
+
+    final reopened = await SettingsStore(directory: root.path).load();
+    expect(reopened.penSmoothing, 0.25);
+    expect(reopened.penPrediction, isTrue);
+    expect(reopened.highlighterSmoothing, 0.85);
+    expect(reopened.highlighterPrediction, isFalse);
+
+    File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
+      'penSmoothing': -0.5,
+      'penPrediction': 'yes',
+      'highlighterSmoothing': 2.5,
+      'highlighterPrediction': 1,
+    }));
+    final clamped = await SettingsStore(directory: root.path).load();
+    expect(clamped.penSmoothing, 0.0);
+    expect(clamped.penPrediction, isFalse);
+    expect(clamped.highlighterSmoothing, 1.0);
+    expect(clamped.highlighterPrediction, isFalse);
+
+    final nanFallback = DeviceSettings.fromJson({
+      'penSmoothing': double.nan,
+      'highlighterSmoothing': 'bad',
+    });
+    expect(nanFallback.penSmoothing, 0.5);
+    expect(nanFallback.highlighterSmoothing, 0.5);
+  });
 }

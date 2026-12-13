@@ -134,6 +134,10 @@ class DrawingStylePopover extends StatefulWidget {
     required this.onChanged,
     required this.overlap,
     required this.onOverlapChanged,
+    this.smoothing = 0.5,
+    this.prediction = false,
+    this.onSmoothingChanged,
+    this.onPredictionChanged,
     this.forSelection = false,
     this.onColor,
     this.onWidth,
@@ -170,6 +174,10 @@ class DrawingStylePopover extends StatefulWidget {
   final void Function(int color, double width) onChanged;
   final HighlighterOverlap overlap;
   final ValueChanged<HighlighterOverlap> onOverlapChanged;
+  final double smoothing;
+  final bool prediction;
+  final ValueChanged<double>? onSmoothingChanged;
+  final ValueChanged<bool>? onPredictionChanged;
 
   @override
   State<DrawingStylePopover> createState() => _DrawingStylePopoverState();
@@ -194,6 +202,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
   _PresetDrag? _drag;
   final _presetFocus = <_PresetDrag, FocusNode>{};
   bool _showHelp = false;
+  bool _showSettings = false;
   bool _sizeAlreadySaved = false;
 
   @override
@@ -433,8 +442,34 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                     if (!forSelection)
                       IconButton(
                         tooltip: 'How presets work',
+                        style: _showHelp
+                            ? IconButton.styleFrom(
+                                backgroundColor: t.desk,
+                                side: BorderSide(color: t.ink),
+                              )
+                            : null,
                         icon: const Icon(Icons.info_outline, size: 18),
-                        onPressed: () => setState(() => _showHelp = !_showHelp),
+                        onPressed: () => setState(() {
+                          _showHelp = !_showHelp;
+                          if (_showHelp) _showSettings = false;
+                        }),
+                      ),
+                    if (!forSelection &&
+                        (widget.onSmoothingChanged != null || widget.onPredictionChanged != null))
+                      IconButton(
+                        key: const ValueKey('tool-settings-button'),
+                        tooltip: '$toolName settings',
+                        style: _showSettings
+                            ? IconButton.styleFrom(
+                                backgroundColor: t.desk,
+                                side: BorderSide(color: t.ink),
+                              )
+                            : null,
+                        icon: const Icon(Icons.settings_outlined, size: 18),
+                        onPressed: () => setState(() {
+                          _showSettings = !_showSettings;
+                          if (_showSettings) _showHelp = false;
+                        }),
                       ),
                     if (widget.onClose case final close?)
                       IconButton(
@@ -458,6 +493,64 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                               child: const Text(
                                 'Drag one color or size onto another to swap them. The shaded groups hold the first six colors '
                                 'and first four sizes shown in the floating palette. Drag an item to the trash to remove it.',
+                              ),
+                            ),
+                          ),
+                        if (_showSettings && !forSelection)
+                          Padding(
+                            padding: contentInset.add(const EdgeInsets.only(bottom: 8)),
+                            child: Material(
+                              key: const ValueKey('tool-settings-panel'),
+                              color: t.desk,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                side: BorderSide(color: t.line),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text('$toolName settings', style: _popoverLabelStyle(context)),
+                                    const SizedBox(height: 6),
+                                    Row(children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Smoothing',
+                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${(widget.smoothing * 100).round()}%',
+                                        key: const ValueKey('tool-smoothing-value'),
+                                        style: TextStyle(fontSize: 12, color: t.graphite),
+                                      ),
+                                    ]),
+                                    Slider(
+                                      key: const ValueKey('tool-smoothing-slider'),
+                                      value: widget.smoothing.clamp(0.0, 1.0),
+                                      activeColor: t.ink,
+                                      semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+                                      label: '$toolName smoothing',
+                                      onChanged: widget.onSmoothingChanged,
+                                    ),
+                                    SwitchListTile(
+                                      key: const ValueKey('tool-prediction-switch'),
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(
+                                        'Prediction',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
+                                      ),
+                                      subtitle: Text(
+                                        'Extends stroke tip ahead of input',
+                                        style: TextStyle(fontSize: 11, color: t.graphite),
+                                      ),
+                                      value: widget.prediction,
+                                      onChanged: widget.onPredictionChanged,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -1059,8 +1152,6 @@ class ViewLockPill extends StatelessWidget {
 Widget canvasViewSection({
   required ToolPosition toolPosition,
   required ToolPosition? toolPositionOverride,
-  required double smoothing,
-  required bool prediction,
   required bool showInkToggle,
   required bool inkWanted,
   required MinimapPosition minimapPosition,
@@ -1069,8 +1160,6 @@ Widget canvasViewSection({
   required bool lockZoom,
   required bool lockPan,
   required ValueChanged<ToolPosition?> onSelectToolPosition,
-  required ValueChanged<double> onSmoothingChanged,
-  required ValueChanged<bool> onPredictionChanged,
   required ValueChanged<bool> onInkChanged,
   required ValueChanged<MinimapPosition> onMinimapPositionChanged,
   required ValueChanged<ZoomGaugePosition> onZoomGaugePositionChanged,
@@ -1174,22 +1263,6 @@ Widget canvasViewSection({
           onChanged: onKeepHeaderHiddenChanged,
         ),
         Divider(height: 24, color: tokens.line),
-        Text('Smoothing', style: sectionTitle),
-        Row(
-          children: [
-            Expanded(child: Slider(
-              value: smoothing,
-              onChanged: onSmoothingChanged,
-            )),
-            Text('${(smoothing * 100).round()}%'),
-          ],
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Prediction'),
-          value: prediction,
-          onChanged: onPredictionChanged,
-        ),
         if (showInkToggle)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

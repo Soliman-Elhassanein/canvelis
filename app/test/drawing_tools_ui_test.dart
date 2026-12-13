@@ -247,6 +247,151 @@ void main() {
     semantics.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('pen and highlighter header shows X, gear, i from right to left and removes shared controls from View',
+      (tester) async {
+    for (final (label, size) in [
+      ('phone', const Size(375, 740)),
+      ('tablet', const Size(820, 1180)),
+      ('desktop', const Size(1440, 900)),
+    ]) {
+      await open(tester, size, const DeviceSettings(
+        penPopupShown: true,
+        seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
+      ));
+      for (final (tool, tapCount) in [('Pen', 1), ('Highlighter', 2)]) {
+        for (var i = 0; i < tapCount; i++) {
+          await tester.tap(find.byTooltip(tool));
+          await tester.pump();
+        }
+        expect(popover, findsOneWidget, reason: '$label $tool');
+
+        final infoRect = tester.getRect(find.byTooltip('How presets work'));
+        final gearRect = tester.getRect(find.byKey(const ValueKey('tool-settings-button')));
+        final closeRect = tester.getRect(find.byTooltip('Close presets'));
+        expect(infoRect.center.dx, lessThan(gearRect.center.dx), reason: '$label $tool info left of gear');
+        expect(gearRect.center.dx, lessThan(closeRect.center.dx), reason: '$label $tool gear left of X');
+
+        await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('tool-settings-panel')), findsOneWidget, reason: '$label $tool panel opens');
+        expect(find.text('$tool settings'), findsOneWidget, reason: '$label $tool panel title');
+        expect(find.byKey(const ValueKey('tool-smoothing-slider')), findsOneWidget);
+        expect(find.byKey(const ValueKey('tool-prediction-switch')), findsOneWidget);
+
+        await tester.tap(find.byTooltip('How presets work'));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('tool-settings-panel')), findsNothing, reason: '$label $tool help closes gear');
+        expect(find.textContaining('Drag one color or size onto another'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('tool-settings-panel')), findsOneWidget, reason: '$label $tool gear closes help');
+        expect(find.textContaining('Drag one color or size onto another'), findsNothing);
+
+        await tester.tap(find.byTooltip('Close presets'));
+        await tester.pump();
+        expect(popover, findsNothing);
+      }
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Export'), findsOneWidget);
+      expect(find.text('Smoothing'), findsNothing, reason: '$label View removes shared Smoothing');
+      expect(find.text('Prediction'), findsNothing, reason: '$label View removes shared Prediction');
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pen and highlighter smoothing and prediction stay independent and survive a restart',
+      (tester) async {
+    await open(tester, desktop, const DeviceSettings(
+      penPopupShown: true,
+      defaultToolPosition: ToolPosition.left,
+      seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
+    ));
+
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+    await tester.pump();
+    final penSliderRect = tester.getRect(find.byKey(const ValueKey('tool-smoothing-slider')));
+    await tester.tapAt(Offset(penSliderRect.left + penSliderRect.width * 0.2, penSliderRect.center.dy));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-prediction-switch')));
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isTrue);
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const ValueKey('tool-settings-panel')), matching: find.text('50%')),
+        findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isFalse);
+
+    final hlSliderRect = tester.getRect(find.byKey(const ValueKey('tool-smoothing-slider')));
+    await tester.tapAt(Offset(hlSliderRect.left + hlSliderRect.width * 0.8, hlSliderRect.center.dy));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(saved.penSmoothing, lessThan(0.35));
+    expect(saved.penPrediction, isTrue);
+    expect(saved.highlighterSmoothing, greaterThan(0.65));
+    expect(saved.highlighterPrediction, isFalse);
+
+    final restarted = saved;
+    await open(tester, desktop, restarted);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byKey(const ValueKey('tool-smoothing-slider'))).value,
+      closeTo(restarted.penSmoothing, 0.001),
+    );
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isTrue);
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byKey(const ValueKey('tool-smoothing-slider'))).value,
+      closeTo(restarted.highlighterSmoothing, 0.001),
+    );
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('selection restyle popover hides both preset help and tool settings gear', (tester) async {
+    await open(tester, desktop, const DeviceSettings(
+      penPopupShown: true,
+      defaultToolPosition: ToolPosition.left,
+      seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
+    ));
+    await draw(tester, const Offset(600, 400), const Offset(800, 400));
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    final selectLoop = await tester.startGesture(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await selectLoop.up();
+    await tester.pump();
+    expect(core.selectionCount(), 1);
+
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.text('Selected pen strokes'), findsOneWidget);
+    expect(find.byTooltip('How presets work'), findsNothing);
+    expect(find.byKey(const ValueKey('tool-settings-button')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 Matcher _contains(Rect inner) => predicate<Rect>(
