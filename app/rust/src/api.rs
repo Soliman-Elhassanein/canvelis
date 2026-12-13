@@ -2377,7 +2377,7 @@ impl Core {
             .filter(|_| active_transform.is_some())
             .and_then(|(_, stroke)| {
                 let mut runs = Vec::with_capacity(1);
-                add_run(&mut runs, &active_mesh, stroke.style, false, 0, 0);
+                add_run(&mut runs, &active_mesh, stroke.style, false, crate::stroke::Mesh::default().mark());
                 runs.pop()
             });
         let positions = self.active.as_ref().and_then(|(_, stroke)| {
@@ -2585,7 +2585,7 @@ impl Core {
                                 let mesh = active_mesh_ref.clone();
                                 let style = tf.and_then(|_| {
                                     let mut runs = Vec::with_capacity(1);
-                                    add_run(&mut runs, &mesh, stroke.style, false, 0, 0);
+                                    add_run(&mut runs, &mesh, stroke.style, false, crate::stroke::Mesh::default().mark());
                                     runs.pop()
                                 });
                                 (mesh, style, tf)
@@ -2711,15 +2711,14 @@ impl Core {
                         let (mut mesh, mut runs) = (Mesh::default(), Vec::new());
                         let mut last_group = None;
                         for stroke in strokes {
-                            let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
+                            let mark = mesh.mark();
                             mesh.append_points(&stroke.points, [0.0; 2]);
                             add_run(
                                 &mut runs,
                                 &mesh,
                                 stroke.style,
                                 last_group == Some(stroke.group),
-                                index_start,
-                                vertex_start,
+                                mark,
                             );
                             last_group = Some(stroke.group);
                         }

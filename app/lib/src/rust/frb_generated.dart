@@ -2907,8 +2907,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportStroke dco_decode_export_stroke(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ExportStroke(
       color: dco_decode_u_32(arr[0]),
       highlighter: dco_decode_bool(arr[1]),
@@ -2916,7 +2916,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       overflow: dco_decode_bool(arr[3]),
       indexStart: dco_decode_u_32(arr[4]),
       indexCount: dco_decode_u_32(arr[5]),
-      bounds: dco_decode_list_prim_f_32_strict(arr[6]),
+      outlineStart: dco_decode_u_32(arr[6]),
+      outlineCount: dco_decode_u_32(arr[7]),
+      outlinePointStart: dco_decode_u_32(arr[8]),
+      bounds: dco_decode_list_prim_f_32_strict(arr[9]),
     );
   }
 
@@ -3178,11 +3181,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Mesh dco_decode_mesh(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return Mesh(
       vertices: dco_decode_list_prim_f_32_strict(arr[0]),
       indices: dco_decode_list_prim_u_32_strict(arr[1]),
+      outlinePoints: dco_decode_list_prim_f_32_strict(arr[2]),
+      outlineCounts: dco_decode_list_prim_u_32_strict(arr[3]),
     );
   }
 
@@ -3587,14 +3592,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StyleRun dco_decode_style_run(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return StyleRun(
       color: dco_decode_u_32(arr[0]),
       isHighlighter: dco_decode_bool(arr[1]),
       indexStart: dco_decode_u_32(arr[2]),
       indexCount: dco_decode_u_32(arr[3]),
-      bounds: dco_decode_list_prim_f_32_strict(arr[4]),
+      outlineStart: dco_decode_u_32(arr[4]),
+      outlineCount: dco_decode_u_32(arr[5]),
+      outlinePointStart: dco_decode_u_32(arr[6]),
+      bounds: dco_decode_list_prim_f_32_strict(arr[7]),
     );
   }
 
@@ -4044,6 +4052,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_overflow = sse_decode_bool(deserializer);
     var var_indexStart = sse_decode_u_32(deserializer);
     var var_indexCount = sse_decode_u_32(deserializer);
+    var var_outlineStart = sse_decode_u_32(deserializer);
+    var var_outlineCount = sse_decode_u_32(deserializer);
+    var var_outlinePointStart = sse_decode_u_32(deserializer);
     var var_bounds = sse_decode_list_prim_f_32_strict(deserializer);
     return ExportStroke(
       color: var_color,
@@ -4052,6 +4063,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       overflow: var_overflow,
       indexStart: var_indexStart,
       indexCount: var_indexCount,
+      outlineStart: var_outlineStart,
+      outlineCount: var_outlineCount,
+      outlinePointStart: var_outlinePointStart,
       bounds: var_bounds,
     );
   }
@@ -4458,7 +4472,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_vertices = sse_decode_list_prim_f_32_strict(deserializer);
     var var_indices = sse_decode_list_prim_u_32_strict(deserializer);
-    return Mesh(vertices: var_vertices, indices: var_indices);
+    var var_outlinePoints = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_outlineCounts = sse_decode_list_prim_u_32_strict(deserializer);
+    return Mesh(
+      vertices: var_vertices,
+      indices: var_indices,
+      outlinePoints: var_outlinePoints,
+      outlineCounts: var_outlineCounts,
+    );
   }
 
   @protected
@@ -5003,12 +5024,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_isHighlighter = sse_decode_bool(deserializer);
     var var_indexStart = sse_decode_u_32(deserializer);
     var var_indexCount = sse_decode_u_32(deserializer);
+    var var_outlineStart = sse_decode_u_32(deserializer);
+    var var_outlineCount = sse_decode_u_32(deserializer);
+    var var_outlinePointStart = sse_decode_u_32(deserializer);
     var var_bounds = sse_decode_list_prim_f_32_strict(deserializer);
     return StyleRun(
       color: var_color,
       isHighlighter: var_isHighlighter,
       indexStart: var_indexStart,
       indexCount: var_indexCount,
+      outlineStart: var_outlineStart,
+      outlineCount: var_outlineCount,
+      outlinePointStart: var_outlinePointStart,
       bounds: var_bounds,
     );
   }
@@ -5419,6 +5446,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.overflow, serializer);
     sse_encode_u_32(self.indexStart, serializer);
     sse_encode_u_32(self.indexCount, serializer);
+    sse_encode_u_32(self.outlineStart, serializer);
+    sse_encode_u_32(self.outlineCount, serializer);
+    sse_encode_u_32(self.outlinePointStart, serializer);
     sse_encode_list_prim_f_32_strict(self.bounds, serializer);
   }
 
@@ -5779,6 +5809,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_f_32_strict(self.vertices, serializer);
     sse_encode_list_prim_u_32_strict(self.indices, serializer);
+    sse_encode_list_prim_f_32_strict(self.outlinePoints, serializer);
+    sse_encode_list_prim_u_32_strict(self.outlineCounts, serializer);
   }
 
   @protected
@@ -6212,6 +6244,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.isHighlighter, serializer);
     sse_encode_u_32(self.indexStart, serializer);
     sse_encode_u_32(self.indexCount, serializer);
+    sse_encode_u_32(self.outlineStart, serializer);
+    sse_encode_u_32(self.outlineCount, serializer);
+    sse_encode_u_32(self.outlinePointStart, serializer);
     sse_encode_list_prim_f_32_strict(self.bounds, serializer);
   }
 

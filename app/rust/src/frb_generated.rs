@@ -3113,6 +3113,9 @@ impl SseDecode for crate::export::ExportStroke {
         let mut var_overflow = <bool>::sse_decode(deserializer);
         let mut var_indexStart = <u32>::sse_decode(deserializer);
         let mut var_indexCount = <u32>::sse_decode(deserializer);
+        let mut var_outlineStart = <u32>::sse_decode(deserializer);
+        let mut var_outlineCount = <u32>::sse_decode(deserializer);
+        let mut var_outlinePointStart = <u32>::sse_decode(deserializer);
         let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
         return crate::export::ExportStroke {
             color: var_color,
@@ -3121,6 +3124,9 @@ impl SseDecode for crate::export::ExportStroke {
             overflow: var_overflow,
             index_start: var_indexStart,
             index_count: var_indexCount,
+            outline_start: var_outlineStart,
+            outline_count: var_outlineCount,
+            outline_point_start: var_outlinePointStart,
             bounds: var_bounds,
         };
     }
@@ -3545,9 +3551,13 @@ impl SseDecode for crate::stroke::Mesh {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_vertices = <Vec<f32>>::sse_decode(deserializer);
         let mut var_indices = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_outlinePoints = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_outlineCounts = <Vec<u32>>::sse_decode(deserializer);
         return crate::stroke::Mesh {
             vertices: var_vertices,
             indices: var_indices,
+            outline_points: var_outlinePoints,
+            outline_counts: var_outlineCounts,
         };
     }
 }
@@ -4156,12 +4166,18 @@ impl SseDecode for crate::scene::StyleRun {
         let mut var_isHighlighter = <bool>::sse_decode(deserializer);
         let mut var_indexStart = <u32>::sse_decode(deserializer);
         let mut var_indexCount = <u32>::sse_decode(deserializer);
+        let mut var_outlineStart = <u32>::sse_decode(deserializer);
+        let mut var_outlineCount = <u32>::sse_decode(deserializer);
+        let mut var_outlinePointStart = <u32>::sse_decode(deserializer);
         let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
         return crate::scene::StyleRun {
             color: var_color,
             is_highlighter: var_isHighlighter,
             index_start: var_indexStart,
             index_count: var_indexCount,
+            outline_start: var_outlineStart,
+            outline_count: var_outlineCount,
+            outline_point_start: var_outlinePointStart,
             bounds: var_bounds,
         };
     }
@@ -4683,6 +4699,9 @@ impl flutter_rust_bridge::IntoDart for crate::export::ExportStroke {
             self.overflow.into_into_dart().into_dart(),
             self.index_start.into_into_dart().into_dart(),
             self.index_count.into_into_dart().into_dart(),
+            self.outline_start.into_into_dart().into_dart(),
+            self.outline_count.into_into_dart().into_dart(),
+            self.outline_point_start.into_into_dart().into_dart(),
             self.bounds.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4848,6 +4867,8 @@ impl flutter_rust_bridge::IntoDart for crate::stroke::Mesh {
         [
             self.vertices.into_into_dart().into_dart(),
             self.indices.into_into_dart().into_dart(),
+            self.outline_points.into_into_dart().into_dart(),
+            self.outline_counts.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5326,6 +5347,9 @@ impl flutter_rust_bridge::IntoDart for crate::scene::StyleRun {
             self.is_highlighter.into_into_dart().into_dart(),
             self.index_start.into_into_dart().into_dart(),
             self.index_count.into_into_dart().into_dart(),
+            self.outline_start.into_into_dart().into_dart(),
+            self.outline_count.into_into_dart().into_dart(),
+            self.outline_point_start.into_into_dart().into_dart(),
             self.bounds.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5632,6 +5656,9 @@ impl SseEncode for crate::export::ExportStroke {
         <bool>::sse_encode(self.overflow, serializer);
         <u32>::sse_encode(self.index_start, serializer);
         <u32>::sse_encode(self.index_count, serializer);
+        <u32>::sse_encode(self.outline_start, serializer);
+        <u32>::sse_encode(self.outline_count, serializer);
+        <u32>::sse_encode(self.outline_point_start, serializer);
         <Vec<f32>>::sse_encode(self.bounds, serializer);
     }
 }
@@ -5976,6 +6003,8 @@ impl SseEncode for crate::stroke::Mesh {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<f32>>::sse_encode(self.vertices, serializer);
         <Vec<u32>>::sse_encode(self.indices, serializer);
+        <Vec<f32>>::sse_encode(self.outline_points, serializer);
+        <Vec<u32>>::sse_encode(self.outline_counts, serializer);
     }
 }
 
@@ -6468,6 +6497,9 @@ impl SseEncode for crate::scene::StyleRun {
         <bool>::sse_encode(self.is_highlighter, serializer);
         <u32>::sse_encode(self.index_start, serializer);
         <u32>::sse_encode(self.index_count, serializer);
+        <u32>::sse_encode(self.outline_start, serializer);
+        <u32>::sse_encode(self.outline_count, serializer);
+        <u32>::sse_encode(self.outline_point_start, serializer);
         <Vec<f32>>::sse_encode(self.bounds, serializer);
     }
 }

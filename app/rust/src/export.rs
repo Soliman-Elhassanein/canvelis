@@ -123,6 +123,9 @@ pub struct ExportStroke {
     pub overflow: bool,
     pub index_start: u32,
     pub index_count: u32,
+    pub outline_start: u32,
+    pub outline_count: u32,
+    pub outline_point_start: u32,
     /// Left, top, right, bottom around the run's vertices.
     pub bounds: Vec<f32>,
 }
@@ -437,13 +440,14 @@ pub(crate) fn survey(snapshot: &Snapshot, range: ExportRange, format: ExportForm
 }
 
 fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group: &mut Option<u32>,
-    index_start: usize, vertex_start: usize) {
-    let index_count = mesh.indices.len() - index_start;
+    mark: crate::stroke::MeshMark) {
+    let index_count = mesh.indices.len() - mark.index_start;
     if index_count == 0 { return; }
+    let outline_count = mesh.outline_counts.len() - mark.outline_start;
     let highlighter = placed.stroke.style.kind == BrushKind::Highlight;
     let sheet = placed.sheet.map(|s| s as u32);
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-    for v in mesh.vertices[vertex_start * 2..].as_chunks::<2>().0 {
+    for v in mesh.vertices[mark.vertex_start * 2..].as_chunks::<2>().0 {
         b = [b[0].min(v[0]), b[1].min(v[1]), b[2].max(v[0]), b[3].max(v[1])];
     }
     let same_group = *group == Some(placed.stroke.group);
@@ -452,6 +456,7 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
         if last.color == placed.stroke.style.color && last.highlighter == highlighter && last.sheet == sheet
             && last.overflow == placed.overflow && (!highlighter || same_group) {
             last.index_count += index_count as u32;
+            last.outline_count += outline_count as u32;
             for axis in 0..2 {
                 last.bounds[axis] = last.bounds[axis].min(b[axis]);
                 last.bounds[axis + 2] = last.bounds[axis + 2].max(b[axis + 2]);
@@ -464,8 +469,11 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
         highlighter,
         sheet,
         overflow: placed.overflow,
-        index_start: index_start as u32,
+        index_start: mark.index_start as u32,
         index_count: index_count as u32,
+        outline_start: mark.outline_start as u32,
+        outline_count: outline_count as u32,
+        outline_point_start: mark.outline_point_start as u32,
         bounds: b.to_vec(),
     });
 }
@@ -486,18 +494,23 @@ pub(crate) fn geometry(snapshot: &Snapshot, range: ExportRange, unit: ExportUnit
             }
             stroke_mesh.clear();
             stroke_mesh.append_points(&placed.stroke.points, placed.stroke.offset);
-            let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
+            let mark = mesh.mark();
             if let Some(view) = placed.exact {
                 view.append_clipped(&stroke_mesh, &mut mesh);
             } else {
-                let base = u32::try_from(vertex_start).expect("mesh too large");
+                let base = u32::try_from(mark.vertex_start).expect("mesh too large");
                 for v in stroke_mesh.vertices.as_chunks::<2>().0 {
                     mesh.vertices.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
                     mesh.vertices.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
                 }
                 mesh.indices.extend(stroke_mesh.indices.iter().map(|i| i + base));
+                for v in stroke_mesh.outline_points.as_chunks::<2>().0 {
+                    mesh.outline_points.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
+                    mesh.outline_points.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                }
+                mesh.outline_counts.extend_from_slice(&stroke_mesh.outline_counts);
             }
-            add_run(&mut strokes, &mesh, &placed, &mut group, index_start, vertex_start);
+            add_run(&mut strokes, &mesh, &placed, &mut group, mark);
         });
         pages.push(ExportPage {
             width: plan.size[0],

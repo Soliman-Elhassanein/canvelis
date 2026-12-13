@@ -615,7 +615,7 @@ int _hash(Uint8List bytes) =>
   Uint32List.view(bytes.buffer, bytes.offsetInBytes, bytes.length ~/ 4)
     .fold(2166136261, (hash, word) => ((hash ^ word) * 16777619) & 0xffffffff);
 
-final _empty = Mesh(vertices: Float32List(0), indices: Uint32List(0));
+final _empty = Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0));
 
 /// Linux process memory: peak and current RSS, plus i915 DRM buffer totals
 /// per client with the PCI device that owns them.

@@ -56,6 +56,8 @@ Mesh _rectMesh(double left, double top, double right, double bottom) => Mesh(
     right, top, right, bottom, left, bottom,
   ]),
   indices: Uint32List.fromList([0, 1, 2, 3, 4, 5]),
+  outlinePoints: Float32List(0),
+  outlineCounts: Uint32List(0),
 );
 
 rust_scene.StyleRun _styleRun(
@@ -70,6 +72,9 @@ rust_scene.StyleRun _styleRun(
   isHighlighter: highlighter,
   indexStart: 0,
   indexCount: 6,
+  outlineStart: 0,
+  outlineCount: 0,
+  outlinePointStart: 0,
   bounds: Float32List.fromList([left, top, right, bottom]),
 );
 
@@ -277,7 +282,7 @@ void main() {
               bounds: Float32List.fromList([30, 30, 90, 50]),
             ),
           ],
-          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0)),
+          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
           hasOverflow: true,
         ),
         core.PageFrameOut(
@@ -286,7 +291,7 @@ void main() {
           rectScreen: Float32List.fromList([68, 12, 108, 80]),
           paper: PaperPalette.defaultPaperSpec,
           tiles: const [],
-          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0)),
+          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
           hasOverflow: false,
         ),
       ],
@@ -318,7 +323,7 @@ void main() {
     );
     final darkFrame = core.FrameOut(
       tiles: const [],
-      activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0)),
+      activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
       spaceKind: core.SpaceKind.pages,
       pages: [
         core.PageFrameOut(
@@ -342,7 +347,7 @@ void main() {
               bounds: Float32List.fromList([8, 50, 88, 80]),
             ),
           ],
-          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0)),
+          activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
           hasOverflow: false,
         ),
       ],

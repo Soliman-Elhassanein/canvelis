@@ -1,16 +1,21 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 
 Mesh triangles(List<double> positions) => Mesh(
   vertices: Float32List.fromList(positions),
   indices: Uint32List.fromList(List.generate(positions.length ~/ 2, (i) => i)),
+  outlinePoints: Float32List(0),
+  outlineCounts: Uint32List(0),
 );
 
 FrameOut tileFrame(Mesh? mesh, {double scale = 1, double x = 0}) => FrameOut(
@@ -44,6 +49,7 @@ int rgb(ByteData data, int x, int y) {
 
 StyleRun run(int color, int start, int count, {bool highlighter = false}) => StyleRun(
   color: color, isHighlighter: highlighter, indexStart: start, indexCount: count,
+  outlineStart: 0, outlineCount: 0, outlinePointStart: 0,
   bounds: Float32List.fromList([0, 0, 64, 64]));
 
 /// White paper with a dark ink bar across rows 20 to 27.
@@ -54,6 +60,7 @@ void paper(ui.Canvas canvas) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
 
   test('changed visible stroke set replaces tile, unchanged tile replays transformed', () async {
     final pictures = TilePictures();
@@ -267,5 +274,191 @@ void main() {
     expect(rgb(data, 32, 10), isNot(0xffffff), reason: 'covered once is tinted');
     expect(rgb(data, 32, 32), 0xffffff, reason: 'overlapped loop cancels tint');
     expect(rgb(data, 1, 1), 0xffffff, reason: 'outside stays white');
+  });
+
+  Future<ByteData> raster(int w, int h, void Function(ui.Canvas) draw) async {
+    final recorder = ui.PictureRecorder();
+    draw(ui.Canvas(recorder));
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w, h);
+    final data = (await image.toByteData())!;
+    image.dispose();
+    picture.dispose();
+    return data;
+  }
+
+  int pixelRgb(ByteData data, int w, int x, int y) {
+    final i = (y * w + x) * 4;
+    return data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+  }
+
+  void drawRealStroke(List<ui.Offset> pts, {int stepUs = 8000, int baseT = 0}) {
+    final id = BigInt.one;
+    pointerDown(id: id, x: pts.first.dx, y: pts.first.dy, tUs: BigInt.from(baseT));
+    for (var i = 1; i < pts.length; i++) {
+      pointerMove(id: id, x: pts[i].dx, y: pts[i].dy, tUs: BigInt.from(baseT + i * stepUs));
+    }
+    pointerUp(id: id, tUs: BigInt.from(baseT + pts.length * stepUs));
+  }
+
+  test('anti-aliased stroke paths soften diagonal edges and stay continuous at 0.25x zoom', () async {
+    newCanvas();
+    frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
+    setTool(tool: Tool.draw);
+    setPenStyle(color: 0xFF202020, widthPx: 3.0);
+    final pts = [
+      for (var i = 0; i <= 12; i++)
+        ui.Offset(16.0 + i * 8.0, 16.0 + i * 7.5 + math.sin(i * 0.4) * 6.0),
+    ];
+    drawRealStroke(pts);
+
+    final f1 = frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
+    final pictures = TilePictures()..viewport = const ui.Size(128, 128);
+    addTearDown(pictures.dispose);
+    pictures.update(f1);
+    final data1x = await raster(128, 128, (canvas) => pictures.paint(canvas, f1));
+    final bgR = (pixelRgb(data1x, 128, 0, 0) >> 16) & 0xff;
+
+    var aaEdgePixels = 0;
+    for (var y = 0; y < 128; y++) {
+      for (var x = 0; x < 128; x++) {
+        final r = (pixelRgb(data1x, 128, x, y) >> 16) & 0xff;
+        if (r > 0x20 && r < bgR) aaEdgePixels++;
+      }
+    }
+    expect(aaEdgePixels, greaterThan(40), reason: 'drawPath anti-aliases stroke edges');
+
+    // Confirm legacy drawVertices (empty outlineCounts) on the exact same tile lacks edge AA.
+    final tile = f1.tiles.single;
+    final rawMesh = Mesh(
+      vertices: tile.changedMesh!.vertices,
+      indices: tile.changedMesh!.indices,
+      outlinePoints: Float32List(0),
+      outlineCounts: Uint32List(0),
+    );
+    final dataRaw = await raster(128, 128, (canvas) {
+      canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 128, 128), ui.Paint()..color = const ui.Color(0xffffffff));
+      canvas.save();
+      canvas.translate(tile.transform.translateX, tile.transform.translateY);
+      canvas.scale(tile.transform.scale);
+      drawMesh(canvas, rawMesh, styles: tile.changedStyles);
+      canvas.restore();
+    });
+    var rawAaPixels = 0;
+    for (var y = 0; y < 128; y++) {
+      for (var x = 0; x < 128; x++) {
+        final r = (pixelRgb(dataRaw, 128, x, y) >> 16) & 0xff;
+        if (r > 0x20 && r < 0xFF) rawAaPixels++;
+      }
+    }
+    expect(rawAaPixels, 0, reason: 'legacy drawVertices produces zero anti-aliased edge pixels');
+
+    zoomAt(x: 64, y: 64, factor: 0.25);
+    final fZoom = frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
+    pictures.update(fZoom);
+    final dataZoom = await raster(128, 128, (canvas) => pictures.paint(canvas, fZoom));
+    final zoomBgR = (pixelRgb(dataZoom, 128, 0, 0) >> 16) & 0xff;
+    var columnsCovered = 0;
+    for (var x = 54; x <= 74; x++) {
+      var hasInk = false;
+      for (var y = 40; y < 90; y++) {
+        final r = (pixelRgb(dataZoom, 128, x, y) >> 16) & 0xff;
+        if (r < zoomBgR - 10) {
+          hasInk = true;
+          break;
+        }
+      }
+      if (hasInk) columnsCovered++;
+    }
+    expect(columnsCovered, 21, reason: 'all 21 columns along 0.25x stroke stay continuous with zero gaps');
+  });
+
+  test('tight 20 px highlighter U-turn has uniform tint with zero bowtie pinholes', () async {
+    for (final overlap in HighlighterOverlap.values) {
+      newCanvas();
+      frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
+      setTool(tool: Tool.highlight);
+      setHighlighterStyle(color: 0xFFF5C518, widthPx: 20.0);
+      final pts = <ui.Offset>[
+        for (var i = 0; i <= 40; i++) ui.Offset(44.0 + i * 0.5, 64.0),
+        for (var i = 1; i <= 40; i++) ui.Offset(64.0 - i * 0.5, 64.5),
+      ];
+      drawRealStroke(pts);
+
+      final f = frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
+      final tile = f.tiles.single;
+      final pictures = TilePictures()
+        ..viewport = const ui.Size(128, 128)
+        ..overlap = overlap;
+      addTearDown(pictures.dispose);
+      final data = await raster(128, 128, (canvas) {
+        canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 128, 128), ui.Paint()..color = const ui.Color(0xffffffff));
+        canvas.save();
+        canvas.translate(tile.transform.translateX, tile.transform.translateY);
+        canvas.scale(tile.transform.scale);
+        drawMesh(canvas, tile.changedMesh!, styles: tile.changedStyles, overlap: overlap);
+        canvas.restore();
+      });
+      final expected = highlighterInk(0xFFF5C518).toARGB32() & 0xffffff;
+      for (var x = 48; x <= 68; x++) {
+        for (var y = 60; y <= 68; y++) {
+          expect(
+            pixelRgb(data, 128, x, y),
+            expected,
+            reason: '${overlap.name} U-turn interior pixel ($x, $y) must stay uniformly tinted',
+          );
+        }
+      }
+    }
+  });
+
+  test('benchmark: TilePictures update and paint across 200 strokes (10000 points)', () async {
+    newCanvas();
+    frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
+    setTool(tool: Tool.draw);
+    setPenStyle(color: 0xFF202020, widthPx: 3.0);
+    var t = 0;
+    for (var s = 0; s < 200; s++) {
+      final y0 = 20.0 + (s % 40) * 18.0;
+      final x0 = 20.0 + (s ~/ 40) * 180.0;
+      final pts = [
+        for (var i = 0; i < 50; i++)
+          ui.Offset(x0 + i * 3.0, y0 + math.sin(i * 0.35 + s) * 6.0),
+      ];
+      drawRealStroke(pts, baseT: t);
+      t += 500000;
+    }
+
+    final frameWatch = Stopwatch()..start();
+    final f = frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
+    frameWatch.stop();
+
+    final pictures = TilePictures()..viewport = const ui.Size(1000, 800);
+    addTearDown(pictures.dispose);
+
+    final updateWatch = Stopwatch()..start();
+    pictures.update(f);
+    updateWatch.stop();
+
+    final paintWatch = Stopwatch()..start();
+    final img1 = await raster(1000, 800, (canvas) => pictures.paint(canvas, f));
+    paintWatch.stop();
+    expect(img1.lengthInBytes, 1000 * 800 * 4);
+
+    final f2 = frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
+    final replayWatch = Stopwatch()..start();
+    pictures.update(f2);
+    final img2 = await raster(1000, 800, (canvas) => pictures.paint(canvas, f2));
+    replayWatch.stop();
+    expect(img2.lengthInBytes, 1000 * 800 * 4);
+
+    debugPrint(
+      'BENCHMARK drawPath (200 strokes / 10000 pts): '
+      'core=${frameWatch.elapsedMicroseconds / 1000.0}ms, '
+      'update=${updateWatch.elapsedMicroseconds / 1000.0}ms, '
+      'paint1k=${paintWatch.elapsedMicroseconds / 1000.0}ms, '
+      'replay1k=${replayWatch.elapsedMicroseconds / 1000.0}ms',
+    );
+    expect(updateWatch.elapsedMilliseconds, lessThan(2000));
   });
 }

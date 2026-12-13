@@ -115,24 +115,27 @@ pub struct StyleRun {
     pub is_highlighter: bool,
     pub index_start: u32,
     pub index_count: u32,
+    pub outline_start: u32,
+    pub outline_count: u32,
+    pub outline_point_start: u32,
     /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
     /// mesh coordinates, to size its blend layer; empty for a pen.
     pub bounds: Vec<f32>,
 }
 
-/// Adds the indices appended to `mesh` since `index_start` (and the vertices since
-/// `vertex_start`) to `runs` as one stroke painted with `style`. `same_stroke` marks a piece of
-/// the stroke drawn just before (an erase split it), so a highlighter piece joins its run and
-/// the stroke still blends as one layer.
+/// Adds the geometry appended to `mesh` since `mark` to `runs` as one stroke painted with `style`.
+/// `same_stroke` marks a piece of the stroke drawn just before (an erase split it), so a
+/// highlighter piece joins its run and the stroke still blends as one layer.
 pub(crate) fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle, same_stroke: bool,
-    index_start: usize, vertex_start: usize) {
-    let index_count = mesh.indices.len() - index_start;
+    mark: crate::stroke::MeshMark) {
+    let index_count = mesh.indices.len() - mark.index_start;
     if index_count == 0 { return; }
+    let outline_count = mesh.outline_counts.len() - mark.outline_start;
     let is_highlighter = style.kind == BrushKind::Highlight;
     let mut bounds = Vec::new();
     if is_highlighter {
         let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-        for v in mesh.vertices[vertex_start * 2..].as_chunks::<2>().0 {
+        for v in mesh.vertices[mark.vertex_start * 2..].as_chunks::<2>().0 {
             b = [b[0].min(v[0]), b[1].min(v[1]), b[2].max(v[0]), b[3].max(v[1])];
         }
         bounds = b.to_vec();
@@ -140,6 +143,7 @@ pub(crate) fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle,
     if let Some(last) = runs.last_mut() {
         if last.color == style.color && last.is_highlighter == is_highlighter && (!is_highlighter || same_stroke) {
             last.index_count += index_count as u32;
+            last.outline_count += outline_count as u32;
             for axis in 0..bounds.len().min(2) {
                 last.bounds[axis] = last.bounds[axis].min(bounds[axis]);
                 last.bounds[axis + 2] = last.bounds[axis + 2].max(bounds[axis + 2]);
@@ -147,8 +151,16 @@ pub(crate) fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle,
             return;
         }
     }
-    runs.push(StyleRun { color: style.color, is_highlighter, index_start: index_start as u32,
-        index_count: index_count as u32, bounds });
+    runs.push(StyleRun {
+        color: style.color,
+        is_highlighter,
+        index_start: mark.index_start as u32,
+        index_count: index_count as u32,
+        outline_start: mark.outline_start as u32,
+        outline_count: outline_count as u32,
+        outline_point_start: mark.outline_point_start as u32,
+        bounds,
+    });
 }
 
 #[derive(Clone, Debug)]
@@ -910,9 +922,9 @@ impl Scene {
                     if stroke.hidden || !view.overlaps(stroke.bounds) { continue; }
                     stroke_mesh.clear();
                     stroke_mesh.append_points(&stroke.points, stroke.offset);
-                    let (index_start, vertex_start) = (mesh.indices.len(), mesh.vertices.len() / 2);
+                    let mark = mesh.mark();
                     view.append_clipped(&stroke_mesh, &mut mesh);
-                    add_run(&mut runs, &mesh, stroke.style, last_group == Some(stroke.group), index_start, vertex_start);
+                    add_run(&mut runs, &mesh, stroke.style, last_group == Some(stroke.group), mark);
                     last_group = Some(stroke.group);
                 }
                 if mesh.indices.is_empty() { continue; }
@@ -960,10 +972,9 @@ impl Scene {
                 let mut last_group = None;
                 for &i in &visible {
                     let stroke = &tile.strokes[i];
-                    let (index_start, vertex_start) = (tile.mesh.indices.len(), tile.mesh.vertices.len() / 2);
+                    let mark = tile.mesh.mark();
                     tile.mesh.append_points(&stroke.points, stroke.offset);
-                    add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group),
-                        index_start, vertex_start);
+                    add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
                     last_group = Some(stroke.group);
                 }
                 tile.visible = visible;

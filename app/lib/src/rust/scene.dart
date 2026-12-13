@@ -87,6 +87,9 @@ class StyleRun {
   final bool isHighlighter;
   final int indexStart;
   final int indexCount;
+  final int outlineStart;
+  final int outlineCount;
+  final int outlinePointStart;
 
   /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
   /// mesh coordinates, to size its blend layer; empty for a pen.
@@ -97,6 +100,9 @@ class StyleRun {
     required this.isHighlighter,
     required this.indexStart,
     required this.indexCount,
+    required this.outlineStart,
+    required this.outlineCount,
+    required this.outlinePointStart,
     required this.bounds,
   });
 
@@ -106,6 +112,9 @@ class StyleRun {
       isHighlighter.hashCode ^
       indexStart.hashCode ^
       indexCount.hashCode ^
+      outlineStart.hashCode ^
+      outlineCount.hashCode ^
+      outlinePointStart.hashCode ^
       bounds.hashCode;
 
   @override
@@ -117,6 +126,9 @@ class StyleRun {
           isHighlighter == other.isHighlighter &&
           indexStart == other.indexStart &&
           indexCount == other.indexCount &&
+          outlineStart == other.outlineStart &&
+          outlineCount == other.outlineCount &&
+          outlinePointStart == other.outlinePointStart &&
           bounds == other.bounds;
 }
 

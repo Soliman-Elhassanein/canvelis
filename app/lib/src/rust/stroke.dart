@@ -9,11 +9,22 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 class Mesh {
   final Float32List vertices;
   final Uint32List indices;
+  final Float32List outlinePoints;
+  final Uint32List outlineCounts;
 
-  const Mesh({required this.vertices, required this.indices});
+  const Mesh({
+    required this.vertices,
+    required this.indices,
+    required this.outlinePoints,
+    required this.outlineCounts,
+  });
 
   @override
-  int get hashCode => vertices.hashCode ^ indices.hashCode;
+  int get hashCode =>
+      vertices.hashCode ^
+      indices.hashCode ^
+      outlinePoints.hashCode ^
+      outlineCounts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -21,5 +32,7 @@ class Mesh {
       other is Mesh &&
           runtimeType == other.runtimeType &&
           vertices == other.vertices &&
-          indices == other.indices;
+          indices == other.indices &&
+          outlinePoints == other.outlinePoints &&
+          outlineCounts == other.outlineCounts;
 }
