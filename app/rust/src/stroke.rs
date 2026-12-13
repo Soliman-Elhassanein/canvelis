@@ -9,6 +9,10 @@ pub const DEFAULT_HIGHLIGHTER_COLOR: u32 = 0xFFF5_C518;
 /// Joins turning this much or more are round; gentler ones keep a miter within 1.08 half-widths.
 /// One degree under 45° so float error cannot leave a 45° turn mitered.
 const ROUND_JOIN_TURN: f32 = 44.0_f32.to_radians();
+/// A curved piece strays at most this fraction of the stroke width from its true curve.
+const CURVE_TOLERANCE: f32 = 0.02;
+/// A gentle turn never splits into more pieces than one per this much turning.
+const CURVE_STEP_TURN: f32 = 2.0_f32.to_radians();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushKind {
@@ -76,7 +80,8 @@ impl Mesh {
                 *unique.last_mut().unwrap() = p;
             } else { unique.push(p); }
         }
-        let points = unique.as_slice();
+        let curve = curved(&unique);
+        let points = curve.as_slice();
         let Some(&first) = points.first() else { return; };
         if points.len() == 1 {
             self.fan(first, offset, 0.0, std::f32::consts::TAU);
@@ -125,6 +130,44 @@ impl Mesh {
         self.fan(last, offset, (-normal[1]).atan2(-normal[0]), std::f32::consts::PI);
     }
 
+}
+
+/// Rounds each gentle turn into a quadratic curve from the middle of its incoming segment to the
+/// middle of its outgoing one, which never leaves the samples' hull. Sharp corners and turns too
+/// slight to show stay single points.
+fn curved(points: &[Point]) -> Vec<Point> {
+    let mut curve = Vec::with_capacity(points.len());
+    let mut push = |p: Point| {
+        if curve.last().is_none_or(|last: &Point| last.x != p.x || last.y != p.y) { curve.push(p); }
+    };
+    for (i, &p) in points.iter().enumerate() {
+        let (Some(&before), Some(&after)) = (i.checked_sub(1).map(|j| &points[j]), points.get(i + 1)) else {
+            push(p);
+            continue;
+        };
+        let incoming = [p.x - before.x, p.y - before.y];
+        let outgoing = [after.x - p.x, after.y - p.y];
+        let turn = (incoming[0] * outgoing[1] - incoming[1] * outgoing[0])
+            .atan2(incoming[0] * outgoing[0] + incoming[1] * outgoing[1]).abs();
+        let bend = (outgoing[0] - incoming[0]).hypot(outgoing[1] - incoming[1]) / 2.0;
+        let pieces = (bend / (4.0 * CURVE_TOLERANCE * p.width)).sqrt().ceil()
+            .min((turn / CURVE_STEP_TURN).ceil());
+        if turn >= ROUND_JOIN_TURN || pieces <= 1.0 {
+            push(p);
+            continue;
+        }
+        let pieces = pieces as u32;
+        let middle = |a: Point, b: Point| Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0,
+            width: (a.width + b.width) / 2.0 };
+        let (start, end) = (middle(before, p), middle(p, after));
+        for k in 0..=pieces {
+            let t = k as f32 / pieces as f32;
+            let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+            push(Point { x: a * start.x + b * p.x + c * end.x, y: a * start.y + b * p.y + c * end.y,
+                width: a * start.width + b * p.width + c * end.width });
+        }
+    }
+    curve
 }
 
 /// Samples on each side of a point that full smoothing strength averages over.
@@ -308,10 +351,102 @@ mod tests {
             let reach = farthest_from_line(&mesh, &line);
             assert!(reach <= 1.0 + 1e-4, "a {degrees}° turn pokes {reach} half-widths out");
         }
-        let (mesh, line) = two_wide_turn(22.5);
-        assert_eq!(mesh.indices.len(), 2 * 6 + 2 * 27, "a 22.5° turn joins without a fan");
-        let miter = 1.0 / 11.25_f32.to_radians().cos();
-        assert!((farthest_from_line(&mesh, &line) - miter).abs() < 1e-4);
+        let angle = 22.5_f32.to_radians();
+        let (stroke, mesh) = meshed(&[[-10.0, 0.0], [0.0, 0.0], [10.0 * angle.cos(), 10.0 * angle.sin()]], 2.0);
+        let strip = mesh.vertices.len() / 2 - 22;
+        assert!(strip > 6, "a 22.5° turn curves through more than its three samples");
+        assert_eq!(mesh.indices.len(), 3 * strip - 6 + 2 * 27, "a 22.5° turn joins without a fan");
+        assert!(within(&mesh, stroke.bounds, 1e-3), "a 22.5° curve pokes past {:?}", stroke.bounds);
+    }
+
+    fn meshed(line: &[[f32; 2]], width: f32) -> (Stroke, Mesh) {
+        let mut stroke = Stroke::new(CanvasPos::default(), width, 1.0);
+        for (t, &[x, y]) in line.iter().enumerate() { stroke.push(x, y, None, t as u64); }
+        let mut mesh = Mesh::default();
+        stroke.mesh(&mut mesh, None);
+        (stroke, mesh)
+    }
+
+    fn outer_radius(mesh: &Mesh, degrees: f32) -> f32 {
+        let ray = [degrees.to_radians().cos(), degrees.to_radians().sin()];
+        let v = |i: u32| [mesh.vertices[i as usize * 2], mesh.vertices[i as usize * 2 + 1]];
+        mesh.indices.as_chunks::<3>().0.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+            .filter_map(|(a, b)| {
+                let [a, b] = [v(a), v(b)];
+                let e = [b[0] - a[0], b[1] - a[1]];
+                let denominator = ray[0] * e[1] - ray[1] * e[0];
+                if denominator.abs() < 1e-3 * e[0].hypot(e[1]) { return None; }
+                let distance = (a[0] * e[1] - a[1] * e[0]) / denominator;
+                let s = (a[0] * ray[1] - a[1] * ray[0]) / denominator;
+                (distance > 0.0 && (0.0..=1.0).contains(&s)).then_some(distance)
+            }).fold(0.0, f32::max)
+    }
+
+    fn spiral(turn_degrees: f32, steps: usize, radius: impl Fn(f32) -> f32) -> Vec<[f32; 2]> {
+        (0..=steps).map(|i| {
+            let theta = (i as f32 * turn_degrees).to_radians();
+            [radius(theta) * theta.cos(), radius(theta) * theta.sin()]
+        }).collect()
+    }
+
+    #[test]
+    fn a_sparse_fast_circle_meshes_round_instead_of_as_a_polygon() {
+        let (_, mesh) = meshed(&spiral(30.0, 12, |_| 100.0), 2.0);
+        let radii: Vec<f32> = (30..=330).map(|d| outer_radius(&mesh, d as f32)).collect();
+        let spread = radii.iter().fold(0.0, |m: f32, &r| m.max(r)) - radii.iter().fold(f32::INFINITY, |m, &r| m.min(r));
+        assert!(spread < 0.15, "the outer edge wanders {spread} units around a sparse circle");
+    }
+
+    #[test]
+    fn a_sparse_fast_spiral_has_no_kinks_between_samples() {
+        let (_, mesh) = meshed(&spiral(35.0, 20, |theta| 40.0 + 10.0 * theta / std::f32::consts::PI), 2.0);
+        let kink = (30..=330).map(|d| {
+            let d = d as f32;
+            (outer_radius(&mesh, d + 1.0) - 2.0 * outer_radius(&mesh, d) + outer_radius(&mesh, d - 1.0)).abs()
+        }).fold(0.0, f32::max);
+        assert!(kink < 0.15, "the outer edge bends {kink} units within two degrees");
+    }
+
+    fn within(mesh: &Mesh, bounds: [f32; 4], slack: f32) -> bool {
+        mesh.vertices.as_chunks::<2>().0.iter().all(|&[x, y]| {
+            x >= bounds[0] - slack && y >= bounds[1] - slack && x <= bounds[2] + slack && y <= bounds[3] + slack
+        })
+    }
+
+    #[test]
+    fn sharp_corners_stay_crisp_and_never_overshoot_their_bounds() {
+        let square = [[0.0, 0.0], [20.0, 0.0], [40.0, 0.0], [40.0, 20.0], [40.0, 40.0], [20.0, 40.0],
+            [0.0, 40.0], [0.0, 20.0], [0.0, 1.0]];
+        let v_turn = [[0.0, 0.0], [20.0, 2.0], [40.0, 4.0], [20.0, 6.0], [0.0, 8.0]];
+        let near_corner = [[0.0, 0.0], [20.0, 0.0], [35.0, 12.0], [35.0, 30.0]];
+        for line in [&square[..], &v_turn, &near_corner] {
+            let (stroke, mesh) = meshed(line, 2.0);
+            assert!(within(&mesh, stroke.bounds, 0.08), "{line:?} pokes past {:?}", stroke.bounds);
+        }
+        for line in [&square[..], &v_turn] {
+            assert!(farthest_from_line(&meshed(line, 2.0).1, line) <= 1.0 + 1e-4, "{line:?} bulges off its corners");
+        }
+        let (_, mesh) = meshed(&square, 2.0);
+        for corner in [[40.0, 0.0], [40.0, 40.0], [0.0, 40.0]] {
+            for step in 0..360 {
+                let theta = (step as f32).to_radians();
+                assert!(covers(&mesh, [corner[0] + 0.98 * theta.cos(), corner[1] + 0.98 * theta.sin()]));
+            }
+        }
+    }
+
+    #[test]
+    fn curves_stay_inside_their_bounds_and_straight_or_dense_ink_adds_no_vertices() {
+        for line in [spiral(30.0, 12, |_| 100.0), spiral(35.0, 20, |theta| 40.0 + 10.0 * theta)] {
+            let (stroke, mesh) = meshed(&line, 2.0);
+            assert!(within(&mesh, stroke.bounds, 0.08), "a curve pokes past {:?}", stroke.bounds);
+        }
+        let straight: Vec<_> = [0.0, 1.0, 3.0, 7.0, 30.0, 31.0, 100.0].map(|x| [x, x * 0.5]).into();
+        let dense = spiral(1.0, 359, |_| 100.0);
+        for line in [straight, dense] {
+            let (_, mesh) = meshed(&line, 3.0);
+            assert_eq!(mesh.vertices.len() / 2, 2 * line.len() + 22, "{} samples", line.len());
+        }
     }
 
     #[test]
