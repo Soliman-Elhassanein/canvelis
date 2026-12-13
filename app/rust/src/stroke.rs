@@ -174,13 +174,10 @@ impl Mesh {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn flush_outline_strip(
         &mut self,
-        start_point: Point,
-        start_normal: [f32; 2],
-        end_point: Point,
-        end_normal: [f32; 2],
+        start: (Point, [f32; 2]),
+        end: (Point, [f32; 2]),
         left: &[[f32; 2]],
         right: &[[f32; 2]],
         offset: [f32; 2],
@@ -188,6 +185,8 @@ impl Mesh {
         if left.len() < 2 || right.len() < 2 {
             return;
         }
+        let (start_point, start_normal) = start;
+        let (end_point, end_normal) = end;
         let before = self.outline_points.len() / 2;
         for &[x, y] in left {
             self.outline_points.extend_from_slice(&[x, y]);
@@ -255,10 +254,8 @@ impl Mesh {
                 left.push(end_l);
                 right.push(end_r);
                 self.flush_outline_strip(
-                    points[strip_start],
-                    normals[strip_start],
-                    p,
-                    incoming,
+                    (points[strip_start], normals[strip_start]),
+                    (p, incoming),
                     &left,
                     &right,
                     offset,
@@ -278,10 +275,8 @@ impl Mesh {
         left.push(end_l);
         right.push(end_r);
         self.flush_outline_strip(
-            points[strip_start],
-            normals[strip_start],
-            last,
-            end_normal,
+            (points[strip_start], normals[strip_start]),
+            (last, end_normal),
             &left,
             &right,
             offset,
