@@ -68,7 +68,7 @@ void main() {
     await path(tester, [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft.translate(0, 1)]);
   }
 
-  const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'inkRing', 'pinchExit'});
+  const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
   const desktop = Size(1440, 900);
 
   testWidgets('Select button chooses lasso or rectangle and remembers it', (tester) => onLinux(() async {
@@ -95,7 +95,7 @@ void main() {
   testWidgets('the action bar stays on screen and clear of the top card and dock', (tester) => onLinux(() async {
     for (final size in const [Size(375, 740), Size(820, 1180), Size(1180, 820), desktop]) {
       for (final position in ToolPosition.values) {
-        await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: const {'inkRing', 'pinchExit'}));
+        await open(tester, size, DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}));
         final c = size.center(Offset.zero);
         for (final y in [150.0, c.dy, size.height - 170]) {
           if (y != 150) {

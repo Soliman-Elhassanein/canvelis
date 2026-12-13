@@ -230,7 +230,7 @@ void main() {
     final store = SettingsStore(directory: root.path);
     var settings = (await store.load()).copyWith(
       themeChoice: ThemeChoice.dark,
-      seenHints: const {'inkRing'},
+      seenHints: const {'penMenuHint'},
     );
     for (var i = 0; i < 10; i++) {
       settings = settings.withRecent(RecentCanvas(id: 'id$i', path: 'c$i.cnvl'));
@@ -244,7 +244,7 @@ void main() {
 
     final reopened = await SettingsStore(directory: root.path).load();
     expect(reopened.themeChoice, ThemeChoice.dark);
-    expect(reopened.seenHints, {'inkRing'});
+    expect(reopened.seenHints, {'penMenuHint'});
     expect(reopened.recent, settings.recent);
 
     File('${root.path}/settings.json').writeAsStringSync(jsonEncode({

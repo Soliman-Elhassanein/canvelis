@@ -254,7 +254,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
 
     return DragTarget<_PresetDrag>(
       onWillAcceptWithDetails: (details) => _drag == details.data
-          && details.data.kind == kind,
+          && details.data.kind == kind && details.data.index != index,
       onAcceptWithDetails: (details) => _drop(details.data, index),
       builder: (context, candidates, _) => DecoratedBox(
         decoration: BoxDecoration(
@@ -306,36 +306,74 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
     return KeyEventResult.handled;
   }
 
-  List<Widget> _group(_PresetKind kind, int limit, List<Widget> items, double slotWidth, double slotHeight) {
-    if (forSelection) return items;
-    final count = math.min(limit, items.length);
-    int destination(_PresetDrag drag) => math.min(count, limit - 1) -
-        (count < limit && drag.index < count ? 1 : 0);
-    return [
-      DragTarget<_PresetDrag>(
-        onWillAcceptWithDetails: (details) => _drag == details.data
-            && details.data.kind == kind && details.data.index != destination(details.data),
-        onAcceptWithDetails: (details) => _drop(details.data, destination(details.data)),
-        builder: (context, candidates, _) => Semantics(
+  Widget _presetGrid({
+    required _PresetKind kind,
+    required int quickLimit,
+    required List<Widget> items,
+    required double slotWidth,
+    required double slotHeight,
+    required double boxPad,
+    double spacing = 0,
+    Widget? addButton,
+  }) {
+    if (forSelection) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: boxPad),
+        child: Wrap(
+          spacing: spacing,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...items,
+            ?addButton,
+          ],
+        ),
+      );
+    }
+    final count = math.min(quickLimit, items.length);
+    final extras = items.skip(count).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
           container: true,
           label: kind == _PresetKind.color ? 'Quick colors' : 'Quick sizes',
           child: Container(
-            padding: const EdgeInsets.all(4),
+            padding: EdgeInsets.symmetric(horizontal: boxPad, vertical: 4),
             decoration: BoxDecoration(
-              color: candidates.isEmpty ? BrandTokens.of(context).desk : BrandTokens.of(context).line,
+              color: BrandTokens.of(context).desk,
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Wrap(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                ...items.take(count),
-                if (count < limit) SizedBox(width: slotWidth, height: slotHeight),
+                for (var i = 0; i < count; i++) ...[
+                  if (i > 0 && spacing > 0) SizedBox(width: spacing),
+                  items[i],
+                ],
+                if (count < quickLimit) ...[
+                  if (count > 0 && spacing > 0) SizedBox(width: spacing),
+                  SizedBox(width: slotWidth, height: slotHeight),
+                ],
               ],
             ),
           ),
         ),
-      ),
-      ...items.skip(count),
-    ];
+        if (extras.isNotEmpty || addButton != null)
+          Padding(
+            padding: EdgeInsets.only(left: boxPad, right: boxPad, top: 4),
+            child: Wrap(
+              spacing: spacing,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ...extras,
+                ?addButton,
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _trash(BrandTokens t) => DragTarget<_PresetDrag>(
@@ -372,286 +410,351 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
         side: BorderSide(color: BrandTokens.of(context).line),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 308),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Expanded(child: Text(
-                  forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color',
-                  style: _popoverLabelStyle(context),
-                )),
-                if (_drag != null) _trash(t),
-                if (!forSelection)
-                  IconButton(
-                    tooltip: 'How presets work',
-                    icon: const Icon(Icons.info_outline, size: 18),
-                    onPressed: () => setState(() => _showHelp = !_showHelp),
-                  ),
-                if (widget.onClose case final close?)
-                  IconButton(
-                    tooltip: 'Close presets',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: close,
-                  ),
-              ]),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_showHelp && !forSelection)
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(color: t.desk, borderRadius: BorderRadius.circular(8)),
-                          child: const Text(
-                            'Drag colors or sizes to change their order. The shaded groups hold the first six colors '
-                            'and first four sizes shown in the floating palette. Drag an item to the trash to remove it.',
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final compact = constraints.maxWidth < 316;
+          final outerPad = compact ? 2.0 : 10.0;
+          final boxPad = compact ? 1.5 : 4.0;
+          final contentInset = EdgeInsets.symmetric(horizontal: compact ? 8 : 0);
+          return Padding(
+            padding: EdgeInsets.symmetric(horizontal: outerPad, vertical: 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: contentInset,
+                  child: Row(children: [
+                    Expanded(child: Text(
+                      forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color',
+                      style: _popoverLabelStyle(context),
+                    )),
+                    if (_drag != null) _trash(t),
+                    if (!forSelection)
+                      IconButton(
+                        tooltip: 'How presets work',
+                        icon: const Icon(Icons.info_outline, size: 18),
+                        onPressed: () => setState(() => _showHelp = !_showHelp),
+                      ),
+                    if (widget.onClose case final close?)
+                      IconButton(
+                        tooltip: 'Close presets',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: close,
+                      ),
+                  ]),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_showHelp && !forSelection)
+                          Padding(
+                            padding: contentInset,
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(color: t.desk, borderRadius: BorderRadius.circular(8)),
+                              child: const Text(
+                                'Drag one color or size onto another to swap them. The shaded groups hold the first six colors '
+                                'and first four sizes shown in the floating palette. Drag an item to the trash to remove it.',
+                              ),
+                            ),
                           ),
-                        ),
-                      if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor))) Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: BrandTokens.of(context).desk,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(colorName ?? '',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink)),
-                        ),
-                      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        ..._group(_PresetKind.color, BrushPresets.quickColorCount, [
-                        for (final (index, (name, value)) in presets.colors.indexed)
-                          _movable(_PresetKind.color, index, Tooltip(
-                            message: name,
-                            child: Semantics(
-                              button: true,
-                              selected: value == color,
-                              label: '$toolName color $name',
-                              excludeSemantics: true,
-                              child: InkResponse(
-                                radius: 24,
-                                onTap: () => _color(value),
-                                child: SizedBox.square(
-                                  dimension: 48,
-                                  child: Center(
-                                    child: Container(
-                                      width: 26,
-                                      height: 26,
-                                      decoration: BoxDecoration(
-                                        color: Color(value),
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
-                                          width: 1.5,
-                                        ),
-                                        boxShadow: value == color
-                                            ? [
-                                                BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
-                                                BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
-                                              ]
-                                            : null,
-                                      ),
-                                      child: value == color
-                                          ? Icon(
-                                              Icons.check,
-                                              size: 16,
-                                              color: (presets.isHighlighter ||
-                                                      Color(value).computeLuminance() > 0.7)
-                                                  ? BrandTokens.light.ink
-                                                  : Colors.white,
-                                            )
-                                          : null,
+                        if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor)))
+                          Padding(
+                            padding: contentInset,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: BrandTokens.of(context).desk,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      colorName ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ), Material(
-                            type: MaterialType.circle,
-                            color: Color(value),
-                            elevation: 6,
-                            child: const SizedBox.square(dimension: 28),
-                          )),
-                        ], 48, 48),
-                        if (onAddColor != null)
-                          Tooltip(
-                            message: 'Add a color',
-                            child: Semantics(
-                              button: true,
-                              selected: adding,
-                              label: 'Add a ${toolName.toLowerCase()} color',
-                              excludeSemantics: true,
-                              child: InkResponse(
-                                key: const ValueKey('add-color'),
-                                radius: 24,
-                                onTap: () => widget.onAdding?.call(!adding),
-                                child: SizedBox.square(
-                                  dimension: 48,
-                                  child: Center(child: CustomPaint(
-                                    size: const Size.square(26),
-                                    painter: _DashedCircle(BrandTokens.of(context).graphite),
-                                    child: SizedBox.square(
-                                      dimension: 26,
-                                      child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
-                                  )),
-                                ),
-                              ),
+                                if (!forSelection) ...[
+                                  const SizedBox(width: 8),
+                                  Text('${presets.colors.length} of ${BrushPresets.savedColorLimit} saved',
+                                    style: TextStyle(color: t.graphite, fontSize: 12)),
+                                ],
+                              ],
                             ),
                           ),
-                      ]),
-                      const SizedBox(height: 4),
-                      Row(children: [
-                        Expanded(child: Text('Size', style: _popoverLabelStyle(context))),
-                        if (!forSelection)
-                          Text('${presets.sizes.length} of ${BrushPresets.savedSizeLimit} saved',
-                            style: TextStyle(color: t.graphite, fontSize: 12)),
-                      ]),
-                      const SizedBox(height: 4),
-                      Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        ..._group(_PresetKind.size, BrushPresets.quickSizeCount, [
-                          for (final (index, size) in presets.sizes.indexed)
-                            _movable(_PresetKind.size, index, SizedBox(width: 64, child: Tooltip(
-                              message: '${_px(size)} px',
-                              child: Semantics(
-                                button: true,
-                                selected: size == width,
-                                label: '$toolName size ${_px(size)} px',
-                                excludeSemantics: true,
-                                child: OutlinedButton(
-                                  onPressed: () => _width(size),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
-                                    padding: EdgeInsets.zero,
-                                    backgroundColor: t.desk,
-                                    foregroundColor: t.ink,
-                                    side: BorderSide(
-                                      color: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
-                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Container(
-                                      key: ValueKey('size-dot-$index'),
-                                      width: paper ? 22 : null,
-                                      height: paper ? 22 : null,
-                                      alignment: paper ? Alignment.center : null,
-                                      decoration: paper ? BoxDecoration(color: t.sheetPlain, shape: BoxShape.circle) : null,
-                                      child: Container(
-                                        width: (size / presets.maxWidth * 18).clamp(4, 14),
-                                        height: (size / presets.maxWidth * 18).clamp(4, 14),
-                                        decoration: BoxDecoration(
-                                          color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
-                                          shape: BoxShape.circle,
-                                          border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
-                                              ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
+                        const SizedBox(height: 4),
+                        _presetGrid(
+                          kind: _PresetKind.color,
+                          quickLimit: BrushPresets.quickColorCount,
+                          slotWidth: 48,
+                          slotHeight: 48,
+                          boxPad: boxPad,
+                          items: [
+                            for (final (index, (name, value)) in presets.colors.indexed)
+                              _movable(_PresetKind.color, index, Tooltip(
+                                message: name,
+                                child: Semantics(
+                                  button: true,
+                                  selected: value == color,
+                                  label: '$toolName color $name',
+                                  excludeSemantics: true,
+                                  child: InkResponse(
+                                    radius: 24,
+                                    onTap: () => _color(value),
+                                    child: SizedBox.square(
+                                      dimension: 48,
+                                      child: Center(
+                                        child: Container(
+                                          width: 26,
+                                          height: 26,
+                                          decoration: BoxDecoration(
+                                            color: Color(value),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
+                                              width: 1.5,
+                                            ),
+                                            boxShadow: value == color
+                                                ? [
+                                                    BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
+                                                    BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
+                                                  ]
+                                                : null,
+                                          ),
+                                          child: value == color
+                                              ? Icon(
+                                                  Icons.check,
+                                                  size: 16,
+                                                  color: (presets.isHighlighter ||
+                                                          Color(value).computeLuminance() > 0.7)
+                                                      ? BrandTokens.light.ink
+                                                      : Colors.white,
+                                                )
                                               : null,
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 4),
-                                    Flexible(child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                                    )),
-                                  ]),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            ), Chip(label: Text('${_px(size)} px'))),
-                        ], 64, 48),
-                        if (widget.onAddSize case final add?)
-                          IconButton(
-                            key: const ValueKey('add-size'),
-                            tooltip: 'Save current size',
-                            onPressed: () {
-                              if (presets.sizes.contains(width)) {
-                                setState(() => _sizeAlreadySaved = true);
-                              } else {
-                                add();
-                              }
-                            },
-                            icon: const Icon(Icons.add),
-                          ),
-                      ]),
-                      if (_sizeAlreadySaved && presets.sizes.contains(width))
-                        const Text('This size is already saved. Choose a new size with the slider.'),
-                      Row(children: [
-                        Expanded(
-                          child: Slider(
-                            value: width.clamp(presets.minWidth, presets.maxWidth),
-                            min: presets.minWidth,
-                            max: presets.maxWidth,
-                            activeColor: BrandTokens.of(context).ink,
-                            semanticFormatterCallback: (value) => '${_px(value)} px',
-                            label: '$toolName size',
-                            onChanged: (value) => _width((value * 2).roundToDouble() / 2),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 44,
-                          child: Text('${_px(width)} px', textAlign: TextAlign.right,
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite)),
-                        ),
-                      ]),
-                      if (presets.isHighlighter && !forSelection) ...[
-                        const SizedBox(height: 4),
-                        Text('When highlighters overlap', style: _popoverLabelStyle(context)),
-                        DropdownButton<HighlighterOverlap>(
-                          value: widget.overlap,
-                          isExpanded: true,
-                          underline: Divider(height: 1, color: BrandTokens.of(context).line),
-                          items: [
-                            for (final option in HighlighterOverlap.values)
-                              DropdownMenuItem(value: option, child: Text(option.label)),
+                              ), SizedBox.square(
+                                dimension: 48,
+                                child: Center(
+                                  child: Material(
+                                    type: MaterialType.circle,
+                                    color: Color(value),
+                                    elevation: 6,
+                                    child: const SizedBox.square(dimension: 28),
+                                  ),
+                                ),
+                              )),
                           ],
-                          onChanged: (value) {
-                            if (value != null) widget.onOverlapChanged(value);
-                          },
+                          addButton: onAddColor == null
+                              ? null
+                              : Tooltip(
+                                  message: 'Add a color',
+                                  child: Semantics(
+                                    button: true,
+                                    selected: adding,
+                                    label: 'Add a ${toolName.toLowerCase()} color',
+                                    excludeSemantics: true,
+                                    child: InkResponse(
+                                      key: const ValueKey('add-color'),
+                                      radius: 24,
+                                      onTap: () => widget.onAdding?.call(!adding),
+                                      child: SizedBox.square(
+                                        dimension: 48,
+                                        child: Center(child: CustomPaint(
+                                          size: const Size.square(26),
+                                          painter: _DashedCircle(BrandTokens.of(context).graphite),
+                                          child: SizedBox.square(
+                                            dimension: 26,
+                                            child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
+                                        )),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         ),
                         const SizedBox(height: 6),
-                      ],
-                      if (!forSelection) ExcludeSemantics(
-                        child: Container(
-                          key: const ValueKey('sample-stroke'),
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: (!presets.isHighlighter &&
-                                    Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
-                                ? const Color(PaperPalette.darkCharcoal)
-                                : paper ? t.sheetPlain : null,
-                            border: Border.all(color: BrandTokens.of(context).desk),
-                            borderRadius: BorderRadius.circular(7),
+                        Padding(
+                          padding: contentInset,
+                          child: Row(children: [
+                            Expanded(child: Text('Size', style: _popoverLabelStyle(context))),
+                            if (!forSelection)
+                              Text('${presets.sizes.length} of ${BrushPresets.savedSizeLimit} saved',
+                                style: TextStyle(color: t.graphite, fontSize: 12)),
+                          ]),
+                        ),
+                        const SizedBox(height: 4),
+                        _presetGrid(
+                          kind: _PresetKind.size,
+                          quickLimit: BrushPresets.quickSizeCount,
+                          slotWidth: 64,
+                          slotHeight: 48,
+                          boxPad: boxPad,
+                          spacing: 4,
+                          items: [
+                            for (final (index, size) in presets.sizes.indexed)
+                              _movable(_PresetKind.size, index, SizedBox(width: 64, child: Tooltip(
+                                message: '${_px(size)} px',
+                                child: Semantics(
+                                  button: true,
+                                  selected: size == width,
+                                  label: '$toolName size ${_px(size)} px',
+                                  excludeSemantics: true,
+                                  child: OutlinedButton(
+                                    onPressed: () => _width(size),
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                      padding: EdgeInsets.zero,
+                                      backgroundColor: t.desk,
+                                      foregroundColor: t.ink,
+                                      side: BorderSide(
+                                        color: size == width ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      Container(
+                                        key: ValueKey('size-dot-$index'),
+                                        width: paper ? 22 : null,
+                                        height: paper ? 22 : null,
+                                        alignment: paper ? Alignment.center : null,
+                                        decoration: paper ? BoxDecoration(color: t.sheetPlain, shape: BoxShape.circle) : null,
+                                        child: Container(
+                                          width: (size / presets.maxWidth * 18).clamp(4, 14),
+                                          height: (size / presets.maxWidth * 18).clamp(4, 14),
+                                          decoration: BoxDecoration(
+                                            color: pickedColor == null ? BrandTokens.of(context).ink : Color(pickedColor),
+                                            shape: BoxShape.circle,
+                                            border: pickedColor != null && Color(pickedColor).computeLuminance() > 0.85
+                                                ? Border.all(color: BrandTokens.of(context).graphite, width: 1.0)
+                                                : null,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(_px(size), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                      )),
+                                    ]),
+                                  ),
+                                ),
+                              ),
+                              ), Chip(label: Text('${_px(size)} px'))),
+                          ],
+                          addButton: widget.onAddSize == null
+                              ? null
+                              : IconButton(
+                                  key: const ValueKey('add-size'),
+                                  tooltip: 'Save current size',
+                                  onPressed: () {
+                                    if (presets.sizes.contains(width)) {
+                                      setState(() => _sizeAlreadySaved = true);
+                                    } else {
+                                      widget.onAddSize!();
+                                    }
+                                  },
+                                  icon: const Icon(Icons.add),
+                                ),
+                        ),
+                        if (_sizeAlreadySaved && presets.sizes.contains(width))
+                          Padding(
+                            padding: contentInset,
+                            child: const Text('This size is already saved. Choose a new size with the slider.'),
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(7),
-                            child: CustomPaint(
-                              painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, widget.overlap)),
+                        Padding(
+                          padding: contentInset,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                  child: Slider(
+                                    value: width.clamp(presets.minWidth, presets.maxWidth),
+                                    min: presets.minWidth,
+                                    max: presets.maxWidth,
+                                    activeColor: BrandTokens.of(context).ink,
+                                    semanticFormatterCallback: (value) => '${_px(value)} px',
+                                    label: '$toolName size',
+                                    onChanged: (value) => _width((value * 2).roundToDouble() / 2),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 44,
+                                  child: Text('${_px(width)} px', textAlign: TextAlign.right,
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BrandTokens.of(context).graphite)),
+                                ),
+                              ]),
+                              if (presets.isHighlighter && !forSelection) ...[
+                                const SizedBox(height: 4),
+                                Text('When highlighters overlap', style: _popoverLabelStyle(context)),
+                                DropdownButton<HighlighterOverlap>(
+                                  value: widget.overlap,
+                                  isExpanded: true,
+                                  underline: Divider(height: 1, color: BrandTokens.of(context).line),
+                                  items: [
+                                    for (final option in HighlighterOverlap.values)
+                                      DropdownMenuItem(value: option, child: Text(option.label)),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value != null) widget.onOverlapChanged(value);
+                                  },
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              if (!forSelection) ExcludeSemantics(
+                                child: Container(
+                                  key: const ValueKey('sample-stroke'),
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: (!presets.isHighlighter &&
+                                            Color(pickedColor ?? presets.defaultColor).computeLuminance() > 0.85)
+                                        ? const Color(PaperPalette.darkCharcoal)
+                                        : paper ? t.sheetPlain : null,
+                                    border: Border.all(color: BrandTokens.of(context).desk),
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(7),
+                                    child: CustomPaint(
+                                      painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, widget.overlap)),
+                                  ),
+                                ),
+                              ),
+                              if (adding && onAddColor != null) ...[
+                                const SizedBox(height: 8),
+                                Divider(height: 1, color: BrandTokens.of(context).line),
+                                const SizedBox(height: 8),
+                                // Without this wrap the canvas key bindings, which sit closer than the app-wide
+                                // default text shortcuts, take keys such as Ctrl+Z from the hex field.
+                                DefaultTextEditingShortcuts(
+                                  child: ColorPickerPanel(
+                                    initial: Color(pickedColor ?? presets.defaultColor),
+                                    onAdd: (picked) => onAddColor!(picked.toARGB32()),
+                                    onCancel: () => widget.onAdding?.call(false),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ),
-                      if (adding && onAddColor != null) ...[
-                        const SizedBox(height: 8),
-                        Divider(height: 1, color: BrandTokens.of(context).line),
-                        const SizedBox(height: 8),
-                        // Without this wrap the canvas key bindings, which sit closer than the app-wide
-                        // default text shortcuts, take keys such as Ctrl+Z from the hex field.
-                        DefaultTextEditingShortcuts(
-                          child: ColorPickerPanel(
-                            initial: Color(pickedColor ?? presets.defaultColor),
-                            onAdd: (picked) => onAddColor!(picked.toARGB32()),
-                            onCancel: () => widget.onAdding?.call(false),
-                          ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
+              ],
+            ),
+          );
+        }),
       ),
     );
   }
@@ -670,7 +773,7 @@ class _DeviceDraggable extends Draggable<_PresetDrag> {
     required super.onDragCompleted,
     required super.onDraggableCanceled,
     required super.child,
-  }) : super(dragAnchorStrategy: pointerDragAnchorStrategy, maxSimultaneousDrags: 1);
+  }) : super(dragAnchorStrategy: childDragAnchorStrategy, maxSimultaneousDrags: 1);
 
   final Set<PointerDeviceKind> devices;
   final Duration? hold;
@@ -1392,5 +1495,35 @@ class SelectionActionBar extends StatelessWidget {
       ]),
     ),
   );
+}
+
+/// A one-time hint chip with a dismiss button.
+class OneTimeHint extends StatelessWidget {
+  const OneTimeHint({super.key, required this.text, required this.onDismiss});
+
+  final String text;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      color: t.ink,
+      shape: const StadiumBorder(),
+      elevation: 3,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text(text, style: TextStyle(color: t.onInk, fontSize: 13, fontWeight: FontWeight.w500))),
+          IconButton(
+            tooltip: 'Dismiss hint',
+            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
+            icon: Icon(Icons.close, size: 18, color: t.onInk, semanticLabel: 'Dismiss hint'),
+            onPressed: onDismiss,
+          ),
+        ]),
+      ),
+    );
+  }
 }
 

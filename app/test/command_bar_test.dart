@@ -55,7 +55,7 @@ void main() {
       theme: CanvelisTheme.light(),
       home: const CanvasScreen(
         inkLayer: false,
-        settings: DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}),
+        settings: DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
       ),
     ));
     await tester.pump();

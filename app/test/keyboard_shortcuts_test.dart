@@ -37,7 +37,7 @@ void main() {
   setUpAll(() => RustLib.init());
 
   const canvasSize = Size(1440, 900);
-  const canvasSettings = DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'});
+  const canvasSettings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
   Future<void> onLinux(Future<void> Function() body) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;

@@ -21,7 +21,7 @@ void main() {
       builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
       home: const CanvasScreen(
         inkLayer: false,
-        settings: DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}),
+        settings: DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
       ),
     ));
     await tester.pump();

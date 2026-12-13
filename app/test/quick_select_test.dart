@@ -14,7 +14,7 @@ void main() {
   setUpAll(() => RustLib.init());
 
   const size = Size(1440, 900);
-  const settings = DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'});
+  const settings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
   Future<void> onLinux(Future<void> Function() body) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -227,7 +227,7 @@ void main() {
 
   testWidgets('the right gesture follows the saved lasso mode', (tester) => onLinux(() async {
     await open(tester, const DeviceSettings(
-      penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}, selectMode: core.SelectMode.lasso));
+      penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}, selectMode: core.SelectMode.lasso));
     final pen = await leftDown(tester, const Offset(600, 450));
     await move(tester, pen, const Offset(700, 450));
     await move(tester, pen, const Offset(800, 450));

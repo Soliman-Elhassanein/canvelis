@@ -106,7 +106,8 @@ class BrushPresets {
 
   static const quickColorCount = 6;
   static const quickSizeCount = 4;
-  static const savedSizeLimit = 10;
+  static const savedColorLimit = 12;
+  static const savedSizeLimit = 8;
 
   BrushPresets withPalette(List<int>? palette, {List<double>? savedSizes}) =>
       palette == null && savedSizes == null ? this : BrushPresets(
@@ -127,10 +128,12 @@ class BrushPresets {
     if (raw is! List) return null;
     final palette = <int>[];
     for (final value in raw) {
+      if (palette.length >= savedColorLimit) break;
       if (_opaqueColor(value) && !palette.contains(value)) palette.add(value as int);
     }
     if (legacy) {
       for (final (_, value) in colors) {
+        if (palette.length >= savedColorLimit) break;
         if (!palette.contains(value)) palette.add(value);
       }
     }
@@ -611,7 +614,7 @@ class DeviceSettings {
   /// relative to [canvasFolder], so changing the folder through [copyWith] clears the list.
   final List<RecentCanvas> recent;
 
-  /// One-time hints the user has already dismissed, such as `inkRing` and `pinchExit`.
+  /// One-time hints the user has already dismissed, such as `penMenuHint`, `highlighterMenuHint`, and `pinchExit`.
   final Set<String> seenHints;
 
   /// The user's own keys per shortcut id, as recorded on the Keyboard page.

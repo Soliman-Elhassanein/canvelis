@@ -9,8 +9,8 @@ import '../theme/brand.dart';
 
 /// The drawing tools as a dock of standing tools, drawn white with a black outline and pointed toward the
 /// canvas. Only the tool in use sits on a circle: Pen and Highlighter circles show their current color, the
-/// Eraser and Select circles are neutral. Holding the active Pen or Highlighter for 400 ms asks for the ink
-/// ring through [onHoldTool].
+/// Eraser and Select circles are neutral. Holding Pen or Highlighter for 400 ms opens its style menu through
+/// [onHoldTool].
 class CanvasDock extends StatelessWidget {
   const CanvasDock({
     super.key,
@@ -45,8 +45,8 @@ class CanvasDock extends StatelessWidget {
   final VoidCallback? onUndo;
   final VoidCallback? onRedo;
 
-  /// Called with the tool and the tool's center in global coordinates after a 400 ms hold.
-  final void Function(core.Tool tool, Offset globalCenter)? onHoldTool;
+  /// Called with the tool after a 400 ms hold on Pen or Highlighter.
+  final ValueChanged<core.Tool>? onHoldTool;
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
@@ -94,11 +94,11 @@ class CanvasDock extends StatelessWidget {
           turns: _turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == core.Tool.draw || tool == core.Tool.highlight)
-              ? '$label, tap again for color and size, hold for the ink ring'
+              ? '$label, tap again for color and size, or hold to open menu'
               : label,
           onTap: () => onSelectTool(tool),
-          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && active && !handSelected && onHoldTool != null
-              ? (center) => onHoldTool!(tool, center)
+          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && onHoldTool != null
+              ? () => onHoldTool!(tool)
               : null,
         ),
       _DockTip(
@@ -165,7 +165,7 @@ class _DockTip extends StatelessWidget {
   final String tooltip;
   final String semanticLabel;
   final VoidCallback onTap;
-  final void Function(Offset globalCenter)? onHold;
+  final VoidCallback? onHold;
 
   @override
   Widget build(BuildContext context) {
@@ -206,11 +206,7 @@ class _DockTip extends StatelessWidget {
             if (onHold != null)
               LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                 () => LongPressGestureRecognizer(duration: CanvasDock.holdDuration),
-                (r) => r.onLongPress = () {
-                  final box = context.findRenderObject() as RenderBox?;
-                  if (box == null || !box.hasSize) return;
-                  onHold!(box.localToGlobal(box.size.center(Offset.zero)));
-                },
+                (r) => r.onLongPress = onHold,
               ),
           },
           child: MouseRegion(cursor: SystemMouseCursors.click, child: tip),
