@@ -363,14 +363,30 @@ void drawMesh(
   HighlighterOverlap overlap = HighlighterOverlap.blend,
   bool darkPaper = false,
 }) {
+  final hasOutlines = mesh.outlineCounts.isNotEmpty;
   if (styles == null || styles.isEmpty) {
-    _drawIndices(canvas, mesh, mesh.indices, ui.Paint()..color = const ui.Color(DrawingPresets.darkInk));
+    final paint = ui.Paint()..color = const ui.Color(DrawingPresets.darkInk);
+    if (hasOutlines) {
+      _drawOutlines(canvas, mesh, 0, mesh.outlineCounts.length, 0, paint);
+    } else {
+      _drawIndices(canvas, mesh, mesh.indices, paint);
+    }
     return;
   }
   for (final run in styles) {
-    final indices = Uint32List.sublistView(mesh.indices, run.indexStart, run.indexStart + run.indexCount);
+    final useOutlines = hasOutlines && run.outlineCount > 0;
+    final indices = useOutlines
+        ? null
+        : Uint32List.sublistView(mesh.indices, run.indexStart, run.indexStart + run.indexCount);
+    void draw(ui.Paint paint) {
+      if (useOutlines) {
+        _drawOutlines(canvas, mesh, run.outlineStart, run.outlineCount, run.outlinePointStart, paint);
+      } else {
+        _drawIndices(canvas, mesh, indices!, paint);
+      }
+    }
     if (!run.isHighlighter) {
-      _drawIndices(canvas, mesh, indices, ui.Paint()..color = ui.Color(run.color));
+      draw(ui.Paint()..color = ui.Color(run.color));
       continue;
     }
     final b = run.bounds;
@@ -379,10 +395,40 @@ void drawMesh(
       ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]).inflate(1),
       run.color,
       overlap,
-      (paint) => _drawIndices(canvas, mesh, indices, paint),
+      draw,
       darkPaper: darkPaper,
     );
   }
+}
+
+void _drawOutlines(
+  ui.Canvas canvas,
+  Mesh mesh,
+  int contourStart,
+  int contourCount,
+  int pointFloatStart,
+  ui.Paint paint,
+) {
+  final points = mesh.outlinePoints;
+  final counts = mesh.outlineCounts;
+  final path = ui.Path()..fillType = ui.PathFillType.nonZero;
+  var floatIdx = pointFloatStart;
+  final contourEnd = math.min(contourStart + contourCount, counts.length);
+  for (var c = contourStart; c < contourEnd; c++) {
+    final n = counts[c];
+    if (n < 3 || floatIdx + n * 2 > points.length) {
+      floatIdx += n * 2;
+      continue;
+    }
+    path.moveTo(points[floatIdx], points[floatIdx + 1]);
+    for (var i = 1; i < n; i++) {
+      final p = floatIdx + i * 2;
+      path.lineTo(points[p], points[p + 1]);
+    }
+    path.close();
+    floatIdx += n * 2;
+  }
+  canvas.drawPath(path, paint..isAntiAlias = true);
 }
 
 /// Draws triangles in chunks whose vertex range fits 16-bit indices, the only kind `Vertices` takes.

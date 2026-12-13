@@ -38,16 +38,37 @@ pub struct Point {
     pub width: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MeshMark {
+    pub(crate) index_start: usize,
+    pub(crate) vertex_start: usize,
+    pub(crate) outline_start: usize,
+    pub(crate) outline_point_start: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
+    pub outline_points: Vec<f32>,
+    pub outline_counts: Vec<u32>,
 }
 
 impl Mesh {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
+        self.outline_points.clear();
+        self.outline_counts.clear();
+    }
+
+    pub(crate) fn mark(&self) -> MeshMark {
+        MeshMark {
+            index_start: self.indices.len(),
+            vertex_start: self.vertices.len() / 2,
+            outline_start: self.outline_counts.len(),
+            outline_point_start: self.outline_points.len(),
+        }
     }
 
     fn vertex(&mut self, x: f32, y: f32) -> u32 {
@@ -85,6 +106,7 @@ impl Mesh {
         let Some(&first) = points.first() else { return; };
         if points.len() == 1 {
             self.fan(first, offset, 0.0, std::f32::consts::TAU);
+            self.append_single_outline(first, offset);
             return;
         }
         let normals: Vec<_> = points.windows(2).map(|pair| {
@@ -128,6 +150,142 @@ impl Mesh {
         let last = *points.last().unwrap();
         let normal = *normals.last().unwrap();
         self.fan(last, offset, (-normal[1]).atan2(-normal[0]), std::f32::consts::PI);
+        self.append_strip_outline(points, &normals, offset);
+    }
+
+    fn append_single_outline(&mut self, center: Point, offset: [f32; 2]) {
+        let radius = center.width / 2.0;
+        let cx = center.x + offset[0];
+        let cy = center.y + offset[1];
+        for i in 0..18 {
+            let theta = std::f32::consts::TAU * i as f32 / 18.0;
+            self.outline_points.extend_from_slice(&[cx + theta.cos() * radius, cy + theta.sin() * radius]);
+        }
+        self.outline_counts.push(18);
+    }
+
+    fn push_outline_arc(&mut self, center: Point, offset: [f32; 2], start: f32, angle: f32, steps: u32) {
+        let radius = center.width / 2.0;
+        let cx = center.x + offset[0];
+        let cy = center.y + offset[1];
+        for i in 1..steps {
+            let theta = start + angle * i as f32 / steps as f32;
+            self.outline_points.extend_from_slice(&[cx + theta.cos() * radius, cy + theta.sin() * radius]);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flush_outline_strip(
+        &mut self,
+        start_point: Point,
+        start_normal: [f32; 2],
+        end_point: Point,
+        end_normal: [f32; 2],
+        left: &[[f32; 2]],
+        right: &[[f32; 2]],
+        offset: [f32; 2],
+    ) {
+        if left.len() < 2 || right.len() < 2 {
+            return;
+        }
+        let before = self.outline_points.len() / 2;
+        for &[x, y] in left {
+            self.outline_points.extend_from_slice(&[x, y]);
+        }
+        self.push_outline_arc(
+            end_point,
+            offset,
+            (-end_normal[1]).atan2(-end_normal[0]),
+            std::f32::consts::PI,
+            9,
+        );
+        for &[x, y] in right.iter().rev() {
+            self.outline_points.extend_from_slice(&[x, y]);
+        }
+        self.push_outline_arc(
+            start_point,
+            offset,
+            start_normal[1].atan2(start_normal[0]),
+            std::f32::consts::PI,
+            9,
+        );
+        let count = self.outline_points.len() / 2 - before;
+        self.outline_counts.push(u32::try_from(count).expect("outline too large"));
+    }
+
+    fn append_strip_outline(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2]) {
+        let miter_above = (ROUND_JOIN_TURN / 2.0).cos();
+        let edge_pair = |p: Point, normal: [f32; 2]| -> ([f32; 2], [f32; 2]) {
+            (
+                [p.x + offset[0] - normal[0], p.y + offset[1] - normal[1]],
+                [p.x + offset[0] + normal[0], p.y + offset[1] + normal[1]],
+            )
+        };
+        let mut strip_start = 0usize;
+        let (l0, r0) = edge_pair(points[0], normals[0].map(|n| n * points[0].width / 2.0));
+        let mut left = vec![l0];
+        let mut right = vec![r0];
+        for i in 1..points.len() - 1 {
+            let p = points[i];
+            let incoming = normals[i - 1];
+            let next = normals[i];
+            let dir_in = [incoming[1], -incoming[0]];
+            let sum = [incoming[0] + next[0], incoming[1] + next[1]];
+            let length = sum[0].hypot(sum[1]);
+            let cosine = length / 2.0;
+            let mut keep_strip = false;
+            if cosine > miter_above {
+                let miter = sum.map(|n| n / length * (p.width / 2.0) / cosine);
+                let (cand_l, cand_r) = edge_pair(p, miter);
+                let prev_l = *left.last().unwrap();
+                let prev_r = *right.last().unwrap();
+                let left_adv = (cand_l[0] - prev_l[0]) * dir_in[0] + (cand_l[1] - prev_l[1]) * dir_in[1];
+                let right_adv = (cand_r[0] - prev_r[0]) * dir_in[0] + (cand_r[1] - prev_r[1]) * dir_in[1];
+                let next_len = (points[i + 1].x - p.x).hypot(points[i + 1].y - p.y);
+                let sin_half = (1.0 - cosine * cosine).max(0.0).sqrt();
+                let retreat = (p.width / 2.0) * sin_half / cosine;
+                if left_adv > 0.0 && right_adv > 0.0 && retreat < next_len * 0.85 {
+                    left.push(cand_l);
+                    right.push(cand_r);
+                    keep_strip = true;
+                }
+            }
+            if !keep_strip {
+                let (end_l, end_r) = edge_pair(p, incoming.map(|n| n * p.width / 2.0));
+                left.push(end_l);
+                right.push(end_r);
+                self.flush_outline_strip(
+                    points[strip_start],
+                    normals[strip_start],
+                    p,
+                    incoming,
+                    &left,
+                    &right,
+                    offset,
+                );
+                left.clear();
+                right.clear();
+                strip_start = i;
+                let (start_l, start_r) = edge_pair(p, next.map(|n| n * p.width / 2.0));
+                left.push(start_l);
+                right.push(start_r);
+            }
+        }
+        let last_idx = points.len() - 1;
+        let last = points[last_idx];
+        let end_normal = normals[last_idx - 1];
+        let (end_l, end_r) = edge_pair(last, end_normal.map(|n| n * last.width / 2.0));
+        left.push(end_l);
+        right.push(end_r);
+        self.flush_outline_strip(
+            points[strip_start],
+            normals[strip_start],
+            last,
+            end_normal,
+            &left,
+            &right,
+            offset,
+        );
     }
 
 }
@@ -546,6 +704,63 @@ mod tests {
             assert!(ahead_px > 1.0, "{width_px}: {ahead_px}");
             let first = *expected.get_or_insert(ahead_px);
             assert!((ahead_px - first).abs() < 1e-3, "{width_px}: {ahead_px} != {first}");
+        }
+    }
+
+    fn contour_slices(mesh: &Mesh) -> Vec<&[[f32; 2]]> {
+        let pts = mesh.outline_points.as_chunks::<2>().0;
+        let mut out = Vec::with_capacity(mesh.outline_counts.len());
+        let mut idx = 0usize;
+        for &count in &mesh.outline_counts {
+            let next = idx + count as usize;
+            out.push(&pts[idx..next]);
+            idx = next;
+        }
+        assert_eq!(idx, pts.len());
+        out
+    }
+
+    fn signed_area(poly: &[[f32; 2]]) -> f32 {
+        poly.iter().enumerate().map(|(i, a)| {
+            let b = poly[(i + 1) % poly.len()];
+            a[0] * b[1] - b[0] * a[1]
+        }).sum::<f32>() * 0.5
+    }
+
+    #[test]
+    fn outline_contours_stay_clockwise_for_dots_curves_and_tight_hairpins() {
+        let (_, dot) = meshed(&[[5.0, 7.0]], 4.0);
+        let dot_polys = contour_slices(&dot);
+        assert_eq!(dot_polys.len(), 1);
+        assert_eq!(dot_polys[0].len(), 18);
+        assert!(signed_area(dot_polys[0]) > 10.0);
+
+        let circle = spiral(25.0, 14, |_| 100.0);
+        let (stroke, smooth) = meshed(&circle, 3.0);
+        let smooth_polys = contour_slices(&smooth);
+        assert_eq!(smooth_polys.len(), 1);
+        assert!(signed_area(smooth_polys[0]) > 0.0);
+        for &[x, y] in smooth_polys[0] {
+            assert!(
+                x >= stroke.bounds[0] - 0.08 && y >= stroke.bounds[1] - 0.08
+                    && x <= stroke.bounds[2] + 0.08 && y <= stroke.bounds[3] + 0.08,
+                "outline point ({x}, {y}) escaped {:?}",
+                stroke.bounds
+            );
+        }
+
+        let mut hairpin = Vec::new();
+        for i in 0..=20 {
+            hairpin.push([i as f32 * 0.5, 0.0]);
+        }
+        for i in 1..=20 {
+            hairpin.push([10.0 - i as f32 * 0.5, 0.5]);
+        }
+        let (_, hp_mesh) = meshed(&hairpin, 20.0);
+        let hp_polys = contour_slices(&hp_mesh);
+        assert!(hp_polys.len() >= 2, "tight U-turn splits cleanly instead of bowing inside out");
+        for poly in hp_polys {
+            assert!(signed_area(poly) > 0.0, "contour had non-positive signed area: {}", signed_area(poly));
         }
     }
 }

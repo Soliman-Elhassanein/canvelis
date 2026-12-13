@@ -35,6 +35,9 @@ ExportStroke _run(int color, int start, int count, {bool highlighter = false, in
       overflow: overflow,
       indexStart: start,
       indexCount: count,
+      outlineStart: 0,
+      outlineCount: 0,
+      outlinePointStart: 0,
       bounds: Float32List(4),
     );
 
@@ -42,6 +45,8 @@ ExportStroke _run(int color, int start, int count, {bool highlighter = false, in
 Mesh _square(double x, double y, double size) => Mesh(
   vertices: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
   indices: Uint32List.fromList([0, 1, 2, 0, 3, 2]),
+  outlinePoints: Float32List(0),
+  outlineCounts: Uint32List(0),
 );
 
 ExportPage _page({
@@ -60,7 +65,7 @@ ExportPage _page({
   desk: desk,
   infinitePaper: infinite,
   sheets: sheets,
-  mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0)),
+  mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
   strokes: strokes,
 );
 

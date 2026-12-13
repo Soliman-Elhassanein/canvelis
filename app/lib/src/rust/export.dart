@@ -232,6 +232,9 @@ class ExportStroke {
   final bool overflow;
   final int indexStart;
   final int indexCount;
+  final int outlineStart;
+  final int outlineCount;
+  final int outlinePointStart;
 
   /// Left, top, right, bottom around the run's vertices.
   final Float32List bounds;
@@ -243,6 +246,9 @@ class ExportStroke {
     required this.overflow,
     required this.indexStart,
     required this.indexCount,
+    required this.outlineStart,
+    required this.outlineCount,
+    required this.outlinePointStart,
     required this.bounds,
   });
 
@@ -254,6 +260,9 @@ class ExportStroke {
       overflow.hashCode ^
       indexStart.hashCode ^
       indexCount.hashCode ^
+      outlineStart.hashCode ^
+      outlineCount.hashCode ^
+      outlinePointStart.hashCode ^
       bounds.hashCode;
 
   @override
@@ -267,6 +276,9 @@ class ExportStroke {
           overflow == other.overflow &&
           indexStart == other.indexStart &&
           indexCount == other.indexCount &&
+          outlineStart == other.outlineStart &&
+          outlineCount == other.outlineCount &&
+          outlinePointStart == other.outlinePointStart &&
           bounds == other.bounds;
 }
 

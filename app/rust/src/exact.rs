@@ -92,6 +92,28 @@ impl ExactView {
                 target.indices.extend_from_slice(&[start, start + i, start + i + 1]);
             }
         }
+        let mut point_idx = 0usize;
+        for &count in &mesh.outline_counts {
+            let end = point_idx + count as usize * 2;
+            let mut polygon: Vec<Pos> = mesh.outline_points[point_idx..end]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| self.point(v[0], v[1]))
+                .collect();
+            point_idx = end;
+            for (axis, half) in self.half.iter().enumerate() {
+                polygon = clip(&polygon, axis, half, true);
+                polygon = clip(&polygon, axis, &-half, false);
+            }
+            if polygon.len() < 3 { continue; }
+            target.outline_counts.push(u32::try_from(polygon.len()).expect("contour too large"));
+            for pos in &polygon {
+                for (value, center) in pos.iter().zip(self.center) {
+                    target.outline_points.push((scaled_integer(value, self.px_exponent) * self.zoom + center) as f32);
+                }
+            }
+        }
     }
 }
 

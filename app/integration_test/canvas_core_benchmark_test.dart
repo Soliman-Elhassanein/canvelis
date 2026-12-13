@@ -488,7 +488,7 @@ void main() {
 
   test('replacement proof rejects changed geometry and tile order with matching sizes', () {
     Mesh mesh(List<int> order) => Mesh(vertices: Float32List.fromList([0, 0, 1, 0, 0, 1]),
-      indices: Uint32List.fromList(order));
+      indices: Uint32List.fromList(order), outlinePoints: Float32List(0), outlineCounts: Uint32List(0));
     final one = BigInt.one;
     final two = BigInt.from(2);
     final original = mesh([0, 1, 2]);

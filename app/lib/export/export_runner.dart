@@ -286,6 +286,9 @@ void paintExportPage(
             isHighlighter: run.highlighter,
             indexStart: run.indexStart,
             indexCount: run.indexCount,
+            outlineStart: run.outlineStart,
+            outlineCount: run.outlineCount,
+            outlinePointStart: run.outlinePointStart,
             bounds: run.bounds,
           ),
     ];
