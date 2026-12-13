@@ -760,7 +760,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   int? _firstStrokePointer;
   late final Ticker _ticker;
   int _nextId = 0;
-  bool _prediction = false;
   bool _inkWanted = false;
   core.Tool _tool = core.Tool.draw;
   bool _handSelected = false;
@@ -807,7 +806,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
   Future<void> _settingsSaves = Future.value();
-  double _smoothing = 0.5;
   final _toolbar = GlobalKey();
   final _paletteSurface = GlobalKey();
   Rect? _nativePaletteBounds;
@@ -877,7 +875,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.setSelectMode(mode: _settings.selectMode);
     _pictures.overlap = _settings.highlighterOverlap;
     _applyBrushes();
-    core.setSmoothing(strength: _smoothing);
+    _applyStrokeFeel();
     if (widget.inkLayer && InkLayer.enabledByDefault) {
       _inkWanted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncInk());
@@ -885,7 +883,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     SchedulerBinding.instance.addTimingsCallback(_records.timings);
     SchedulerBinding.instance.addTimingsCallback(_inkTimings);
     WidgetsBinding.instance.addObserver(this);
-    core.setPrediction(on_: false);
     _ticker = createTicker((elapsed) {
       final previous = _previousTick;
       if (previous != null) {
@@ -906,6 +903,10 @@ class _CanvasScreenState extends State<CanvasScreen>
         highlighterColor: _settings.highlighterColor,
         highlighterWidth: _settings.highlighterWidth,
         highlighterOverlap: _settings.highlighterOverlap,
+        penSmoothing: _settings.penSmoothing,
+        penPrediction: _settings.penPrediction,
+        highlighterSmoothing: _settings.highlighterSmoothing,
+        highlighterPrediction: _settings.highlighterPrediction,
         penPalette: _settings.penPalette,
         highlighterPalette: _settings.highlighterPalette,
         penSizes: _settings.penSizes,
@@ -918,6 +919,38 @@ class _CanvasScreenState extends State<CanvasScreen>
       _input.palmRejection = _settings.palmRejection;
       _input.fingerToPan = _settings.fingerToPan;
     }
+  }
+
+  double get _activeSmoothing =>
+      _tool == core.Tool.highlight ? _settings.highlighterSmoothing : _settings.penSmoothing;
+
+  bool get _activePrediction =>
+      _tool == core.Tool.highlight ? _settings.highlighterPrediction : _settings.penPrediction;
+
+  void _applyStrokeFeel() {
+    core.setSmoothing(strength: _activeSmoothing);
+    core.setPrediction(on_: _activePrediction && !_ink.enabled);
+  }
+
+  void _setSmoothing(double value) {
+    final clamped = value.clamp(0.0, 1.0);
+    final next = _tool == core.Tool.highlight
+        ? _settings.copyWith(highlighterSmoothing: clamped)
+        : _settings.copyWith(penSmoothing: clamped);
+    setState(() => _settings = next);
+    _applyStrokeFeel();
+    _brushSaveTimer?.cancel();
+    _brushSaveTimer = Timer(const Duration(milliseconds: 400), _saveBrushes);
+  }
+
+  void _setPrediction(bool value) {
+    final next = _tool == core.Tool.highlight
+        ? _settings.copyWith(highlighterPrediction: value)
+        : _settings.copyWith(penPrediction: value);
+    setState(() => _settings = next);
+    _applyStrokeFeel();
+    unawaited(_ink.setPrediction(_activePrediction));
+    _saveBrushes();
   }
 
   void _applyBrushes() {
@@ -1294,8 +1327,6 @@ class _CanvasScreenState extends State<CanvasScreen>
         return canvasViewSection(
           toolPosition: toolPosition,
           toolPositionOverride: _toolPositionOverride,
-          smoothing: _smoothing,
-          prediction: _prediction,
           showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
           inkWanted: _inkWanted,
           minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
@@ -1317,15 +1348,6 @@ class _CanvasScreenState extends State<CanvasScreen>
           onLockZoomChanged: _setLockZoom,
           onLockPanChanged: _setLockPan,
           onSelectToolPosition: _setCanvasToolPosition,
-          onSmoothingChanged: (value) {
-            core.setSmoothing(strength: value);
-            setState(() => _smoothing = value);
-          },
-          onPredictionChanged: (value) {
-            core.setPrediction(on_: value && !_ink.enabled);
-            _ink.setPrediction(value);
-            setState(() => _prediction = value);
-          },
           onInkChanged: (value) {
             setState(() => _inkWanted = value);
             _syncInk();
@@ -1623,9 +1645,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     final enabled = _inkWanted && _nativeInkDrawsBrush;
     if (enabled != _ink.enabled) {
       await _ink.setEnabled(enabled);
-      await _ink.setPrediction(_prediction);
+      await _ink.setPrediction(_activePrediction);
     }
-    core.setPrediction(on_: _prediction && !_ink.enabled);
+    core.setPrediction(on_: _activePrediction && !_ink.enabled);
     if (mounted) setState(() {});
   }
 
@@ -1699,6 +1721,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _restyleTool = null;
       _quickSelectTool = null;
     });
+    _applyStrokeFeel();
     _syncInk();
   }
 
@@ -1926,7 +1949,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     final id = _nextId++;
     final middleButton = device == InputDevice.mouse && event.buttons & kMiddleMouseButton != 0;
     _records.input(common: _records.metadata(
-      refreshHz: View.of(context).display.refreshRate, prediction: _prediction,
+      refreshHz: View.of(context).display.refreshRate, prediction: _activePrediction,
       inkLayer: _ink.enabled),
       id: id, inputType: switch (device) {
         InputDevice.touch => 'finger', InputDevice.pen => 'pen',
@@ -2210,7 +2233,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             samples.any((s) => s.device == InputDevice.touch &&
               gestures[s.id] == 'zoom')) { _firstStrokePointer = null; }
         _records.frame(common: _records.metadata(
-          refreshHz: refreshRate, prediction: _prediction, inkLayer: _ink.enabled),
+          refreshHz: refreshRate, prediction: _activePrediction, inkLayer: _ink.enabled),
           vsyncUs: vsyncUs, cutoffUs: cutoffUs, inputs: gestures,
           inputUs: inputWatch.elapsedMicroseconds, coreUs: coreWatch.elapsedMicroseconds,
           drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
@@ -2337,6 +2360,10 @@ class _CanvasScreenState extends State<CanvasScreen>
                 onWidth: restyling != null ? (width) => _restyle(width: width) : null,
                 overlap: _settings.highlighterOverlap,
                 onOverlapChanged: _setOverlap,
+                smoothing: highlighting ? _settings.highlighterSmoothing : _settings.penSmoothing,
+                prediction: highlighting ? _settings.highlighterPrediction : _settings.penPrediction,
+                onSmoothingChanged: restyling != null ? null : _setSmoothing,
+                onPredictionChanged: restyling != null ? null : _setPrediction,
                 forSelection: restyling != null,
                 onAddColor: restyling != null || _brushPresets.colors.length >= BrushPresets.savedColorLimit
                     ? null : _addColor,
@@ -2690,6 +2717,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpBookmark: _jumpBookmark,
             ),
           Positioned(
+            key: const ValueKey('floating-palette-slot'),
             left: paletteInsets.left,
             top: paletteInsets.top,
             width: paletteField.width,

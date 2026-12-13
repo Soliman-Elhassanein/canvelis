@@ -39,7 +39,7 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
   static const _diameter = 154.0;
   static const _margin = 7.0;
   static const _minimumTravel = 16.0;
-  late final AnimationController _motion = AnimationController(vsync: this)..addListener(_tick);
+  late final AnimationController _motion;
   Offset? _position;
   Offset? _lastPointer;
   _Wall? _lastWall;
@@ -50,6 +50,12 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
   double _travelFraction = 1;
   bool _dragging = false;
   bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = AnimationController(vsync: this)..addListener(_tick);
+  }
 
   double get _side => math.max(0.0, math.min(_diameter,
       math.min(widget.field.width, widget.field.height) - 2 * _margin - _minimumTravel));

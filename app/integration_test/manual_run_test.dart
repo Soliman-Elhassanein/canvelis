@@ -22,19 +22,21 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(records: records, inkLayer: inkLayer)));
     await tester.pump();
 
-    Future<void> enableSwitch(int index) async {
-      final toggle = find.byType(Switch).at(index);
+    Future<void> enableSwitch(Key key) async {
+      final toggle = find.byKey(key);
       await tester.tap(toggle);
       do {
         await tester.pump(const Duration(milliseconds: 16));
-      } while (!tester.widget<Switch>(toggle).value);
+      } while (!tester.widget<SwitchListTile>(toggle).value);
     }
 
     if (prediction) {
-      await tester.tap(find.byTooltip('More'));
-      await tester.pump(const Duration(milliseconds: 200));
-      await enableSwitch(0);
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(find.byTooltip('Pen'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Pen settings'));
+      await tester.pump();
+      await enableSwitch(const ValueKey('tool-prediction-switch'));
+      await tester.tap(find.byTooltip('Close presets'));
       await tester.pump(const Duration(milliseconds: 250));
     }
     await tester.runAsync(() async {
