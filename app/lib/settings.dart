@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
+import 'export/export_choice.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
@@ -570,6 +571,8 @@ class DeviceSettings {
     this.recent = const [],
     this.seenHints = const {},
     this.shortcutOverrides = const {},
+    this.exportFormat,
+    this.exportRange,
   });
 
   final String? canvasFolder;
@@ -613,6 +616,10 @@ class DeviceSettings {
 
   /// The user's own keys per shortcut id, as recorded on the Keyboard page.
   final Map<String, List<StoredKey>> shortcutOverrides;
+
+  /// The last format and range used in the Export sheet; null until the first export.
+  final ExportFormat? exportFormat;
+  final ExportRange? exportRange;
 
   static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
 
@@ -663,6 +670,8 @@ class DeviceSettings {
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
     Map<String, List<StoredKey>>? shortcutOverrides,
+    ExportFormat? exportFormat,
+    ExportRange? exportRange,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -694,6 +703,8 @@ class DeviceSettings {
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
+    exportFormat: exportFormat ?? this.exportFormat,
+    exportRange: exportRange ?? this.exportRange,
   );
 
   Map<String, Object?> toJson() => {
@@ -727,6 +738,8 @@ class DeviceSettings {
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
+    'exportFormat': exportFormat?.name,
+    'exportRange': exportRange?.name,
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -799,6 +812,8 @@ class DeviceSettings {
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
           : const {},
       shortcutOverrides: StoredKey.overridesFromJson(json['shortcutOverrides']),
+      exportFormat: ExportFormat.values.asNameMap()[json['exportFormat']],
+      exportRange: ExportRange.values.asNameMap()[json['exportRange']],
     );
   }
 }

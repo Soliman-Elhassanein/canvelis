@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' show SelectMode;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -95,6 +96,20 @@ void main() {
     expect((bad.highlighterColor, bad.highlighterWidth), (0xFFF5C518, 48.0));
     final thin = parse(jsonDecode('{"penWidth": 0.2, "highlighterWidth": 2}') as Map<String, Object?>);
     expect((thin.penWidth, thin.highlighterWidth), (1.0, 8.0));
+  });
+
+  test('the last export choice survives a restart; older and unknown values read as missing', () async {
+    final store = SettingsStore(directory: root.path);
+    final initial = await store.load();
+    expect((initial.exportFormat, initial.exportRange), (null, null));
+    await store.save(initial.copyWith(exportFormat: ExportFormat.canvelis, exportRange: ExportRange.screen));
+    final restarted = await SettingsStore(directory: root.path).load();
+    expect((restarted.exportFormat, restarted.exportRange), (ExportFormat.canvelis, ExportRange.screen));
+
+    final older = DeviceSettings.fromJson({'penWidth': 2.0});
+    expect((older.exportFormat, older.exportRange), (null, null));
+    final unknown = DeviceSettings.fromJson({'exportFormat': 'gif', 'exportRange': 7});
+    expect((unknown.exportFormat, unknown.exportRange), (null, null));
   });
 
   test('overlapping saves serialize without Modified failures and survive a failed save', () async {

@@ -195,4 +195,43 @@ void main() {
     });
     expect(rgb(data, 4, 4), highlighterInk(0xFF38BDF8).toARGB32() & 0xffffff);
   });
+
+  test('painting without selection chrome keeps selected ink and drops the box and handles', () async {
+    final pictures = TilePictures();
+    addTearDown(pictures.dispose);
+    final ink = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
+    final frame = FrameOut(
+      tiles: [],
+      activeMesh: triangles([]),
+      selection: SelectionOut(
+        outline: Float32List.fromList([4, 4, 60, 4, 60, 60, 4, 60]),
+        bounds: Float32List.fromList([4, 4, 60, 60]),
+        mesh: ink,
+        styles: [run(0xFF202020, 0, 6)],
+        pivot: Float32List.fromList([32, 32]),
+        scale: 1,
+        angle: 0,
+        moved: Float32List.fromList([0, 0]),
+      ),
+      spaceKind: SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
+    pictures.update(frame);
+    void white(ui.Canvas canvas) =>
+        canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 64, 64), ui.Paint()..color = const ui.Color(0xffffffff));
+    int marksOutsideInk(ByteData data) => [
+      for (var y = 0; y < 64; y++)
+        for (var x = 0; x < 64; x++)
+          if ((x < 7 || x > 15 || y < 25 || y > 39) && rgb(data, x, y) != 0xffffff) 1,
+    ].length;
+
+    final screen = await pixels((canvas) { white(canvas); pictures.paint(canvas, frame); });
+    final export = await pixels((canvas) { white(canvas); pictures.paint(canvas, frame, selectionChrome: false); });
+    expect(rgb(screen, 11, 32), 0x202020);
+    expect(rgb(export, 11, 32), 0x202020, reason: 'selected ink stays in the export');
+    expect(marksOutsideInk(screen), greaterThan(100), reason: 'the screen shows the box and handles');
+    expect(marksOutsideInk(export), 0, reason: 'the export has no box, outline or handles');
+  });
 }

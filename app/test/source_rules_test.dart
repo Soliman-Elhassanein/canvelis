@@ -70,4 +70,20 @@ void main() {
     expect(release, isNot(contains('update-test')),
         reason: 'Release builds must never build the core with the update-test feature.');
   });
+
+  test('run records export only from buttons that release builds leave out', () {
+    final hits = <String>[];
+    for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
+      if (!file.path.endsWith('.dart') || file.path.endsWith('lib/records.dart')) continue;
+      final lines = file.readAsLinesSync();
+      for (final (i, line) in lines.indexed) {
+        if (!RegExp(r'records\??\.export\(').hasMatch(line)) continue;
+        final guard = lines.sublist(i < 3 ? 0 : i - 3, i + 1).join('\n');
+        if (!guard.contains('kReleaseMode ? null')) hits.add('${file.path}:${i + 1}: ${line.trim()}');
+      }
+    }
+    expect(hits, isEmpty,
+        reason: 'Run records are a developer tool. Pass their export callback as '
+            '`kReleaseMode ? null : () => ...` so release builds show no button for it.');
+  });
 }

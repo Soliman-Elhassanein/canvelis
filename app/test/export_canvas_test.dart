@@ -1,0 +1,203 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/export/export_choice.dart';
+import 'package:canvelis/local_store.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _size = Size(1180, 820);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late Directory root;
+  late String canvasPath;
+  late Uint8List original;
+  late List<String> picks;
+  late String Function(String suggested) place;
+  DeviceSettings? saved;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('canvelis-export-canvas-');
+    addTearDown(() => root.delete(recursive: true));
+    picks = [];
+    saved = null;
+  });
+
+  Future<void> finish(WidgetTester tester) async {
+    for (var i = 0; i < 30; i++) {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  Future<void> open(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = _size;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    canvasPath = '${root.path}/Notes.cnvl';
+    original = await tester.runAsync(() => core.saveDocument(canvasId: LocalStore.newCanvasId())) as Uint8List;
+    File(canvasPath).writeAsBytesSync(original);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.dark(),
+      home: CanvasScreen(
+        inkLayer: false,
+        title: 'Notes',
+        canvasPath: canvasPath,
+        settings: const DeviceSettings(
+          penPopupShown: true,
+          defaultToolPosition: ToolPosition.left,
+          seenHints: {'inkRing', 'pinchExit'},
+        ),
+        onUpdateSettings: (next) async => saved = next,
+        pickExportLocation: (suggested, format) async {
+          picks.add(suggested);
+          return place(suggested);
+        },
+      ),
+    ));
+    await tester.pump();
+  }
+
+  Future<void> path(WidgetTester tester, List<Offset> points) async {
+    final gesture = await tester.startGesture(points.first, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    for (final p in points.skip(1)) {
+      await gesture.moveTo(p);
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+  }
+
+  Future<void> openSheet(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-view')));
+    await tester.pump();
+    final button = find.widgetWithText(OutlinedButton, 'Export');
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  Future<void> chooseCanvelisFile(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('export-format')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Canvelis file').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('What’s on screen saves the canvas at twice its size without any controls', (tester) async {
+    await open(tester);
+    const from = Offset(500, 410), to = Offset(700, 410);
+    await path(tester, [from, const Offset(600, 412), to]);
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    final lasso = Rect.fromPoints(from, to).inflate(20);
+    await path(tester, [lasso.topLeft, lasso.topRight, lasso.bottomRight, lasso.bottomLeft, lasso.topLeft.translate(0, 1)]);
+    expect(core.selectionCount(), 1, reason: 'the screen shows a selection box and handles');
+
+    place = (name) => '${root.path}/$name';
+    await openSheet(tester);
+    expect(find.text('Notes.png · 2,360 × 1,640 px'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('export-button')));
+    await finish(tester);
+
+    expect(picks, ['Notes.png']);
+    expect(find.text('Exported Notes.png'), findsOneWidget);
+    expect(saved?.exportFormat, ExportFormat.png);
+    final bytes = File('${root.path}/Notes.png').readAsBytesSync();
+    final (width, height, rgba) = (await tester.runAsync(() async {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final image = (await codec.getNextFrame()).image;
+      final data = (await image.toByteData())!;
+      return (image.width, image.height, data);
+    }))!;
+    expect((width, height), (2360, 1640));
+
+    int pixel(int x, int y) {
+      final i = (y * width + x) * 4;
+      return rgba.getUint8(i) << 16 | rgba.getUint8(i + 1) << 8 | rgba.getUint8(i + 2);
+    }
+
+    final paper = pixel(4, 4);
+    final ink = Rect.fromPoints(from * 2, to * 2).inflate(40);
+    var stray = 0, inked = 0, selection = 0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        final p = pixel(x, y);
+        if (p == selectionColor.toARGB32() & 0xffffff) selection++;
+        if (ink.contains(Offset(x.toDouble(), y.toDouble()))) {
+          if (p == 0x202020) inked++;
+        } else if (p != paper) {
+          stray++;
+        }
+      }
+    }
+    expect(inked, greaterThan(200), reason: 'the selected stroke is in the image');
+    expect(selection, 0, reason: 'no selection box or handles');
+    expect(stray, 0, reason: 'no dock, top bar, minimap, gauge or inspector; only paper away from the ink');
+    expect(File(canvasPath).readAsBytesSync(), original, reason: 'the open canvas file is untouched');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a Canvelis file is a separate copy and the open canvas is never written over', (tester) async {
+    await open(tester);
+    await path(tester, [const Offset(500, 300), const Offset(600, 320), const Offset(700, 300)]);
+    await path(tester, [const Offset(500, 500), const Offset(600, 520), const Offset(700, 500)]);
+
+    place = (_) => canvasPath;
+    await openSheet(tester);
+    await chooseCanvelisFile(tester);
+    expect(find.byKey(const ValueKey('export-range')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('export-button')));
+    await finish(tester);
+    expect(find.text('Notes.cnvl was not saved. Choose a different file name.'), findsOneWidget);
+    expect(File(canvasPath).readAsBytesSync(), original);
+
+    place = (_) => '${root.path}/Notes copy.cnvl';
+    await tester.tap(find.text('Try again'));
+    await finish(tester);
+    expect(find.text('Exported Notes copy.cnvl'), findsOneWidget);
+    expect(File(canvasPath).readAsBytesSync(), original);
+
+    final before = core.minimapSnapshot(aspect: 1).strokes.length;
+    final originalId = await tester.runAsync(() => core.openDocument(bytes: original));
+    final copyId = await tester.runAsync(
+        () => core.openDocument(bytes: File('${root.path}/Notes copy.cnvl').readAsBytesSync()));
+    expect(copyId, isNot(originalId), reason: 'the copy has its own canvas ID');
+    expect(core.minimapSnapshot(aspect: 1).strokes.length, before, reason: 'the copy holds every stroke');
+    expect(before, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('run records are a separate button outside release builds', (tester) async {
+    await open(tester);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byKey(const ValueKey('inspector-section-view')));
+    await tester.pump();
+    expect(find.widgetWithText(OutlinedButton, 'Export'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Export run records'), kReleaseMode ? findsNothing : findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+}

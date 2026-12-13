@@ -499,7 +499,7 @@ class RasterRegions extends TilePictures {
   }
 
   @override
-  void paint(ui.Canvas canvas, core.FrameOut frame) {
+  void paint(ui.Canvas canvas, core.FrameOut frame, {bool selectionChrome = true}) {
     final offset = shift(frame);
     if (offset == null) {
       if (preview(frame) case (final scale, final origin)) {
@@ -513,7 +513,7 @@ class RasterRegions extends TilePictures {
         return canvas.restore();
       }
       if (deferred.isNotEmpty) throw StateError('Deferred tiles have no source without the cache');
-      return super.paint(canvas, frame);
+      return super.paint(canvas, frame, selectionChrome: selectionChrome);
     }
     _paintPatched(canvas, frame, offset);
     if (pending.isNotEmpty) {

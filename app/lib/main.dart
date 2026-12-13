@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,9 @@ import 'package:flutter/services.dart';
 import 'canvas.dart';
 import 'canvas_folder.dart';
 import 'canvas_session.dart';
+import 'export/export_choice.dart';
+import 'export/export_runner.dart';
+import 'export/export_sheet.dart';
 import 'input.dart';
 import 'ink_layer.dart';
 import 'local_store.dart';
@@ -88,6 +92,7 @@ Future<void> openLocalCanvas(LocalStore store) async {
     autosave: startup.autosave,
     messenger: messenger,
     openFailureMessage: startup.openFailed ? _openUnreadableMessage : null,
+    canvasPath: store.path,
   );
 }
 
@@ -121,6 +126,7 @@ Future<CanvasSession> openCanvasAtPath(
     },
     title: title,
     canvasIdHex: canvasIdHex,
+    canvasPath: session.path ?? path,
   );
   return session;
 }
@@ -147,12 +153,14 @@ void _runCanvasApp({
   String? openFailureMessage,
   String title = 'Canvas',
   String? canvasIdHex,
+  String? canvasPath,
 }) {
   runApp(SpikeApp(
     autosave: autosave,
     messenger: messenger,
     title: title,
     canvasIdHex: canvasIdHex,
+    canvasPath: canvasPath,
   ));
   if (openFailureMessage != null) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -579,6 +587,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         inkLayer: widget.inkLayer,
         title: _activeTitle ?? 'Canvas',
         canvasIdHex: _activeCanvasIdHex,
+        canvasPath: activeSession.path,
         settings: _settings,
         onBack: _closeActiveCanvas,
         onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
@@ -661,12 +670,14 @@ class SpikeApp extends StatelessWidget {
     this.messenger,
     this.title = 'Canvas',
     this.canvasIdHex,
+    this.canvasPath,
   });
 
   final Autosave? autosave;
   final GlobalKey<ScaffoldMessengerState>? messenger;
   final String title;
   final String? canvasIdHex;
+  final String? canvasPath;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -677,6 +688,7 @@ class SpikeApp extends StatelessWidget {
       autosave: autosave,
       title: title,
       canvasIdHex: canvasIdHex,
+      canvasPath: canvasPath,
     ),
   );
 }
@@ -690,6 +702,7 @@ class CanvasScreen extends StatefulWidget {
     this.autosave,
     this.title = 'Canvas',
     this.canvasIdHex,
+    this.canvasPath,
     this.settings,
     this.onBack,
     this.onRename,
@@ -697,6 +710,7 @@ class CanvasScreen extends StatefulWidget {
     this.onEnqueueSettings,
     this.onOpenPath,
     this.pickImageFile,
+    this.pickExportLocation = pickSaveLocation,
   });
 
   final RunRecords? records;
@@ -705,6 +719,9 @@ class CanvasScreen extends StatefulWidget {
   final Autosave? autosave;
   final String title;
   final String? canvasIdHex;
+
+  /// The open canvas file, which an export must never write over.
+  final String? canvasPath;
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final VoidCallback? onRename;
@@ -716,6 +733,7 @@ class CanvasScreen extends StatefulWidget {
   /// Opens another canvas by path, from the command bar.
   final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
+  final PickSaveLocation pickExportLocation;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -737,6 +755,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   late DeviceSettings _settings = widget.settings ?? const DeviceSettings();
   final _finishedCutoffs = <int>[];
   ui.Picture? _recording;
+  core.FrameOut? _lastFrame;
   bool _firstStroke = true;
   int? _firstStrokePointer;
   late final Ticker _ticker;
@@ -1292,7 +1311,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             setState(() => _inkWanted = value);
             _syncInk();
           },
-          onExport: () async {
+          onExport: _openExport,
+          onExportRecords: kReleaseMode ? null : () async {
             try {
               await _records.export();
             } catch (error, stack) {
@@ -1329,6 +1349,43 @@ class _CanvasScreenState extends State<CanvasScreen>
           onJumpBookmark: _jumpBookmark,
         );
     }
+  }
+
+  void _openExport() {
+    final frame = _lastFrame;
+    final viewport = _viewport;
+    if (frame == null || viewport == null) return;
+    final pages = _spaceKind == core.SpaceKind.pages;
+    unawaited(showExportSheet(
+      context: context,
+      viewportWidth: MediaQuery.sizeOf(context).width,
+      canvasName: widget.title,
+      pages: pages,
+      initialChoice: ExportChoice.opening(
+        pages: pages,
+        remembered: _settings.exportFormat,
+        rememberedRange: _settings.exportRange,
+      ),
+      pngSize: screenPngSize(viewport),
+      screenHasInk: frameHasInk(frame),
+      canvasHasInk: core.minimapSnapshot(aspect: viewport.aspectRatio).hasInk,
+      start: _startExport,
+      pickLocation: widget.pickExportLocation,
+    ));
+  }
+
+  /// Takes the canvas content for [choice] now and remembers the choice for next time.
+  ExportJob _startExport(ExportChoice choice) {
+    _settings = _settings.copyWith(exportFormat: choice.format, exportRange: choice.range);
+    unawaited(_persistSettings(_settings));
+    final bytes = switch (choice.format) {
+      ExportFormat.png => screenPng(_pictures, _lastFrame!, _viewport!),
+      ExportFormat.canvelis => canvelisCopy(),
+      ExportFormat.pdf || ExportFormat.svg =>
+        Future<Uint8List>.error(UnsupportedError('${choice.format.label} export is not built yet')),
+    };
+    return ExportJob(choice.format, choice.suggestedName(widget.title), bytes,
+      openCanvasPath: widget.canvasPath);
   }
 
   void _setPaperPattern(core.PaperPattern pattern) {
@@ -2134,6 +2191,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final recorder = ui.PictureRecorder();
         _pictures.paint(ui.Canvas(recorder), frame);
         _recording = recorder.endRecording();
+        _lastFrame = frame;
         drawWatch.stop();
         for (final sample in samples) {
           if (_firstStroke && sample.kind == InputKind.down &&

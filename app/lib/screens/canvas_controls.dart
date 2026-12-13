@@ -975,6 +975,7 @@ Widget canvasViewSection({
   required ValueChanged<bool> onLockZoomChanged,
   required ValueChanged<bool> onLockPanChanged,
   required VoidCallback onExport,
+  VoidCallback? onExportRecords,
 }) => Builder(builder: (context) {
   final tokens = BrandTokens.of(context);
   final sectionTitle = Theme.of(context).textTheme.titleSmall;
@@ -1094,20 +1095,23 @@ Widget canvasViewSection({
             onChanged: onInkChanged,
           ),
         const SizedBox(height: 8),
-        Tooltip(
-          message: 'Export run records',
-          child: OutlinedButton.icon(
-            onPressed: onExport,
+        for (final (label, icon, onPressed) in [
+          ('Export', Icons.upload_file_outlined, onExport),
+          if (onExportRecords != null) ('Export run records', Icons.timeline, onExportRecords),
+        ]) ...[
+          OutlinedButton.icon(
+            onPressed: onPressed,
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.standard,
               foregroundColor: tokens.ink,
               side: BorderSide(color: tokens.line),
               minimumSize: const Size(120, 48),
             ),
-            icon: const Icon(Icons.upload_file_outlined),
-            label: const Text('Export'),
+            icon: Icon(icon),
+            label: Text(label),
           ),
-        ),
+          const SizedBox(height: 8),
+        ],
       ],
     ),
   );
