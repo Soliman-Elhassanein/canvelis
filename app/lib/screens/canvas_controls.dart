@@ -1450,7 +1450,7 @@ class SelectModePopover extends StatelessWidget {
   );
 }
 
-/// Erase part or Erase whole stroke, opened by tapping the active Eraser.
+/// Erase part or Erase stroke, opened by tapping the active Eraser.
 class EraserModePopover extends StatelessWidget {
   const EraserModePopover({super.key, required this.mode, required this.onChanged});
 
@@ -1464,7 +1464,7 @@ class EraserModePopover extends StatelessWidget {
     onChanged: onChanged,
     options: const [
       (EraserMode.part, DockToolKind.erasePart, 'Erase part', 'Erase part'),
-      (EraserMode.stroke, DockToolKind.eraseStroke, 'Erase whole stroke', 'Erase whole stroke'),
+      (EraserMode.stroke, DockToolKind.eraseStroke, 'Erase stroke', 'Erase stroke'),
     ],
   );
 }

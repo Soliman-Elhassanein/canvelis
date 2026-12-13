@@ -177,12 +177,14 @@ void main() {
     await tester.tap(find.byTooltip('Eraser'));
     await tester.pump();
     expect(find.byType(EraserModePopover), findsOneWidget);
-    final whole = find.bySemanticsLabel('Erase whole stroke');
+    expect(find.text('Erase whole stroke'), findsNothing);
+    expect(find.bySemanticsLabel('Erase part'), findsOneWidget);
+    final whole = find.bySemanticsLabel('Erase stroke');
     expect(tester.getSize(whole).height, greaterThanOrEqualTo(48));
     await tester.tap(whole);
     await tester.pump();
     expect(find.byType(EraserModePopover), findsNothing);
-    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase whole stroke')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase stroke')), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 500));
     expect(saved.eraserMode, EraserMode.stroke);
 
@@ -190,7 +192,7 @@ void main() {
     await open(tester, desktop, saved);
     await tester.tap(find.byTooltip('Eraser'));
     await tester.pump();
-    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase whole stroke')), findsOneWidget,
+    expect(find.bySemanticsLabel(RegExp(r'^Eraser, erase stroke')), findsOneWidget,
       reason: 'the chosen mode survives a restart');
     semantics.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
