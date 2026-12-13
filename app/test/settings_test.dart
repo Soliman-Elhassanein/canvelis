@@ -107,9 +107,18 @@ void main() {
     expect((restarted.exportFormat, restarted.exportRange), (ExportFormat.canvelis, ExportRange.screen));
 
     final older = DeviceSettings.fromJson({'penWidth': 2.0});
-    expect((older.exportFormat, older.exportRange), (null, null));
-    final unknown = DeviceSettings.fromJson({'exportFormat': 'gif', 'exportRange': 7});
-    expect((unknown.exportFormat, unknown.exportRange), (null, null));
+    expect((older.exportFormat, older.exportRange, older.exportDirectory), (null, null, null));
+    final unknown = DeviceSettings.fromJson({
+      'exportFormat': 'gif',
+      'exportRange': 7,
+      'exportDirectory': 42,
+    });
+    expect((unknown.exportFormat, unknown.exportRange, unknown.exportDirectory), (null, null, null));
+    expect(DeviceSettings.fromJson({'exportDirectory': ''}).exportDirectory, isNull);
+
+    await store.save(restarted.copyWith(exportDirectory: '/tmp/Exports'));
+    final withDir = await SettingsStore(directory: root.path).load();
+    expect(withDir.exportDirectory, '/tmp/Exports');
   });
 
   test('overlapping saves serialize without Modified failures and survive a failed save', () async {

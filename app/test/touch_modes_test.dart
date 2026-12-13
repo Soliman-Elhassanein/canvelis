@@ -1,4 +1,11 @@
 import 'package:canvelis/input.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Sink implements InputSink {
@@ -49,6 +56,8 @@ InputSample _s(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
   for (final device in InputDevice.values) {
     test('Hand owns only the ${device.name} drag and skips navigation pan completion', () {
       final sink = _Sink();
@@ -217,5 +226,64 @@ void main() {
     input.consume(_s(5, InputKind.down, pointer: 3, x: 10));
     input.consume(_s(6, InputKind.move, pointer: 3, x: 20));
     expect(sink.calls, ['touch:down', 'cancel', 'pan', 'zoom']);
+  });
+
+  testWidgets('middle-mouse drag highlights Hand while held and returns to the active tool on release', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(const MaterialApp(
+      home: CanvasScreen(
+        inkLayer: false,
+        settings: DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
+      ),
+    ));
+    await tester.pump();
+
+    CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));
+    expect(dock().selectedTool, core.Tool.draw);
+    expect(dock().handSelected, isFalse);
+
+    final startRev = core.navigationRevision();
+    final middle = await tester.startGesture(
+      const Offset(600, 450),
+      kind: PointerDeviceKind.mouse,
+      buttons: kMiddleMouseButton,
+    );
+    await tester.pump();
+    await middle.moveBy(const Offset(40, 20));
+    await tester.pump();
+    expect(dock().handSelected, isTrue, reason: 'Hand highlights while middle-button panning');
+    expect(dock().selectedTool, core.Tool.draw);
+    expect(core.navigationRevision(), isNot(startRev));
+
+    await middle.up();
+    await tester.pump();
+    expect(dock().handSelected, isFalse, reason: 'Pen returns cleanly on release');
+    expect(dock().selectedTool, core.Tool.draw);
+    expect(core.canUndo(), isFalse);
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(dock().selectedTool, core.Tool.highlight);
+
+    final cancelled = await tester.startGesture(
+      const Offset(600, 450),
+      kind: PointerDeviceKind.mouse,
+      buttons: kMiddleMouseButton,
+    );
+    await tester.pump();
+    await cancelled.moveBy(const Offset(30, 10));
+    await tester.pump();
+    expect(dock().handSelected, isTrue);
+
+    await cancelled.cancel();
+    await tester.pump();
+    expect(dock().handSelected, isFalse);
+    expect(dock().selectedTool, core.Tool.highlight);
+    expect(core.canUndo(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

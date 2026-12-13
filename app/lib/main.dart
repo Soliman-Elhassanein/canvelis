@@ -26,6 +26,7 @@ import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'keyboard_shortcuts.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/canvas_toast.dart';
 import 'screens/floating_palette.dart';
 import 'screens/canvas_dock.dart';
 import 'screens/depth_gauge.dart';
@@ -776,6 +777,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   final _screenFocus = FocusNode(debugLabel: 'canvas');
   final _heldPointers = <int>{};
   ({int pointer, Offset origin})? _middleClick;
+  int? _middlePanPointer;
+  ({int id, String message, String? actionLabel, VoidCallback? onAction})? _toast;
+  int _nextToastId = 0;
   int? _quickSelectPointer;
   core.Tool? _quickSelectTool;
 
@@ -906,6 +910,9 @@ class _CanvasScreenState extends State<CanvasScreen>
         penSizes: _settings.penSizes,
         highlighterSizes: _settings.highlighterSizes,
         minimapVisible: _settings.minimapVisible,
+        exportFormat: _settings.exportFormat,
+        exportRange: _settings.exportRange,
+        exportDirectory: _settings.exportDirectory,
       );
       _input.palmRejection = _settings.palmRejection;
       _input.fingerToPan = _settings.fingerToPan;
@@ -1379,7 +1386,29 @@ class _CanvasScreenState extends State<CanvasScreen>
       canvasHasInk: core.minimapSnapshot(aspect: viewport.aspectRatio).hasInk,
       start: _startExport,
       pickLocation: widget.pickExportLocation,
+      initialDirectory: _settings.exportDirectory,
+      onToast: _showCanvasToast,
+      onSavedDirectory: _saveExportDirectory,
     ));
+  }
+
+  void _showCanvasToast(String message, {String? actionLabel, VoidCallback? onAction}) {
+    if (!mounted) return;
+    setState(() {
+      _toast = (
+        id: _nextToastId++,
+        message: message,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      );
+    });
+  }
+
+  void _saveExportDirectory(String directory) {
+    if (!mounted || directory.isEmpty || _settings.exportDirectory == directory) return;
+    final next = _settings.copyWith(exportDirectory: directory);
+    setState(() => _settings = next);
+    unawaited(_persistSettings(next));
   }
 
   /// Takes the canvas content for [choice] now and remembers the choice for next time.
@@ -1407,7 +1436,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (error == null) {
       _onSpaceMutated();
     } else {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(error)));
+      _showCanvasToast(error);
     }
   }
 
@@ -1934,6 +1963,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// Drained input marks the autosave dirty, so a following flush persists it.
   void _drainQueue({bool keepPenContact = false}) {
     _middleClick = null;
+    _middlePanPointer = null;
     final samples = _queue.takeCutoff();
     _consume(samples);
     if (keepPenContact) {
@@ -2004,6 +2034,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// Drops queued input and the stroke in progress, as if every pointer had lifted.
   void _cancelInput() {
     _middleClick = null;
+    _middlePanPointer = null;
     _queue.takeCutoff();
     _input.cancel();
     _endQuiet();
@@ -2187,7 +2218,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final dock = _quietLayer(_styleRegion(CanvasDock(
           position: toolPosition,
           selectedTool: _tool,
-          handSelected: _handSelected,
+          handSelected: _handSelected || _middlePanPointer != null,
           onSelectHand: _selectHand,
           selectMode: _settings.selectMode,
           eraserMode: _settings.eraserMode,
@@ -2358,6 +2389,14 @@ class _CanvasScreenState extends State<CanvasScreen>
                   return;
                 }
                 _middleClick = null;
+                if (!_lockPan &&
+                    event.buttons & kMiddleMouseButton != 0 &&
+                    _middlePanPointer != event.pointer) {
+                  setState(() => _middlePanPointer = event.pointer);
+                }
+              }
+              if (_middlePanPointer == event.pointer && event.buttons & kMiddleMouseButton == 0) {
+                setState(() => _middlePanPointer = null);
               }
               if (!_heldPointers.contains(event.pointer)) return;
               final quick = event.pointer == _quickSelectPointer;
@@ -2377,6 +2416,9 @@ class _CanvasScreenState extends State<CanvasScreen>
                   event.buttons == 0 &&
                   (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop;
               if (middleClick?.pointer == event.pointer) _middleClick = null;
+              if (_middlePanPointer == event.pointer) {
+                setState(() => _middlePanPointer = null);
+              }
               if (!held) return;
               if (event.pointer == _quickSelectPointer) {
                 final arrival = _records.nowUs();
@@ -2392,6 +2434,9 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerCancel: (event) {
               final held = _heldPointers.remove(event.pointer);
               if (_middleClick?.pointer == event.pointer) _middleClick = null;
+              if (_middlePanPointer == event.pointer) {
+                setState(() => _middlePanPointer = null);
+              }
               if (!held) return;
               if (event.pointer == _quickSelectPointer) {
                 final arrival = _records.nowUs();
@@ -2661,6 +2706,29 @@ class _CanvasScreenState extends State<CanvasScreen>
                   onSection: (next) => setState(() => _inspector = next),
                   onClose: _closeInspector,
                   builder: (s) => _inspectorBody(s, toolPosition),
+                ),
+              ),
+            ),
+          if (_toast case final toast?)
+            PositionedDirectional(
+              top: toolPosition == ToolPosition.top
+                  ? zoomTop
+                  : topSafe + CanvasTopBar.actionSize + 8,
+              start: rtl
+                  ? rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0)
+                  : leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+              end: rtl
+                  ? leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0)
+                  : rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
+              child: Align(
+                alignment: AlignmentDirectional.topStart,
+                child: CanvasToast(
+                  key: const ValueKey('canvas-toast'),
+                  token: toast.id,
+                  message: toast.message,
+                  actionLabel: toast.actionLabel,
+                  onAction: toast.onAction,
+                  onDismiss: () => setState(() => _toast = null),
                 ),
               ),
             ),
