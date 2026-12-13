@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/export/export_sheet.dart';
+import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, PlatformException;
@@ -14,14 +15,22 @@ const _sizes = [Size(375, 740), Size(820, 1180), Size(1180, 820), Size(1440, 900
 
 class _Host {
   final picks = <String>[];
+  final initialDirs = <String?>[];
+  final savedDirs = <String>[];
   final starts = <ExportChoice>[];
+  final toasts = <(String, String?, VoidCallback?)>[];
   String? Function(String suggested) place = (_) => null;
   Future<Uint8List> Function() bytes = () async => Uint8List.fromList([1, 2, 3]);
   String? openCanvasPath;
 
-  Future<String?> pick(String suggested, ExportFormat format) async {
+  Future<String?> pick(String suggested, ExportFormat format, {String? initialDirectory}) async {
     picks.add(suggested);
+    initialDirs.add(initialDirectory);
     return place(suggested);
+  }
+
+  void toast(String message, {String? actionLabel, VoidCallback? onAction}) {
+    toasts.add((message, actionLabel, onAction));
   }
 
   ExportJob start(ExportChoice choice) {
@@ -42,6 +51,9 @@ void main() {
     bool pages = false,
     ExportChoice initial = const ExportChoice(ExportFormat.png, ExportRange.screen),
     _Host? host,
+    String? initialDirectory,
+    ShowCanvasToast? onToast,
+    ValueChanged<String>? onSavedDirectory,
   }) async {
     final h = host ?? _Host();
     tester.view.devicePixelRatio = 1;
@@ -61,6 +73,9 @@ void main() {
           canvasHasInk: canvasHasInk,
           start: h.start,
           pickLocation: h.pick,
+          initialDirectory: initialDirectory,
+          onToast: onToast,
+          onSavedDirectory: onSavedDirectory,
         ),
         child: const Text('open'),
       )))),
@@ -276,5 +291,79 @@ void main() {
     never.complete(Uint8List.fromList([1]));
     await finish(tester);
     expect(root.listSync(), isEmpty);
+  });
+
+  group('toast callback and initialDirectory forwarding', () {
+    late Directory root;
+    setUp(() async => root = await Directory.systemTemp.createTemp('canvelis-sheet-toast-'));
+    tearDown(() async => root.delete(recursive: true));
+
+    testWidgets('routes saved, failed with Try again, and cancelled through onToast without SnackBar',
+        (tester) async {
+      final sub = Directory('${root.path}/exports')..createSync();
+      final host = _Host()..place = (name) => '${sub.path}/$name';
+      await open(
+        tester,
+        host: host,
+        initialDirectory: root.path,
+        onToast: host.toast,
+        onSavedDirectory: host.savedDirs.add,
+      );
+      await pressExport(tester);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(host.initialDirs, [root.path]);
+      expect(host.savedDirs, [sub.path]);
+      expect(host.toasts.single.$1, 'Exported Diagram.png');
+      expect(host.toasts.single.$2, isNull);
+
+      final failHost = _Host()
+        ..place = ((_) => '${sub.path}/Diagram.cnvl')
+        ..openCanvasPath = '${sub.path}/Diagram.cnvl';
+      await open(
+        tester,
+        host: failHost,
+        initialDirectory: sub.path,
+        onToast: failHost.toast,
+        onSavedDirectory: failHost.savedDirs.add,
+      );
+      await chooseFormat(tester, 'Canvelis file');
+      await pressExport(tester);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(failHost.savedDirs, isEmpty);
+      expect(failHost.toasts.single.$1, 'Diagram.cnvl was not saved. Choose a different file name.');
+      expect(failHost.toasts.single.$2, 'Try again');
+
+      failHost.place = (name) => '${root.path}/$name';
+      failHost.toasts.single.$3!();
+      await finish(tester);
+      expect(failHost.initialDirs, [sub.path, sub.path]);
+      expect(failHost.savedDirs, [root.path]);
+      expect(failHost.toasts.last.$1, 'Exported Diagram.cnvl');
+    });
+
+    testWidgets('routes Export cancelled through onToast', (tester) async {
+      final never = Completer<Uint8List>();
+      final host = _Host()
+        ..place = ((name) => '${root.path}/$name')
+        ..bytes = () => never.future;
+      await open(
+        tester,
+        host: host,
+        onToast: host.toast,
+        onSavedDirectory: host.savedDirs.add,
+      );
+      await tester.tap(find.byKey(const ValueKey('export-button')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const ValueKey('export-cancel')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(host.savedDirs, isEmpty);
+      expect(host.toasts.single.$1, 'Export cancelled');
+      expect(host.toasts.single.$2, isNull);
+      never.complete(Uint8List.fromList([1]));
+      await finish(tester);
+    });
   });
 }

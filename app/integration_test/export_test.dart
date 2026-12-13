@@ -39,7 +39,7 @@ void main() {
         title: 'Notes',
         canvasPath: canvasPath,
         settings: const DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
-        pickExportLocation: (suggested, format) async => next,
+        pickExportLocation: (suggested, format, {initialDirectory}) async => next,
       ),
     ));
     await settle();

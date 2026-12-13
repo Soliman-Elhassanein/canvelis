@@ -1,15 +1,17 @@
 import 'dart:async';
 import 'dart:developer' show log;
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../screens/canvas_toast.dart';
 import '../theme/brand.dart';
 import 'export_choice.dart';
 import 'export_runner.dart';
 import 'save_target.dart';
 
 /// Opens the Export sheet: full screen under 600 px wide, a dialog otherwise. Once an export
-/// ends, the sheet closes and the result shows as a snack bar on the caller's screen.
+/// ends, the sheet closes and the result shows via [onToast] or a snack bar fallback.
 ///
 /// [start] takes the canvas content for a choice when Export is pressed. [screenHasInk] and
 /// [canvasHasInk] decide whether there is anything to export; [pngSize] is the screen image size.
@@ -24,8 +26,11 @@ Future<void> showExportSheet({
   required bool canvasHasInk,
   required ExportJob Function(ExportChoice choice) start,
   PickSaveLocation pickLocation = pickSaveLocation,
+  String? initialDirectory,
+  ShowCanvasToast? onToast,
+  ValueChanged<String>? onSavedDirectory,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
+  final messenger = onToast == null ? ScaffoldMessenger.of(context) : null;
   final phone = viewportWidth < 600;
   Widget buildBody(BuildContext context) => ExportSheet(
     canvasName: canvasName,
@@ -36,6 +41,7 @@ Future<void> showExportSheet({
     canvasHasInk: canvasHasInk,
     start: start,
     pickLocation: pickLocation,
+    initialDirectory: initialDirectory,
     phone: phone,
   );
 
@@ -59,7 +65,16 @@ Future<void> showExportSheet({
             ),
           ),
         );
-  if (ended != null) showExportResult(messenger, ended, pickLocation);
+  if (ended != null) {
+    showExportResult(
+      messenger,
+      ended,
+      pickLocation,
+      onToast: onToast,
+      initialDirectory: initialDirectory,
+      onSavedDirectory: onSavedDirectory,
+    );
+  }
 }
 
 /// How the sheet ended: the result, and the job a Try again writes once more.
@@ -68,37 +83,89 @@ typedef ExportEnded = (ExportResult, ExportJob);
 /// Says how an export ended. Saved names the file; a failure gives the plain reason and
 /// Try again, which asks for a place again and writes the same content; a closed picker says
 /// nothing.
-void showExportResult(ScaffoldMessengerState messenger, ExportEnded ended, PickSaveLocation pick) {
+void showExportResult(
+  ScaffoldMessengerState? messenger,
+  ExportEnded ended,
+  PickSaveLocation pick, {
+  ShowCanvasToast? onToast,
+  String? initialDirectory,
+  ValueChanged<String>? onSavedDirectory,
+}) {
   final (result, job) = ended;
+  if (result case ExportSaved(:final path)) {
+    final directory = File(path).parent.path;
+    if (directory.isNotEmpty && directory != '.') {
+      onSavedDirectory?.call(directory);
+    }
+  }
   final (text, retry) = switch (result) {
     ExportSaved(:final fileName) => ('Exported $fileName', false),
     ExportFailed(:final fileName, :final reason) => (_notSaved(fileName, reason), true),
     ExportCancelled() => ('Export cancelled', false),
     ExportPickerCancelled() => (null, false),
   };
-  if (text == null || !messenger.mounted) return;
+  if (text == null) return;
+  void retryExport() => unawaited(_tryAgain(
+    messenger,
+    job,
+    pick,
+    onToast: onToast,
+    initialDirectory: initialDirectory,
+    onSavedDirectory: onSavedDirectory,
+  ));
+  if (onToast != null) {
+    onToast(
+      text,
+      actionLabel: retry ? 'Try again' : null,
+      onAction: retry ? retryExport : null,
+    );
+    return;
+  }
+  if (messenger == null || !messenger.mounted) return;
   messenger
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(
       content: Text(text),
       duration: Duration(seconds: retry ? 10 : 4),
       action: retry
-          ? SnackBarAction(label: 'Try again', onPressed: () => unawaited(_tryAgain(messenger, job, pick)))
+          ? SnackBarAction(label: 'Try again', onPressed: retryExport)
           : null,
     ));
 }
 
-Future<void> _tryAgain(ScaffoldMessengerState messenger, ExportJob job, PickSaveLocation pick) async {
+Future<void> _tryAgain(
+  ScaffoldMessengerState? messenger,
+  ExportJob job,
+  PickSaveLocation pick, {
+  ShowCanvasToast? onToast,
+  String? initialDirectory,
+  ValueChanged<String>? onSavedDirectory,
+}) async {
   String? path;
   try {
-    path = await pick(job.suggestedName, job.format);
+    path = await pick(job.suggestedName, job.format, initialDirectory: initialDirectory);
   } catch (error, stack) {
     log('Opening the export picker failed', error: error, stackTrace: stack);
-    showExportResult(messenger, (_pickerFailed(job), job), pick);
+    showExportResult(
+      messenger,
+      (_pickerFailed(job), job),
+      pick,
+      onToast: onToast,
+      initialDirectory: initialDirectory,
+      onSavedDirectory: onSavedDirectory,
+    );
     return;
   }
-  if (path == null || !messenger.mounted) return;
-  showExportResult(messenger, (await writeExport(job, path), job), pick);
+  if (path == null) return;
+  if (onToast == null && (messenger == null || !messenger.mounted)) return;
+  showExportResult(
+    messenger,
+    (await writeExport(job, path), job),
+    pick,
+    onToast: onToast,
+    initialDirectory: initialDirectory,
+    onSavedDirectory: onSavedDirectory,
+  );
 }
 
 ExportFailed _pickerFailed(ExportJob job) =>
@@ -131,6 +198,7 @@ class ExportSheet extends StatefulWidget {
     required this.canvasHasInk,
     required this.start,
     required this.pickLocation,
+    this.initialDirectory,
     required this.phone,
   });
 
@@ -142,6 +210,7 @@ class ExportSheet extends StatefulWidget {
   final bool canvasHasInk;
   final ExportJob Function(ExportChoice choice) start;
   final PickSaveLocation pickLocation;
+  final String? initialDirectory;
   final bool phone;
 
   @override
@@ -178,7 +247,11 @@ class _ExportSheetState extends State<ExportSheet> {
     setState(() => _phase = _Phase.picking);
     final String? path;
     try {
-      path = await widget.pickLocation(job.suggestedName, job.format);
+      path = await widget.pickLocation(
+        job.suggestedName,
+        job.format,
+        initialDirectory: widget.initialDirectory,
+      );
     } catch (error, stack) {
       log('Opening the export picker failed', error: error, stackTrace: stack);
       if (mounted) Navigator.of(context).pop<ExportEnded>((_pickerFailed(job), job));

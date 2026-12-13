@@ -38,11 +38,24 @@ class ExportCancelled extends ExportResult {
 }
 
 /// Asks where to save [suggestedName]; null when the user cancels.
-typedef PickSaveLocation = Future<String?> Function(String suggestedName, ExportFormat format);
+typedef PickSaveLocation = Future<String?> Function(
+  String suggestedName,
+  ExportFormat format, {
+  String? initialDirectory,
+});
 
-Future<String?> pickSaveLocation(String suggestedName, ExportFormat format) async {
+/// Returns [path] only when it is non-empty and exists on disk as a directory.
+String? existingDirectory(String? path) =>
+    path != null && path.isNotEmpty && Directory(path).existsSync() ? path : null;
+
+Future<String?> pickSaveLocation(
+  String suggestedName,
+  ExportFormat format, {
+  String? initialDirectory,
+}) async {
   final location = await getSaveLocation(
     suggestedName: suggestedName,
+    initialDirectory: existingDirectory(initialDirectory),
     acceptedTypeGroups: [
       XTypeGroup(label: format.label, extensions: [format.extension], mimeTypes: [format.mimeType]),
     ],

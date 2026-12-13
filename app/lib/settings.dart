@@ -576,6 +576,7 @@ class DeviceSettings {
     this.shortcutOverrides = const {},
     this.exportFormat,
     this.exportRange,
+    this.exportDirectory,
   });
 
   final String? canvasFolder;
@@ -623,6 +624,7 @@ class DeviceSettings {
   /// The last format and range used in the Export sheet; null until the first export.
   final ExportFormat? exportFormat;
   final ExportRange? exportRange;
+  final String? exportDirectory;
 
   static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
 
@@ -675,6 +677,7 @@ class DeviceSettings {
     Map<String, List<StoredKey>>? shortcutOverrides,
     ExportFormat? exportFormat,
     ExportRange? exportRange,
+    String? exportDirectory,
   }) => DeviceSettings(
     canvasFolder: clearCanvasFolder ? null : (canvasFolder ?? this.canvasFolder),
     defaultToolPosition: clearDefaultToolPosition
@@ -708,6 +711,7 @@ class DeviceSettings {
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
     exportFormat: exportFormat ?? this.exportFormat,
     exportRange: exportRange ?? this.exportRange,
+    exportDirectory: exportDirectory ?? this.exportDirectory,
   );
 
   Map<String, Object?> toJson() => {
@@ -743,6 +747,7 @@ class DeviceSettings {
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
     'exportFormat': exportFormat?.name,
     'exportRange': exportRange?.name,
+    'exportDirectory': exportDirectory,
   };
 
   static ToolPosition? _parsePosition(Object? raw) {
@@ -817,6 +822,9 @@ class DeviceSettings {
       shortcutOverrides: StoredKey.overridesFromJson(json['shortcutOverrides']),
       exportFormat: ExportFormat.values.asNameMap()[json['exportFormat']],
       exportRange: ExportRange.values.asNameMap()[json['exportRange']],
+      exportDirectory: json['exportDirectory'] is String && (json['exportDirectory'] as String).isNotEmpty
+          ? json['exportDirectory'] as String
+          : null,
     );
   }
 }

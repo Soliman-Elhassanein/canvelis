@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/export/export_choice.dart';
+import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/local_store.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -23,6 +25,7 @@ void main() {
   late String canvasPath;
   late Uint8List original;
   late List<String> picks;
+  late List<String?> initialDirs;
   late String Function(String suggested) place;
   DeviceSettings? saved;
 
@@ -30,6 +33,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('canvelis-export-canvas-');
     addTearDown(() => root.delete(recursive: true));
     picks = [];
+    initialDirs = [];
     saved = null;
   });
 
@@ -41,7 +45,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {DeviceSettings? initialSettings}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _size;
     addTearDown(tester.view.reset);
@@ -56,14 +60,15 @@ void main() {
         inkLayer: false,
         title: 'Notes',
         canvasPath: canvasPath,
-        settings: const DeviceSettings(
+        settings: initialSettings ?? const DeviceSettings(
           penPopupShown: true,
           defaultToolPosition: ToolPosition.left,
           seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
         ),
         onUpdateSettings: (next) async => saved = next,
-        pickExportLocation: (suggested, format) async {
+        pickExportLocation: (suggested, format, {initialDirectory}) async {
           picks.add(suggested);
+          initialDirs.add(initialDirectory);
           return place(suggested);
         },
       ),
@@ -122,8 +127,11 @@ void main() {
     await finish(tester);
 
     expect(picks, ['Notes.png']);
+    expect(find.byType(CanvasToast), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.text('Exported Notes.png'), findsOneWidget);
     expect(saved?.exportFormat, ExportFormat.png);
+    expect(saved?.exportDirectory, root.path);
     final bytes = File('${root.path}/Notes.png').readAsBytesSync();
     final (width, height, rgba) = (await tester.runAsync(() async {
       final codec = await ui.instantiateImageCodec(bytes);
@@ -198,6 +206,36 @@ void main() {
     await tester.pump();
     expect(find.widgetWithText(OutlinedButton, 'Export'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Export run records'), kReleaseMode ? findsNothing : findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('saving an export remembers the folder across reopen and ignores deleted folders',
+      (tester) async {
+    final exportsDir = Directory('${root.path}/exports')..createSync();
+    expect(existingDirectory(null), isNull);
+    expect(existingDirectory(''), isNull);
+    expect(existingDirectory(exportsDir.path), exportsDir.path);
+    expect(existingDirectory('${root.path}/missing'), isNull);
+
+    await open(tester);
+    await path(tester, [const Offset(500, 410), const Offset(620, 412)]);
+    place = (name) => '${exportsDir.path}/$name';
+    await openSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('export-button')));
+    await finish(tester);
+
+    expect(initialDirs, [isNull]);
+    expect(saved?.exportDirectory, exportsDir.path);
+
+    await open(tester, initialSettings: saved);
+    await path(tester, [const Offset(500, 410), const Offset(620, 412)]);
+    await openSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('export-button')));
+    await finish(tester);
+
+    expect(initialDirs, [isNull, exportsDir.path]);
+    exportsDir.deleteSync(recursive: true);
+    expect(existingDirectory(saved?.exportDirectory), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
