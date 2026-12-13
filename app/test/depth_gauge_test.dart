@@ -44,6 +44,9 @@ Future<List<Object>> _pump(WidgetTester tester, {int? pages, int active = 0, cor
 void main() {
   test('tick labels use the readout notation', () {
     expect(DepthGauge.tickLabel(-1), '1/10×');
+    expect(DepthGauge.tickLabel(-2), '1/100×');
+    expect(DepthGauge.tickLabel(-3), '1×10⁻³');
+    expect(DepthGauge.tickLabel(-4000), '1×10⁻⁴⁰⁰⁰');
     expect(DepthGauge.tickLabel(0), '1×');
     expect(DepthGauge.tickLabel(1.2041), '16×');
     expect(DepthGauge.tickLabel(6), '1×10⁶');
@@ -56,6 +59,31 @@ void main() {
     expect(lo, -2);
     expect(hi, 61);
     expect(DepthGauge.ticks(lo, hi).length, lessThanOrEqualTo(7));
+  });
+
+  test('ticks stay visible and well-spaced across repeated zooming and narrow ranges', () {
+    for (final current in [6.0, -2.0, -10.0, -4816.48, 5000.0, 0.0]) {
+      final (lo, hi) = DepthGauge.range(_gauge(current));
+      final list = DepthGauge.ticks(lo, hi);
+      expect(list.length, inInclusiveRange(2, 7), reason: 'at zoom log10=$current');
+      for (var i = 0; i < list.length; i++) {
+        expect(list[i], inInclusiveRange(lo - 1e-9, hi + 1e-9));
+        if (i > 0) expect(list[i], greaterThan(list[i - 1]));
+      }
+    }
+
+    final narrow = DepthGauge.ticks(0.2, 1.0);
+    expect(narrow, [0.2, 0.4, 0.6, 0.8, 1.0]);
+
+    final extremePos = DepthGauge.ticks(-1.0, 5001.0);
+    expect(extremePos.length, inInclusiveRange(2, 7));
+    expect(extremePos.last, greaterThanOrEqualTo(4000));
+
+    final compact = DepthGauge.ticks(-4816.48, 1.2041, maxTicks: 3);
+    expect(compact.length, inInclusiveRange(2, 3));
+
+    expect(DepthGauge.ticks(1.0, 1.0), [1.0]);
+    expect(DepthGauge.ticks(double.nan, 1.0), [0.0]);
   });
 
   test('page numbers: all up to 12, else 12 that include the current page', () {
@@ -78,10 +106,73 @@ void main() {
   testWidgets('zoom-out labels fit phone, tablet and desktop widths', (tester) async {
     for (final size in [const Size(375, 740), const Size(820, 1180), const Size(1440, 900)]) {
       await _pump(tester, size: size, gauge: _gauge(-4816.48), readout: '3.3×10⁻⁴⁸¹⁷');
-      expect(find.text('1/10×'), findsOneWidget);
+      final oneX = find.text('1×');
+      final neg1k = find.text('-1000');
+      final neg4k = find.text('-4000');
+      expect(oneX, findsOneWidget);
+      expect(neg1k, findsOneWidget);
+      expect(neg4k, findsOneWidget);
       expect(find.text('-4817'), findsOneWidget);
+      final rects = [
+        tester.getRect(oneX),
+        tester.getRect(neg1k),
+        tester.getRect(find.text('-2000')),
+        tester.getRect(find.text('-3000')),
+        tester.getRect(neg4k),
+      ];
+      for (var i = 1; i < rects.length; i++) {
+        expect(rects[i - 1].bottom, lessThanOrEqualTo(rects[i].top));
+      }
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('compact and zero-span gauges keep ticks clean without overlapping or throwing', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Scaffold(body: Column(children: [
+        DepthGauge(
+          height: 228,
+          readout: '1×10⁻⁴⁰⁰⁰',
+          gauge: _gauge(-4000.0),
+          bookmarkNames: const [],
+          pageCount: null,
+          activePage: 0,
+          canViewBack: false,
+          minimapOpen: false,
+          zoomLocked: false,
+          onJumpBookmark: (_) {},
+          onPage: (_) {},
+          onPageMarker: () {},
+          onAddBookmark: () {},
+          onToggleMinimap: () {},
+          onAction: (_) {},
+        ),
+        DepthGauge(
+          height: 260,
+          readout: '1×',
+          gauge: _gauge(0.0, min: 0.0, max: 0.0),
+          bookmarkNames: const [],
+          pageCount: null,
+          activePage: 0,
+          canViewBack: false,
+          minimapOpen: false,
+          zoomLocked: false,
+          onJumpBookmark: (_) {},
+          onPage: (_) {},
+          onPageMarker: () {},
+          onAddBookmark: () {},
+          onToggleMinimap: () {},
+          onAction: (_) {},
+        ),
+      ])),
+    ));
+    expect(find.text('1×'), findsNWidgets(3));
+    expect(find.text('-2000'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('on Pages the marker reads current / N, numbers jump, and dragging steps pages', (tester) async {

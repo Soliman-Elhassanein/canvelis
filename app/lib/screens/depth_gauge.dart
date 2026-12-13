@@ -81,26 +81,63 @@ class DepthGauge extends StatelessWidget {
     return (math.min(-1.0, values.reduce(math.min)), math.max(math.log(16) / math.ln10, values.reduce(math.max)) + 1);
   }
 
-  /// Labeled ticks inside [range]: 1×, 16×, 1/10× and powers of ten, thinned to at most 7.
-  static List<double> ticks(double lo, double hi) {
-    final candidates = <double>{-1, 0, math.log(16) / math.ln10};
-    for (final n in [3, 6, 9, 12, 18, 24, 36, 50, 75, 100, 150, 200, 300, 500, 1000]) {
-      candidates.add(n.toDouble());
+  /// Labeled ticks evenly distributed inside `[lo, hi]`, up to [maxTicks] (clamped to 2..7).
+  static List<double> ticks(double lo, double hi, {int maxTicks = 7}) {
+    final limit = maxTicks.clamp(2, 7);
+    if (!lo.isFinite || !hi.isFinite) return const [0.0];
+    if (hi <= lo + 1e-9) return [lo];
+    final span = hi - lo;
+    if (lo >= -2.5 && hi <= 3.0 && span <= 3.6) {
+      final landmarks = [-2.0, -1.0, 0.0, math.log(16) / math.ln10, 2.0, 3.0]
+          .where((v) => v >= lo - 1e-9 && v <= hi + 1e-9)
+          .toList();
+      if (landmarks.length >= 2) {
+        if (landmarks.length <= limit) return landmarks;
+        final step = (landmarks.length - 1) / (limit - 1);
+        return {for (var k = 0; k < limit; k++) landmarks[(k * step).round()]}.toList()..sort();
+      }
     }
-    final inside = candidates.where((v) => v >= lo - 1e-9 && v <= hi + 1e-9).toList()..sort();
-    if (inside.length <= 7) return inside;
-    final step = (inside.length - 1) / 6;
-    return {for (var k = 0; k <= 6; k++) inside[(k * step).round()]}.toList()..sort();
+    final minStep = (lo < -3.0 || hi > 3.0) ? 1.0 : 0.1;
+    final startExp = (math.log(math.max(minStep, span / (limit * 2))) / math.ln10).floor();
+    for (var exp = startExp; exp <= startExp + 12; exp++) {
+      final scale = math.pow(10.0, exp).toDouble();
+      for (final mult in [1.0, 2.0, 5.0]) {
+        final step = mult * scale;
+        if (step < minStep - 1e-12) continue;
+        final first = (lo / step - 1e-9).ceil();
+        final last = (hi / step + 1e-9).floor();
+        final count = last - first + 1;
+        if (count >= 2 && count <= limit) {
+          return [
+            for (var k = first; k <= last; k++)
+              k == 0
+                  ? 0.0
+                  : step < 1.0
+                      ? (k * step * 1000).roundToDouble() / 1000
+                      : (k * step).roundToDouble(),
+          ];
+        }
+      }
+    }
+    return [lo, hi];
   }
 
   static String tickLabel(double log10) {
     const sup = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
-    if (log10 < 3) {
-      final m = math.pow(10, log10.abs()).round();
-      return log10 < 0 ? '1/$m×' : '$m×';
+    if (!log10.isFinite) return '1×';
+    if (log10.abs() < 3 - 1e-9) {
+      final mag = math.pow(10, log10.abs()).toDouble();
+      final tenths = (mag * 10).round();
+      if (tenths == 10) return '1×';
+      final whole = tenths ~/ 10;
+      final frac = tenths % 10;
+      final num = frac == 0 ? '$whole' : '$whole.$frac';
+      return log10 < 0 ? '1/$num×' : '$num×';
     }
-    final exp = log10.round().toString().split('').map((d) => sup[int.parse(d)]).join();
-    return '1×10$exp';
+    final exp = log10.round();
+    final sign = exp < 0 ? '⁻' : '';
+    final digits = exp.abs().toString().split('').map((d) => sup[int.parse(d)]).join();
+    return '1×10$sign$digits';
   }
 
   @override
@@ -243,9 +280,11 @@ class DepthGauge extends StatelessWidget {
   Widget _zoomScale(BuildContext context, double h) {
     final t = BrandTokens.of(context);
     final (lo, hi) = range(gauge);
-    double y(double v) => (hi - v.clamp(lo, hi)) / (hi - lo) * h;
+    final span = hi - lo;
+    double y(double v) => span <= 1e-9 ? h / 2 : (hi - v.clamp(lo, hi)) / span * h;
+    final maxTicks = math.max(2, math.min(7, (h / 28).floor()));
     return Stack(clipBehavior: Clip.none, children: [
-      for (final v in ticks(lo, hi)) ...[
+      for (final v in ticks(lo, hi, maxTicks: maxTicks)) ...[
         Positioned(
           top: y(v) - 0.5,
           right: 12,
