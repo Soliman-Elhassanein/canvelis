@@ -180,13 +180,7 @@ impl TileStroke {
     }
 
     pub(crate) fn new(style: StrokeStyle, group: u32, points: Arc<[Point]>, offset: [f32; 2]) -> Self {
-        let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-        for p in points.iter() {
-            bounds[0] = bounds[0].min(p.x - p.width / 2.0 + offset[0]);
-            bounds[1] = bounds[1].min(p.y - p.width / 2.0 + offset[1]);
-            bounds[2] = bounds[2].max(p.x + p.width / 2.0 + offset[0]);
-            bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
-        }
+        let bounds = crate::stroke::curve_bounds(&points, offset);
         Self { style, group, points, offset, bounds, hidden: false }
     }
 }

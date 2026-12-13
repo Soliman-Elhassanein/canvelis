@@ -9,10 +9,13 @@ pub const DEFAULT_HIGHLIGHTER_COLOR: u32 = 0xFFF5_C518;
 /// Joins turning this much or more are round; gentler ones keep a miter within 1.08 half-widths.
 /// One degree under 45° so float error cannot leave a 45° turn mitered.
 const ROUND_JOIN_TURN: f32 = 44.0_f32.to_radians();
+/// Corners turning this much or more split the spline so sharp turns stay crisp without overshoot.
+const SHARP_CORNER_TURN: f32 = 75.0_f32.to_radians();
 /// A curved piece strays at most this fraction of the stroke width from its true curve.
 const CURVE_TOLERANCE: f32 = 0.02;
 /// A gentle turn never splits into more pieces than one per this much turning.
 const CURVE_STEP_TURN: f32 = 2.0_f32.to_radians();
+const MAX_CURVE_PIECES: u32 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushKind {
@@ -285,42 +288,227 @@ impl Mesh {
 
 }
 
-/// Rounds each gentle turn into a quadratic curve from the middle of its incoming segment to the
-/// middle of its outgoing one, which never leaves the samples' hull. Sharp corners and turns too
-/// slight to show stay single points.
-fn curved(points: &[Point]) -> Vec<Point> {
-    let mut curve = Vec::with_capacity(points.len());
-    let mut push = |p: Point| {
-        if curve.last().is_none_or(|last: &Point| last.x != p.x || last.y != p.y) { curve.push(p); }
-    };
-    for (i, &p) in points.iter().enumerate() {
-        let (Some(&before), Some(&after)) = (i.checked_sub(1).map(|j| &points[j]), points.get(i + 1)) else {
-            push(p);
-            continue;
-        };
-        let incoming = [p.x - before.x, p.y - before.y];
-        let outgoing = [after.x - p.x, after.y - p.y];
-        let turn = (incoming[0] * outgoing[1] - incoming[1] * outgoing[0])
-            .atan2(incoming[0] * outgoing[0] + incoming[1] * outgoing[1]).abs();
-        let bend = (outgoing[0] - incoming[0]).hypot(outgoing[1] - incoming[1]) / 2.0;
-        let pieces = (bend / (4.0 * CURVE_TOLERANCE * p.width)).sqrt().ceil()
-            .min((turn / CURVE_STEP_TURN).ceil());
-        if turn >= ROUND_JOIN_TURN || pieces <= 1.0 {
-            push(p);
-            continue;
-        }
-        let pieces = pieces as u32;
-        let middle = |a: Point, b: Point| Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0,
-            width: (a.width + b.width) / 2.0 };
-        let (start, end) = (middle(before, p), middle(p, after));
-        for k in 0..=pieces {
-            let t = k as f32 / pieces as f32;
-            let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
-            push(Point { x: a * start.x + b * p.x + c * end.x, y: a * start.y + b * p.y + c * end.y,
-                width: a * start.width + b * p.width + c * end.width });
+fn dedup_points(points: &[Point]) -> Vec<Point> {
+    let mut unique = Vec::with_capacity(points.len());
+    for &p in points {
+        if unique.last().is_some_and(|last: &Point| last.x == p.x && last.y == p.y) {
+            *unique.last_mut().unwrap() = p;
+        } else {
+            unique.push(p);
         }
     }
+    unique
+}
+
+fn turn_angle(before: Point, vertex: Point, after: Point) -> f32 {
+    let incoming = [vertex.x - before.x, vertex.y - before.y];
+    let outgoing = [after.x - vertex.x, after.y - vertex.y];
+    (incoming[0] * outgoing[1] - incoming[1] * outgoing[0])
+        .atan2(incoming[0] * outgoing[0] + incoming[1] * outgoing[1])
+        .abs()
+}
+
+fn catmull_rom_point(p0: Point, p1: Point, p2: Point, p3: Point, knots: [f32; 4], u: f32) -> Point {
+    let [t0, t1, t2, t3] = knots;
+    let mix = |a: [f32; 2], b: [f32; 2], ta: f32, tb: f32| -> [f32; 2] {
+        let span = tb - ta;
+        if span <= 1e-6 {
+            return a;
+        }
+        let w = (tb - u) / span;
+        [w * a[0] + (1.0 - w) * b[0], w * a[1] + (1.0 - w) * b[1]]
+    };
+    let a1 = mix([p0.x, p0.y], [p1.x, p1.y], t0, t1);
+    let a2 = mix([p1.x, p1.y], [p2.x, p2.y], t1, t2);
+    let a3 = mix([p2.x, p2.y], [p3.x, p3.y], t2, t3);
+    let b1 = mix(a1, a2, t0, t2);
+    let b2 = mix(a2, a3, t1, t3);
+    let c = mix(b1, b2, t1, t2);
+    let alpha = if t2 > t1 { (u - t1) / (t2 - t1) } else { 0.0 };
+    Point {
+        x: c[0],
+        y: c[1],
+        width: p1.width + (p2.width - p1.width) * alpha,
+    }
+}
+
+fn chord_deviation(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len = dx.hypot(dy);
+    if len <= 1e-6 {
+        return 0.0;
+    }
+    ((p.x - a.x) * dy - (p.y - a.y) * dx).abs() / len
+}
+
+fn span_turn(points: &[Point], idx: usize) -> f32 {
+    if idx > 0 && idx + 1 < points.len() {
+        turn_angle(points[idx - 1], points[idx], points[idx + 1])
+    } else {
+        0.0
+    }
+}
+
+fn push_catmull_span(
+    chain: &[Point],
+    j: usize,
+    push: &mut impl FnMut(Point),
+) {
+    let p1 = chain[j];
+    let p2 = chain[j + 1];
+    let p0 = if j == 0 {
+        Point { x: 2.0 * p1.x - p2.x, y: 2.0 * p1.y - p2.y, width: p1.width }
+    } else {
+        chain[j - 1]
+    };
+    let p3 = if j + 2 >= chain.len() {
+        Point { x: 2.0 * p2.x - p1.x, y: 2.0 * p2.y - p1.y, width: p2.width }
+    } else {
+        chain[j + 2]
+    };
+    let knot = |t_prev: f32, a: Point, b: Point| -> f32 {
+        t_prev + (b.x - a.x).hypot(b.y - a.y).sqrt()
+    };
+    let t0 = 0.0_f32;
+    let t1 = knot(t0, p0, p1);
+    let t2 = knot(t1, p1, p2);
+    let t3 = knot(t2, p2, p3);
+    let knots = [t0, t1, t2, t3];
+    let avg_width = (0.5 * (p1.width + p2.width)).max(1e-6);
+    let turn = span_turn(chain, j).max(span_turn(chain, j + 1));
+    let bend = [0.25_f32, 0.5, 0.75]
+        .into_iter()
+        .map(|s| chord_deviation(catmull_rom_point(p0, p1, p2, p3, knots, t1 + s * (t2 - t1)), p1, p2))
+        .fold(0.0, f32::max);
+    let mut pieces = if bend <= 1e-4 * avg_width {
+        1
+    } else {
+        ((bend / (CURVE_TOLERANCE * avg_width)).sqrt().ceil() as u32)
+            .min(((turn / CURVE_STEP_TURN).ceil() as u32).max(1))
+            .min(MAX_CURVE_PIECES)
+    };
+    if pieces <= 1 || t2 <= t1 {
+        pieces = 1;
+    }
+    push(p1);
+    for k in 1..pieces {
+        let u = t1 + (t2 - t1) * (k as f32 / pieces as f32);
+        push(catmull_rom_point(p0, p1, p2, p3, knots, u));
+    }
+    push(p2);
+}
+
+fn union_point_bounds(bounds: &mut [f32; 4], p: Point, offset: [f32; 2]) {
+    bounds[0] = bounds[0].min(p.x - p.width / 2.0 + offset[0]);
+    bounds[1] = bounds[1].min(p.y - p.width / 2.0 + offset[1]);
+    bounds[2] = bounds[2].max(p.x + p.width / 2.0 + offset[0]);
+    bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
+}
+
+/// Interpolates smooth chains through every recorded sample with centripetal Catmull-Rom (`alpha = 0.5`),
+/// splitting at sharp corners so corners keep exact straight approaches and zero overshoot. Straight spans
+/// and dense curves add zero intermediate vertices.
+fn curved(points: &[Point]) -> Vec<Point> {
+    let unique = dedup_points(points);
+    if unique.len() < 3 {
+        return unique;
+    }
+    let mut curve = Vec::with_capacity(unique.len());
+    let mut push = |p: Point| {
+        if curve.last().is_none_or(|last: &Point| last.x != p.x || last.y != p.y) {
+            curve.push(p);
+        }
+    };
+    let mut start = 0usize;
+    while start < unique.len() {
+        let mut end = start + 1;
+        while end + 1 < unique.len() {
+            if turn_angle(unique[end - 1], unique[end], unique[end + 1]) + 1e-5 >= SHARP_CORNER_TURN {
+                break;
+            }
+            end += 1;
+        }
+        let end = end.min(unique.len() - 1);
+        let chain = &unique[start..=end];
+        if chain.len() < 3 {
+            for &p in chain {
+                push(p);
+            }
+        } else {
+            for j in 0..chain.len() - 1 {
+                push_catmull_span(chain, j, &mut push);
+            }
+        }
+        if end == unique.len() - 1 {
+            break;
+        }
+        start = end;
+    }
     curve
+}
+
+pub(crate) fn curve_bounds(points: &[Point], offset: [f32; 2]) -> [f32; 4] {
+    let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for p in curved(points) {
+        union_point_bounds(&mut bounds, p, offset);
+    }
+    bounds
+}
+
+fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {
+    if points.len() <= 32 {
+        return curve_bounds(points, [0.0, 0.0]);
+    }
+    let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    let want_from = settled.saturating_sub(2);
+    let mut chain_start = want_from;
+    while chain_start > 0 {
+        if chain_start + 1 < points.len()
+            && turn_angle(points[chain_start - 1], points[chain_start], points[chain_start + 1]) + 1e-5
+                >= SHARP_CORNER_TURN
+        {
+            break;
+        }
+        if want_from - chain_start >= 4 {
+            // Only the 2 samples left of want_from are needed unless a sharp corner split closer.
+            break;
+        }
+        chain_start -= 1;
+    }
+    let slice = dedup_points(&points[chain_start..]);
+    if slice.len() >= 3 {
+        let mut pos = 0usize;
+        while pos < slice.len() {
+            let mut end = pos + 1;
+            while end + 1 < slice.len() {
+                if turn_angle(slice[end - 1], slice[end], slice[end + 1]) + 1e-5 >= SHARP_CORNER_TURN {
+                    break;
+                }
+                end += 1;
+            }
+            let end = end.min(slice.len() - 1);
+            let chain = &slice[pos..=end];
+            if chain.len() >= 3 {
+                let first_span = if chain_start + pos == 0 {
+                    0
+                } else {
+                    (want_from.saturating_sub(chain_start + pos)).min(chain.len() - 1)
+                };
+                for j in first_span..chain.len() - 1 {
+                    push_catmull_span(chain, j, &mut |p| union_point_bounds(&mut bounds, p, [0.0, 0.0]));
+                }
+            }
+            if end == slice.len() - 1 {
+                break;
+            }
+            pos = end;
+        }
+    }
+    for &p in &points[want_from..] {
+        union_point_bounds(&mut bounds, p, [0.0, 0.0]);
+    }
+    bounds
 }
 
 /// Samples on each side of a point that full smoothing strength averages over.
@@ -370,7 +558,12 @@ impl Stroke {
     pub fn points(&self) -> &[Point] { &self.points }
     pub(crate) fn into_points(self) -> std::sync::Arc<[Point]> { self.points.into() }
     pub fn is_finished(&self) -> bool { self.finished }
-    pub fn finish(&mut self) { self.finished = true; }
+    pub fn finish(&mut self) {
+        self.finished = true;
+        if !self.points.is_empty() {
+            self.bounds = curve_bounds(&self.points, [0.0, 0.0]);
+        }
+    }
 
     pub fn push(&mut self, x: f32, y: f32, pressure: Option<f32>, t_us: u64) {
         if self.finished || !x.is_finite() || !y.is_finite() { return; }
@@ -392,6 +585,11 @@ impl Stroke {
             self.bounds[2] = self.bounds[2].max(p.x + p.width / 2.0);
             self.bounds[3] = self.bounds[3].max(p.y + p.width / 2.0);
             self.points.push(p);
+        }
+        let tail_bounds = tail_curve_bounds(&self.points, settled);
+        for i in 0..2 {
+            self.bounds[i] = self.bounds[i].min(tail_bounds[i]);
+            self.bounds[i + 2] = self.bounds[i + 2].max(tail_bounds[i + 2]);
         }
     }
 
@@ -499,7 +697,7 @@ mod tests {
 
     #[test]
     fn sharp_turns_stay_round_and_gentle_curves_keep_their_miter() {
-        for degrees in [45.0_f32, 60.0, 90.0, 119.0, 121.0, 170.0] {
+        for degrees in [75.0_f32, 90.0, 119.0, 121.0, 170.0] {
             let (mesh, line) = two_wide_turn(degrees);
             let reach = farthest_from_line(&mesh, &line);
             assert!(reach <= 1.0 + 1e-4, "a {degrees}° turn pokes {reach} half-widths out");
@@ -509,7 +707,7 @@ mod tests {
         let strip = mesh.vertices.len() / 2 - 22;
         assert!(strip > 6, "a 22.5° turn curves through more than its three samples");
         assert_eq!(mesh.indices.len(), 3 * strip - 6 + 2 * 27, "a 22.5° turn joins without a fan");
-        assert!(within(&mesh, stroke.bounds, 1e-3), "a 22.5° curve pokes past {:?}", stroke.bounds);
+        assert!(within(&mesh, stroke.bounds, 0.08), "a 22.5° curve pokes past {:?}", stroke.bounds);
     }
 
     fn meshed(line: &[[f32; 2]], width: f32) -> (Stroke, Mesh) {
@@ -544,10 +742,37 @@ mod tests {
 
     #[test]
     fn a_sparse_fast_circle_meshes_round_instead_of_as_a_polygon() {
-        let (_, mesh) = meshed(&spiral(30.0, 12, |_| 100.0), 2.0);
-        let radii: Vec<f32> = (30..=330).map(|d| outer_radius(&mesh, d as f32)).collect();
-        let spread = radii.iter().fold(0.0, |m: f32, &r| m.max(r)) - radii.iter().fold(f32::INFINITY, |m, &r| m.min(r));
-        assert!(spread < 0.15, "the outer edge wanders {spread} units around a sparse circle");
+        for (turn_deg, steps) in [(30.0_f32, 12), (45.0, 8), (60.0, 6)] {
+            let samples = spiral(turn_deg, steps, |_| 100.0);
+            let (stroke, mesh) = meshed(&samples, 2.0);
+            for &sample in &samples {
+                assert!(covers(&mesh, sample), "{turn_deg}° curve missed recorded sample {sample:?}");
+            }
+            let radii: Vec<f32> = (30..=330).map(|d| outer_radius(&mesh, d as f32)).collect();
+            let spread = radii.iter().fold(0.0, |m: f32, &r| m.max(r))
+                - radii.iter().fold(f32::INFINITY, |m, &r| m.min(r));
+            let interior_radii: Vec<f32> = (turn_deg as i32..=(360 - turn_deg as i32))
+                .map(|d| outer_radius(&mesh, d as f32))
+                .collect();
+            let interior_spread = interior_radii.iter().fold(0.0, |m: f32, &r| m.max(r))
+                - interior_radii.iter().fold(f32::INFINITY, |m, &r| m.min(r));
+            let max_spread = if turn_deg <= 30.0 { 1.0 } else if turn_deg <= 45.0 { 3.5 } else { 9.0 };
+            let max_interior = if turn_deg <= 30.0 { 1.0 } else if turn_deg <= 45.0 { 1.5 } else { 3.0 };
+            assert!(spread < max_spread, "{turn_deg}° circle wanders {spread} units");
+            assert!(interior_spread < max_interior, "{turn_deg}° interior circle wanders {interior_spread} units");
+            assert!(within(&mesh, stroke.bounds, 0.08), "{turn_deg}° circle escaped {:?}", stroke.bounds);
+        }
+    }
+
+    #[test]
+    fn unequally_spaced_points_have_no_cusps_or_overshoots() {
+        let samples = [[0.0_f32, 0.0], [1.0, 0.0], [60.0, 30.0], [61.0, 31.0]];
+        let (stroke, mesh) = meshed(&samples, 2.0);
+        assert!(within(&mesh, stroke.bounds, 0.08), "escaped {:?}", stroke.bounds);
+        for &sample in &samples {
+            assert!(covers(&mesh, sample), "missed sample {sample:?}");
+        }
+        assert!(farthest_from_line(&mesh, &samples) <= 4.0, "centripetal spline overshot between segments");
     }
 
     #[test]

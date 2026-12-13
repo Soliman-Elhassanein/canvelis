@@ -648,7 +648,7 @@ mod tests {
         draw(&mut core, 1, &[[300.0, 400.0], [500.0, 420.0], [700.0, 400.0]]);
         assert_eq!(assert_placed_like_screen(&mut core), vec![a]);
 
-        let edge = [500.0, 413.5];
+        let edge = [500.0, 418.5];
         core.zoom_at(edge[0], edge[1], 65_536.0 * 4.0);
         assert_eq!(core.camera.view_level, 1);
         pen(&mut core, b);
