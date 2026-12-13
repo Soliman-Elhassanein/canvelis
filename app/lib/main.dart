@@ -1371,6 +1371,12 @@ class _CanvasScreenState extends State<CanvasScreen>
     final viewport = _viewport;
     if (frame == null || viewport == null) return;
     final pages = _spaceKind == core.SpaceKind.pages;
+    final export = CanvasExport(
+      snapshot: core.exportSnapshot(viewportW: viewport.width, viewportH: viewport.height),
+      pages: pages,
+      overlap: _settings.highlighterOverlap,
+      screenPng: () => screenPng(_pictures, _lastFrame!, _viewport!),
+    );
     unawaited(showExportSheet(
       context: context,
       viewportWidth: MediaQuery.sizeOf(context).width,
@@ -1381,10 +1387,8 @@ class _CanvasScreenState extends State<CanvasScreen>
         remembered: _settings.exportFormat,
         rememberedRange: _settings.exportRange,
       ),
-      pngSize: screenPngSize(viewport),
-      screenHasInk: frameHasInk(frame),
-      canvasHasInk: core.minimapSnapshot(aspect: viewport.aspectRatio).hasInk,
-      start: _startExport,
+      summary: export.summary,
+      start: (choice) => _startExport(export, choice),
       pickLocation: widget.pickExportLocation,
       initialDirectory: _settings.exportDirectory,
       onToast: _showCanvasToast,
@@ -1412,16 +1416,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   /// Takes the canvas content for [choice] now and remembers the choice for next time.
-  ExportJob _startExport(ExportChoice choice) {
+  ExportJob _startExport(CanvasExport export, ExportChoice choice) {
     _settings = _settings.copyWith(exportFormat: choice.format, exportRange: choice.range);
     unawaited(_persistSettings(_settings));
-    final bytes = switch (choice.format) {
-      ExportFormat.png => screenPng(_pictures, _lastFrame!, _viewport!),
-      ExportFormat.canvelis => canvelisCopy(),
-      ExportFormat.pdf || ExportFormat.svg =>
-        Future<Uint8List>.error(UnsupportedError('${choice.format.label} export is not built yet')),
-    };
-    return ExportJob(choice.format, choice.suggestedName(widget.title), bytes,
+    return ExportJob(choice.format, choice.suggestedName(widget.title), export.bytes(choice),
       openCanvasPath: widget.canvasPath);
   }
 

@@ -12,6 +12,9 @@ use crate::document::{
     PX_PER_MM,
 };
 use crate::exact::{covered, drawn};
+use crate::export::{
+    self, ExportFormat, ExportGeometry, ExportRange, ExportSnapshotHandle, ExportSurvey, ExportUnit, Snapshot,
+};
 use crate::preview::{self, PreviewOut};
 use crate::readout;
 use crate::scene::{
@@ -451,18 +454,23 @@ fn brush(color: u32, width_px: f32, max_px: f32) -> Option<(u32, f32)> {
 }
 
 fn page_rects_for(pages: &[PageSlot]) -> Vec<[f64; 4]> {
-    let mut rects = Vec::with_capacity(pages.len());
+    page_rects(pages.iter().map(|page| (page.width_mm, page.height_mm)))
+}
+
+/// Each page's rectangle in level-0 pixels: stacked top down with the gap, centered on x = 0.
+pub(crate) fn page_rects(sizes_mm: impl Iterator<Item = (f64, f64)>) -> Vec<[f64; 4]> {
+    let mut rects = Vec::new();
     let mut y = 0.0;
-    for page in pages {
-        let w = page.width_mm * PX_PER_MM;
-        let h = page.height_mm * PX_PER_MM;
+    for (width_mm, height_mm) in sizes_mm {
+        let w = width_mm * PX_PER_MM;
+        let h = height_mm * PX_PER_MM;
         rects.push([-w / 2.0, y, w / 2.0, y + h]);
         y += h + PAGE_GAP_PX;
     }
     rects
 }
 
-fn page_camera_for(camera: &Camera, rect: [f64; 4]) -> Camera {
+pub(crate) fn page_camera_for(camera: &Camera, rect: [f64; 4]) -> Camera {
     Camera {
         pos: camera.pos.shifted_from_level([-rect[0], -rect[1]], 0),
         view_level: camera.view_level,
@@ -470,14 +478,14 @@ fn page_camera_for(camera: &Camera, rect: [f64; 4]) -> Camera {
     }
 }
 
-fn effective_spacing_mm(paper: &PaperSpecOut) -> f32 {
+pub(crate) fn effective_spacing_mm(paper: &PaperSpecOut) -> f32 {
     match paper.pattern {
         PaperPattern::CustomPattern => paper.spacing_mm,
         _ => 8.0,
     }
 }
 
-fn normalize_scale_to_camera(
+pub(crate) fn normalize_scale_to_camera(
     center_world: [f64; 2],
     ref_origin: &CanvasPos,
     ref_level: i64,
@@ -2262,6 +2270,13 @@ impl Core {
         document::serialize(&tiles, &camera, canvas_id, &bookmarks, &meta)
     }
 
+    /// The canvas for an export: the same snapshot a save takes, plus the view.
+    pub(crate) fn export_snapshot(&self, viewport_w: f64, viewport_h: f64) -> ExportSnapshotHandle {
+        let (tiles, camera, _, meta) = self.snapshot_for_save();
+        let viewport = [viewport_w, viewport_h].map(|v| if v.is_finite() && v > 0.0 { v } else { 0.0 });
+        ExportSnapshotHandle::new(Snapshot { tiles, camera, viewport, meta })
+    }
+
     /// Decodes file bytes and replaces the canvas with them. History starts blank; a rejected file changes nothing.
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         let ParsedDocument { canvas_id, camera, tiles, bookmarks, meta } = document::parse(bytes)?;
@@ -3213,6 +3228,28 @@ pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
         core.snapshot_for_save()
     };
     document::serialize(&tiles, &camera, &canvas_id, &bookmarks, &meta)
+}
+
+/// Takes the canvas and view for an export under the core lock; later edits do not change it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn export_snapshot(viewport_w: f64, viewport_h: f64) -> ExportSnapshotHandle {
+    core().lock().unwrap().export_snapshot(viewport_w, viewport_h)
+}
+
+/// What the Export sheet shows for a range and format: ink, deep ink and the image size.
+/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the core lock.
+pub fn export_survey(
+    snapshot: &ExportSnapshotHandle,
+    range: ExportRange,
+    format: ExportFormat,
+    png_cap_px: u32,
+) -> ExportSurvey {
+    export::export_survey_of(snapshot, range, format, png_cap_px)
+}
+
+/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the core lock.
+pub fn export_geometry(snapshot: &ExportSnapshotHandle, range: ExportRange, unit: ExportUnit) -> ExportGeometry {
+    export::export_geometry_of(snapshot, range, unit)
 }
 
 /// Decodes saved file bytes and makes them the current canvas, returning the canvas id.

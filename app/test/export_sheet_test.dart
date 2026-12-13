@@ -22,6 +22,10 @@ class _Host {
   String? Function(String suggested) place = (_) => null;
   Future<Uint8List> Function() bytes = () async => Uint8List.fromList([1, 2, 3]);
   String? openCanvasPath;
+  ExportSummary Function(ExportChoice choice) look =
+      (_) => const ExportSummary(hasInk: true, pngSize: (2360, 1640));
+
+  Future<ExportSummary> summary(ExportChoice choice) async => look(choice);
 
   Future<String?> pick(String suggested, ExportFormat format, {String? initialDirectory}) async {
     picks.add(suggested);
@@ -46,8 +50,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1180, 820),
     bool dark = false,
-    bool screenHasInk = true,
-    bool canvasHasInk = true,
+    bool hasInk = true,
     bool pages = false,
     ExportChoice initial = const ExportChoice(ExportFormat.png, ExportRange.screen),
     _Host? host,
@@ -56,6 +59,7 @@ void main() {
     ValueChanged<String>? onSavedDirectory,
   }) async {
     final h = host ?? _Host();
+    if (!hasInk) h.look = (_) => const ExportSummary(hasInk: false, pngSize: (2360, 1640));
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -68,9 +72,7 @@ void main() {
           canvasName: 'Diagram',
           pages: pages,
           initialChoice: initial,
-          pngSize: (2360, 1640),
-          screenHasInk: screenHasInk,
-          canvasHasInk: canvasHasInk,
+          summary: h.summary,
           start: h.start,
           pickLocation: h.pick,
           initialDirectory: initialDirectory,
@@ -87,6 +89,13 @@ void main() {
 
   Future<void> chooseFormat(WidgetTester tester, String label) async {
     await tester.tap(find.byKey(const ValueKey('export-format')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseRange(WidgetTester tester, String label) async {
+    await tester.tap(find.byKey(const ValueKey('export-range')));
     await tester.pumpAndSettle();
     await tester.tap(find.text(label).last);
     await tester.pumpAndSettle();
@@ -132,21 +141,118 @@ void main() {
     }
   }
 
-  testWidgets('offers only the formats and ranges that work today', (tester) async {
+  testWidgets('offers PNG, PDF and the Canvelis file, and All pages only on page canvases', (tester) async {
     await open(tester, pages: true);
     await tester.tap(find.byKey(const ValueKey('export-format')));
     await tester.pumpAndSettle();
     expect(find.text('Image (PNG)'), findsWidgets);
+    expect(find.text('PDF'), findsWidgets);
     expect(find.text('Canvelis file'), findsWidgets);
-    expect(find.text('PDF'), findsNothing);
     expect(find.text('SVG'), findsNothing);
     await tester.tap(find.text('Image (PNG)').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('export-range')));
     await tester.pumpAndSettle();
     expect(find.text('What’s on screen'), findsWidgets);
+    expect(find.text('All pages'), findsWidgets);
+    expect(find.text('Whole canvas'), findsWidgets);
+    await tester.tap(find.text('What’s on screen').last);
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    await open(tester, pages: false);
+    await tester.tap(find.byKey(const ValueKey('export-range')));
+    await tester.pumpAndSettle();
+    expect(find.text('Whole canvas'), findsWidgets);
     expect(find.text('All pages'), findsNothing);
-    expect(find.text('Whole canvas'), findsNothing);
+  });
+
+  testWidgets('a page canvas opens on PDF and All pages', (tester) async {
+    final host = await open(tester, pages: true, initial: ExportChoice.opening(pages: true));
+    expect(find.text('PDF'), findsOneWidget);
+    expect(find.text('All pages'), findsOneWidget);
+    expect(find.text('Diagram.pdf'), findsOneWidget, reason: 'no pixel size for a PDF');
+    expect(exportButton(tester).onPressed, isNotNull);
+    host.place = (_) => null;
+    await pressExport(tester);
+    expect(host.starts.single, const ExportChoice(ExportFormat.pdf, ExportRange.allPages));
+  });
+
+
+  const deepPdf = 'Some ink is too small to see in other apps. The Canvelis file keeps every detail.';
+  const deepPng = 'Small, deep ink may not show in an image. PDF, SVG or the Canvelis file keep more detail.';
+  const capped = 'The image is limited to 8,192 × 4,096 px on this device.';
+
+  _Host deepHost({bool limited = false}) => _Host()
+    ..look = (choice) => ExportSummary(
+      hasInk: true,
+      deepInk: 3,
+      pngSize: limited ? (8192, 4096) : (2360, 1640),
+      pngLimited: limited && choice.range != ExportRange.screen,
+    );
+
+  for (final size in _sizes) {
+    for (final dark in [false, true]) {
+      testWidgets('the deep ink note and its button fit ${size.width.toInt()} × ${size.height.toInt()} '
+          '${dark ? 'dark' : 'light'}', (tester) async {
+        await open(tester, size: size, dark: dark, host: deepHost(),
+          initial: const ExportChoice(ExportFormat.pdf, ExportRange.wholeCanvas));
+        expect(find.text(deepPdf), findsOneWidget);
+        final button = find.byKey(const ValueKey('export-use-canvelis'));
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(size.width));
+        expect(tester.getRect(find.byKey(const ValueKey('export-note'))).width,
+          lessThanOrEqualTo(tester.getRect(find.byType(ExportSheet)).width));
+
+        await chooseFormat(tester, 'Image (PNG)');
+        expect(find.text(deepPng), findsOneWidget);
+        expect(find.byKey(const ValueKey('export-use-canvelis')), findsNothing);
+      });
+    }
+  }
+
+  testWidgets('Use Canvelis file switches the format and the note goes away', (tester) async {
+    await open(tester, host: deepHost(), initial: const ExportChoice(ExportFormat.pdf, ExportRange.screen));
+    expect(find.text(deepPdf), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Some ink is too small')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('export-use-canvelis')));
+    await tester.pumpAndSettle();
+    expect(find.text('Canvelis file'), findsOneWidget);
+    expect(find.text(deepPdf), findsNothing);
+    expect(find.byKey(const ValueKey('export-range')), findsNothing);
+    expect(find.text('Diagram.cnvl'), findsOneWidget);
+  });
+
+  testWidgets('the screen image of deep ink says nothing; other ranges warn', (tester) async {
+    await open(tester, host: deepHost());
+    expect(find.byKey(const ValueKey('export-note')), findsNothing);
+    await chooseRange(tester, 'Whole canvas');
+    expect(find.text(deepPng), findsOneWidget);
+  });
+
+  testWidgets('a capped image says so with its size', (tester) async {
+    for (final size in _sizes) {
+      await open(tester, size: size, host: deepHost(limited: true),
+        initial: const ExportChoice(ExportFormat.png, ExportRange.wholeCanvas));
+      expect(find.text(capped), findsOneWidget);
+      expect(find.text('Diagram.png · 8,192 × 4,096 px'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('the file line waits for the survey and follows each choice', (tester) async {
+    final asked = <ExportChoice>[];
+    final host = _Host()
+      ..look = (choice) {
+        asked.add(choice);
+        return ExportSummary(hasInk: true, pngSize: choice.range == ExportRange.screen ? (2360, 1640) : (4000, 3000));
+      };
+    await open(tester, host: host);
+    expect(find.text('Diagram.png · 2,360 × 1,640 px'), findsOneWidget);
+    await chooseRange(tester, 'Whole canvas');
+    expect(find.text('Diagram.png · 4,000 × 3,000 px'), findsOneWidget);
+    expect(asked.last, const ExportChoice(ExportFormat.png, ExportRange.wholeCanvas));
   });
 
   testWidgets('Canvelis file shows no range and no pixel size', (tester) async {
@@ -157,7 +263,7 @@ void main() {
   });
 
   testWidgets('an empty screen says so and cannot be exported', (tester) async {
-    await open(tester, screenHasInk: false, canvasHasInk: false);
+    await open(tester, hasInk: false);
     expect(find.text('Nothing to export here yet'), findsOneWidget);
     expect(exportButton(tester).onPressed, isNull);
     await chooseFormat(tester, 'Canvelis file');
@@ -165,8 +271,11 @@ void main() {
   });
 
   testWidgets('a Canvelis file of a page canvas with no ink still exports its pages', (tester) async {
-    await open(tester, pages: true, screenHasInk: false, canvasHasInk: false);
+    await open(tester, pages: true, hasInk: false);
     expect(find.text('Nothing to export here yet'), findsOneWidget);
+    await chooseRange(tester, 'All pages');
+    expect(find.text('Nothing to export here yet'), findsNothing, reason: 'empty pages still export');
+    expect(exportButton(tester).onPressed, isNotNull);
     await chooseFormat(tester, 'Canvelis file');
     expect(find.text('Nothing to export here yet'), findsNothing);
     expect(exportButton(tester).onPressed, isNotNull);

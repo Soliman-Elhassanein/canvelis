@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:canvelis/export/export_choice.dart';
@@ -45,12 +46,33 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Future<void> open(WidgetTester tester, {DeviceSettings? initialSettings}) async {
+  Future<void> survey(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+  }
+
+  Future<void> open(WidgetTester tester, {int pages = 0, DeviceSettings? initialSettings}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const SizedBox.shrink());
     core.loadScene(seed: BigInt.zero, strokes: 0);
+    if (pages > 0) {
+      core.newConfiguredCanvas(config: core.NewCanvasConfig(
+        spaceKind: core.SpaceKind.pages,
+        pageWidthMm: 210,
+        pageHeightMm: 297,
+        infiniteZoom: false,
+        defaultPaper: PaperPalette.defaultPaperSpec,
+        cover: PaperPalette.noCover,
+        assets: const [],
+      ));
+      for (var i = 1; i < pages; i++) {
+        core.addPage(afterActive: true);
+      }
+    }
     canvasPath = '${root.path}/Notes.cnvl';
     original = await tester.runAsync(() => core.saveDocument(canvasId: LocalStore.newCanvasId())) as Uint8List;
     File(canvasPath).writeAsBytesSync(original);
@@ -74,6 +96,10 @@ void main() {
       ),
     ));
     await tester.pump();
+    if (pages > 0) {
+      core.jumpToPage(index: 0, fitMode: 1);
+      await tester.pump();
+    }
   }
 
   Future<void> path(WidgetTester tester, List<Offset> points) async {
@@ -99,6 +125,7 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await survey(tester);
   }
 
   Future<void> chooseCanvelisFile(WidgetTester tester) async {
@@ -108,6 +135,37 @@ void main() {
     await tester.tap(find.text('Canvelis file').last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await survey(tester);
+  }
+
+  Future<void> choose(WidgetTester tester, String row, String label) async {
+    await tester.tap(find.byKey(ValueKey('export-$row')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text(label).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await survey(tester);
+  }
+
+  Future<(int, int, ByteData)> decode(WidgetTester tester, String path) async => (await tester.runAsync(() async {
+    final codec = await ui.instantiateImageCodec(File(path).readAsBytesSync());
+    final image = (await codec.getNextFrame()).image;
+    final data = (await image.toByteData())!;
+    return (image.width, image.height, data);
+  }))!;
+
+  int pixelAt((int, int, ByteData) image, int x, int y) {
+    final (width, _, rgba) = image;
+    final i = (y * width + x) * 4;
+    return rgba.getUint8(i) << 16 | rgba.getUint8(i + 1) << 8 | rgba.getUint8(i + 2);
+  }
+
+  Future<void> exportTo(WidgetTester tester, String name) async {
+    place = (_) => '${root.path}/$name';
+    await tester.tap(find.byKey(const ValueKey('export-button')));
+    await finish(tester);
+    expect(find.text('Exported $name'), findsOneWidget);
   }
 
   testWidgets('What’s on screen saves the canvas at twice its size without any controls', (tester) async {
@@ -194,6 +252,117 @@ void main() {
     expect(copyId, isNot(originalId), reason: 'the copy has its own canvas ID');
     expect(core.minimapSnapshot(aspect: 1).strokes.length, before, reason: 'the copy holds every stroke');
     expect(before, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a page canvas exports every page as a PDF the size of the paper', (tester) async {
+    await open(tester, pages: 2);
+    await path(tester, [const Offset(550, 400), const Offset(590, 430), const Offset(630, 400)]);
+    await openSheet(tester);
+    expect(find.text('PDF'), findsOneWidget, reason: 'page canvases open on PDF');
+    expect(find.text('All pages'), findsOneWidget);
+    expect(find.text('Notes.pdf'), findsOneWidget);
+    await exportTo(tester, 'Notes.pdf');
+    expect(saved?.exportFormat, ExportFormat.pdf);
+    expect(saved?.exportRange, ExportRange.allPages);
+
+    final text = String.fromCharCodes(File('${root.path}/Notes.pdf').readAsBytesSync());
+    expect(text, startsWith('%PDF-1.4'));
+    expect(text, endsWith('%%EOF\n'));
+    expect(RegExp(r'/MediaBox \[0 0 595.276 841.89\]').allMatches(text).length, 2);
+    expect(text, contains('/Count 2'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the screen of a page canvas has a white desk, page edges and no shadows in a dark theme',
+      (tester) async {
+    await open(tester, pages: 1);
+    await path(tester, [const Offset(550, 400), const Offset(590, 430), const Offset(630, 400)]);
+    await openSheet(tester);
+    await choose(tester, 'format', 'Image (PNG)');
+    await choose(tester, 'range', 'What’s on screen');
+    expect(find.text('Notes.png · 2,360 × 1,640 px'), findsOneWidget);
+    await exportTo(tester, 'Screen.png');
+
+    final image = await decode(tester, '${root.path}/Screen.png');
+    final (width, height, _) = image;
+    expect((width, height), (2360, 1640));
+    expect(pixelAt(image, 4, 4), 0xFFFFFF, reason: 'the desk is plain white, not the dark theme desk');
+    final x = width ~/ 2;
+    var edge = -1;
+    for (var y = height - 1; y > 0; y--) {
+      if (pixelAt(image, x, y) != 0xFFFFFF) {
+        edge = y;
+        break;
+      }
+    }
+    expect(edge, greaterThan(height ~/ 2), reason: 'the page edge shows on white');
+    final below = pixelAt(image, x, edge);
+    expect(below & 0xFF, greaterThan((below >> 16) + 4),
+        reason: 'the lowest mark is the blue-gray page edge, not a gray shadow');
+    for (var y = edge + 1; y < math.min(edge + 8, height); y++) {
+      expect(pixelAt(image, x, y), 0xFFFFFF, reason: 'no shadow under the page');
+    }
+    var inked = 0;
+    for (var y = 780; y < 880; y++) {
+      for (var xx = 1080; xx < 1280; xx++) {
+        if (pixelAt(image, xx, y) == 0x202020) inked++;
+      }
+    }
+    expect(inked, greaterThan(100));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('All pages as an image stacks the pages on white at the surveyed size', (tester) async {
+    await open(tester, pages: 2);
+    await path(tester, [const Offset(550, 400), const Offset(590, 430), const Offset(630, 400)]);
+    await openSheet(tester);
+    await choose(tester, 'format', 'Image (PNG)');
+    final line = tester.widget<Text>(find.textContaining('Notes.png · ')).data!;
+    final size = RegExp(r'([\d,]+) × ([\d,]+) px').firstMatch(line)!;
+    final expected = (int.parse(size.group(1)!.replaceAll(',', '')), int.parse(size.group(2)!.replaceAll(',', '')));
+    await exportTo(tester, 'Pages.png');
+    final image = await decode(tester, '${root.path}/Pages.png');
+    expect((image.$1, image.$2), expected);
+    expect(image.$2, greaterThan(image.$1 * 2), reason: 'two A4 pages one above the other');
+    var inked = 0;
+    for (var y = 0; y < image.$2 ~/ 2; y++) {
+      for (var x = 0; x < image.$1; x += 2) {
+        if (pixelAt(image, x, y) == 0x202020) inked++;
+      }
+    }
+    expect(inked, greaterThan(20), reason: 'the ink is on the first page');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Whole canvas as an image frames every stroke with a margin', (tester) async {
+    await open(tester);
+    await path(tester, [const Offset(300, 200), const Offset(400, 220)]);
+    await path(tester, [const Offset(800, 600), const Offset(900, 650)]);
+    await openSheet(tester);
+    await choose(tester, 'range', 'Whole canvas');
+    expect(find.byKey(const ValueKey('export-note')), findsNothing);
+    await exportTo(tester, 'Whole.png');
+    final image = await decode(tester, '${root.path}/Whole.png');
+    final (width, height, _) = image;
+    final paper = pixelAt(image, 2, 2);
+    var top = height, bottom = 0, left = width, right = 0;
+    for (var y = 0; y < height; y += 2) {
+      for (var x = 0; x < width; x += 2) {
+        if (pixelAt(image, x, y) == 0x202020) {
+          top = math.min(top, y);
+          bottom = math.max(bottom, y);
+          left = math.min(left, x);
+          right = math.max(right, x);
+        }
+      }
+    }
+    expect(paper, isNot(0x202020));
+    expect(left, greaterThan(20));
+    expect(top, greaterThan(20));
+    expect(width - right, greaterThan(20));
+    expect(height - bottom, greaterThan(20));
+    expect(right - left, greaterThan(width * 0.8), reason: 'the ink fills the frame but for the margin');
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 

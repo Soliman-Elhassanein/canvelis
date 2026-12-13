@@ -1,0 +1,512 @@
+import 'dart:convert';
+import 'dart:io' show ZLibCodec;
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
+
+import '../canvas.dart' show highlighterInk;
+import '../screens/paper_painter.dart';
+import '../settings.dart' show HighlighterOverlap;
+import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
+import '../src/rust/export.dart';
+
+/// A page background image for a PDF: JPEG bytes passed through as they are, or straight
+/// (not premultiplied) RGBA pixels.
+class PdfImage {
+  const PdfImage.jpeg(this.bytes, this.width, this.height, {required this.components}) : rgba = false;
+  const PdfImage.rgba(this.bytes, this.width, this.height) : rgba = true, components = 4;
+
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final bool rgba;
+  final int components;
+}
+
+/// The color channels of a baseline or progressive JPEG, or null when they cannot be read.
+int? jpegComponents(Uint8List bytes) {
+  if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+  var i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] != 0xFF) return null;
+    final marker = bytes[i + 1];
+    if (marker == 0xFF) {
+      i++;
+      continue;
+    }
+    final length = (bytes[i + 2] << 8) | bytes[i + 3];
+    final frame = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
+    if (frame) return bytes[i + 9];
+    i += 2 + length;
+  }
+  return null;
+}
+
+/// Whether a JPEG can go into a PDF untouched: gray or RGB.
+bool jpegFitsPdf(Uint8List bytes) => switch (jpegComponents(bytes)) { 1 || 3 => true, _ => false };
+
+/// Writes [geometry] as a PDF: one PDF page per export page, sized in points. Paper and ink are
+/// vector paths; each stroke run is one path of its triangles filled with the nonzero rule.
+/// [images] holds the background images by asset id.
+Uint8List writePdf(
+  ExportGeometry geometry, {
+  required HighlighterOverlap overlap,
+  Map<int, PdfImage> images = const {},
+}) {
+  final file = _PdfFile();
+  final catalog = file.reserve();
+  final pages = file.reserve();
+  final imageRefs = {for (final entry in images.entries) entry.key: file.image(entry.value)};
+  final kids = [
+    for (final page in geometry.pages)
+      _PageWriter(file, page, geometry.unitPerPx, overlap, images, imageRefs).write(pages),
+  ];
+  file.set(pages, '<< /Type /Pages /Kids [${kids.map((id) => '$id 0 R').join(' ')}] /Count ${kids.length} >>');
+  file.set(catalog, '<< /Type /Catalog /Pages $pages 0 R >>');
+  final info = file.add('<< /Producer (Canvelis) >>');
+  return file.finish(catalog, info);
+}
+
+class _PdfFile {
+  final _objects = <Uint8List?>[];
+
+  int reserve() {
+    _objects.add(null);
+    return _objects.length;
+  }
+
+  void set(int id, String body) => _objects[id - 1] = latin1.encode(body);
+
+  int add(String body) {
+    final id = reserve();
+    set(id, body);
+    return id;
+  }
+
+  int stream(String entries, Uint8List data, {bool compress = true, int? id}) {
+    final bytes = compress ? Uint8List.fromList(ZLibCodec(level: 6).encode(data)) : data;
+    final filter = compress ? ' /Filter /FlateDecode' : '';
+    final head = latin1.encode('<< $entries /Length ${bytes.length}$filter >>\nstream\n');
+    final body = BytesBuilder(copy: false)
+      ..add(head)
+      ..add(bytes)
+      ..add(latin1.encode('\nendstream'));
+    final target = id ?? reserve();
+    _objects[target - 1] = body.takeBytes();
+    return target;
+  }
+
+  int image(PdfImage image) {
+    final size = '/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /BitsPerComponent 8';
+    if (!image.rgba) {
+      final space = image.components == 1 ? '/DeviceGray' : '/DeviceRGB';
+      return stream('$size /ColorSpace $space /Filter /DCTDecode', image.bytes, compress: false);
+    }
+    final pixels = image.width * image.height;
+    final rgb = Uint8List(pixels * 3);
+    final alpha = Uint8List(pixels);
+    var opaque = true;
+    for (var p = 0; p < pixels; p++) {
+      rgb[p * 3] = image.bytes[p * 4];
+      rgb[p * 3 + 1] = image.bytes[p * 4 + 1];
+      rgb[p * 3 + 2] = image.bytes[p * 4 + 2];
+      alpha[p] = image.bytes[p * 4 + 3];
+      if (alpha[p] != 255) opaque = false;
+    }
+    final mask = opaque
+        ? ''
+        : ' /SMask ${stream('/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} '
+            '/BitsPerComponent 8 /ColorSpace /DeviceGray', alpha)} 0 R';
+    return stream('$size /ColorSpace /DeviceRGB$mask', rgb);
+  }
+
+  Uint8List finish(int root, int info) {
+    final out = BytesBuilder(copy: false);
+    final offsets = <int>[];
+    out.add(latin1.encode('%PDF-1.4\n%âãÏÓ\n'));
+    for (var i = 0; i < _objects.length; i++) {
+      offsets.add(out.length);
+      out
+        ..add(latin1.encode('${i + 1} 0 obj\n'))
+        ..add(_objects[i] ?? latin1.encode('null'))
+        ..add(latin1.encode('\nendobj\n'));
+    }
+    final xref = out.length;
+    final table = StringBuffer('xref\n0 ${_objects.length + 1}\n0000000000 65535 f \n');
+    for (final offset in offsets) {
+      table.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+    }
+    table.write('trailer\n<< /Size ${_objects.length + 1} /Root $root 0 R /Info $info 0 R >>\n');
+    table.write('startxref\n$xref\n%%EOF\n');
+    out.add(latin1.encode(table.toString()));
+    return out.takeBytes();
+  }
+}
+
+/// One PDF page. Each drawn item has its own entry point: [_desk], [_infinitePaper],
+/// [_overflow], [_sheet] and [_stroke].
+class _PageWriter {
+  _PageWriter(this.file, this.page, this.unitPerPx, this.overlap, this.images, this.imageRefs);
+
+  final _PdfFile file;
+  final ExportPage page;
+  final double unitPerPx;
+  final HighlighterOverlap overlap;
+  final Map<int, PdfImage> images;
+  final Map<int, int> imageRefs;
+  final _states = <String, String>{};
+  final _xobjects = <String, int>{};
+
+  int write(int parent) {
+    final ops = _Ops()..raw('1 0 0 -1 0 ${_n(page.height)} cm\n');
+    if (page.desk case final color?) _desk(ops, color);
+    if (page.infinitePaper case final paper?) _infinitePaper(ops, paper);
+    _overflow(ops);
+    for (var i = 0; i < page.sheets.length; i++) {
+      _sheet(ops, i);
+    }
+    for (final run in page.strokes) {
+      if (run.sheet == null) _stroke(ops, run, darkPaper: _darkPaper(null));
+    }
+    final resources = _resources();
+    final content = file.stream('', ops.bytes());
+    return file.add('<< /Type /Page /Parent $parent 0 R /MediaBox [0 0 ${_n(page.width)} ${_n(page.height)}] '
+        '/Resources $resources /Contents $content 0 R >>');
+  }
+
+  String _resources() {
+    final states = _states.entries.map((e) => '/${e.value} ${e.key}').join(' ');
+    final objects = _xobjects.entries.map((e) => '/${e.key} ${e.value} 0 R').join(' ');
+    return '<< /ExtGState << $states >> /XObject << $objects >> >>';
+  }
+
+  String _state({double fill = 1, double line = 1, String blend = 'Normal'}) {
+    final key = '<< /Type /ExtGState /ca ${_n(fill)} /CA ${_n(line)} /BM /$blend >>';
+    return _states.putIfAbsent(key, () => 'G${_states.length}');
+  }
+
+  bool _darkPaper(int? sheet) {
+    final paper = sheet == null ? page.infinitePaper?.paper : page.sheets[sheet].paper;
+    return paper != null && isDarkPaper(paper.paperColor);
+  }
+
+  void _desk(_Ops ops, int color) {
+    ops
+      ..fill(color)
+      ..raw('0 0 ${_n(page.width)} ${_n(page.height)} re f\n');
+  }
+
+  void _infinitePaper(_Ops ops, ExportInfinitePaper paper) {
+    final canvas = _PdfCanvas(ops, _state, ui.Rect.fromLTWH(0, 0, page.width, page.height))
+      ..save()
+      ..scale(unitPerPx);
+    paintInfinitePaper(
+      canvas,
+      ui.Size(page.width / unitPerPx, page.height / unitPerPx),
+      paper.paper,
+      paper.pattern,
+    );
+    canvas.restore();
+  }
+
+  /// Ink that runs off its page, faint as on screen, under every sheet.
+  void _overflow(_Ops ops) {
+    final runs = page.strokes.where((run) => run.overflow && run.sheet != null).toList();
+    if (runs.isEmpty) return;
+    final form = _Ops();
+    for (final run in runs) {
+      _stroke(form, run, darkPaper: _darkPaper(run.sheet), clip: false);
+    }
+    final id = file.reserve();
+    final name = 'Fx${_xobjects.length}';
+    _xobjects[name] = id;
+    ops.raw('q /${_state(fill: 0.32, line: 0.32)} gs /$name Do Q\n');
+    file.stream(
+      '/Type /XObject /Subtype /Form /BBox [0 0 ${_n(page.width)} ${_n(page.height)}] '
+      '/Group << /S /Transparency >> /Resources ${_resources()}',
+      form.bytes(),
+      id: id,
+    );
+  }
+
+  void _sheet(_Ops ops, int index) {
+    final sheet = page.sheets[index];
+    final rect = ui.Rect.fromLTRB(sheet.left, sheet.top, sheet.right, sheet.bottom);
+    final pageRect = ui.Rect.fromLTWH(0, 0, page.width, page.height);
+    final visible = rect.intersect(pageRect);
+    if (visible.isEmpty) return;
+    final dark = isDarkPaper(sheet.paper.paperColor);
+    ops
+      ..raw('q\n')
+      ..rect(visible)
+      ..raw('W n\n');
+    final px = ui.Rect.fromLTRB(rect.left / unitPerPx, rect.top / unitPerPx, rect.right / unitPerPx,
+        rect.bottom / unitPerPx);
+    final canvas = _PdfCanvas(ops, _state, visible)
+      ..save()
+      ..scale(unitPerPx);
+    paintPagePaper(
+      canvas,
+      px,
+      sheet.paper,
+      pageWidthMm: sheet.widthMm,
+      pageHeightMm: sheet.heightMm,
+      cullRect: ui.Rect.fromLTWH(0, 0, page.width / unitPerPx, page.height / unitPerPx),
+    );
+    canvas.restore();
+    _image(ops, sheet.paper, rect, visible);
+    for (final run in page.strokes) {
+      if (run.sheet == index) _stroke(ops, run, darkPaper: dark, clip: false);
+    }
+    ops.raw('Q\n');
+    if (sheet.edge) {
+      ops
+        ..stroke(pageEdgeColor(darkPaper: dark).toARGB32())
+        ..raw('${_n(unitPerPx)} w\n')
+        ..rect(rect.intersect(pageRect.inflate(unitPerPx)))
+        ..raw('S\n');
+    }
+  }
+
+  void _image(_Ops ops, PaperSpecOut paper, ui.Rect rect, ui.Rect visible) {
+    final id = paper.imageAssetId;
+    if (paper.pattern != PaperPattern.customImage || id == null) return;
+    final image = images[id];
+    final ref = imageRefs[id];
+    if (image == null || ref == null) return;
+    final size = ui.Size(image.width.toDouble(), image.height.toDouble());
+    final fitted = applyBoxFit(paper.imageCoverFit ? BoxFit.cover : BoxFit.contain, size, rect.size);
+    final source = Alignment.center.inscribe(fitted.source, ui.Offset.zero & size);
+    final target = Alignment.center.inscribe(fitted.destination, rect);
+    if (source.isEmpty || target.isEmpty) return;
+    final k = target.width / source.width;
+    final whole = ui.Rect.fromLTWH(target.left - source.left * k, target.top - source.top * k,
+        size.width * k, size.height * k);
+    final name = 'Im$id';
+    _xobjects[name] = ref;
+    ops
+      ..raw('q\n')
+      ..rect(target.intersect(visible))
+      ..raw('W n\n${_n(whole.width)} 0 0 ${_n(-whole.height)} ${_n(whole.left)} ${_n(whole.bottom)} cm /$name Do Q\n');
+  }
+
+  /// One stroke run as one filled path of its triangles, all turned the same way.
+  void _stroke(_Ops ops, ExportStroke run, {required bool darkPaper, bool clip = true}) {
+    final mesh = page.mesh;
+    final sheet = clip && run.sheet != null ? page.sheets[run.sheet!] : null;
+    ops.raw('q\n');
+    if (sheet != null) {
+      ops
+        ..rect(ui.Rect.fromLTRB(sheet.left, sheet.top, sheet.right, sheet.bottom))
+        ..raw('W n\n');
+    }
+    if (!run.highlighter) {
+      ops
+        ..fill(run.color)
+        ..raw('/${_state(fill: (run.color >>> 24) / 255)} gs\n');
+    } else if (darkPaper) {
+      ops
+        ..fill(run.color)
+        ..raw('/${_state(fill: (overlap == HighlighterOverlap.blend ? 96 : 112) / 255)} gs\n');
+    } else {
+      ops
+        ..fill(highlighterInk(run.color).toARGB32())
+        ..raw('/${_state(blend: overlap == HighlighterOverlap.blend ? 'Darken' : 'Multiply')} gs\n');
+    }
+    final v = mesh.vertices;
+    final end = run.indexStart + run.indexCount;
+    for (var i = run.indexStart; i + 2 < end; i += 3) {
+      final a = mesh.indices[i] * 2, b = mesh.indices[i + 1] * 2, c = mesh.indices[i + 2] * 2;
+      final cross = (v[b] - v[a]) * (v[c + 1] - v[a + 1]) - (v[b + 1] - v[a + 1]) * (v[c] - v[a]);
+      if (cross == 0 || !cross.isFinite) continue;
+      final (p, q) = cross > 0 ? (b, c) : (c, b);
+      ops
+        ..point(v[a], v[a + 1], 'm')
+        ..point(v[p], v[p + 1], 'l')
+        ..point(v[q], v[q + 1], 'l')
+        ..raw('h\n');
+    }
+    ops.raw('f\nQ\n');
+  }
+}
+
+/// Content stream text with numbers to three decimals.
+class _Ops {
+  final _text = StringBuffer();
+
+  void raw(String text) => _text.write(text);
+
+  void point(double x, double y, String op) {
+    _text
+      ..write(_n(x))
+      ..write(' ')
+      ..write(_n(y))
+      ..write(' ')
+      ..write(op)
+      ..write('\n');
+  }
+
+  void rect(ui.Rect r) => raw('${_n(r.left)} ${_n(r.top)} ${_n(r.width)} ${_n(r.height)} re\n');
+
+  void fill(int argb) => raw('${_rgb(argb)} rg\n');
+
+  void stroke(int argb) => raw('${_rgb(argb)} RG\n');
+
+  Uint8List bytes() => latin1.encode(_text.toString());
+}
+
+String _rgb(int argb) =>
+    [16, 8, 0].map((shift) => _n(((argb >> shift) & 0xFF) / 255)).join(' ');
+
+/// A number with at most three decimals and no trailing zeros.
+String _n(double value) {
+  if (!value.isFinite) return '0';
+  final thousandths = (value * 1000).round();
+  if (thousandths == 0) return '0';
+  final sign = thousandths < 0 ? '-' : '';
+  final magnitude = thousandths.abs();
+  final whole = magnitude ~/ 1000;
+  final fraction = magnitude % 1000;
+  if (fraction == 0) return '$sign$whole';
+  var digits = fraction.toString().padLeft(3, '0');
+  while (digits.endsWith('0')) {
+    digits = digits.substring(0, digits.length - 1);
+  }
+  return '$sign$whole.$digits';
+}
+
+/// Lets the screen's paper painter draw into a PDF content stream. It takes the calls paper
+/// painting makes (rectangles, lines, dots, clips, scale and translate) and cuts each to the
+/// current clip so no far-off coordinates reach the file.
+class _PdfCanvas implements ui.Canvas {
+  _PdfCanvas(this._ops, this._state, ui.Rect clip) : _clip = clip;
+
+  final _Ops _ops;
+  final String Function({double fill, double line, String blend}) _state;
+  ui.Rect _clip;
+  double _k = 1;
+  double _dx = 0;
+  double _dy = 0;
+  final _stack = <(double, double, double, ui.Rect)>[];
+
+  ui.Offset _map(ui.Offset p) => ui.Offset(p.dx * _k + _dx, p.dy * _k + _dy);
+
+  ui.Rect _mapRect(ui.Rect r) => ui.Rect.fromPoints(_map(r.topLeft), _map(r.bottomRight));
+
+  void _paint(ui.Paint paint, {required bool stroke}) {
+    final argb = paint.color.toARGB32();
+    stroke ? _ops.stroke(argb) : _ops.fill(argb);
+    final alpha = paint.color.a;
+    _ops.raw('/${alpha < 1 ? _state(fill: alpha, line: alpha) : _state()} gs\n');
+    if (stroke) _ops.raw('${_n(math.max(paint.strokeWidth, 0) * _k)} w\n');
+  }
+
+  @override
+  void save() {
+    _stack.add((_k, _dx, _dy, _clip));
+    _ops.raw('q\n');
+  }
+
+  @override
+  void restore() {
+    if (_stack.isEmpty) return;
+    final (k, dx, dy, clip) = _stack.removeLast();
+    _k = k;
+    _dx = dx;
+    _dy = dy;
+    _clip = clip;
+    _ops.raw('Q\n');
+  }
+
+  @override
+  void translate(double dx, double dy) {
+    _dx += dx * _k;
+    _dy += dy * _k;
+  }
+
+  @override
+  void scale(double sx, [double? sy]) {
+    assert(sy == null || sy == sx, 'paper is only scaled evenly');
+    _k *= sx;
+  }
+
+  @override
+  void clipRect(ui.Rect rect, {ui.ClipOp clipOp = ui.ClipOp.intersect, bool doAntiAlias = true}) {
+    _clip = _clip.intersect(_mapRect(rect));
+    if (_clip.isEmpty) _clip = ui.Rect.zero;
+    _ops
+      ..rect(_clip)
+      ..raw('W n\n');
+  }
+
+  @override
+  void drawRect(ui.Rect rect, ui.Paint paint) {
+    final stroke = paint.style == ui.PaintingStyle.stroke;
+    final r = _mapRect(rect);
+    final shown = stroke ? r : r.intersect(_clip);
+    if (!shown.overlaps(_clip.inflate(1)) || shown.width < 0 || shown.height < 0) return;
+    _paint(paint, stroke: stroke);
+    _ops
+      ..rect(shown)
+      ..raw(stroke ? 'S\n' : 'f\n');
+  }
+
+  @override
+  void drawLine(ui.Offset p1, ui.Offset p2, ui.Paint paint) {
+    final cut = _cutLine(_map(p1), _map(p2), _clip.inflate(paint.strokeWidth * _k));
+    if (cut == null) return;
+    _paint(paint, stroke: true);
+    _ops
+      ..raw(paint.strokeCap == ui.StrokeCap.round ? '1 J\n' : '0 J\n')
+      ..point(cut.$1.dx, cut.$1.dy, 'm')
+      ..point(cut.$2.dx, cut.$2.dy, 'l')
+      ..raw('S\n');
+  }
+
+  @override
+  void drawPoints(ui.PointMode pointMode, List<ui.Offset> points, ui.Paint paint) {
+    final reach = _clip.inflate(paint.strokeWidth * _k);
+    final shown = [for (final p in points.map(_map)) if (reach.contains(p)) p];
+    if (shown.isEmpty) return;
+    _paint(paint, stroke: true);
+    _ops.raw('1 J\n');
+    for (final p in shown) {
+      _ops
+        ..point(p.dx, p.dy, 'm')
+        ..point(p.dx, p.dy, 'l');
+    }
+    _ops.raw('S\n');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('Paper painting into a PDF does not support ${invocation.memberName}');
+}
+
+/// The part of the segment a–b inside [box], or null when none of it is.
+(ui.Offset, ui.Offset)? _cutLine(ui.Offset a, ui.Offset b, ui.Rect box) {
+  var t0 = 0.0, t1 = 1.0;
+  final d = b - a;
+  for (final (p, q) in [
+    (-d.dx, a.dx - box.left),
+    (d.dx, box.right - a.dx),
+    (-d.dy, a.dy - box.top),
+    (d.dy, box.bottom - a.dy),
+  ]) {
+    if (p == 0) {
+      if (q < 0) return null;
+      continue;
+    }
+    final t = q / p;
+    if (p < 0) {
+      if (t > t1) return null;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return null;
+      if (t < t1) t1 = t;
+    }
+  }
+  return (a + d * t0, a + d * t1);
+}

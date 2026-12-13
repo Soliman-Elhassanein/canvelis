@@ -170,6 +170,10 @@ void main() {
       await tester.tap(exportBtn);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      }
       await tester.tap(find.byKey(const ValueKey('export-button')));
       for (var i = 0; i < 30; i++) {
         await tester.pump();
