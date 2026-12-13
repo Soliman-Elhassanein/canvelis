@@ -443,6 +443,10 @@ class _PageRowTile extends StatelessWidget {
           PopupMenuButton<_PageMenuAction>(
             key: ValueKey('page-menu-${page.pageNumber - 1}'),
             tooltip: 'Page ${page.pageNumber} actions',
+            popUpAnimationStyle: const AnimationStyle(
+              curve: Curves.easeInOutCubic,
+              reverseCurve: Curves.easeInOutCubic,
+            ),
             color: BrandTokens.of(context).surface,
             surfaceTintColor: Colors.transparent,
             style: IconButton.styleFrom(
