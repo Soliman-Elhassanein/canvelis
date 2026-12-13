@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,12 +14,15 @@ import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import androidx.graphics.surface.SurfaceControlCompat
 import androidx.input.motionprediction.MotionEventPredictor
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executor
@@ -32,6 +36,7 @@ class MainActivity : FlutterActivity() {
     )
 
     private lateinit var channel: MethodChannel
+    private var cursorChannel: MethodChannel? = null
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
     private var predictor: MotionEventPredictor? = null
@@ -132,6 +137,68 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        cursorChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/cursor")
+        cursorChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setImageCursor" -> result.success(applyImageCursor(call.arguments))
+                "resetCursor" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        findFlutterView(window?.decorView)?.pointerIcon = null
+                        if (::surface.isInitialized) surface.pointerIcon = null
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun findFlutterView(root: View?): FlutterView? {
+        if (root is FlutterView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findFlutterView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun applyImageCursor(arguments: Any?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val map = arguments as? Map<*, *> ?: return false
+        val bytes = map["bytes"] as? ByteArray ?: return false
+        val width = (map["width"] as? Number)?.toInt() ?: return false
+        val height = (map["height"] as? Number)?.toInt() ?: return false
+        val hotX = (map["hotX"] as? Number)?.toDouble() ?: return false
+        val hotY = (map["hotY"] as? Number)?.toDouble() ?: return false
+        val scale = (map["scale"] as? Number)?.toDouble() ?: return false
+        if (width !in 1..256 || height !in 1..256) return false
+        val pixelCount = width * height
+        if (bytes.size != pixelCount * 4) return false
+        if (!hotX.isFinite() || !hotY.isFinite() || !scale.isFinite() || scale !in 1.0..8.0) {
+            return false
+        }
+
+        val flutterView = findFlutterView(window?.decorView)
+        if (flutterView == null && !::surface.isInitialized) return false
+
+        val pixels = IntArray(pixelCount)
+        for (i in 0 until pixelCount) {
+            val base = i * 4
+            val r = bytes[base].toInt() and 0xFF
+            val g = bytes[base + 1].toInt() and 0xFF
+            val b = bytes[base + 2].toInt() and 0xFF
+            val a = bytes[base + 3].toInt() and 0xFF
+            pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+        val hotXPx = (hotX * scale).toFloat().coerceIn(0f, (width - 1).toFloat())
+        val hotYPx = (hotY * scale).toFloat().coerceIn(0f, (height - 1).toFloat())
+        val icon = PointerIcon.create(bitmap, hotXPx, hotYPx)
+        flutterView?.pointerIcon = icon
+        if (::surface.isInitialized) surface.pointerIcon = icon
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -331,6 +398,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         renderer?.release(cancelPending = true)
         renderer = null
+        cursorChannel?.setMethodCallHandler(null)
+        cursorChannel = null
         channel.setMethodCallHandler(null)
         super.onDestroy()
     }

@@ -110,10 +110,17 @@ class _CanvasImageCursorSession extends MouseCursorSession {
 
   bool _disposed = false;
 
+  static bool get _platformSupportsNativeCursor =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
   @override
   Future<void> activate() async {
     final token = ++NativeCanvasCursor._generation;
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux || NativeCanvasCursor._supported == false) {
+    if (!_platformSupportsNativeCursor || NativeCanvasCursor._supported == false) {
       NativeCanvasCursor.fallbackActive.value = true;
       await _hideSystemCursor();
       return;

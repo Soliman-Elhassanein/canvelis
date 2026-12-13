@@ -63,6 +63,10 @@ void main() {
   ]) {
     testWidgets('$label: cursors track brush, selection modes, hand drag, pan, chrome, and touch',
         (tester) async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(canvasCursorChannel.name, (_) async => null);
+      addTearDown(() => messenger.setMockMessageHandler(canvasCursorChannel.name, null));
+
       await open(tester, size);
       const settings = DeviceSettings();
       final hoverAt = Offset(size.width * 0.5, size.height * 0.45);
@@ -245,9 +249,15 @@ void main() {
       expect(hasContrastPixels(bytes), isTrue);
     }
     expect(calls.where((c) => c.$1 == 'resetCursor'), isNotEmpty);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  },
+      variant: TargetPlatformVariant({
+        TargetPlatform.linux,
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.android,
+      }));
 
-  testWidgets('Linux falls back to RepaintBoundary software cursor if channel throws MissingPluginException',
+  testWidgets('native platforms fall back to RepaintBoundary software cursor on MissingPluginException',
       (tester) async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMessageHandler(canvasCursorChannel.name, (_) async => null);
@@ -267,7 +277,69 @@ void main() {
       find.descendant(of: find.byType(BrushCursorOverlay), matching: find.byType(RepaintBoundary)),
       findsOneWidget,
     );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  },
+      variant: TargetPlatformVariant({
+        TargetPlatform.linux,
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.android,
+      }));
+
+  testWidgets('native platforms fall back to RepaintBoundary software cursor when channel returns false',
+      (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(canvasCursorChannel, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(canvasCursorChannel, null));
+
+    const size = Size(1440, 900);
+    await open(tester, size);
+    final hoverAt = Offset(size.width * 0.5, size.height * 0.45);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    await mouse.moveTo(hoverAt);
+    await tester.pump();
+    expect(NativeCanvasCursor.fallbackActive.value, isTrue);
+    expect(
+      find.descendant(of: find.byType(BrushCursorOverlay), matching: find.byType(RepaintBoundary)),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('iOS and iPad use RepaintBoundary overlay for stylus/mouse hover with zero native calls',
+      (tester) async {
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(canvasCursorChannel, (call) async {
+      calls.add(call.method);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(canvasCursorChannel, null));
+
+    const size = Size(820, 1180);
+    await open(tester, size);
+    final hoverAt = Offset(size.width * 0.5, size.height * 0.45);
+    final stylus = await tester.createGesture(kind: PointerDeviceKind.stylus);
+    await stylus.addPointer(location: Offset.zero);
+    addTearDown(stylus.removePointer);
+
+    await stylus.moveTo(hoverAt);
+    await tester.pump();
+    expect(calls, isEmpty);
+    expect(NativeCanvasCursor.fallbackActive.value, isTrue);
+    expect(cursor(tester).position.value, hoverAt);
+    expect(
+      find.descendant(of: find.byType(BrushCursorOverlay), matching: find.byType(RepaintBoundary)),
+      findsOneWidget,
+    );
+
+    final touch = await tester.startGesture(hoverAt, kind: PointerDeviceKind.touch);
+    await tester.pump();
+    expect(cursor(tester).position.value, isNull);
+    await touch.up();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
       'BrushCursorOverlay uses RepaintBoundary and paints brush rings and selection icons with contrast',
