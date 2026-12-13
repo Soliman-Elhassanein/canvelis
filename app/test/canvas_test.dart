@@ -234,4 +234,38 @@ void main() {
     expect(marksOutsideInk(screen), greaterThan(100), reason: 'the screen shows the box and handles');
     expect(marksOutsideInk(export), 0, reason: 'the export has no box, outline or handles');
   });
+
+  test('overlapping lasso fill uses even-odd rule so overlapping loops cancel their tint', () async {
+    final pictures = TilePictures();
+    addTearDown(pictures.dispose);
+    final frame = FrameOut(
+      tiles: [],
+      activeMesh: triangles([]),
+      selection: SelectionOut(
+        outline: Float32List.fromList([
+          4, 4, 60, 4, 60, 60, 4, 60, 4, 18,
+          46, 18, 46, 46, 18, 46, 18, 18, 4, 18,
+        ]),
+        bounds: Float32List(0),
+        mesh: triangles([]),
+        styles: const [],
+        pivot: Float32List(0),
+        scale: 1,
+        angle: 0,
+        moved: Float32List.fromList([0, 0]),
+      ),
+      spaceKind: SpaceKind.infinite,
+      pages: const [],
+      activePageIndex: 0,
+      pageCount: 0,
+    );
+    pictures.update(frame);
+    final data = await pixels((canvas) {
+      canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 64, 64), ui.Paint()..color = const ui.Color(0xffffffff));
+      pictures.paint(canvas, frame);
+    });
+    expect(rgb(data, 32, 10), isNot(0xffffff), reason: 'covered once is tinted');
+    expect(rgb(data, 32, 32), 0xffffff, reason: 'overlapped loop cancels tint');
+    expect(rgb(data, 1, 1), 0xffffff, reason: 'outside stays white');
+  });
 }
