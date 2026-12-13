@@ -70,7 +70,7 @@ class CanvasDock extends StatelessWidget {
     final tipSize = compact ? 48.0 : 52.0;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == core.Tool.erasePart || selectedTool == core.Tool.eraseStroke;
-    final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase whole stroke';
+    final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
     final tools = <(core.Tool, DockToolKind, String, String, Color, bool)>[
       (core.Tool.draw, DockToolKind.pen, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
