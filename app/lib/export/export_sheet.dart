@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../screens/canvas_toast.dart';
+import '../screens/instant_dropdown.dart';
 import '../theme/brand.dart';
 import 'export_choice.dart';
 import 'export_runner.dart';
@@ -343,7 +344,7 @@ class _ExportSheetState extends State<ExportSheet> {
                       border: Border.all(color: t.line),
                       borderRadius: BorderRadius.circular(7),
                     ),
-                    child: DropdownButton<T>(
+                    child: InstantDropdown<T>(
                       key: ValueKey('export-${label.toLowerCase()}'),
                       value: value,
                       isExpanded: true,

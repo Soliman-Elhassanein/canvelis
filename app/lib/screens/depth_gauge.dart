@@ -200,6 +200,7 @@ class DepthGauge extends StatelessWidget {
           child: PopupMenuButton<GaugeAction>(
             key: const ValueKey('gauge-menu'),
             tooltip: 'View',
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(_button, _button)),
             icon: Icon(Icons.more_horiz, color: t.ink, size: 20, semanticLabel: 'View'),
             onSelected: onAction,

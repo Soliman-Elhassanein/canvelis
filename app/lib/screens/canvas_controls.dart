@@ -8,6 +8,7 @@ import '../canvas.dart' show paintHighlighter;
 import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
+import 'instant_dropdown.dart';
 import '../theme/brand.dart';
 
 /// The canvas's top chips: Back and the title on the left, canvas settings on the right.
@@ -790,7 +791,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                               if (presets.isHighlighter && !forSelection) ...[
                                 const SizedBox(height: 4),
                                 Text('When highlighters overlap', style: _popoverLabelStyle(context)),
-                                DropdownButton<HighlighterOverlap>(
+                                InstantDropdown<HighlighterOverlap>(
                                   value: widget.overlap,
                                   isExpanded: true,
                                   underline: Divider(height: 1, color: BrandTokens.of(context).line),
@@ -1177,7 +1178,7 @@ Widget canvasViewSection({
     Expanded(child: Text(label, style: sectionTitle)),
     Semantics(
       label: label,
-      child: DropdownButton<T>(
+      child: InstantDropdown<T>(
         key: ValueKey(label),
         value: value,
         items: items,
@@ -1214,7 +1215,7 @@ Widget canvasViewSection({
                   border: Border.all(color: tokens.line),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: DropdownButton<ToolPosition?>(
+                child: InstantDropdown<ToolPosition?>(
                   key: const ValueKey('canvas-tool-position'),
                   value: toolPositionOverride,
                   underline: const SizedBox.shrink(),
