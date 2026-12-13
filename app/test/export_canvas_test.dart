@@ -59,7 +59,7 @@ void main() {
         settings: const DeviceSettings(
           penPopupShown: true,
           defaultToolPosition: ToolPosition.left,
-          seenHints: {'inkRing', 'pinchExit'},
+          seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
         ),
         onUpdateSettings: (next) async => saved = next,
         pickExportLocation: (suggested, format) async {

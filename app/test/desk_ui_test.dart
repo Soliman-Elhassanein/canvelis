@@ -199,7 +199,7 @@ void main() {
       theme: CanvelisTheme.light(),
       home: CanvasScreen(
         inkLayer: false,
-        settings: const DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}),
+        settings: const DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
         onBack: () => backs.add(1),
       ),
     ));

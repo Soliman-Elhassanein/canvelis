@@ -53,7 +53,7 @@ void main() {
       File('${folder.path}/Canvas ${i.toString().padLeft(4, '0')}.cnvl').writeAsBytesSync(bytes);
     }
     final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true,
-      seenHints: const {'inkRing', 'pinchExit'});
+      seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
     final store = SettingsStore(directory: '${root.path}/settings');
     await store.save(settings);
     watch?.start();

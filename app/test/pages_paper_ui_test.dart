@@ -440,7 +440,7 @@ void main() {
     var nextPickedPath = invalidImg.path;
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     Future<void> pumpApp(DeviceSettings loaded) async {
@@ -549,7 +549,7 @@ void main() {
     });
 
     final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
+    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(CanvelisApp(
@@ -757,7 +757,7 @@ void main() {
     final settings = DeviceSettings(
       canvasFolder: canvasDir.path,
       penPopupShown: true,
-      seenHints: const {'inkRing', 'pinchExit'},
+      seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
     );
     await tester.runAsync(() => store.save(settings));
 

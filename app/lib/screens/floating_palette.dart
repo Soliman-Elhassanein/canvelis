@@ -17,6 +17,7 @@ class FloatingPalette extends StatefulWidget {
     required this.color,
     required this.width,
     required this.onChanged,
+    this.initialPosition,
   });
 
   final Size field;
@@ -26,6 +27,7 @@ class FloatingPalette extends StatefulWidget {
   final int color;
   final double width;
   final void Function(int color, double width) onChanged;
+  final Offset? initialPosition;
 
   @override
   State<FloatingPalette> createState() => _FloatingPaletteState();
@@ -57,7 +59,7 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
     widget.field.height - _side - _margin,
   );
 
-  Offset get _at => _clamp(_position ?? Offset(
+  Offset get _at => _clamp(_position ?? widget.initialPosition ?? Offset(
     math.min(64, widget.field.width * 0.055),
     math.max(72, widget.field.height * 0.24),
   ));

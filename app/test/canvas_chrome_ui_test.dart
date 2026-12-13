@@ -1,14 +1,12 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
-import 'package:canvelis/screens/ink_ring.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -35,7 +33,7 @@ void main() {
     await tester.pump();
   }
 
-  const quietHints = {'inkRing', 'pinchExit'};
+  const quietHints = {'penMenuHint', 'highlighterMenuHint', 'pinchExit'};
   double dockOpacity(WidgetTester tester) => tester
       .widgetList<AnimatedOpacity>(find.ancestor(of: find.byType(CanvasDock), matching: find.byType(AnimatedOpacity)))
       .first
@@ -135,7 +133,7 @@ void main() {
     final hand = await tester.startGesture(const Offset(600, 430), kind: PointerDeviceKind.stylus);
     await hand.moveBy(const Offset(70, 0));
     await tester.pump(const Duration(milliseconds: 550));
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    expect(find.byType(DrawingStylePopover), findsNothing);
     expect(dockOpacity(tester), 1);
     expect(core.canUndo(), isFalse);
     await tester.tap(find.byTooltip('Pen'));
@@ -198,62 +196,39 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('holding the active pen tip for 400 ms opens the ink ring; a pick applies and closes it', (tester) async {
+  testWidgets('holding Pen or Highlighter dock button opens the full style menu; stylus hold does not open an ink ring',
+    (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-    final gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
+    final holdPen = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
     await tester.pump(const Duration(milliseconds: 390));
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
+    expect(find.byType(DrawingStylePopover), findsNothing);
     await tester.pump(const Duration(milliseconds: 20));
-    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget);
-    await gesture.up();
+    expect(find.byType(DrawingStylePopover), findsOneWidget);
+    expect(find.text('Pen color'), findsOneWidget);
+    await holdPen.up();
     await tester.pump();
-    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget, reason: 'lifting the finger keeps it open');
-    await tester.tap(find.byKey(const ValueKey('ink-ring-color-Red')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(saved.penColor, 0xFFD93025);
+    expect(find.byType(DrawingStylePopover), findsOneWidget, reason: 'lifting keeps the menu open');
 
-    final again = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.byType(DrawingStylePopover), findsNothing, reason: 'tapping active Pen still toggles menu closed');
+
+    final holdHighlighter = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-highlight'))));
     await tester.pump(const Duration(milliseconds: 450));
-    await again.up();
+    await holdHighlighter.up();
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('ink-ring-size-3')));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(saved.penWidth, DrawingPresets.pen.sizes[3]);
+    expect(find.byType(DrawingStylePopover), findsOneWidget);
+    expect(find.text('Highlighter color'), findsOneWidget);
 
-    final third = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
-    await tester.pump(const Duration(milliseconds: 450));
-    await third.up();
+    await tester.tap(find.byTooltip('Highlighter'));
     await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing, reason: 'Esc closes with no change');
-  });
-
-  testWidgets('a still stylus opens the ring after 500 ms; a moving one draws; lifting on a color picks it', (tester) async {
-    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-    final moving = await tester.startGesture(const Offset(700, 400), kind: PointerDeviceKind.stylus);
-    await tester.pump(const Duration(milliseconds: 100));
-    await moving.moveBy(const Offset(9, 0));
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing, reason: 'moved 9 px: a stroke, not a hold');
-    await moving.up();
-    await tester.pump();
+    expect(find.byType(DrawingStylePopover), findsNothing);
 
     final still = await tester.startGesture(const Offset(700, 450), kind: PointerDeviceKind.stylus);
-    await tester.pump(const Duration(milliseconds: 100));
-    await still.moveBy(const Offset(6, 0));
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(find.byKey(const ValueKey('ink-ring')), findsOneWidget);
-    final green = tester.getCenter(find.byKey(const ValueKey('ink-ring-color-Green')));
-    await still.moveTo(green);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(DrawingStylePopover), findsNothing);
     await still.up();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byKey(const ValueKey('ink-ring')), findsNothing);
-    expect(saved.penColor, 0xFF188038);
-    expect(dockOpacity(tester), 1, reason: 'the controls come back after a pick from a stylus hold');
+    await tester.pump();
   });
 
   testWidgets('quiet mode fades the dock 150 ms into a stroke and brings it back when the pen lifts', (tester) async {
@@ -273,25 +248,75 @@ void main() {
     expect(dockOpacity(tester), 1, reason: 'back as soon as the pen lifts');
   });
 
-  testWidgets('the ink ring hint shows once and stays dismissed', (tester) async {
-    await open(tester, desktop, const DeviceSettings(penPopupShown: true));
-    expect(find.text(InkRingHint.text), findsOneWidget);
-    await tester.tap(find.byTooltip('Dismiss hint'));
-    await tester.pump();
-    expect(find.text(InkRingHint.text), findsNothing);
-    expect(saved.seenHints, contains('inkRing'));
-    await open(tester, desktop, saved);
-    expect(find.text(InkRingHint.text), findsNothing);
-  });
+  testWidgets('per-tool menu hints stay until dismissed by X and track pen and highlighter separately', (tester) async {
+    const penHint = 'Press or press and hold to open the pen menu';
+    const highlighterHint = 'Press or press and hold to open the highlighter menu';
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: {'pinchExit'}));
+      expect(find.text(penHint), findsOneWidget, reason: 'pen hint shown at $size');
+      expect(find.text(highlighterHint), findsNothing);
 
-  test('the ring finds its items and moves inward to stay whole', () {
-    const presets = DrawingPresets.pen;
-    final fitted = InkRing.fit(const Offset(10, 10), const Size(400, 400));
-    expect(fitted.dx - InkRing.radius, greaterThanOrEqualTo(0));
-    expect(fitted.dy - InkRing.radius, greaterThanOrEqualTo(0));
-    const c = Offset(200, 200);
-    expect(InkRing.itemAt(c + const Offset(0, -74), c, presets), InkRingItem.color(presets.colors.first.$2));
-    expect(InkRing.itemAt(c + const Offset(-45, 0), c, presets), InkRingItem.size(presets.sizes.first));
-    expect(InkRing.itemAt(c + const Offset(0, 40), c, presets), isNull);
+      await tester.tap(find.byTooltip('Pen'));
+      await tester.pump();
+      expect(find.byType(DrawingStylePopover), findsOneWidget);
+      expect(find.text(penHint), findsNothing);
+      await tester.tap(find.byTooltip('Pen'));
+      await tester.pump();
+      expect(find.text(penHint), findsOneWidget, reason: 'closing popover brings pen hint back at $size');
+      expect(saved.seenHints, isNot(contains('penMenuHint')));
+
+      final draw = await tester.startGesture(Offset(size.width / 2, size.height / 2), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 16));
+      await draw.moveBy(const Offset(30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await draw.up();
+      await tester.pump();
+      expect(find.text(penHint), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Hand'));
+      await tester.pump();
+      expect(find.text(penHint), findsNothing);
+      expect(find.text(highlighterHint), findsNothing);
+
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsOneWidget, reason: 'highlighter hint at $size');
+      expect(find.text(penHint), findsNothing);
+
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsNothing);
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Pen'));
+      await tester.pump();
+      expect(find.text(penHint), findsOneWidget);
+      await open(tester, size, saved);
+      expect(find.text(penHint), findsOneWidget);
+      expect(saved.seenHints, isNot(contains('penMenuHint')));
+      expect(saved.seenHints, isNot(contains('highlighterMenuHint')));
+
+      await tester.tap(find.byTooltip('Dismiss hint'));
+      await tester.pump();
+      expect(find.text(penHint), findsNothing);
+      expect(saved.seenHints, contains('penMenuHint'));
+      expect(saved.seenHints, isNot(contains('highlighterMenuHint')));
+
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsOneWidget, reason: 'highlighter hint still shows at $size');
+      await tester.tap(find.byTooltip('Dismiss hint'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsNothing);
+      expect(saved.seenHints, containsAll(['penMenuHint', 'highlighterMenuHint']));
+
+      await open(tester, size, saved);
+      expect(find.text(penHint), findsNothing);
+      await tester.tap(find.byTooltip('Highlighter'));
+      await tester.pump();
+      expect(find.text(highlighterHint), findsNothing);
+    }
   });
 }

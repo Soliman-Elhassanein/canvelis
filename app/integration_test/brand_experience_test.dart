@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
@@ -117,9 +118,9 @@ void main() {
         final pen = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('dock-tip-draw'))));
         await tester.pump(const Duration(milliseconds: 450));
         await pen.up();
-        await _until(tester, find.byKey(const ValueKey('ink-ring')));
-        await _shot(tester, '${tag}_05_ink_ring');
-        await _tap(tester, find.byKey(const ValueKey('ink-ring-color-Blue')));
+        await _until(tester, find.byType(DrawingStylePopover));
+        await _shot(tester, '${tag}_05_pen_menu');
+        await _tap(tester, find.byTooltip('Blue'));
 
         await _tap(tester, find.byKey(const ValueKey('inspector-button')));
         await _until(tester, find.byKey(const ValueKey('inspector')));

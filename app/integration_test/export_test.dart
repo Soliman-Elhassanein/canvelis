@@ -38,7 +38,7 @@ void main() {
         inkLayer: false,
         title: 'Notes',
         canvasPath: canvasPath,
-        settings: const DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'}),
+        settings: const DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
         pickExportLocation: (suggested, format) async => next,
       ),
     ));

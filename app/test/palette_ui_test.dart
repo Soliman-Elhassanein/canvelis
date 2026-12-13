@@ -1,7 +1,6 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
-import 'package:canvelis/screens/ink_ring.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -16,7 +15,7 @@ void main() {
   late DeviceSettings saved;
   const desktop = Size(1440, 900);
   const phone = Size(375, 740);
-  const settings = DeviceSettings(penPopupShown: true, seenHints: {'inkRing', 'pinchExit'});
+  const settings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
   Future<void> open(WidgetTester tester, Size size, DeviceSettings start) async {
     tester.view.devicePixelRatio = 1;
@@ -91,13 +90,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('dragging a color moves it with a mouse at once and on touch after a hold; the pen color stays',
+  testWidgets('dragging a color swaps it with a mouse at once and on touch after a hold; the pen color stays',
     (tester) async {
     await open(tester, desktop, settings);
     expect(row(tester).take(3), ['Dark ink', 'Blue', 'Red']);
     await dragColor(tester, 0, 2, PointerDeviceKind.mouse);
-    expect(row(tester).take(3), ['Blue', 'Red', 'Dark ink']);
-    expect(saved.penColor, DrawingPresets.darkInk, reason: 'moving a color does not change the pen color');
+    expect(row(tester).take(3), ['Red', 'Blue', 'Dark ink']);
+    expect(saved.penColor, DrawingPresets.darkInk, reason: 'swapping a color does not change the pen color');
 
     await dragColor(tester, 2, 0, PointerDeviceKind.touch);
     expect(row(tester).take(3), ['Dark ink', 'Blue', 'Red']);
@@ -107,22 +106,46 @@ void main() {
     await quick.moveBy(const Offset(120, 0));
     await quick.up();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(row(tester).take(3), ['Dark ink', 'Blue', 'Red'], reason: 'a quick touch swipe does not move colors');
+    expect(row(tester).take(3), ['Dark ink', 'Blue', 'Red'], reason: 'a quick touch swipe does not swap colors');
 
     await tester.tap(find.byTooltip('Red'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(saved.penColor, 0xFFD93025, reason: 'a tap still picks the color');
   });
 
-  testWidgets('reordered quick colors and removed presets survive reopening', (tester) async {
+  testWidgets('swapping presets, 8-size and 12-color limits, and trash removal survive reopening', (tester) async {
+    final twelveColors = [
+      for (final (_, value) in DrawingPresets.pen.colors) value,
+      0xFF112233, 0xFF223344, 0xFF334455, 0xFF445566, 0xFF556677,
+    ];
     await open(tester, desktop, settings.copyWith(
-      penSizes: [3, 5, 8, 9, 10, 11, 12, 13, 14, 15],
+      penPalette: twelveColors,
+      penSizes: [3, 5, 8, 9, 10, 11, 12, 13],
     ));
+    expect(BrushPresets.savedColorLimit, 12);
+    expect(BrushPresets.savedSizeLimit, 8);
+    expect(find.text('12 of 12 saved'), findsOneWidget);
+    expect(find.text('8 of 8 saved'), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-color')), findsNothing);
     expect(find.byKey(const ValueKey('add-size')), findsNothing);
     expect(find.byTooltip('Quick color White'), findsNothing);
-    await dragColor(tester, 6, 5, PointerDeviceKind.mouse);
+
+    await dragColor(tester, 6, 1, PointerDeviceKind.mouse);
+    expect(row(tester).take(7), ['Dark ink', 'White', 'Red', 'Green', 'Purple', 'Orange', 'Blue']);
     expect(find.byTooltip('Quick color White'), findsOneWidget);
-    expect(find.byTooltip('Quick color Orange'), findsNothing);
+    expect(find.byTooltip('Quick color Orange'), findsOneWidget, reason: 'neighbors stay in the shaded box');
+    expect(find.byTooltip('Quick color Blue'), findsNothing);
+
+    final sizeStart = tester.getCenter(find.byKey(const ValueKey('drag-size-4')));
+    final sizeEnd = tester.getCenter(find.byKey(const ValueKey('drag-size-1')));
+    final sizeDrag = await tester.startGesture(sizeStart, kind: PointerDeviceKind.mouse);
+    for (var i = 1; i <= 8; i++) {
+      await sizeDrag.moveTo(Offset.lerp(sizeStart, sizeEnd, i / 8)!);
+      await tester.pump();
+    }
+    await sizeDrag.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.penSizes, [3, 10, 8, 9, 5, 11, 12, 13]);
 
     Future<void> remove(String item) async {
       final start = tester.getCenter(find.byKey(ValueKey(item)));
@@ -140,18 +163,102 @@ void main() {
 
     await remove('drag-color-0');
     await remove('drag-size-0');
+    expect(find.text('11 of 12 saved'), findsOneWidget);
+    expect(find.text('7 of 8 saved'), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-color')), findsOneWidget);
     expect(find.byKey(const ValueKey('add-size')), findsOneWidget);
-    expect(find.byTooltip('Quick size 10 px'), findsOneWidget);
     final reloaded = DeviceSettings.fromJson(saved.toJson());
-    expect(reloaded.penPresets.colors.map((entry) => entry.$1),
-      ['Blue', 'Red', 'Green', 'Purple', 'White', 'Orange']);
-    expect(reloaded.penPresets.sizes, [5, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(reloaded.penPresets.colors.take(6).map((entry) => entry.$1),
+      ['White', 'Red', 'Green', 'Purple', 'Orange', 'Blue']);
+    expect(reloaded.penPresets.sizes, [10, 8, 9, 5, 11, 12, 13]);
     expect(reloaded.penColor, DrawingPresets.darkInk, reason: 'removing a preset keeps the current brush');
     expect(reloaded.highlighterPresets.sizes, DrawingPresets.highlighter.sizes);
     await tester.tap(find.byKey(const ValueKey('add-size')));
     await tester.pump();
     expect(find.byKey(const ValueKey('add-size')), findsNothing);
     expect(saved.penSizes!.last, 3);
+  });
+
+  testWidgets('dropping onto empty box space is rejected and drags anchor where clicked', (tester) async {
+    await open(tester, desktop, settings);
+    final draggables = tester.widgetList<Draggable>(
+      find.descendant(
+        of: find.byType(DrawingStylePopover),
+        matching: find.byWidgetPredicate((w) => w is Draggable),
+      ),
+    );
+    expect(draggables, isNotEmpty);
+    for (final d in draggables) {
+      expect(d.dragAnchorStrategy, childDragAnchorStrategy);
+    }
+
+    final swatchRect = tester.getRect(find.byKey(const ValueKey('drag-color-0')));
+    final grabPoint = swatchRect.center + const Offset(8, 6);
+    final carry = await tester.startGesture(grabPoint, kind: PointerDeviceKind.mouse);
+    await carry.moveBy(const Offset(20, 10));
+    await tester.pump();
+    final feedback = find.byWidgetPredicate(
+      (w) => w is Material && w.type == MaterialType.circle && w.elevation == 6,
+    );
+    expect(feedback, findsOneWidget);
+    final feedbackCenter = tester.getCenter(feedback);
+    expect(feedbackCenter.dx, closeTo(swatchRect.center.dx + 20, 1.0));
+    expect(feedbackCenter.dy, closeTo(swatchRect.center.dy + 10, 1.0));
+    await carry.up();
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    final before = row(tester);
+    final firstRect = tester.getRect(find.byKey(const ValueKey('drag-color-0')));
+    final lastRect = tester.getRect(find.byKey(const ValueKey('drag-color-4')));
+    final emptySlot = lastRect.center + Offset(lastRect.width, 0);
+    final drag = await tester.startGesture(firstRect.center, kind: PointerDeviceKind.mouse);
+    for (var i = 1; i <= 8; i++) {
+      await drag.moveTo(Offset.lerp(firstRect.center, emptySlot, i / 8)!);
+      await tester.pump();
+    }
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(row(tester), before, reason: 'dropping on empty quick-box slot cancels cleanly');
+  });
+
+  testWidgets('6 quick colors sit on one row and 6 extra colors sit on one row at phone, tablet and desktop',
+    (tester) async {
+    final twelveColors = [
+      for (final (_, value) in DrawingPresets.pen.colors) value,
+      0xFF112233, 0xFF223344, 0xFF334455, 0xFF445566, 0xFF556677,
+    ];
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      for (final position in [ToolPosition.bottom, ToolPosition.left]) {
+        await open(tester, size, settings.copyWith(
+          defaultToolPosition: position,
+          penPalette: twelveColors,
+          penSizes: [1.5, 3, 5, 8, 10, 12, 14, 16],
+        ));
+        expect(tester.takeException(), isNull, reason: 'no overflow at $size $position');
+        final row1Ys = [for (var i = 0; i < 6; i++) tester.getCenter(find.byKey(ValueKey('drag-color-$i'))).dy];
+        final row2Ys = [for (var i = 6; i < 12; i++) tester.getCenter(find.byKey(ValueKey('drag-color-$i'))).dy];
+        for (final y in row1Ys) {
+          expect(y, closeTo(row1Ys.first, 0.5), reason: 'all 6 quick colors on 1 row at $size $position');
+        }
+        for (final y in row2Ys) {
+          expect(y, closeTo(row2Ys.first, 0.5), reason: 'all 6 extra colors on 1 row at $size $position');
+        }
+        expect(row2Ys.first, greaterThan(row1Ys.first), reason: 'extra colors below quick colors at $size $position');
+
+        final sizeRow1Ys = [for (var i = 0; i < 4; i++) tester.getCenter(find.byKey(ValueKey('drag-size-$i'))).dy];
+        final sizeRow2Ys = [for (var i = 4; i < 8; i++) tester.getCenter(find.byKey(ValueKey('drag-size-$i'))).dy];
+        for (final y in sizeRow1Ys) {
+          expect(y, closeTo(sizeRow1Ys.first, 0.5), reason: '4 quick sizes on 1 row at $size $position');
+        }
+        for (final y in sizeRow2Ys) {
+          expect(y, closeTo(sizeRow2Ys.first, 0.5), reason: '4 extra sizes on 1 row at $size $position');
+        }
+      }
+    }
   });
 
   testWidgets('the grip stays reachable and dragging does not reach the canvas', (tester) async {
@@ -244,32 +351,57 @@ void main() {
       reason: 'a custom color with no saved row falls back');
   });
 
-  testWidgets('the ink ring shows the first colors of the row, in row order, without crowding', (tester) async {
-    final many = [
-      for (final (_, value) in DrawingPresets.pen.colors) value,
-      for (var i = 1; i <= 6; i++) 0xFF100000 * i + 0x40,
-    ];
-    final presets = DrawingPresets.pen.withPalette(many);
-    tester.view.physicalSize = desktop;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: Stack(children: [InkRing(
-      center: const Offset(400, 400),
-      presets: presets,
-      color: many.first,
-      width: 3,
-      onColor: (_) {},
-      onWidth: (_) {},
-      onClose: () {},
-    )])));
-    final shown = [for (final (name, _) in presets.colors) if (find.byKey(ValueKey('ink-ring-color-$name')).evaluate().isNotEmpty) name];
-    expect(shown, [for (final (name, _) in presets.colors.take(InkRing.maxColors)) name]);
-    final rects = [for (final name in shown) tester.getRect(find.byKey(ValueKey('ink-ring-color-$name')))];
-    for (var i = 0; i < rects.length; i++) {
-      for (var j = i + 1; j < rects.length; j++) {
-        expect((rects[i].center - rects[j].center).distance, greaterThan(rects[i].width + 8),
-          reason: 'tap areas of ${shown[i]} and ${shown[j]} must not overlap');
-      }
+  testWidgets('floating palette travels all the way to top and bottom edges with inward grip across sizes',
+    (tester) async {
+    final palette = find.byKey(const ValueKey('floating-palette'));
+    final grip = find.byKey(const ValueKey('floating-palette-grip'));
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      await open(tester, size, settings);
+      await tester.tap(find.byTooltip('Close presets'));
+      await tester.pump();
+
+      await tester.drag(grip, Offset(0, -size.height));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final atTop = tester.getRect(palette);
+      expect(atTop.top, closeTo(15, 0.5), reason: 'reaches top safe edge at $size');
+      expect(tester.getCenter(grip).dy, greaterThan(atTop.center.dy), reason: 'grip faces inward (down) at top $size');
+      expect(find.byKey(const ValueKey('inspector-button')).hitTestable(), findsOneWidget,
+        reason: 'top bar stays hit-testable outside palette at $size');
+
+      await tester.drag(grip, Offset(0, size.height));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final atBottom = tester.getRect(palette);
+      expect(atBottom.bottom, closeTo(size.height - 15, 0.5), reason: 'reaches bottom safe edge at $size');
+      expect(tester.getCenter(grip).dy, lessThan(atBottom.center.dy), reason: 'grip faces inward (up) at bottom $size');
+      expect(find.byTooltip('Redo').hitTestable(), findsOneWidget,
+        reason: 'dock stays hit-testable outside palette at $size');
     }
+  });
+
+  test('legacy and v2 profiles safely truncate palettes past 12 colors and sizes past 8', () {
+    final fifteenColors = [for (var i = 0; i < 15; i++) 0xFF100000 + i * 0x001111];
+    final tenSizes = [1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+    final v2 = DeviceSettings.fromJson({
+      'paletteVersion': 2,
+      'penPalette': fifteenColors,
+      'penSizes': tenSizes,
+    });
+    expect(v2.penPresets.colors.length, 12);
+    expect(v2.penPresets.colors.map((e) => e.$2), fifteenColors.take(12));
+    expect(v2.penPresets.sizes.length, 8);
+    expect(v2.penPresets.sizes, tenSizes.take(8));
+
+    final legacyOver = DeviceSettings.fromJson({
+      'penPalette': fifteenColors,
+    });
+    expect(legacyOver.penPresets.colors.length, 12);
+    expect(legacyOver.penPresets.colors.map((e) => e.$2), fifteenColors.take(12));
+
+    final legacyFill = DeviceSettings.fromJson({
+      'penPalette': [for (var i = 0; i < 8; i++) 0xFF200000 + i * 0x001111],
+    });
+    expect(legacyFill.penPresets.colors.length, 12);
   });
 }
