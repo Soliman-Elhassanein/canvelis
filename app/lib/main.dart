@@ -24,6 +24,7 @@ import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as plat
 import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
+import 'screens/brush_cursor.dart';
 import 'keyboard_shortcuts.dart';
 import 'screens/canvas_controls.dart';
 import 'screens/canvas_toast.dart';
@@ -764,6 +765,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _inkWanted = false;
   core.Tool _tool = core.Tool.draw;
   bool _handSelected = false;
+  bool _handDragging = false;
   bool _styleOpen = false;
   core.Tool? _restyleTool;
   (int?, double) _selectionStyle = (null, 0);
@@ -804,6 +806,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _backHidden = false;
   bool _settingsHidden = false;
   Offset? _lastPointer;
+  final ValueNotifier<Offset?> _cursorPosition = ValueNotifier<Offset?>(null);
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
   Future<void> _settingsSaves = Future.value();
@@ -1694,6 +1697,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
     setState(() {
       _handSelected = tool == null;
+      _handDragging = false;
       if (tool != null) _tool = tool;
       _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
       _restyleTool = null;
@@ -2100,6 +2104,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _longPress?.cancel();
     _quietTimer?.cancel();
     _quiet.dispose();
+    _cursorPosition.dispose();
     _screenFocus.dispose();
     _bookmarkNameFocus.dispose();
     if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
@@ -2349,6 +2354,32 @@ class _CanvasScreenState extends State<CanvasScreen>
                 onAdding: (adding) => setState(() => _addingColor = adding),
               );
         final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || restyling != null;
+        final overlayOpen = _inspector != null || popoverOpen;
+        final cursorScale = MediaQuery.devicePixelRatioOf(context).round().clamp(1, 4);
+        final brushCursorDiameter = _isEraser(_tool) ? eraserCursorDiameterPx : _brushWidth;
+        final CanvasCursorKind? customCursorKind;
+        final MouseCursor canvasCursor;
+        if (overlayOpen) {
+          customCursorKind = null;
+          canvasCursor = MouseCursor.defer;
+        } else if (_middlePanPointer != null || (_handSelected && _handDragging)) {
+          customCursorKind = null;
+          canvasCursor = SystemMouseCursors.grabbing;
+        } else if (_handSelected) {
+          customCursorKind = null;
+          canvasCursor = SystemMouseCursors.grab;
+        } else if (_quickSelectPointer != null || _tool == core.Tool.select) {
+          customCursorKind = _settings.selectMode == core.SelectMode.lasso
+              ? CanvasCursorKind.selectLasso
+              : CanvasCursorKind.selectRectangle;
+          canvasCursor = CanvasImageCursor.select(_settings.selectMode, scale: cursorScale);
+        } else if (_tool == core.Tool.draw || _tool == core.Tool.highlight || _isEraser(_tool)) {
+          customCursorKind = CanvasCursorKind.brush;
+          canvasCursor = CanvasImageCursor.brush(diameter: brushCursorDiameter, scale: cursorScale);
+        } else {
+          customCursorKind = null;
+          canvasCursor = MouseCursor.defer;
+        }
         final (toolHintId, toolHintText, toolHintKey) = _tool == core.Tool.highlight
             ? ('highlighterMenuHint', 'Press or press and hold to open the highlighter menu',
                 const ValueKey('highlighter-menu-hint'))
@@ -2375,6 +2406,8 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (event) {
+              _cursorPosition.value =
+                  event.kind == PointerDeviceKind.touch ? null : event.localPosition;
               final settingsOpen = switch (_inspector) {
                 InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
                 _ => false,
@@ -2406,6 +2439,9 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
               if (swallowed) return;
               _heldPointers.add(event.pointer);
+              if (_handSelected && event.kind != PointerDeviceKind.touch && !_handDragging) {
+                setState(() => _handDragging = true);
+              }
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.down, arrival);
               _lastPointer = event.localPosition;
@@ -2414,6 +2450,8 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
             },
             onPointerMove: (event) {
+              _cursorPosition.value =
+                  event.kind == PointerDeviceKind.touch ? null : event.localPosition;
               final middleClick = _middleClick;
               if (middleClick != null && middleClick.pointer == event.pointer) {
                 if (event.buttons == kMiddleMouseButton &&
@@ -2449,8 +2487,13 @@ class _CanvasScreenState extends State<CanvasScreen>
                   event.buttons == 0 &&
                   (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop;
               if (middleClick?.pointer == event.pointer) _middleClick = null;
-              if (_middlePanPointer == event.pointer) {
-                setState(() => _middlePanPointer = null);
+              final releaseMiddle = _middlePanPointer == event.pointer;
+              final releaseHand = _handDragging && _heldPointers.isEmpty;
+              if (releaseMiddle || releaseHand) {
+                setState(() {
+                  if (releaseMiddle) _middlePanPointer = null;
+                  if (releaseHand) _handDragging = false;
+                });
               }
               if (!held) return;
               if (event.pointer == _quickSelectPointer) {
@@ -2467,8 +2510,13 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerCancel: (event) {
               final held = _heldPointers.remove(event.pointer);
               if (_middleClick?.pointer == event.pointer) _middleClick = null;
-              if (_middlePanPointer == event.pointer) {
-                setState(() => _middlePanPointer = null);
+              final releaseMiddle = _middlePanPointer == event.pointer;
+              final releaseHand = _handDragging && _heldPointers.isEmpty;
+              if (releaseMiddle || releaseHand) {
+                setState(() {
+                  if (releaseMiddle) _middlePanPointer = null;
+                  if (releaseHand) _handDragging = false;
+                });
               }
               if (!held) return;
               if (event.pointer == _quickSelectPointer) {
@@ -2488,7 +2536,19 @@ class _CanvasScreenState extends State<CanvasScreen>
                   event, (event) => _enqueue(event, InputKind.wheel, arrival));
               }
             },
-            child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
+            child: MouseRegion(
+              cursor: canvasCursor,
+              onEnter: (event) {
+                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
+              },
+              onHover: (event) {
+                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
+              },
+              onExit: (_) => _cursorPosition.value = null,
+              child: RepaintBoundary(
+                child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
+              ),
+            ),
           )),
           if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0 && pullBottomY != null && pullBottomY.isFinite)
             Positioned(
@@ -2516,6 +2576,15 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
+          Positioned.fill(
+            child: BrushCursorOverlay(
+              key: const ValueKey('brush-cursor-overlay'),
+              position: _cursorPosition,
+              kind: customCursorKind,
+              diameter: brushCursorDiameter,
+              visible: customCursorKind != null,
+            ),
+          ),
           Positioned(
             top: topSafe,
             left: leftSafe,
