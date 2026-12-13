@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// Exports PNG and a Canvelis file from a real window. The files stay in
+/// Exports PNG, PDF and a Canvelis file from a real window. The files stay in
 /// CANVELIS_EXPORT_OUT when it is set, so they can be opened by hand afterwards.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -56,7 +56,14 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> export(String path, String said, {bool canvelis = false}) async {
+    Future<void> pick(String row, String label) async {
+      await tester.tap(find.byKey(ValueKey('export-$row')));
+      await settle();
+      await tester.tap(find.text(label).last);
+      await settle();
+    }
+
+    Future<void> export(String path, String said, {bool canvelis = false, String? format, String? range}) async {
       next = path;
       if (find.byKey(const ValueKey('inspector-section-view')).evaluate().isEmpty) {
         await tester.tap(find.byTooltip('More'));
@@ -68,12 +75,9 @@ void main() {
       await tester.ensureVisible(button);
       await tester.tap(button);
       await settle();
-      if (canvelis) {
-        await tester.tap(find.byKey(const ValueKey('export-format')));
-        await settle();
-        await tester.tap(find.text('Canvelis file').last);
-        await settle();
-      }
+      if (canvelis) await pick('format', 'Canvelis file');
+      if (format != null) await pick('format', format);
+      if (range != null) await pick('range', range);
       await tester.tap(find.byKey(const ValueKey('export-button')));
       for (var i = 0; i < 100 && find.text(said).evaluate().isEmpty; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -85,6 +89,17 @@ void main() {
     final png = File('$out/Notes.png').readAsBytesSync();
     final image = (await (await ui.instantiateImageCodec(png)).getNextFrame()).image;
     expect((image.width, image.height), ((viewport.width * 2).ceil(), (viewport.height * 2).ceil()));
+
+    await export('$out/Notes.pdf', 'Exported Notes.pdf', format: 'PDF', range: 'Whole canvas');
+    expect(find.text('Exported Notes.pdf'), findsOneWidget);
+    final pdf = String.fromCharCodes(File('$out/Notes.pdf').readAsBytesSync());
+    expect(pdf, startsWith('%PDF-1.4'));
+    expect(pdf, contains('/Count 1'));
+
+    await export('$out/Notes whole.png', 'Exported Notes whole.png', format: 'Image (PNG)');
+    final whole = File('$out/Notes whole.png').readAsBytesSync();
+    final wholeImage = (await (await ui.instantiateImageCodec(whole)).getNextFrame()).image;
+    expect(wholeImage.width, greaterThanOrEqualTo(viewport.longestSide.floor()));
 
     const refused = 'Notes.cnvl was not saved. Choose a different file name.';
     await export(canvasPath, refused, canvelis: true);

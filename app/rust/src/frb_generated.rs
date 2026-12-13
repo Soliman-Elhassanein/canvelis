@@ -27,6 +27,7 @@
 
 // Section: imports
 
+use crate::export::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
 use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
@@ -39,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1325191102;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 949299621;
 
 // Section: executor
 
@@ -866,6 +867,154 @@ fn wire__crate__api__duplicate_page_impl(
                 let output_ok = Ok::<_, ()>(crate::api::duplicate_page(api_index))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__export_geometry_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_geometry",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_snapshot = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_range = <crate::export::ExportRange>::sse_decode(&mut deserializer);
+            let api_unit = <crate::export::ExportUnit>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_snapshot_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_snapshot,
+                                0,
+                                false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_snapshot_guard = Some(api_snapshot.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_snapshot_guard = api_snapshot_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::export_geometry(
+                        &*api_snapshot_guard,
+                        api_range,
+                        api_unit,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__export_snapshot_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_snapshot",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_viewport_w = <f64>::sse_decode(&mut deserializer);
+            let api_viewport_h = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Ok::<_, ()>(crate::api::export_snapshot(api_viewport_w, api_viewport_h))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__export_survey_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_survey",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_snapshot = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_range = <crate::export::ExportRange>::sse_decode(&mut deserializer);
+            let api_format = <crate::export::ExportFormat>::sse_decode(&mut deserializer);
+            let api_png_cap_px = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_snapshot_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_snapshot,
+                                0,
+                                false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_snapshot_guard = Some(api_snapshot.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_snapshot_guard = api_snapshot_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::export_survey(
+                        &*api_snapshot_guard,
+                        api_range,
+                        api_format,
+                        api_png_cap_px,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -2671,7 +2820,33 @@ fn wire__crate__api__zoom_step_impl(
     )
 }
 
+// Section: related_funcs
+
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>
+);
+
 // Section: dart2rust
+
+impl SseDecode for ExportSnapshotHandle {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
 
 impl SseDecode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2796,6 +2971,187 @@ impl SseDecode for crate::api::CreateStatus {
             2 => crate::api::CreateStatus::Unsupported,
             3 => crate::api::CreateStatus::Failed,
             _ => unreachable!("Invalid variant for CreateStatus: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportFormat {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::export::ExportFormat::Png,
+            1 => crate::export::ExportFormat::Pdf,
+            2 => crate::export::ExportFormat::Svg,
+            3 => crate::export::ExportFormat::Canvelis,
+            _ => unreachable!("Invalid variant for ExportFormat: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportGeometry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_pages = <Vec<crate::export::ExportPage>>::sse_decode(deserializer);
+        let mut var_droppedDeepInk = <u32>::sse_decode(deserializer);
+        let mut var_unitPerPx = <f64>::sse_decode(deserializer);
+        let mut var_stackWidth = <f64>::sse_decode(deserializer);
+        let mut var_stackHeight = <f64>::sse_decode(deserializer);
+        let mut var_images = <Vec<crate::export::ExportImage>>::sse_decode(deserializer);
+        return crate::export::ExportGeometry {
+            pages: var_pages,
+            dropped_deep_ink: var_droppedDeepInk,
+            unit_per_px: var_unitPerPx,
+            stack_width: var_stackWidth,
+            stack_height: var_stackHeight,
+            images: var_images,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportImage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_assetId = <u32>::sse_decode(deserializer);
+        let mut var_jpeg = <bool>::sse_decode(deserializer);
+        let mut var_widthPx = <u32>::sse_decode(deserializer);
+        let mut var_heightPx = <u32>::sse_decode(deserializer);
+        let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
+        return crate::export::ExportImage {
+            asset_id: var_assetId,
+            jpeg: var_jpeg,
+            width_px: var_widthPx,
+            height_px: var_heightPx,
+            bytes: var_bytes,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportInfinitePaper {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_paper = <crate::api::PaperSpecOut>::sse_decode(deserializer);
+        let mut var_pattern =
+            <Option<crate::scene::InfinitePatternFrame>>::sse_decode(deserializer);
+        return crate::export::ExportInfinitePaper {
+            paper: var_paper,
+            pattern: var_pattern,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_width = <f64>::sse_decode(deserializer);
+        let mut var_height = <f64>::sse_decode(deserializer);
+        let mut var_left = <f64>::sse_decode(deserializer);
+        let mut var_top = <f64>::sse_decode(deserializer);
+        let mut var_desk = <Option<u32>>::sse_decode(deserializer);
+        let mut var_infinitePaper =
+            <Option<crate::export::ExportInfinitePaper>>::sse_decode(deserializer);
+        let mut var_sheets = <Vec<crate::export::ExportSheet>>::sse_decode(deserializer);
+        let mut var_mesh = <crate::stroke::Mesh>::sse_decode(deserializer);
+        let mut var_strokes = <Vec<crate::export::ExportStroke>>::sse_decode(deserializer);
+        return crate::export::ExportPage {
+            width: var_width,
+            height: var_height,
+            left: var_left,
+            top: var_top,
+            desk: var_desk,
+            infinite_paper: var_infinitePaper,
+            sheets: var_sheets,
+            mesh: var_mesh,
+            strokes: var_strokes,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportRange {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::export::ExportRange::Screen,
+            1 => crate::export::ExportRange::AllPages,
+            2 => crate::export::ExportRange::WholeCanvas,
+            _ => unreachable!("Invalid variant for ExportRange: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportSheet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_left = <f64>::sse_decode(deserializer);
+        let mut var_top = <f64>::sse_decode(deserializer);
+        let mut var_right = <f64>::sse_decode(deserializer);
+        let mut var_bottom = <f64>::sse_decode(deserializer);
+        let mut var_widthMm = <f64>::sse_decode(deserializer);
+        let mut var_heightMm = <f64>::sse_decode(deserializer);
+        let mut var_paper = <crate::api::PaperSpecOut>::sse_decode(deserializer);
+        let mut var_edge = <bool>::sse_decode(deserializer);
+        return crate::export::ExportSheet {
+            left: var_left,
+            top: var_top,
+            right: var_right,
+            bottom: var_bottom,
+            width_mm: var_widthMm,
+            height_mm: var_heightMm,
+            paper: var_paper,
+            edge: var_edge,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportStroke {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_highlighter = <bool>::sse_decode(deserializer);
+        let mut var_sheet = <Option<u32>>::sse_decode(deserializer);
+        let mut var_overflow = <bool>::sse_decode(deserializer);
+        let mut var_indexStart = <u32>::sse_decode(deserializer);
+        let mut var_indexCount = <u32>::sse_decode(deserializer);
+        let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
+        return crate::export::ExportStroke {
+            color: var_color,
+            highlighter: var_highlighter,
+            sheet: var_sheet,
+            overflow: var_overflow,
+            index_start: var_indexStart,
+            index_count: var_indexCount,
+            bounds: var_bounds,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportSurvey {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_hasInk = <bool>::sse_decode(deserializer);
+        let mut var_deepInkCount = <u32>::sse_decode(deserializer);
+        let mut var_pngWidth = <u32>::sse_decode(deserializer);
+        let mut var_pngHeight = <u32>::sse_decode(deserializer);
+        let mut var_pngLimited = <bool>::sse_decode(deserializer);
+        return crate::export::ExportSurvey {
+            has_ink: var_hasInk,
+            deep_ink_count: var_deepInkCount,
+            png_width: var_pngWidth,
+            png_height: var_pngHeight,
+            png_limited: var_pngLimited,
+        };
+    }
+}
+
+impl SseDecode for crate::export::ExportUnit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::export::ExportUnit::Pt,
+            1 => crate::export::ExportUnit::Px,
+            _ => unreachable!("Invalid variant for ExportUnit: {}", inner),
         };
     }
 }
@@ -2963,6 +3319,54 @@ impl SseDecode for Vec<crate::api::CheckResult> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::CheckResult>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::export::ExportImage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::export::ExportImage>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::export::ExportPage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::export::ExportPage>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::export::ExportSheet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::export::ExportSheet>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::export::ExportStroke> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::export::ExportStroke>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -3323,6 +3727,19 @@ impl SseDecode for Option<crate::canvas_file::CanvasHandle> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::canvas_file::CanvasHandle>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::export::ExportInfinitePaper> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::export::ExportInfinitePaper>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -3805,6 +4222,13 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for usize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u64::<NativeEndian>().unwrap() as _
+    }
+}
+
 impl SseDecode for crate::scene::VisibleTile {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3858,14 +4282,16 @@ fn pde_ffi_dispatcher_primary_impl(
         13 => wire__crate__api__canvas_file_rename_path_impl(port, ptr, rust_vec_len, data_len),
         14 => wire__crate__api__canvas_file_save_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__cover_spec_out_none_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__export_geometry_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__export_survey_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3896,59 +4322,78 @@ fn pde_ffi_dispatcher_sync_impl(
         24 => wire__crate__api__delete_page_impl(ptr, rust_vec_len, data_len),
         25 => wire__crate__api__delete_selection_impl(ptr, rust_vec_len, data_len),
         26 => wire__crate__api__duplicate_page_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__fit_all_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__image_asset_bytes_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__jump_to_bookmark_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__minimap_snapshot_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__set_infinite_zoom_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__export_snapshot_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__fit_all_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__image_asset_bytes_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__jump_to_bookmark_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__minimap_snapshot_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__set_infinite_zoom_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
 
 // Section: rust2dart
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<ExportSnapshotHandle> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<ExportSnapshotHandle>
+{
+}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<ExportSnapshotHandle>> for ExportSnapshotHandle {
+    fn into_into_dart(self) -> FrbWrapper<ExportSnapshotHandle> {
+        self.into()
+    }
+}
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::BookmarkOut {
@@ -4081,6 +4526,210 @@ impl flutter_rust_bridge::IntoDart for crate::api::CreateStatus {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CreateStatus {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::CreateStatus> for crate::api::CreateStatus {
     fn into_into_dart(self) -> crate::api::CreateStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportFormat {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Png => 0.into_dart(),
+            Self::Pdf => 1.into_dart(),
+            Self::Svg => 2.into_dart(),
+            Self::Canvelis => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportFormat {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportFormat>
+    for crate::export::ExportFormat
+{
+    fn into_into_dart(self) -> crate::export::ExportFormat {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportGeometry {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.pages.into_into_dart().into_dart(),
+            self.dropped_deep_ink.into_into_dart().into_dart(),
+            self.unit_per_px.into_into_dart().into_dart(),
+            self.stack_width.into_into_dart().into_dart(),
+            self.stack_height.into_into_dart().into_dart(),
+            self.images.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportGeometry {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportGeometry>
+    for crate::export::ExportGeometry
+{
+    fn into_into_dart(self) -> crate::export::ExportGeometry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportImage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.asset_id.into_into_dart().into_dart(),
+            self.jpeg.into_into_dart().into_dart(),
+            self.width_px.into_into_dart().into_dart(),
+            self.height_px.into_into_dart().into_dart(),
+            self.bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportImage {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportImage> for crate::export::ExportImage {
+    fn into_into_dart(self) -> crate::export::ExportImage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportInfinitePaper {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.paper.into_into_dart().into_dart(),
+            self.pattern.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::export::ExportInfinitePaper
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportInfinitePaper>
+    for crate::export::ExportInfinitePaper
+{
+    fn into_into_dart(self) -> crate::export::ExportInfinitePaper {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportPage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+            self.left.into_into_dart().into_dart(),
+            self.top.into_into_dart().into_dart(),
+            self.desk.into_into_dart().into_dart(),
+            self.infinite_paper.into_into_dart().into_dart(),
+            self.sheets.into_into_dart().into_dart(),
+            self.mesh.into_into_dart().into_dart(),
+            self.strokes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportPage {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportPage> for crate::export::ExportPage {
+    fn into_into_dart(self) -> crate::export::ExportPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportRange {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Screen => 0.into_dart(),
+            Self::AllPages => 1.into_dart(),
+            Self::WholeCanvas => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportRange {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportRange> for crate::export::ExportRange {
+    fn into_into_dart(self) -> crate::export::ExportRange {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportSheet {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.left.into_into_dart().into_dart(),
+            self.top.into_into_dart().into_dart(),
+            self.right.into_into_dart().into_dart(),
+            self.bottom.into_into_dart().into_dart(),
+            self.width_mm.into_into_dart().into_dart(),
+            self.height_mm.into_into_dart().into_dart(),
+            self.paper.into_into_dart().into_dart(),
+            self.edge.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportSheet {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportSheet> for crate::export::ExportSheet {
+    fn into_into_dart(self) -> crate::export::ExportSheet {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportStroke {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.color.into_into_dart().into_dart(),
+            self.highlighter.into_into_dart().into_dart(),
+            self.sheet.into_into_dart().into_dart(),
+            self.overflow.into_into_dart().into_dart(),
+            self.index_start.into_into_dart().into_dart(),
+            self.index_count.into_into_dart().into_dart(),
+            self.bounds.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportStroke {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportStroke>
+    for crate::export::ExportStroke
+{
+    fn into_into_dart(self) -> crate::export::ExportStroke {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportSurvey {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.has_ink.into_into_dart().into_dart(),
+            self.deep_ink_count.into_into_dart().into_dart(),
+            self.png_width.into_into_dart().into_dart(),
+            self.png_height.into_into_dart().into_dart(),
+            self.png_limited.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportSurvey {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportSurvey>
+    for crate::export::ExportSurvey
+{
+    fn into_into_dart(self) -> crate::export::ExportSurvey {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::export::ExportUnit {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Pt => 0.into_dart(),
+            Self::Px => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportUnit {}
+impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportUnit> for crate::export::ExportUnit {
+    fn into_into_dart(self) -> crate::export::ExportUnit {
         self
     }
 }
@@ -4763,6 +5412,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ZoomGaugeOut> for crate::api:
     }
 }
 
+impl SseEncode for ExportSnapshotHandle {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
+        >>::sse_encode(
+            flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self),
+            serializer,
+        );
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
 impl SseEncode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4847,6 +5519,141 @@ impl SseEncode for crate::api::CreateStatus {
                 crate::api::CreateStatus::Exists => 1,
                 crate::api::CreateStatus::Unsupported => 2,
                 crate::api::CreateStatus::Failed => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::export::ExportFormat {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::export::ExportFormat::Png => 0,
+                crate::export::ExportFormat::Pdf => 1,
+                crate::export::ExportFormat::Svg => 2,
+                crate::export::ExportFormat::Canvelis => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::export::ExportGeometry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::export::ExportPage>>::sse_encode(self.pages, serializer);
+        <u32>::sse_encode(self.dropped_deep_ink, serializer);
+        <f64>::sse_encode(self.unit_per_px, serializer);
+        <f64>::sse_encode(self.stack_width, serializer);
+        <f64>::sse_encode(self.stack_height, serializer);
+        <Vec<crate::export::ExportImage>>::sse_encode(self.images, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportImage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.asset_id, serializer);
+        <bool>::sse_encode(self.jpeg, serializer);
+        <u32>::sse_encode(self.width_px, serializer);
+        <u32>::sse_encode(self.height_px, serializer);
+        <Vec<u8>>::sse_encode(self.bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportInfinitePaper {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::PaperSpecOut>::sse_encode(self.paper, serializer);
+        <Option<crate::scene::InfinitePatternFrame>>::sse_encode(self.pattern, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.width, serializer);
+        <f64>::sse_encode(self.height, serializer);
+        <f64>::sse_encode(self.left, serializer);
+        <f64>::sse_encode(self.top, serializer);
+        <Option<u32>>::sse_encode(self.desk, serializer);
+        <Option<crate::export::ExportInfinitePaper>>::sse_encode(self.infinite_paper, serializer);
+        <Vec<crate::export::ExportSheet>>::sse_encode(self.sheets, serializer);
+        <crate::stroke::Mesh>::sse_encode(self.mesh, serializer);
+        <Vec<crate::export::ExportStroke>>::sse_encode(self.strokes, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportRange {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::export::ExportRange::Screen => 0,
+                crate::export::ExportRange::AllPages => 1,
+                crate::export::ExportRange::WholeCanvas => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::export::ExportSheet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.left, serializer);
+        <f64>::sse_encode(self.top, serializer);
+        <f64>::sse_encode(self.right, serializer);
+        <f64>::sse_encode(self.bottom, serializer);
+        <f64>::sse_encode(self.width_mm, serializer);
+        <f64>::sse_encode(self.height_mm, serializer);
+        <crate::api::PaperSpecOut>::sse_encode(self.paper, serializer);
+        <bool>::sse_encode(self.edge, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportStroke {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.color, serializer);
+        <bool>::sse_encode(self.highlighter, serializer);
+        <Option<u32>>::sse_encode(self.sheet, serializer);
+        <bool>::sse_encode(self.overflow, serializer);
+        <u32>::sse_encode(self.index_start, serializer);
+        <u32>::sse_encode(self.index_count, serializer);
+        <Vec<f32>>::sse_encode(self.bounds, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportSurvey {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.has_ink, serializer);
+        <u32>::sse_encode(self.deep_ink_count, serializer);
+        <u32>::sse_encode(self.png_width, serializer);
+        <u32>::sse_encode(self.png_height, serializer);
+        <bool>::sse_encode(self.png_limited, serializer);
+    }
+}
+
+impl SseEncode for crate::export::ExportUnit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::export::ExportUnit::Pt => 0,
+                crate::export::ExportUnit::Px => 1,
                 _ => {
                     unimplemented!("");
                 }
@@ -4980,6 +5787,46 @@ impl SseEncode for Vec<crate::api::CheckResult> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::CheckResult>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::export::ExportImage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::export::ExportImage>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::export::ExportPage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::export::ExportPage>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::export::ExportSheet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::export::ExportSheet>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::export::ExportStroke> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::export::ExportStroke>::sse_encode(item, serializer);
         }
     }
 }
@@ -5264,6 +6111,16 @@ impl SseEncode for Option<crate::canvas_file::CanvasHandle> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::canvas_file::CanvasHandle>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::export::ExportInfinitePaper> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::export::ExportInfinitePaper>::sse_encode(value, serializer);
         }
     }
 }
@@ -5669,6 +6526,16 @@ impl SseEncode for () {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
 }
 
+impl SseEncode for usize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer
+            .cursor
+            .write_u64::<NativeEndian>(self as _)
+            .unwrap();
+    }
+}
+
 impl SseEncode for crate::scene::VisibleTile {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5699,6 +6566,7 @@ mod io {
     // Section: imports
 
     use super::*;
+    use crate::export::*;
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
@@ -5708,6 +6576,20 @@ mod io {
     // Section: boilerplate
 
     flutter_rust_bridge::frb_generated_boilerplate_io!();
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_canvelis_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_canvelis_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>::decrement_strong_count(ptr as _);
+    }
 }
 #[cfg(not(target_family = "wasm"))]
 pub use io::*;
@@ -5721,6 +6603,7 @@ mod web {
     // Section: imports
 
     use super::*;
+    use crate::export::*;
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
@@ -5732,6 +6615,20 @@ mod web {
     // Section: boilerplate
 
     flutter_rust_bridge::frb_generated_boilerplate_web!();
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>::decrement_strong_count(ptr as _);
+    }
 }
 #[cfg(target_family = "wasm")]
 pub use web::*;

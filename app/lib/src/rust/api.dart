@@ -4,13 +4,14 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'canvas_file.dart';
+import 'export.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
+// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `export_snapshot`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `page_rects`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
@@ -238,6 +239,40 @@ FrameOut frame({
 /// The core is locked only for the shared snapshot, so drawing can continue while it runs.
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
     RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
+
+/// Takes the canvas and view for an export under the core lock; later edits do not change it.
+ExportSnapshotHandle exportSnapshot({
+  required double viewportW,
+  required double viewportH,
+}) => RustLib.instance.api.crateApiExportSnapshot(
+  viewportW: viewportW,
+  viewportH: viewportH,
+);
+
+/// What the Export sheet shows for a range and format: ink, deep ink and the image size.
+/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the core lock.
+Future<ExportSurvey> exportSurvey({
+  required ExportSnapshotHandle snapshot,
+  required ExportRange range,
+  required ExportFormat format,
+  required int pngCapPx,
+}) => RustLib.instance.api.crateApiExportSurvey(
+  snapshot: snapshot,
+  range: range,
+  format: format,
+  pngCapPx: pngCapPx,
+);
+
+/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the core lock.
+Future<ExportGeometry> exportGeometry({
+  required ExportSnapshotHandle snapshot,
+  required ExportRange range,
+  required ExportUnit unit,
+}) => RustLib.instance.api.crateApiExportGeometry(
+  snapshot: snapshot,
+  range: range,
+  unit: unit,
+);
 
 /// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
 /// A rejected file is reported and leaves the current canvas untouched.

@@ -10,6 +10,7 @@ import 'api.dart';
 import 'canvas_file.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'export.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 import 'preview.dart';
@@ -23,6 +24,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.generalizedFrbRustBinding,
     required super.portManager,
   });
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_ExportSnapshotHandlePtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle;
+
+  @protected
+  ExportSnapshotHandle
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    dynamic raw,
+  );
+
+  @protected
+  ExportSnapshotHandle
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    dynamic raw,
+  );
+
+  @protected
+  ExportSnapshotHandle
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    dynamic raw,
+  );
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -38,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoverSpecOut dco_decode_box_autoadd_cover_spec_out(dynamic raw);
+
+  @protected
+  ExportInfinitePaper dco_decode_box_autoadd_export_infinite_paper(dynamic raw);
 
   @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
@@ -96,6 +122,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateStatus dco_decode_create_status(dynamic raw);
 
   @protected
+  ExportFormat dco_decode_export_format(dynamic raw);
+
+  @protected
+  ExportGeometry dco_decode_export_geometry(dynamic raw);
+
+  @protected
+  ExportImage dco_decode_export_image(dynamic raw);
+
+  @protected
+  ExportInfinitePaper dco_decode_export_infinite_paper(dynamic raw);
+
+  @protected
+  ExportPage dco_decode_export_page(dynamic raw);
+
+  @protected
+  ExportRange dco_decode_export_range(dynamic raw);
+
+  @protected
+  ExportSheet dco_decode_export_sheet(dynamic raw);
+
+  @protected
+  ExportStroke dco_decode_export_stroke(dynamic raw);
+
+  @protected
+  ExportSurvey dco_decode_export_survey(dynamic raw);
+
+  @protected
+  ExportUnit dco_decode_export_unit(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
@@ -130,6 +186,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
+
+  @protected
+  List<ExportImage> dco_decode_list_export_image(dynamic raw);
+
+  @protected
+  List<ExportPage> dco_decode_list_export_page(dynamic raw);
+
+  @protected
+  List<ExportSheet> dco_decode_list_export_sheet(dynamic raw);
+
+  @protected
+  List<ExportStroke> dco_decode_list_export_stroke(dynamic raw);
 
   @protected
   List<ImageAssetIn> dco_decode_list_image_asset_in(dynamic raw);
@@ -211,6 +279,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
+  ExportInfinitePaper? dco_decode_opt_box_autoadd_export_infinite_paper(
+    dynamic raw,
+  );
 
   @protected
   double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
@@ -317,10 +390,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
   VisibleTile dco_decode_visible_tile(dynamic raw);
 
   @protected
   ZoomGaugeOut dco_decode_zoom_gauge_out(dynamic raw);
+
+  @protected
+  ExportSnapshotHandle
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportSnapshotHandle
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportSnapshotHandle
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -338,6 +432,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoverSpecOut sse_decode_box_autoadd_cover_spec_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportInfinitePaper sse_decode_box_autoadd_export_infinite_paper(
     SseDeserializer deserializer,
   );
 
@@ -404,6 +503,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateStatus sse_decode_create_status(SseDeserializer deserializer);
 
   @protected
+  ExportFormat sse_decode_export_format(SseDeserializer deserializer);
+
+  @protected
+  ExportGeometry sse_decode_export_geometry(SseDeserializer deserializer);
+
+  @protected
+  ExportImage sse_decode_export_image(SseDeserializer deserializer);
+
+  @protected
+  ExportInfinitePaper sse_decode_export_infinite_paper(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportPage sse_decode_export_page(SseDeserializer deserializer);
+
+  @protected
+  ExportRange sse_decode_export_range(SseDeserializer deserializer);
+
+  @protected
+  ExportSheet sse_decode_export_sheet(SseDeserializer deserializer);
+
+  @protected
+  ExportStroke sse_decode_export_stroke(SseDeserializer deserializer);
+
+  @protected
+  ExportSurvey sse_decode_export_survey(SseDeserializer deserializer);
+
+  @protected
+  ExportUnit sse_decode_export_unit(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
@@ -440,6 +571,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
+
+  @protected
+  List<ExportImage> sse_decode_list_export_image(SseDeserializer deserializer);
+
+  @protected
+  List<ExportPage> sse_decode_list_export_page(SseDeserializer deserializer);
+
+  @protected
+  List<ExportSheet> sse_decode_list_export_sheet(SseDeserializer deserializer);
+
+  @protected
+  List<ExportStroke> sse_decode_list_export_stroke(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ImageAssetIn> sse_decode_list_image_asset_in(
@@ -533,6 +678,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportInfinitePaper? sse_decode_opt_box_autoadd_export_infinite_paper(
     SseDeserializer deserializer,
   );
 
@@ -647,10 +797,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
 
   @protected
   ZoomGaugeOut sse_decode_zoom_gauge_out(SseDeserializer deserializer);
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -670,6 +844,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_cover_spec_out(
     CoverSpecOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_export_infinite_paper(
+    ExportInfinitePaper self,
     SseSerializer serializer,
   );
 
@@ -752,6 +932,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_create_status(CreateStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_export_format(ExportFormat self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_geometry(
+    ExportGeometry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_image(ExportImage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_infinite_paper(
+    ExportInfinitePaper self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_page(ExportPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_range(ExportRange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_sheet(ExportSheet self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_stroke(ExportStroke self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_survey(ExportSurvey self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_unit(ExportUnit self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -793,6 +1009,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_check_result(
     List<CheckResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_export_image(
+    List<ExportImage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_export_page(
+    List<ExportPage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_export_sheet(
+    List<ExportSheet> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_export_stroke(
+    List<ExportStroke> self,
     SseSerializer serializer,
   );
 
@@ -932,6 +1172,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_export_infinite_paper(
+    ExportInfinitePaper? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
 
   @protected
@@ -1061,6 +1307,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);
 
   @protected
@@ -1071,6 +1320,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
 class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+        ptr,
+      );
 }
 
 @JS('wasm_bindgen')
@@ -1078,4 +1343,14 @@ external RustLibWasmModule get wasmModule;
 
 @JS()
 @anonymous
-extension type RustLibWasmModule._(JSObject _) implements JSObject {}
+extension type RustLibWasmModule._(JSObject _) implements JSObject {
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    int ptr,
+  );
+}

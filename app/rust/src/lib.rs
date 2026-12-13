@@ -4,6 +4,7 @@ pub mod coords;
 mod document;
 mod erase;
 mod exact;
+pub mod export;
 mod predictor;
 pub mod preview;
 pub mod readout;

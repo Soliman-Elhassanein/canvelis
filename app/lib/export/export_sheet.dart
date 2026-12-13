@@ -13,17 +13,15 @@ import 'save_target.dart';
 /// Opens the Export sheet: full screen under 600 px wide, a dialog otherwise. Once an export
 /// ends, the sheet closes and the result shows via [onToast] or a snack bar fallback.
 ///
-/// [start] takes the canvas content for a choice when Export is pressed. [screenHasInk] and
-/// [canvasHasInk] decide whether there is anything to export; [pngSize] is the screen image size.
+/// [start] takes the canvas content for a choice when Export is pressed. [summary] says, for each
+/// choice, whether there is anything to export, how much ink is too deep and the image size.
 Future<void> showExportSheet({
   required BuildContext context,
   required double viewportWidth,
   required String canvasName,
   required bool pages,
   required ExportChoice initialChoice,
-  required (int, int) pngSize,
-  required bool screenHasInk,
-  required bool canvasHasInk,
+  required Future<ExportSummary> Function(ExportChoice choice) summary,
   required ExportJob Function(ExportChoice choice) start,
   PickSaveLocation pickLocation = pickSaveLocation,
   String? initialDirectory,
@@ -36,9 +34,7 @@ Future<void> showExportSheet({
     canvasName: canvasName,
     pages: pages,
     initialChoice: initialChoice,
-    pngSize: pngSize,
-    screenHasInk: screenHasInk,
-    canvasHasInk: canvasHasInk,
+    summary: summary,
     start: start,
     pickLocation: pickLocation,
     initialDirectory: initialDirectory,
@@ -185,6 +181,8 @@ String _notSaved(String fileName, ExportFailReason reason) {
 
 String _thousands(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 
+String _size((int, int) size) => '${_thousands(size.$1)} × ${_thousands(size.$2)} px';
+
 enum _Phase { choosing, picking, writing }
 
 class ExportSheet extends StatefulWidget {
@@ -193,9 +191,7 @@ class ExportSheet extends StatefulWidget {
     required this.canvasName,
     required this.pages,
     required this.initialChoice,
-    required this.pngSize,
-    required this.screenHasInk,
-    required this.canvasHasInk,
+    required this.summary,
     required this.start,
     required this.pickLocation,
     this.initialDirectory,
@@ -205,9 +201,7 @@ class ExportSheet extends StatefulWidget {
   final String canvasName;
   final bool pages;
   final ExportChoice initialChoice;
-  final (int, int) pngSize;
-  final bool screenHasInk;
-  final bool canvasHasInk;
+  final Future<ExportSummary> Function(ExportChoice choice) summary;
   final ExportJob Function(ExportChoice choice) start;
   final PickSaveLocation pickLocation;
   final String? initialDirectory;
@@ -221,25 +215,72 @@ class _ExportSheetState extends State<ExportSheet> {
   static const _progressAfter = Duration(seconds: 1);
 
   late ExportChoice _choice = widget.initialChoice;
+  ExportSummary? _summary;
   _Phase _phase = _Phase.choosing;
   String? _writing;
   bool _showProgress = false;
   final _cancel = Completer<void>();
 
-  bool get _empty => switch (_choice.format) {
-    ExportFormat.canvelis => !widget.pages && !widget.canvasHasInk,
-    _ => switch (_choice.range) {
-      ExportRange.screen => !widget.screenHasInk,
-      ExportRange.allPages => false,
-      ExportRange.wholeCanvas => !widget.canvasHasInk,
-    },
-  };
+  @override
+  void initState() {
+    super.initState();
+    _survey();
+  }
+
+  void _choose(ExportChoice choice) {
+    setState(() {
+      _choice = choice;
+      _summary = null;
+    });
+    _survey();
+  }
+
+  Future<void> _survey() async {
+    final choice = _choice;
+    ExportSummary summary;
+    try {
+      summary = await widget.summary(choice);
+    } catch (error, stack) {
+      log('Surveying the export failed', error: error, stackTrace: stack);
+      summary = const ExportSummary(hasInk: true);
+    }
+    if (mounted && choice == _choice) setState(() => _summary = summary);
+  }
+
+  bool get _empty {
+    final summary = _summary;
+    if (summary == null || summary.hasInk) return false;
+    return switch (_choice.format) {
+      ExportFormat.canvelis => !widget.pages,
+      _ => _choice.range != ExportRange.allPages,
+    };
+  }
 
   String get _fileLine {
     final name = _choice.suggestedName(widget.canvasName);
-    if (_choice.format != ExportFormat.png) return name;
-    final (w, h) = widget.pngSize;
-    return '$name · ${_thousands(w)} × ${_thousands(h)} px';
+    final summary = _summary;
+    if (_choice.format != ExportFormat.png || summary == null) return name;
+    return '$name · ${_size(summary.pngSize)}';
+  }
+
+  /// PDF or SVG would leave out ink too deep for other apps; the Canvelis file keeps it.
+  bool get _vectorLosesInk =>
+      !_empty && (_summary?.deepInk ?? 0) > 0 && (_choice.format == ExportFormat.pdf || _choice.format == ExportFormat.svg);
+
+  /// The one note the sheet shows for the current choice, if any.
+  String? get _note {
+    final summary = _summary;
+    if (summary == null) return null;
+    if (_empty) return 'Nothing to export here yet';
+    if (_vectorLosesInk) return 'Some ink is too small to see in other apps. The Canvelis file keeps every detail.';
+    final deep = summary.deepInk > 0;
+    return switch (_choice.format) {
+      ExportFormat.png when summary.pngLimited =>
+        'The image is limited to ${_size(summary.pngSize)} on this device.',
+      ExportFormat.png when deep && _choice.range != ExportRange.screen =>
+        'Small, deep ink may not show in an image. PDF, SVG or the Canvelis file keep more detail.',
+      _ => null,
+    };
   }
 
   Future<void> _export() async {
@@ -349,7 +390,7 @@ class _ExportSheetState extends State<ExportSheet> {
             FilledButton(
               key: const ValueKey('export-button'),
               style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-              onPressed: choosing && !_empty ? _export : null,
+              onPressed: choosing && _summary != null && !_empty ? _export : null,
               child: const Text('Export'),
             ),
           ];
@@ -379,22 +420,34 @@ class _ExportSheetState extends State<ExportSheet> {
             ]),
             const SizedBox(height: 10),
             row<ExportFormat>('Format', _choice.format, ExportFormat.ready, (f) => f.label,
-              (f) => setState(() => _choice = _choice.withFormat(f))),
+              (f) => _choose(_choice.withFormat(f))),
             if (_choice.format != ExportFormat.canvelis)
               row<ExportRange>('Range', _choice.range,
                 [for (final r in ExportRange.ready) if (r.fits(pages: widget.pages)) r], (r) => r.label,
-                (r) => setState(() => _choice = _choice.withRange(r))),
+                (r) => _choose(_choice.withRange(r))),
             const SizedBox(height: 10),
             Semantics(liveRegion: true, child: Text(_fileLine, style: small)),
-            if (_empty) ...[
+            if (_note case final note?) ...[
               const SizedBox(height: 10),
               Semantics(
                 liveRegion: true,
                 child: Container(
+                  key: const ValueKey('export-note'),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(color: t.desk, borderRadius: BorderRadius.circular(9)),
-                  child: Text('Nothing to export here yet',
-                    style: TextStyle(fontSize: 13, height: 1.45, color: t.ink)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(note, style: TextStyle(fontSize: 13, height: 1.45, color: t.ink)),
+                    if (_vectorLosesInk)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          key: const ValueKey('export-use-canvelis'),
+                          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                          onPressed: choosing ? () => _choose(_choice.withFormat(ExportFormat.canvelis)) : null,
+                          child: const Text('Use Canvelis file'),
+                        ),
+                      ),
+                  ]),
                 ),
               ),
             ],

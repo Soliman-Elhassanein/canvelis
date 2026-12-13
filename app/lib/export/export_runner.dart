@@ -1,14 +1,21 @@
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart' show Colors;
 
 import '../canvas.dart';
 import '../local_store.dart';
+import '../screens/paper_painter.dart';
+import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
+import '../src/rust/export.dart' as geo;
+import '../src/rust/scene.dart' show StyleRun;
 import 'export_choice.dart';
+import 'pdf_writer.dart';
 import 'save_target.dart';
 
 sealed class ExportResult {
@@ -104,15 +111,235 @@ Future<Uint8List> screenPng(TilePictures pictures, core.FrameOut frame, ui.Size 
   }
 }
 
-/// Whether [frame] shows any ink: drawn tiles, a stroke in progress or selected ink being moved.
-bool frameHasInk(core.FrameOut frame) =>
-    frame.tiles.isNotEmpty ||
-    frame.activeMesh.indices.isNotEmpty ||
-    (frame.selection?.pivot.isNotEmpty ?? false) ||
-    frame.pages.any((page) => page.tiles.isNotEmpty || page.activeMesh.indices.isNotEmpty);
-
 (int, int) screenPngSize(ui.Size viewport) =>
     ((viewport.width * 2).ceil(), (viewport.height * 2).ceil());
+
+/// The most pixels an exported image may hold on this device: 64 megapixels on Android, which
+/// cannot hold a full 16,384 px square image in memory, and that square elsewhere.
+int get pngPixelCap => Platform.isAndroid ? 8192 * 8192 : 16384 * 16384;
+
+/// The canvas as it was when the Export sheet opened. It answers the sheet's questions for each
+/// choice and makes the file for the one picked.
+class CanvasExport {
+  CanvasExport({
+    required this.snapshot,
+    required this.pages,
+    required this.overlap,
+    required this.screenPng,
+    int? pixelCap,
+  }) : pixelCap = pixelCap ?? pngPixelCap;
+
+  final geo.ExportSnapshotHandle snapshot;
+  final bool pages;
+  final HighlighterOverlap overlap;
+
+  /// The screen image of an infinite canvas, painted from the frame on screen.
+  final Future<Uint8List> Function() screenPng;
+  final int pixelCap;
+
+  Future<ExportSummary> summary(ExportChoice choice) async {
+    final survey = await core.exportSurvey(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      format: _format(choice.format),
+      pngCapPx: pixelCap,
+    );
+    return ExportSummary(
+      hasInk: survey.hasInk,
+      deepInk: survey.deepInkCount,
+      pngSize: (survey.pngWidth, survey.pngHeight),
+      pngLimited: survey.pngLimited,
+    );
+  }
+
+  Future<Uint8List> bytes(ExportChoice choice) => switch (choice.format) {
+    ExportFormat.png when !pages && choice.range == ExportRange.screen => screenPng(),
+    ExportFormat.png => _png(choice.range),
+    ExportFormat.pdf => _pdf(choice.range),
+    ExportFormat.canvelis => canvelisCopy(),
+    ExportFormat.svg => Future.error(UnsupportedError('SVG export is not built yet')),
+  };
+
+  Future<Uint8List> _png(ExportRange range) async {
+    final survey = await summary(ExportChoice(ExportFormat.png, range));
+    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.px);
+    return geometryPng(geometry, survey.pngSize, overlap);
+  }
+
+  Future<Uint8List> _pdf(ExportRange range) async {
+    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.pt);
+    final images = await pdfImages(geometry.images);
+    final overlap = this.overlap;
+    return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images));
+  }
+
+  static geo.ExportRange _range(ExportRange range) => switch (range) {
+    ExportRange.screen => geo.ExportRange.screen,
+    ExportRange.allPages => geo.ExportRange.allPages,
+    ExportRange.wholeCanvas => geo.ExportRange.wholeCanvas,
+  };
+
+  static geo.ExportFormat _format(ExportFormat format) => switch (format) {
+    ExportFormat.png => geo.ExportFormat.png,
+    ExportFormat.pdf => geo.ExportFormat.pdf,
+    ExportFormat.svg => geo.ExportFormat.svg,
+    ExportFormat.canvelis => geo.ExportFormat.canvelis,
+  };
+}
+
+/// Background images ready for a PDF: gray and RGB JPEGs as they are, the rest decoded to pixels.
+Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
+  final out = <int, PdfImage>{};
+  for (final image in images) {
+    if (image.jpeg && jpegFitsPdf(image.bytes)) {
+      out[image.assetId] = PdfImage.jpeg(image.bytes, image.widthPx, image.heightPx,
+        components: jpegComponents(image.bytes)!);
+      continue;
+    }
+    final decoded = await _decode(image.bytes);
+    try {
+      final data = await decoded.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      if (data == null) continue;
+      out[image.assetId] = PdfImage.rgba(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        decoded.width, decoded.height);
+    } finally {
+      decoded.dispose();
+    }
+  }
+  return out;
+}
+
+Future<ui.Image> _decode(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes);
+  try {
+    return (await codec.getNextFrame()).image;
+  } finally {
+    codec.dispose();
+  }
+}
+
+/// [geometry] painted offscreen as one PNG of [size] pixels: every page where it sits on one
+/// image, on white, with no controls.
+Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, HighlighterOverlap overlap) async {
+  final (width, height) = size;
+  if (width <= 0 || height <= 0 || geometry.stackWidth <= 0) throw StateError('Nothing to paint');
+  final images = <int, ui.Image>{};
+  final recorder = ui.PictureRecorder();
+  try {
+    for (final image in geometry.images) {
+      images[image.assetId] = await _decode(image.bytes);
+    }
+    final canvas = ui.Canvas(recorder)..scale(width / geometry.stackWidth);
+    canvas.drawRect(ui.Rect.fromLTWH(0, 0, geometry.stackWidth, geometry.stackHeight),
+      ui.Paint()..color = Colors.white);
+    for (final page in geometry.pages) {
+      canvas
+        ..save()
+        ..translate(page.left, page.top)
+        ..clipRect(ui.Rect.fromLTWH(0, 0, page.width, page.height));
+      paintExportPage(canvas, page, geometry.unitPerPx, overlap, images);
+      canvas.restore();
+    }
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage(width, height);
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (data == null) throw StateError('PNG encoding gave no bytes');
+        return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  } finally {
+    for (final image in images.values) {
+      image.dispose();
+    }
+  }
+}
+
+/// Paints one export page as the screen paints a canvas, with a plain white desk, no page
+/// shadows and no controls. Units are the page's; paper is drawn in screen pixels.
+void paintExportPage(
+  ui.Canvas canvas,
+  geo.ExportPage page,
+  double unitPerPx,
+  HighlighterOverlap overlap,
+  Map<int, ui.Image> images,
+) {
+  final pageRect = ui.Rect.fromLTWH(0, 0, page.width, page.height);
+  ui.Rect px(ui.Rect r) => ui.Rect.fromLTRB(r.left / unitPerPx, r.top / unitPerPx, r.right / unitPerPx,
+    r.bottom / unitPerPx);
+  bool dark(int? sheet) {
+    final paper = sheet == null ? page.infinitePaper?.paper : page.sheets[sheet].paper;
+    return paper != null && isDarkPaper(paper.paperColor);
+  }
+
+  void ink(bool Function(geo.ExportStroke run) which, {required bool darkPaper}) {
+    final runs = [
+      for (final run in page.strokes)
+        if (which(run))
+          StyleRun(
+            color: run.color,
+            isHighlighter: run.highlighter,
+            indexStart: run.indexStart,
+            indexCount: run.indexCount,
+            bounds: run.bounds,
+          ),
+    ];
+    if (runs.isNotEmpty) drawMesh(canvas, page.mesh, styles: runs, overlap: overlap, darkPaper: darkPaper);
+  }
+
+  if (page.desk case final color?) canvas.drawRect(pageRect, ui.Paint()..color = ui.Color(color));
+  if (page.infinitePaper case final paper?) {
+    canvas
+      ..save()
+      ..scale(unitPerPx);
+    paintInfinitePaper(canvas, px(pageRect).size, paper.paper, paper.pattern);
+    canvas.restore();
+  }
+  for (var i = 0; i < page.sheets.length; i++) {
+    if (!page.strokes.any((run) => run.overflow && run.sheet == i)) continue;
+    canvas.saveLayer(pageRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
+    ink((run) => run.overflow && run.sheet == i, darkPaper: dark(i));
+    canvas.restore();
+  }
+  for (var i = 0; i < page.sheets.length; i++) {
+    final sheet = page.sheets[i];
+    final rect = ui.Rect.fromLTRB(sheet.left, sheet.top, sheet.right, sheet.bottom);
+    if (!rect.overlaps(pageRect)) continue;
+    canvas
+      ..save()
+      ..clipRect(rect)
+      ..save()
+      ..scale(unitPerPx);
+    final id = sheet.paper.imageAssetId;
+    paintPagePaper(
+      canvas,
+      px(rect),
+      sheet.paper,
+      pageWidthMm: sheet.widthMm,
+      pageHeightMm: sheet.heightMm,
+      backgroundImage: id == null ? null : images[id],
+      cullRect: px(pageRect),
+    );
+    canvas.restore();
+    ink((run) => run.sheet == i, darkPaper: dark(i));
+    canvas.restore();
+    if (sheet.edge) {
+      canvas.drawRect(
+        rect,
+        ui.Paint()
+          ..color = pageEdgeColor(darkPaper: dark(i))
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = unitPerPx,
+      );
+    }
+  }
+  ink((run) => run.sheet == null, darkPaper: dark(null));
+}
 
 /// The open canvas as a separate Canvelis file with its own canvas ID.
 Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());
