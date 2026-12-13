@@ -9,6 +9,7 @@ final class InkLayer: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var overlay: InkOverlay?
   private var prediction = false
+  private var paletteBounds: [Double]?
 
   private init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -37,6 +38,7 @@ final class InkLayer: NSObject, FlutterPlugin {
           let view = try InkOverlay(frame: controller.view.bounds, channel: channel)
           view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
           controller.view.addSubview(view)
+          view.paletteBounds = paletteBounds
           overlay = view
         } catch {
           result(FlutterError(code: "unavailable", message: error.localizedDescription, details: nil))
@@ -53,6 +55,10 @@ final class InkLayer: NSObject, FlutterPlugin {
       }
       prediction = enabled
       overlay?.prediction = enabled
+      result(nil)
+    case "setPaletteBounds":
+      paletteBounds = call.arguments as? [Double]
+      overlay?.paletteBounds = paletteBounds
       result(nil)
     case "clear":
       overlay?.clearFinished()
@@ -121,6 +127,8 @@ private final class InkOverlay: UIView {
   private var pending: [[String: Any]] = []
   private var inFlight: [Int: [[String: Any]]] = [:]
   private var nextBatch = 0
+
+  var paletteBounds: [Double]?
 
   var prediction = false {
     didSet {
@@ -258,6 +266,12 @@ private final class InkOverlay: UIView {
     for touch in changed {
       if touch.phase == .began && activeTouch == nil {
         guard touch.type == .direct || touch.type == .pencil || touch.type == .indirectPointer else { continue }
+        if let bounds = paletteBounds, bounds.count == 4 {
+          let point = touch.location(in: self)
+          let dx = (Double(point.x) - bounds[0]) / bounds[2]
+          let dy = (Double(point.y) - bounds[1]) / bounds[3]
+          if dx * dx + dy * dy <= 1 { continue }
+        }
         activeTouch = touch
         pointer += 1
         lastTime = -1

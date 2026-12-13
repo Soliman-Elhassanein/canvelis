@@ -65,9 +65,9 @@ class InkRing extends StatelessWidget {
         return InkRingItem.color(colors[i].$2);
       }
     }
-    for (var i = 0; i < presets.sizes.length; i++) {
+    for (final (i, size) in presets.sizes.take(BrushPresets.quickSizeCount).indexed) {
       if ((local - _sizeOffset(i)).distance <= _sizeTarget / 2 + 2) {
-        return InkRingItem.size(presets.sizes[i]);
+        return InkRingItem.size(size);
       }
     }
     return null;
@@ -77,8 +77,8 @@ class InkRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final c = fit(center, MediaQuery.sizeOf(context));
-    final sizes = presets.sizes;
-    final maxSize = sizes.reduce(math.max);
+    final sizes = presets.sizes.take(BrushPresets.quickSizeCount).toList();
+    final maxSize = sizes.fold(1.0, math.max);
     return Stack(children: [
       Positioned.fill(
         child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onClose),

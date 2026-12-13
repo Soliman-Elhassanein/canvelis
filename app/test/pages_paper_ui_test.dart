@@ -753,11 +753,16 @@ void main() {
       Size(1440, 900),
     ];
 
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(
+      canvasFolder: canvasDir.path,
+      penPopupShown: true,
+      seenHints: const {'inkRing', 'pinchExit'},
+    );
+    await tester.runAsync(() => store.save(settings));
+
     for (final size in sizes) {
       tester.view.physicalSize = size;
-      final store = SettingsStore(directory: settingsDir.path);
-      final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'inkRing', 'pinchExit'});
-      await tester.runAsync(() => store.save(settings));
 
       await tester.pumpWidget(CanvelisApp(
         key: UniqueKey(),
@@ -793,12 +798,10 @@ void main() {
         ToolPosition.bottom,
         ToolPosition.right,
       ]) {
-        final dockStore = SettingsStore(directory: settingsDir.path);
-        await tester.runAsync(() => dockStore.save(settings.copyWith(defaultToolPosition: dockPos)));
         await tester.pumpWidget(CanvelisApp(
           key: UniqueKey(),
           initialSettings: settings.copyWith(defaultToolPosition: dockPos),
-          settingsStore: dockStore,
+          settingsStore: store,
           previewCache: PreviewCache(cacheDirectory: cacheDir.path),
           trashStore: TrashStore(),
           journalDirectory: journalDir.path,

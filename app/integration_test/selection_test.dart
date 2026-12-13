@@ -158,7 +158,11 @@ void main() {
         await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false,
           settings: DeviceSettings(penPopupShown: true, defaultToolPosition: position))));
         await tester.pump();
-        final c = size.center(Offset.zero);
+        final center = size.center(Offset.zero);
+        final palette = tester.getRect(find.byKey(const ValueKey('floating-palette')));
+        final c = (center - palette.center).distance < palette.width / 2
+            ? Offset(center.dx, palette.bottom + 12)
+            : center;
         await path(tester, [c, c + const Offset(1, 0)]);
         await tester.tap(find.byTooltip('Select'));
         await tester.pump();

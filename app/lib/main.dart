@@ -22,6 +22,7 @@ import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'keyboard_shortcuts.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/floating_palette.dart';
 import 'screens/canvas_dock.dart';
 import 'screens/depth_gauge.dart';
 import 'screens/canvas_options_sheet.dart';
@@ -352,13 +353,14 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<DeviceSettings> _updateSettings(DeviceSettings updated) async {
+  Future<DeviceSettings> _updateSettings(DeviceSettings updated, {bool optimistic = false}) async {
     if (updated.canvasFolder != _settings.canvasFolder && updated.canvasFolder != null) {
       if (!_isFolderReadable(updated.canvasFolder!)) {
         throw const SettingsSaveException("Can't access that folder.");
       }
     }
     final seq = ++_settingsSeq;
+    if (optimistic && updated.canvasFolder == _settings.canvasFolder) _settings = updated;
     try {
       await widget.settingsStore.save(updated);
       _lastSavedSettings = updated;
@@ -580,7 +582,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
-        onUpdateSettings: _updateSettings,
+        onEnqueueSettings: (next) => _updateSettings(next, optimistic: true),
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
       );
@@ -692,6 +694,7 @@ class CanvasScreen extends StatefulWidget {
     this.onBack,
     this.onRename,
     this.onUpdateSettings,
+    this.onEnqueueSettings,
     this.onOpenPath,
     this.pickImageFile,
   });
@@ -706,6 +709,9 @@ class CanvasScreen extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onRename;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
+
+  /// Publishes settings immediately and queues disk writes across screens.
+  final Future<DeviceSettings> Function(DeviceSettings updated)? onEnqueueSettings;
 
   /// Opens another canvas by path, from the command bar.
   final Future<void> Function(String path)? onOpenPath;
@@ -785,9 +791,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _lastPointer;
   ui.Rect? _selectionBox;
   Timer? _brushSaveTimer;
-  Future<void> _brushSaves = Future.value();
+  Future<void> _settingsSaves = Future.value();
   double _smoothing = 0.5;
   final _toolbar = GlobalKey();
+  final _paletteSurface = GlobalKey();
+  Rect? _nativePaletteBounds;
   double? _canvasTop;
   Size? _viewport;
   Duration? _previousTick;
@@ -882,6 +890,10 @@ class _CanvasScreenState extends State<CanvasScreen>
         highlighterColor: _settings.highlighterColor,
         highlighterWidth: _settings.highlighterWidth,
         highlighterOverlap: _settings.highlighterOverlap,
+        penPalette: _settings.penPalette,
+        highlighterPalette: _settings.highlighterPalette,
+        penSizes: _settings.penSizes,
+        highlighterSizes: _settings.highlighterSizes,
         minimapVisible: _settings.minimapVisible,
       );
       _input.palmRejection = _settings.palmRejection;
@@ -894,10 +906,13 @@ class _CanvasScreenState extends State<CanvasScreen>
     core.setHighlighterStyle(color: _settings.highlighterColor, widthPx: _settings.highlighterWidth);
   }
 
-  /// Changes the selected drawing tool's color and width. This screen is the only place they
-  /// change, so settings handed back after a save never replace them. Saving waits for a short
-  /// pause, so dragging the size slider writes the settings file once, and saves run one after
-  /// another, each with the choices current when it starts.
+  BrushPresets get _brushPresets =>
+      _tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets;
+
+  int get _brushColor => _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor;
+
+  double get _brushWidth => _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth;
+
   void _setBrush(int color, double width) {
     final next = _tool == core.Tool.highlight
         ? _settings.copyWith(highlighterColor: color, highlighterWidth: width)
@@ -910,40 +925,60 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   List<int> _palette() =>
-      [for (final (_, value) in (_tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets).colors) value];
+      [for (final (_, value) in _brushPresets.colors) value];
 
   DeviceSettings _withPalette(List<int> palette) => _tool == core.Tool.highlight
       ? _settings.copyWith(highlighterPalette: palette)
       : _settings.copyWith(penPalette: palette);
 
-  /// Adds a picked color to the end of the current tool's row, unless it is there already, and draws with it.
   void _addColor(int color) {
     final palette = _palette();
     if (!palette.contains(color)) palette.add(color);
     _settings = _withPalette(palette);
     _addingColor = false;
-    _setBrush(color, _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
+    _setBrush(color, _brushWidth);
+    _saveBrushes();
   }
 
-  /// Moves the color at [from] so it ends up at index [to].
-  void _moveColor(int from, int to) {
+  void _moveColor(int from, int? to) {
     final palette = _palette();
-    palette.insert(to, palette.removeAt(from));
+    final color = palette.removeAt(from);
+    if (to != null) palette.insert(to, color);
     setState(() => _settings = _withPalette(palette));
-    _brushSaveTimer?.cancel();
     _saveBrushes();
+  }
+
+  void _setSizes(List<double> sizes) {
+    setState(() => _settings = _tool == core.Tool.highlight
+        ? _settings.copyWith(highlighterSizes: sizes)
+        : _settings.copyWith(penSizes: sizes));
+    _saveBrushes();
+  }
+
+  void _moveSize(int from, int? to) {
+    final sizes = [..._brushPresets.sizes];
+    final size = sizes.removeAt(from);
+    if (to != null) sizes.insert(to, size);
+    _setSizes(sizes);
+  }
+
+  void _addSize() {
+    final sizes = _brushPresets.sizes;
+    if (sizes.length < BrushPresets.savedSizeLimit && !sizes.contains(_brushWidth)) {
+      _setSizes([...sizes, _brushWidth]);
+    }
   }
 
   void _setOverlap(HighlighterOverlap overlap) {
     setState(() => _settings = _settings.copyWith(highlighterOverlap: overlap));
     _pictures.overlap = overlap;
     core.invalidateTiles();
-    _brushSaveTimer?.cancel();
     _saveBrushes();
   }
 
   void _saveBrushes() {
-    _brushSaves = _brushSaves.then((_) => _persistSettings(_settings));
+    _brushSaveTimer?.cancel();
+    unawaited(_persistSettings(_settings));
   }
 
   void _onFirstPenLift() {
@@ -973,17 +1008,20 @@ class _CanvasScreenState extends State<CanvasScreen>
     });
   }
 
-  Future<void> _persistSettings(DeviceSettings next) async {
-    final updater = widget.onUpdateSettings;
-    if (updater == null) return;
-    try {
-      await updater(next);
-    } catch (error, stack) {
-      developer.log('Persisting canvas settings failed', error: error, stackTrace: stack);
+  Future<void> _persistSettings(DeviceSettings next) {
+    final enqueue = widget.onEnqueueSettings;
+    final updater = enqueue ?? widget.onUpdateSettings;
+    if (updater == null) return Future.value();
+    Future<void> write() async {
+      try {
+        await updater(next);
+      } catch (error, stack) {
+        developer.log('Persisting canvas settings failed', error: error, stackTrace: stack);
+      }
     }
+    if (enqueue != null) return write();
+    return _settingsSaves = _settingsSaves.then((_) => write());
   }
-
-
 
   Future<void> _handleBack() async {
     final onBack = widget.onBack;
@@ -1002,6 +1040,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final leave = await _confirmLeaveUnsaved();
         if (!mounted || !leave) return;
       }
+      if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
       onBack();
     } finally {
       _leaving = false;
@@ -1357,7 +1396,10 @@ class _CanvasScreenState extends State<CanvasScreen>
                     kind: CommandKind.canvas,
                     label: CanvasFolder.stripCanvasExtension(m.name),
                     detail: m.relativeParent.isEmpty ? null : m.relativeParent,
-                    run: () => unawaited(open(m.path)),
+                    run: () {
+                      if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
+                      unawaited(open(m.path));
+                    },
                   ),
               ];
             },
@@ -1741,6 +1783,20 @@ class _CanvasScreenState extends State<CanvasScreen>
         if (ModalRoute.of(context)?.isCurrent ?? true) _closeStyle();
       }, child: child);
 
+  void _measureNativePalette() {
+    if (!mounted || !InkLayer.supported) return;
+    final box = _paletteSurface.currentContext?.findRenderObject() as RenderBox?;
+    final bounds = _ink.enabled && box != null && box.hasSize
+        ? Rect.fromPoints(
+            box.localToGlobal(Offset.zero),
+            box.localToGlobal(box.size.bottomRight(Offset.zero)),
+          )
+        : null;
+    if (bounds == _nativePaletteBounds) return;
+    _nativePaletteBounds = bounds;
+    unawaited(_ink.setPaletteBounds(bounds));
+  }
+
   void _measureToolbar() {
     final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -1913,7 +1969,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   /// A one-time hint shows until the user dismisses it or uses what it explains.
-  bool _hintOpen(String id) => widget.onUpdateSettings != null && !_settings.seenHints.contains(id);
+  bool _hintOpen(String id) =>
+      (widget.onUpdateSettings != null || widget.onEnqueueSettings != null) &&
+      !_settings.seenHints.contains(id);
 
   void _dismissHint(String id) {
     if (!_hintOpen(id)) return;
@@ -1998,14 +2056,12 @@ class _CanvasScreenState extends State<CanvasScreen>
     _quiet.dispose();
     _screenFocus.dispose();
     _bookmarkNameFocus.dispose();
-    if (_brushSaveTimer?.isActive ?? false) {
-      _brushSaveTimer!.cancel();
-      _saveBrushes();
-    }
+    if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_records.timings);
     SchedulerBinding.instance.removeTimingsCallback(_inkTimings);
     _ink.clear();
+    if (_nativePaletteBounds != null) unawaited(_ink.setPaletteBounds(null));
     _ink.dispose();
     _ticker.dispose();
     _drainQueue();
@@ -2098,7 +2154,11 @@ class _CanvasScreenState extends State<CanvasScreen>
           drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
           firstUse: firstStroke ? 'first_stroke' : null,
           activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
-        WidgetsBinding.instance.addPostFrameCallback((_) => _measureToolbar());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _measureToolbar();
+          _measureNativePalette();
+        });
 
         final pad = MediaQuery.paddingOf(context);
         final topSafe = pad.top + 8;
@@ -2172,6 +2232,11 @@ class _CanvasScreenState extends State<CanvasScreen>
         final gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, gaugeBottomLimit - gaugeTopLimit)));
         final gaugeTop = (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2;
         final gaugeInset = gaugeOnLeft ? leftSafe : rightSafe;
+        final gaugeVisible = gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width;
+        final paletteField = Size(
+          math.max(0.0, viewport.width - minimapInsets.horizontal),
+          math.max(0.0, viewport.height - minimapInsets.vertical),
+        );
         final selected = core.selectionCount();
         if (selected == 0) _restyleTool = null;
         final restyling = _restyleTool;
@@ -2181,6 +2246,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             : _eraserModeOpen
             ? EraserModePopover(mode: _settings.eraserMode, onChanged: _setEraserMode)
             : DrawingStylePopover(
+                key: ValueKey((highlighting, restyling != null)),
                 presets: highlighting ? _settings.highlighterPresets : _settings.penPresets,
                 color: restyling != null ? _selectionStyle.$1
                     : highlighting ? _settings.highlighterColor : _settings.penColor,
@@ -2193,7 +2259,11 @@ class _CanvasScreenState extends State<CanvasScreen>
                 onOverlapChanged: _setOverlap,
                 forSelection: restyling != null,
                 onAddColor: restyling != null ? null : _addColor,
+                onClose: restyling != null ? null : _closeStyle,
                 onMoveColor: restyling != null ? null : _moveColor,
+                onMoveSize: restyling != null ? null : _moveSize,
+                onAddSize: restyling != null || _brushPresets.sizes.length >= BrushPresets.savedSizeLimit
+                    ? null : _addSize,
                 adding: _addingColor,
                 onAdding: (adding) => setState(() => _addingColor = adding),
               );
@@ -2419,7 +2489,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               ),
             ),
           ),
-          if (gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width) Positioned(
+          if (gaugeVisible) Positioned(
             top: gaugeTop,
             left: gaugeOnLeft ? gaugeInset : null,
             right: gaugeOnLeft ? null : gaugeInset,
@@ -2513,6 +2583,23 @@ class _CanvasScreenState extends State<CanvasScreen>
               onHome: _handleHome,
               onJumpBookmark: _jumpBookmark,
             ),
+          Positioned(
+            left: minimapInsets.left,
+            top: minimapInsets.top,
+            width: paletteField.width,
+            height: paletteField.height,
+            child: Stack(children: [
+              FloatingPalette(
+                field: paletteField,
+                surfaceKey: _paletteSurface,
+                visible: _brushTool,
+                presets: _brushPresets,
+                color: _brushColor,
+                width: _brushWidth,
+                onChanged: _setBrush,
+              ),
+            ]),
+          ),
           // Above the minimap: on small screens the open controls reach down over it.
           if (popoverOpen)
             Positioned(

@@ -103,36 +103,54 @@ class BrushPresets {
   static String customName(int color) =>
       'Custom #${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
-  /// These presets with the colors in [palette]'s order, including added ones; null keeps the built-in row.
-  BrushPresets withPalette(List<int>? palette) => palette == null ? this : BrushPresets(
+  static const quickColorCount = 6;
+  static const quickSizeCount = 4;
+  static const savedSizeLimit = 10;
+
+  BrushPresets withPalette(List<int>? palette, {List<double>? savedSizes}) =>
+      palette == null && savedSizes == null ? this : BrushPresets(
     name: name,
     isHighlighter: isHighlighter,
-    colors: [
+    colors: palette == null ? colors : [
       for (final value in palette)
         (colors.where((entry) => entry.$2 == value).firstOrNull?.$1 ?? customName(value), value),
     ],
-    sizes: sizes,
+    sizes: savedSizes ?? sizes,
     minWidth: minWidth,
     maxWidth: maxWidth,
     defaultColor: defaultColor,
     defaultWidth: defaultWidth,
   );
 
-  /// A saved palette: opaque colors without repeats, and never missing a built-in color.
-  List<int>? readPalette(Object? raw) {
+  List<int>? readPalette(Object? raw, {required bool legacy}) {
     if (raw is! List) return null;
     final palette = <int>[];
     for (final value in raw) {
-      if (value is int && value >= 0xFF000000 && value <= 0xFFFFFFFF && !palette.contains(value)) palette.add(value);
+      if (_opaqueColor(value) && !palette.contains(value)) palette.add(value as int);
     }
-    for (final (_, value) in colors) {
-      if (!palette.contains(value)) palette.add(value);
+    if (legacy) {
+      for (final (_, value) in colors) {
+        if (!palette.contains(value)) palette.add(value);
+      }
     }
     return palette;
   }
 
-  int readColor(Object? raw) =>
-      raw is int && colors.any((entry) => entry.$2 == raw) ? raw : defaultColor;
+  List<double>? readSizes(Object? raw) {
+    if (raw is! List) return null;
+    return <double>{
+      for (final value in raw)
+        if (value is num && value.isFinite && value >= minWidth && value <= maxWidth)
+          value.toDouble(),
+    }.take(savedSizeLimit).toList();
+  }
+
+  static bool _opaqueColor(Object? value) =>
+      value is int && value >= 0xFF000000 && value <= 0xFFFFFFFF;
+
+  int readColor(Object? raw, {bool allowUnsaved = false}) =>
+      raw is int && (allowUnsaved ? _opaqueColor(raw) : colors.any((entry) => entry.$2 == raw))
+          ? raw : defaultColor;
 
   double readWidth(Object? raw) =>
       raw is num && raw.isFinite ? raw.toDouble().clamp(minWidth, maxWidth) : defaultWidth;
@@ -538,6 +556,8 @@ class DeviceSettings {
     this.highlighterOverlap = HighlighterOverlap.blend,
     this.penPalette,
     this.highlighterPalette,
+    this.penSizes,
+    this.highlighterSizes,
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
@@ -567,9 +587,11 @@ class DeviceSettings {
   /// The pen and highlighter color rows in the user's order, with added colors; null is the built-in row.
   final List<int>? penPalette;
   final List<int>? highlighterPalette;
+  final List<double>? penSizes;
+  final List<double>? highlighterSizes;
 
-  BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette);
-  BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette);
+  BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette, savedSizes: penSizes);
+  BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette, savedSizes: highlighterSizes);
   final core.SelectMode selectMode;
   final EraserMode eraserMode;
   final bool minimapVisible;
@@ -627,6 +649,8 @@ class DeviceSettings {
     HighlighterOverlap? highlighterOverlap,
     List<int>? penPalette,
     List<int>? highlighterPalette,
+    List<double>? penSizes,
+    List<double>? highlighterSizes,
     core.SelectMode? selectMode,
     EraserMode? eraserMode,
     bool? minimapVisible,
@@ -655,6 +679,8 @@ class DeviceSettings {
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
     penPalette: penPalette ?? this.penPalette,
     highlighterPalette: highlighterPalette ?? this.highlighterPalette,
+    penSizes: penSizes ?? this.penSizes,
+    highlighterSizes: highlighterSizes ?? this.highlighterSizes,
     selectMode: selectMode ?? this.selectMode,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
@@ -686,6 +712,9 @@ class DeviceSettings {
     'highlighterOverlap': highlighterOverlap.name,
     if (penPalette != null) 'penPalette': penPalette,
     if (highlighterPalette != null) 'highlighterPalette': highlighterPalette,
+    if (penPalette != null || highlighterPalette != null) 'paletteVersion': 2,
+    if (penSizes != null) 'penSizes': penSizes,
+    if (highlighterSizes != null) 'highlighterSizes': highlighterSizes,
     'selectMode': selectMode.name,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
@@ -733,8 +762,9 @@ class DeviceSettings {
         }
       }
     }
-    final penPalette = DrawingPresets.pen.readPalette(json['penPalette']);
-    final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette']);
+    final legacyPalette = json['paletteVersion'] != 2;
+    final penPalette = DrawingPresets.pen.readPalette(json['penPalette'], legacy: legacyPalette);
+    final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette'], legacy: legacyPalette);
     return DeviceSettings(
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
@@ -742,11 +772,13 @@ class DeviceSettings {
       fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
-      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor']),
+      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
-      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor']),
+      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
       penPalette: penPalette,
       highlighterPalette: highlighterPalette,
+      penSizes: DrawingPresets.pen.readSizes(json['penSizes']),
+      highlighterSizes: DrawingPresets.highlighter.readSizes(json['highlighterSizes']),
       highlighterWidth: DrawingPresets.highlighter.readWidth(json['highlighterWidth']),
       highlighterOverlap: HighlighterOverlap.values.asNameMap()[json['highlighterOverlap']] ??
         HighlighterOverlap.blend,
