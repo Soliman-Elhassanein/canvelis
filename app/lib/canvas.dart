@@ -223,7 +223,9 @@ class TilePictures {
   void _paintSelection(ui.Canvas canvas, SelectionOut selection, bool chrome) {
     final outline = selection.outline;
     if (chrome && outline.length >= 4) {
-      final path = ui.Path()..moveTo(outline[0], outline[1]);
+      final path = ui.Path()
+        ..fillType = ui.PathFillType.evenOdd
+        ..moveTo(outline[0], outline[1]);
       for (var i = 2; i + 1 < outline.length; i += 2) {
         path.lineTo(outline[i], outline[i + 1]);
       }
