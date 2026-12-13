@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
+import 'package:canvelis/screens/instant_dropdown.dart';
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
@@ -284,9 +285,9 @@ void main() {
     await choose(find.byKey(const ValueKey('canvas-tool-position')), 'Right');
     await choose(minimapSetting, 'Top left');
     final gaugeSetting = find.byKey(const ValueKey('Zoom gauge'));
-    expect(tester.widget<DropdownButton<ZoomGaugePosition>>(gaugeSetting).value,
+    expect(tester.widget<InstantDropdown<ZoomGaugePosition>>(gaugeSetting).value,
         ZoomGaugePosition.left);
-    expect(tester.widget<DropdownButton<ZoomGaugePosition>>(gaugeSetting).items!
+    expect(tester.widget<InstantDropdown<ZoomGaugePosition>>(gaugeSetting).items
         .singleWhere((item) => item.value == ZoomGaugePosition.right).enabled, isFalse);
     await choose(gaugeSetting, 'Off');
     final hideSetting = find.text('Keep Back and Settings hidden');

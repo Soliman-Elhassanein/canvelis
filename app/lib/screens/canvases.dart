@@ -732,6 +732,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         ] else
           PopupMenuButton<_PhoneOverflowAction>(
             tooltip: 'More options',
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             color: BrandTokens.of(context).surface,
             surfaceTintColor: Colors.transparent,
             style: IconButton.styleFrom(
@@ -1594,6 +1595,7 @@ class _EntryPopupMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<_EntryMenuAction>(
       tooltip: 'More actions for $title',
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       color: BrandTokens.of(context).surface,
       surfaceTintColor: Colors.transparent,
       style: IconButton.styleFrom(

@@ -1831,6 +1831,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       final paste = await showMenu<bool>(
         context: context,
         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+        popUpAnimationStyle: AnimationStyle.noAnimation,
         items: const [
           PopupMenuItem(value: true, height: 48, child: Row(children: [
             Icon(Icons.content_paste), SizedBox(width: 12), Text('Paste'),

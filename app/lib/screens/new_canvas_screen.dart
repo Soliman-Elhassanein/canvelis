@@ -8,6 +8,7 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'cover_painter.dart';
 import 'image_import.dart';
+import 'instant_dropdown.dart';
 import 'paper_cover_controls.dart';
 import 'paper_painter.dart';
 import '../theme/brand.dart';
@@ -711,27 +712,26 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                       borderSide: BorderSide(color: BrandTokens.of(context).line),
                     ),
                   ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<PageSizePreset>(
-                      key: const ValueKey('setup-size-dropdown'),
-                      value: _preset,
-                      isExpanded: true,
-                      items: [
-                        for (final p in PageSizePreset.values)
-                          DropdownMenuItem(
-                            value: p,
-                            child: Text(
-                              p == PageSizePreset.custom
-                                  ? 'Custom'
-                                  : '${p.label} (${p.shortMm.round()} × ${p.longMm.round()} mm)',
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                  child: InstantDropdown<PageSizePreset>(
+                    key: const ValueKey('setup-size-dropdown'),
+                    value: _preset,
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final p in PageSizePreset.values)
+                        DropdownMenuItem(
+                          value: p,
+                          child: Text(
+                            p == PageSizePreset.custom
+                                ? 'Custom'
+                                : '${p.label} (${p.shortMm.round()} × ${p.longMm.round()} mm)',
+                            overflow: TextOverflow.ellipsis,
                           ),
-                      ],
-                      onChanged: (next) {
-                        if (next != null) _selectPreset(next);
-                      },
-                    ),
+                        ),
+                    ],
+                    onChanged: (next) {
+                      if (next != null) _selectPreset(next);
+                    },
                   ),
                 ),
               ),

@@ -71,18 +71,9 @@ Future<void> showCommandBar({
     barrierDismissible: true,
     barrierLabel: 'Close command bar',
     barrierColor: Colors.black.withValues(alpha: 0.12),
-    transitionDuration: MediaQuery.disableAnimationsOf(context)
-        ? const Duration(milliseconds: 120)
-        : const Duration(milliseconds: 180),
-    pageBuilder: (dialogContext, _, _) => _CommandBar(items: items, search: search),
-    transitionBuilder: (dialogContext, animation, _, child) => FadeTransition(
-      opacity: animation,
-      child: ScaleTransition(
-        scale: Tween(begin: 0.97, end: 1.0).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-        alignment: Alignment.topCenter,
-        child: child,
-      ),
-    ),
+    transitionDuration: Duration.zero,
+    pageBuilder: (context, _, _) => _CommandBar(items: items, search: search),
+    transitionBuilder: (_, _, _, child) => child,
   );
 }
 
