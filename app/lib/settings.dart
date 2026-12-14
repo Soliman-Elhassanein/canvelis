@@ -569,6 +569,7 @@ class DeviceSettings {
     this.selectMode = core.SelectMode.lasso,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
+    this.floatingPaletteVisible = true,
     this.minimapCorner = MinimapPosition.bottomRight,
     this.zoomGaugePosition,
     this.keepHeaderHidden = false,
@@ -610,6 +611,7 @@ class DeviceSettings {
   final core.SelectMode selectMode;
   final EraserMode eraserMode;
   final bool minimapVisible;
+  final bool floatingPaletteVisible;
   final MinimapPosition minimapCorner;
   final ZoomGaugePosition? zoomGaugePosition;
   final bool keepHeaderHidden;
@@ -678,6 +680,7 @@ class DeviceSettings {
     core.SelectMode? selectMode,
     EraserMode? eraserMode,
     bool? minimapVisible,
+    bool? floatingPaletteVisible,
     MinimapPosition? minimapCorner,
     ZoomGaugePosition? zoomGaugePosition,
     bool? keepHeaderHidden,
@@ -715,6 +718,7 @@ class DeviceSettings {
     selectMode: selectMode ?? this.selectMode,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
+    floatingPaletteVisible: floatingPaletteVisible ?? this.floatingPaletteVisible,
     minimapCorner: minimapCorner ?? this.minimapCorner,
     zoomGaugePosition: zoomGaugePosition ?? this.zoomGaugePosition,
     keepHeaderHidden: keepHeaderHidden ?? this.keepHeaderHidden,
@@ -756,6 +760,7 @@ class DeviceSettings {
     'selectMode': selectMode.name,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
+    'floatingPaletteVisible': floatingPaletteVisible,
     'minimapCorner': minimapCorner.name,
     'zoomGaugePosition': zoomGaugePosition?.name,
     'keepHeaderHidden': keepHeaderHidden,
@@ -833,6 +838,7 @@ class DeviceSettings {
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
+      floatingPaletteVisible: json['floatingPaletteVisible'] is bool ? json['floatingPaletteVisible'] as bool : true,
       minimapCorner: MinimapPosition.values.where((value) =>
         value != MinimapPosition.off && value.name == json['minimapCorner']).firstOrNull
           ?? MinimapPosition.bottomRight,

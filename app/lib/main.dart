@@ -771,6 +771,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _restyleMerge = false;
   bool _selectModeOpen = false;
   bool _eraserModeOpen = false;
+  bool _dockMoreOpen = false;
   bool _addingColor = false;
   Timer? _longPress;
   Offset? _pressAt;
@@ -810,7 +811,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   Timer? _brushSaveTimer;
   Future<void> _settingsSaves = Future.value();
   final _toolbar = GlobalKey();
+  final _dockKey = GlobalKey();
+  final _dockMoreAnchor = GlobalKey();
   final _paletteSurface = GlobalKey();
+  Rect? _dockMoreAnchorRect;
+  Rect? _dockRect;
   Rect? _nativePaletteBounds;
   double? _canvasTop;
   Size? _viewport;
@@ -915,6 +920,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         penSizes: _settings.penSizes,
         highlighterSizes: _settings.highlighterSizes,
         minimapVisible: _settings.minimapVisible,
+        floatingPaletteVisible: _settings.floatingPaletteVisible,
         exportFormat: _settings.exportFormat,
         exportRange: _settings.exportRange,
         exportDirectory: _settings.exportDirectory,
@@ -1654,6 +1660,12 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (mounted) setState(() {});
   }
 
+  void _clearPopoversState() {
+    _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = _addingColor = false;
+    _dockMoreAnchorRect = null;
+    _dockRect = null;
+  }
+
   /// A tap on the drawing tool already in use opens or closes its color and size controls.
   void _selectTool(core.Tool tool) {
     final brush = tool == core.Tool.draw || tool == core.Tool.highlight;
@@ -1662,12 +1674,15 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = _restyleTool == tool ? null : tool;
         _restyleMerge = false;
         _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+        _clearPopoversState();
       });
       return;
     }
     if (!_handSelected && tool == _tool && (brush || tool == core.Tool.select || _isEraser(tool))) {
       setState(() {
+        _dockMoreOpen = false;
+        _dockMoreAnchorRect = null;
+        _dockRect = null;
         if (brush) {
           _styleOpen = !_styleOpen;
           _addingColor = false;
@@ -1689,14 +1704,14 @@ class _CanvasScreenState extends State<CanvasScreen>
         _restyleTool = tool;
         _restyleMerge = false;
         _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _styleOpen = _selectModeOpen = _eraserModeOpen = false;
+        _clearPopoversState();
       });
       return;
     }
     if (_handSelected || _tool != tool) _activateTool(tool);
     setState(() {
+      _clearPopoversState();
       _styleOpen = true;
-      _selectModeOpen = _eraserModeOpen = _addingColor = false;
     });
   }
 
@@ -1721,7 +1736,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _handSelected = tool == null;
       _handDragging = false;
       if (tool != null) _tool = tool;
-      _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
+      _clearPopoversState();
       _restyleTool = null;
       _quickSelectTool = null;
     });
@@ -1737,10 +1752,30 @@ class _CanvasScreenState extends State<CanvasScreen>
     _activateTool(tool);
   }
 
+  void _toggleDockMore() {
+    final open = !_dockMoreOpen;
+    final button = open ? _rectInStack(_dockMoreAnchor) : null;
+    final dock = open ? _rectInStack(_dockKey) : null;
+    setState(() {
+      _clearPopoversState();
+      _dockMoreOpen = open;
+      _dockMoreAnchorRect = button;
+      _dockRect = dock;
+      _restyleTool = null;
+    });
+  }
+
+  Future<void> _setFloatingPaletteVisible(bool visible) async {
+    if (visible == _settings.floatingPaletteVisible) return;
+    final next = _settings.copyWith(floatingPaletteVisible: visible);
+    setState(() => _settings = next);
+    await _persistSettings(next);
+  }
+
   void _closeStyle() {
-    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
+    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
       setState(() {
-        _styleOpen = _selectModeOpen = _eraserModeOpen = _addingColor = false;
+        _clearPopoversState();
         _restyleTool = null;
       });
     }
@@ -1879,7 +1914,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     return {
       for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
       for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
-        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _restyleTool != null) {
+        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
           _closeStyle();
         } else if (_inspector != null) {
           _closeInspector();
@@ -1934,6 +1969,25 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (bounds == _nativePaletteBounds) return;
     _nativePaletteBounds = bounds;
     unawaited(_ink.setPaletteBounds(bounds));
+  }
+
+  Rect? _rectInStack(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || stackBox == null || !box.hasSize || !stackBox.hasSize) return null;
+    return box.localToGlobal(Offset.zero, ancestor: stackBox) & box.size;
+  }
+
+  void _measureDockMoreAnchor() {
+    if (!mounted || !_dockMoreOpen) return;
+    final button = _rectInStack(_dockMoreAnchor);
+    final dock = _rectInStack(_dockKey);
+    if (button != _dockMoreAnchorRect || dock != _dockRect) {
+      setState(() {
+        _dockMoreAnchorRect = button;
+        _dockRect = dock;
+      });
+    }
   }
 
   void _measureToolbar() {
@@ -2249,6 +2303,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           if (!mounted) return;
           _measureToolbar();
           _measureNativePalette();
+          _measureDockMoreAnchor();
         });
 
         final pad = MediaQuery.paddingOf(context);
@@ -2274,6 +2329,10 @@ class _CanvasScreenState extends State<CanvasScreen>
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
           onSelectTool: _selectTool,
           onHoldTool: _openToolMenu,
+          onMoreOptions: _toggleDockMore,
+          moreOptionsOpen: _dockMoreOpen,
+          moreOptionsAnchorKey: _dockMoreAnchor,
+          dockKey: _dockKey,
           onUndo: _undo,
           onRedo: _redo,
         )));
@@ -2381,7 +2440,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 adding: _addingColor,
                 onAdding: (adding) => setState(() => _addingColor = adding),
               );
-        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || restyling != null;
+        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || restyling != null;
         final overlayOpen = _inspector != null || popoverOpen;
         final cursorScale = MediaQuery.devicePixelRatioOf(context).round().clamp(1, 4);
         final brushCursorDiameter = _isEraser(_tool) ? eraserCursorDiameterPx : _brushWidth;
@@ -2797,7 +2856,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 field: paletteField,
                 initialPosition: paletteInitialPosition,
                 surfaceKey: _paletteSurface,
-                visible: _brushTool,
+                visible: _brushTool && _settings.floatingPaletteVisible,
                 presets: _brushPresets,
                 color: _brushColor,
                 width: _brushWidth,
@@ -2806,7 +2865,23 @@ class _CanvasScreenState extends State<CanvasScreen>
             ]),
           ),
           // Above the minimap: on small screens the open controls reach down over it.
-          if (popoverOpen)
+          if (_dockMoreOpen)
+            Positioned.fill(
+              child: CustomSingleChildLayout(
+                delegate: _DockMoreMenuLayout(
+                  button: _dockMoreAnchorRect,
+                  dock: _dockRect,
+                  position: toolPosition,
+                  safePadding: EdgeInsets.fromLTRB(leftSafe, topSafe, rightSafe, bottomSafe),
+                  textDirection: Directionality.of(context),
+                ),
+                child: _styleRegion(DockMoreOptionsPopover(
+                  floatingPaletteVisible: _settings.floatingPaletteVisible,
+                  onFloatingPaletteChanged: (visible) => unawaited(_setFloatingPaletteVisible(visible)),
+                )),
+              ),
+            )
+          else if (popoverOpen)
             Positioned(
               left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
               right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
@@ -2934,5 +3009,70 @@ class _CanvasInputSink implements InputSink {
   }
 }
 
+
+class _DockMoreMenuLayout extends SingleChildLayoutDelegate {
+  const _DockMoreMenuLayout({
+    required this.button,
+    required this.dock,
+    required this.position,
+    required this.safePadding,
+    required this.textDirection,
+  });
+
+  final Rect? button;
+  final Rect? dock;
+  final ToolPosition position;
+  final EdgeInsets safePadding;
+  final TextDirection textDirection;
+
+  static const double _gap = 8.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.loose(
+    Size(
+      math.max(0.0, constraints.maxWidth - safePadding.horizontal),
+      math.max(0.0, constraints.maxHeight - safePadding.vertical),
+    ),
+  );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final minX = safePadding.left;
+    final maxX = math.max(minX, size.width - safePadding.right - childSize.width);
+    final minY = safePadding.top;
+    final maxY = math.max(minY, size.height - safePadding.bottom - childSize.height);
+    final rtl = textDirection == TextDirection.rtl;
+    final button = this.button;
+    final dock = this.dock;
+    if (button == null || dock == null) {
+      return switch (position) {
+        ToolPosition.top => Offset(rtl ? minX : maxX, minY),
+        ToolPosition.bottom => Offset(rtl ? minX : maxX, maxY),
+        ToolPosition.left => Offset(minX, minY),
+        ToolPosition.right => Offset(maxX, minY),
+      };
+    }
+
+    final (double x, double y) = switch (position) {
+      ToolPosition.top => (rtl ? button.left : button.right - childSize.width, dock.bottom + _gap),
+      ToolPosition.bottom => (rtl ? button.left : button.right - childSize.width, dock.top - _gap - childSize.height),
+      ToolPosition.left => dock.bottom + _gap + childSize.height <= size.height - safePadding.bottom
+          ? (dock.left, dock.bottom + _gap)
+          : (dock.right + _gap, button.bottom - childSize.height),
+      ToolPosition.right => dock.bottom + _gap + childSize.height <= size.height - safePadding.bottom
+          ? (dock.right - childSize.width, dock.bottom + _gap)
+          : (dock.left - _gap - childSize.width, button.bottom - childSize.height),
+    };
+    return Offset(x.clamp(minX, maxX), y.clamp(minY, maxY));
+  }
+
+  @override
+  bool shouldRelayout(_DockMoreMenuLayout oldDelegate) =>
+      button != oldDelegate.button ||
+      dock != oldDelegate.dock ||
+      position != oldDelegate.position ||
+      safePadding != oldDelegate.safePadding ||
+      textDirection != oldDelegate.textDirection;
+}
 
 List<double>? _xy(core.ScreenPoint? point) => point == null ? null : [point.x, point.y];

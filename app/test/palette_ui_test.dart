@@ -1,11 +1,14 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -403,5 +406,220 @@ void main() {
       'penPalette': [for (var i = 0; i < 8; i++) 0xFF200000 + i * 0x001111],
     });
     expect(legacyFill.penPresets.colors.length, 12);
+  });
+
+  testWidgets('dock More options toggles Floating palette on Pen and Highlighter and hides for Eraser/Select/Hand',
+      (tester) async {
+    Future<void> pumpCanvas(Size size, DeviceSettings start, {ThemeData? theme}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      saved = start;
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: theme ?? CanvelisTheme.light(),
+        home: CanvasScreen(
+          inkLayer: false,
+          settings: start,
+          onUpdateSettings: (next) async => saved = next,
+        ),
+      ));
+      await tester.pump();
+    }
+
+    await pumpCanvas(desktop, settings);
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+    final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+    expect(moreBtn, findsOneWidget);
+
+    // Opens immediately on frame 1 and defaults Floating palette to true.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    final sw = find.byKey(const ValueKey('floating-palette-switch'));
+    expect(sw, findsOneWidget);
+    expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+
+    // Second tap closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Outside canvas tap closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    await tester.tapAt(const Offset(200, 200));
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Escape closes the popover.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+
+    // Turning Floating palette off hides the circle on Pen & Highlighter, keeps Pen menu working, and persists.
+    await tester.tap(moreBtn);
+    await tester.pump();
+    await tester.tap(sw);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.floatingPaletteVisible, isFalse);
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.byType(DockMoreOptionsPopover), findsNothing);
+    expect(find.byType(DrawingStylePopover), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+
+    // Survives restart and turns back on while staying hidden for Eraser, Select, and Hand.
+    await pumpCanvas(desktop, DeviceSettings.fromJson(saved.toJson()));
+    expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
+    await tester.tap(moreBtn);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+    await tester.tap(sw);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.floatingPaletteVisible, isTrue);
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+
+    for (final tip in ['Eraser', 'Select', 'Hand']) {
+      await tester.tap(find.byTooltip(tip));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('floating-palette')), findsNothing, reason: '$tip hides floating palette');
+    }
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('floating-palette')), findsOneWidget);
+  });
+
+  testWidgets('dock More options icon matches edge orientation and fits phone, tablet, and desktop in light and dark',
+      (tester) async {
+    for (final (pos, icon) in [
+      (ToolPosition.bottom, Icons.more_horiz),
+      (ToolPosition.top, Icons.more_horiz),
+      (ToolPosition.left, Icons.more_vert),
+      (ToolPosition.right, Icons.more_vert),
+    ]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = desktop;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: CanvasScreen(
+          inkLayer: false,
+          settings: settings.copyWith(defaultToolPosition: pos),
+        ),
+      ));
+      await tester.pump();
+      final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+      expect(find.descendant(of: moreBtn, matching: find.byIcon(icon)), findsOneWidget, reason: '$pos');
+    }
+
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(const SizedBox.shrink());
+        core.loadScene(seed: BigInt.zero, strokes: 0);
+        await tester.pumpWidget(MaterialApp(
+          theme: theme,
+          home: CanvasScreen(inkLayer: false, settings: settings),
+        ));
+        await tester.pump();
+        final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+        await tester.ensureVisible(moreBtn);
+        await tester.pump();
+        expect(tester.getSize(moreBtn).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(moreBtn).height, greaterThanOrEqualTo(48));
+        await tester.tap(moreBtn);
+        await tester.pump();
+        final menu = find.byType(DockMoreOptionsPopover);
+        expect(menu, findsOneWidget);
+        final menuRect = tester.getRect(menu);
+        expect(menuRect.left, greaterThanOrEqualTo(0), reason: '$size ${theme.brightness}');
+        expect(menuRect.top, greaterThanOrEqualTo(0), reason: '$size ${theme.brightness}');
+        expect(menuRect.right, lessThanOrEqualTo(size.width), reason: '$size ${theme.brightness}');
+        expect(menuRect.bottom, lessThanOrEqualTo(size.height), reason: '$size ${theme.brightness}');
+        expect(tester.getSize(find.byKey(const ValueKey('floating-palette-switch'))).height, greaterThanOrEqualTo(48));
+        expect(tester.takeException(), isNull, reason: '$size ${theme.brightness}');
+      }
+    }
+  });
+
+  testWidgets('dock More options menu opens anchored directly to the three-dots button across all dock positions and RTL',
+      (tester) async {
+    Future<({Rect dock, Rect more, Rect menu})> openMoreAt(
+      Size size,
+      ToolPosition pos, {
+      TextDirection direction = TextDirection.ltr,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: Directionality(
+          textDirection: direction,
+          child: CanvasScreen(
+            inkLayer: false,
+            settings: settings.copyWith(defaultToolPosition: pos),
+          ),
+        ),
+      ));
+      await tester.pump();
+      final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+      await tester.ensureVisible(moreBtn);
+      await tester.pump();
+      await tester.tap(moreBtn);
+      await tester.pump();
+      expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+      return (
+        dock: tester.getRect(find.byType(CanvasDock)),
+        more: tester.getRect(moreBtn),
+        menu: tester.getRect(find.byType(DockMoreOptionsPopover)),
+      );
+    }
+
+    final top = await openMoreAt(desktop, ToolPosition.top);
+    expect(top.menu.top, greaterThanOrEqualTo(top.dock.bottom));
+    expect(top.menu.right, closeTo(top.more.right, 1.0));
+    expect(top.menu.center.dx, greaterThan(top.dock.center.dx));
+
+    final bottom = await openMoreAt(desktop, ToolPosition.bottom);
+    expect(bottom.menu.bottom, lessThanOrEqualTo(bottom.dock.top));
+    expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
+    expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
+
+    final left = await openMoreAt(desktop, ToolPosition.left);
+    expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
+    expect(left.menu.left, closeTo(left.dock.left, 1.0));
+
+    final right = await openMoreAt(desktop, ToolPosition.right);
+    expect(right.menu.top, greaterThanOrEqualTo(right.dock.bottom));
+    expect(right.menu.right, closeTo(right.dock.right, 1.0));
+
+    final shortLeft = await openMoreAt(const Size(900, 500), ToolPosition.left);
+    expect(shortLeft.menu.left, greaterThanOrEqualTo(shortLeft.dock.right));
+    expect(shortLeft.menu.bottom, lessThanOrEqualTo(500 - 8));
+    expect(shortLeft.menu.top, greaterThanOrEqualTo(8));
+
+    final topRtl = await openMoreAt(desktop, ToolPosition.top, direction: TextDirection.rtl);
+    expect(topRtl.menu.top, greaterThanOrEqualTo(topRtl.dock.bottom));
+    expect(topRtl.menu.left, closeTo(topRtl.more.left, 1.0));
   });
 }
