@@ -38,6 +38,16 @@ const TAP_PX: f64 = 8.0;
 const CLONE_SHIFT_PX: f64 = 24.0;
 const NORMAL_MAX_MAG: f64 = 16.0;
 const NORMAL_MIN_MAG: f64 = 0.10;
+const PAGES_MAX_MARGIN_FRAC: f64 = 0.20;
+const PAGES_MIN_MARGIN_FRAC: f64 = 0.03;
+
+fn pages_margin_fraction(scale: f64, min_mag: f64, max_mag: f64) -> f64 {
+    if !scale.is_finite() || scale <= 0.0 || max_mag <= min_mag {
+        return PAGES_MAX_MARGIN_FRAC;
+    }
+    let t = ((scale.ln() - min_mag.ln()) / (max_mag.ln() - min_mag.ln())).clamp(0.0, 1.0);
+    PAGES_MAX_MARGIN_FRAC + (PAGES_MIN_MARGIN_FRAC - PAGES_MAX_MARGIN_FRAC) * t
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpaceKind {
@@ -610,7 +620,7 @@ impl Core {
         (min_mag, NORMAL_MAX_MAG)
     }
 
-    fn clamp_pages_camera(&mut self, center_vertical_if_fits: bool) {
+    fn clamp_pages_camera(&mut self) {
         if self.viewport[0] <= 0.0 || self.viewport[1] <= 0.0 {
             return;
         }
@@ -628,24 +638,21 @@ impl Core {
         let max_half_w = rects.iter().map(|r| ((r[2] - r[0]) * 0.5).abs()).fold(0.0_f64, f64::max);
         let stack_top = rects.first().map_or(0.0, |r| r[1]);
         let stack_bottom = rects.last().map_or(0.0, |r| r[3]);
-        let stack_h = (stack_bottom - stack_top).max(0.0);
+        let stack_center_y = (stack_top + stack_bottom) * 0.5;
+        let stack_half_h = ((stack_bottom - stack_top) * 0.5).max(0.0);
 
         let cam = self.camera.pos.relative_to(&CanvasPos::default(), 0, 1.0);
         if !cam[0].is_finite() || !cam[1].is_finite() {
             return;
         }
-        let max_x = (max_half_w - vw / (2.0 * scale)).max(0.0);
+        let (min_mag, max_mag) = self.normal_zoom_bounds();
+        let margin_frac = pages_margin_fraction(scale, min_mag, max_mag);
+        let margin_x = vw * margin_frac;
+        let margin_y = vh * margin_frac;
+        let max_x = (max_half_w - (vw * 0.5 - margin_x) / scale).max(0.0);
+        let max_y = (stack_half_h - (vh * 0.5 - margin_y) / scale).max(0.0);
         let clamped_x = cam[0].clamp(-max_x, max_x);
-        let clamped_y = if center_vertical_if_fits {
-            if stack_h * scale <= vh {
-                (stack_top + stack_bottom) * 0.5
-            } else {
-                let inset = (vh / (2.0 * scale)).min(stack_h * 0.5);
-                cam[1].clamp(stack_top + inset, stack_bottom - inset)
-            }
-        } else {
-            cam[1].clamp(stack_top, stack_bottom)
-        };
+        let clamped_y = cam[1].clamp(stack_center_y - max_y, stack_center_y + max_y);
         if (clamped_x - cam[0]).abs() > 1e-9 || (clamped_y - cam[1]).abs() > 1e-9 {
             self.camera = normalize_scale_to_camera([clamped_x, clamped_y], &CanvasPos::default(), 0, scale);
         }
@@ -1694,7 +1701,7 @@ impl Core {
         if self.selecting.is_none() {
             self.needs_initial_fit = false;
             self.camera.pan(dx, dy);
-            self.clamp_pages_camera(false);
+            self.clamp_pages_camera();
             self.bump_nav();
         }
     }
@@ -1731,7 +1738,7 @@ impl Core {
             self.push_view_history();
         }
         self.camera.zoom_at(x, y, effective_factor, self.viewport[0], self.viewport[1]);
-        self.clamp_pages_camera(true);
+        self.clamp_pages_camera();
         self.bump_nav();
         true
     }
@@ -1841,7 +1848,7 @@ impl Core {
         if !self.infinite_zoom {
             self.clamp_camera_to_normal_zoom();
         }
-        self.clamp_pages_camera(false);
+        self.clamp_pages_camera();
         self.bump_nav();
         true
     }
@@ -2084,7 +2091,7 @@ impl Core {
         self.camera.pos = ref_origin
             .shifted_from_level([x / ref_zoom, y / ref_zoom], ref_level)
             .at_level(self.camera.view_level);
-        self.clamp_pages_camera(false);
+        self.clamp_pages_camera();
         self.bump_nav();
     }
 
@@ -2402,7 +2409,7 @@ impl Core {
                 };
                 if self.viewport[0] > 0.0 && self.viewport[1] > 0.0 {
                     self.clamp_camera_to_normal_zoom();
-                    self.clamp_pages_camera(false);
+                    self.clamp_pages_camera();
                 }
             }
         }
@@ -2465,7 +2472,7 @@ impl Core {
                 self.viewport = next;
                 if self.space_kind() == SpaceKind::Pages {
                     self.clamp_camera_to_normal_zoom();
-                    self.clamp_pages_camera(false);
+                    self.clamp_pages_camera();
                 }
                 self.bump_nav();
             }
@@ -5042,27 +5049,55 @@ mod pages_paper_tests {
         let cx_left = (after_left.pages[0].rect_screen[0] + after_left.pages[0].rect_screen[2]) * 0.5;
         assert!((cx_left - 600.0).abs() < 1.0, "left pan keeps page centered: {cx_left}");
 
+        let (min_mag, max_mag) = core.normal_zoom_bounds();
+        let cur_before_2x = cell_scale(0, core.camera.view_level, core.camera.zoom);
+        core.zoom_at(600.0, 450.0, 2.0 / cur_before_2x);
+        let frac_2x = pages_margin_fraction(2.0, min_mag, max_mag);
+        let exp_2x_x = (1200.0 * frac_2x) as f32;
+        let exp_2x_y = (900.0 * frac_2x) as f32;
+        assert!(exp_2x_x > 10.0 && exp_2x_x <= 240.0 + 0.5);
+        assert!(exp_2x_y > 10.0 && exp_2x_y <= 180.0 + 0.5);
+
+        core.pan(20_000.0, 20_000.0);
+        let tl_2x_frame = core.frame(1200.0, 900.0, 16_667);
+        let tl_2x = &tl_2x_frame.pages[0].rect_screen;
+        assert!((tl_2x[0] - exp_2x_x).abs() < 1.5, "2x left margin: got {}, want {exp_2x_x}", tl_2x[0]);
+        assert!((tl_2x[1] - exp_2x_y).abs() < 1.5, "2x top margin: got {}, want {exp_2x_y}", tl_2x[1]);
+
+        core.pan(-40_000.0, -40_000.0);
+        let br_2x_frame = core.frame(1200.0, 900.0, 16_667);
+        let br_2x = &br_2x_frame.pages[0].rect_screen;
+        assert!(((1200.0 - br_2x[2]) - exp_2x_x).abs() < 1.5, "2x right margin: got {}, want {exp_2x_x}", 1200.0 - br_2x[2]);
+        assert!(((900.0 - br_2x[3]) - exp_2x_y).abs() < 1.5, "2x bottom margin: got {}, want {exp_2x_y}", 900.0 - br_2x[3]);
+
         for _ in 0..8 {
             core.zoom_at(980.0, 120.0, 1.5);
         }
-        let max_mag = core.normal_zoom_bounds().1;
         let cur_in = cell_scale(0, core.camera.view_level, core.camera.zoom);
         assert!((cur_in - max_mag).abs() < 1e-4, "max zoom caps at {max_mag}, got {cur_in}");
         assert!(!core.zoom_step(1.5), "zoom_step stops at max limit");
 
-        core.pan(20_000.0, 0.0);
-        let edge_right_frame = core.frame(1200.0, 900.0, 16_667);
-        let edge_right = &edge_right_frame.pages[0].rect_screen;
-        assert!(edge_right[0] <= 1.0, "cannot pan empty desk past left page edge: {edge_right:?}");
-        core.pan(-40_000.0, 0.0);
-        let edge_left_frame = core.frame(1200.0, 900.0, 16_667);
-        let edge_left = &edge_left_frame.pages[0].rect_screen;
-        assert!(edge_left[2] >= 1199.0, "cannot pan empty desk past right page edge: {edge_left:?}");
+        let frac_16x = pages_margin_fraction(max_mag, min_mag, max_mag);
+        let exp_16x_x = (1200.0 * frac_16x) as f32;
+        let exp_16x_y = (900.0 * frac_16x) as f32;
+        assert!(exp_16x_x > 1.0 && exp_16x_x < exp_2x_x - 10.0);
+        assert!(exp_16x_y > 1.0 && exp_16x_y < exp_2x_y - 10.0);
+
+        core.pan(20_000.0, 20_000.0);
+        let tl_16x_frame = core.frame(1200.0, 900.0, 16_667);
+        let tl_16x = &tl_16x_frame.pages[0].rect_screen;
+        assert!((tl_16x[0] - exp_16x_x).abs() < 1.5, "16x left margin: got {}, want {exp_16x_x}", tl_16x[0]);
+        assert!((tl_16x[1] - exp_16x_y).abs() < 1.5, "16x top margin: got {}, want {exp_16x_y}", tl_16x[1]);
+
+        core.pan(-40_000.0, -40_000.0);
+        let br_16x_frame = core.frame(1200.0, 900.0, 16_667);
+        let br_16x = &br_16x_frame.pages[0].rect_screen;
+        assert!(((1200.0 - br_16x[2]) - exp_16x_x).abs() < 1.5, "16x right margin: got {}, want {exp_16x_x}", 1200.0 - br_16x[2]);
+        assert!(((900.0 - br_16x[3]) - exp_16x_y).abs() < 1.5, "16x bottom margin: got {}, want {exp_16x_y}", 900.0 - br_16x[3]);
 
         for _ in 0..20 {
             core.zoom_at(100.0, 820.0, 0.7);
         }
-        let min_mag = core.normal_zoom_bounds().0;
         let cur_out = cell_scale(0, core.camera.view_level, core.camera.zoom);
         assert!((cur_out - min_mag).abs() < 1e-4, "min zoom caps at {min_mag}, got {cur_out}");
         assert!(!core.zoom_step(0.7), "zoom_step stops at min limit");
@@ -5072,6 +5107,22 @@ mod pages_paper_tests {
         assert!((recentered_x - 600.0).abs() < 1.0, "zooming out recenters horizontally: {recentered_x}");
         let recentered_y = (recentered[1] + recentered[3]) * 0.5;
         assert!((recentered_y - 450.0).abs() < 1.0, "zooming out recenters vertically: {recentered_y}");
+
+        for _ in 0..8 {
+            core.add_page(true);
+        }
+        core.zoom_at(600.0, 450.0, 0.01);
+        core.pan(0.0, 20_000.0);
+        let tall_top_frame = core.frame(1200.0, 900.0, 16_667);
+        let tall_top = tall_top_frame.pages.first().unwrap().rect_screen[1];
+        assert!(tall_top > 170.0 && tall_top <= 900.0 * 0.20 + 1.5, "min-zoom tall top margin caps at 20%: {tall_top}");
+        core.pan(0.0, -40_000.0);
+        let tall_bot_frame = core.frame(1200.0, 900.0, 16_667);
+        let tall_bot_margin = 900.0 - tall_bot_frame.pages.last().unwrap().rect_screen[3];
+        assert!(
+            tall_bot_margin > 170.0 && tall_bot_margin <= 900.0 * 0.20 + 1.5,
+            "min-zoom tall bottom margin caps at 20%: {tall_bot_margin}"
+        );
     }
 
     #[test]
