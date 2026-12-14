@@ -9,7 +9,6 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
-import 'zoom_range_controls.dart';
 import '../theme/brand.dart';
 
 /// The canvas's top chips: Back and the title on the left, canvas settings on the right.
@@ -1169,10 +1168,6 @@ Widget canvasViewSection({
   required ValueChanged<bool> onLockZoomChanged,
   required ValueChanged<bool> onLockPanChanged,
   required VoidCallback onExport,
-  bool showZoomRange = false,
-  double zoomMinMag = kMinLimitedZoom,
-  double zoomMaxMag = kMaxLimitedZoom,
-  String? Function(double minMag, double maxMag)? onApplyZoomRange,
   VoidCallback? onExportRecords,
 }) => Builder(builder: (context) {
   final tokens = BrandTokens.of(context);
@@ -1250,12 +1245,6 @@ Widget canvasViewSection({
         ], onZoomGaugePositionChanged),
         if (toolPosition == ToolPosition.left || toolPosition == ToolPosition.right)
           const Text('The gauge cannot have the same position as the drawing toolbar.'),
-        if (showZoomRange && onApplyZoomRange != null)
-          LiveZoomRangeEditor(
-            minMag: zoomMinMag,
-            maxMag: zoomMaxMag,
-            onApply: onApplyZoomRange,
-          ),
         placement('Minimap', minimapPosition, const [
           DropdownMenuItem(value: MinimapPosition.topLeft, child: Text('Top left')),
           DropdownMenuItem(value: MinimapPosition.topRight, child: Text('Top right')),

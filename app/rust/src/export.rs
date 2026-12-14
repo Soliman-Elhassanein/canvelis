@@ -828,8 +828,6 @@ mod tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: false,
-            zoom_min_mag: None,
-            zoom_max_mag: None,
             default_paper: PaperSpecOut { pattern: PaperPattern::Lined, ..PaperSpecOut::default() },
             cover: CoverSpecOut::none(),
             assets: Vec::new(),

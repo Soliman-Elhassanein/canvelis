@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/new_canvas_screen.dart';
-import 'package:canvelis/screens/zoom_range_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -210,38 +209,6 @@ void main() {
     expect(calls.last, 'marker');
   });
 
-  test('zoom range parser, validator, and CanvasSetupDefaults clamp invalid limits', () {
-    expect(parseZoomInput('1/10'), closeTo(0.1, 1e-9));
-    expect(parseZoomInput(' 1 / 2 × '), closeTo(0.5, 1e-9));
-    expect(parseZoomInput('16x'), closeTo(16.0, 1e-9));
-    expect(parseZoomInput('0'), isNull);
-    expect(parseZoomInput('-2'), isNull);
-    expect(parseZoomInput('abc'), isNull);
-
-    expect(formatZoomInput(0.1), '1/10');
-    expect(formatZoomInput(0.5), '1/2');
-    expect(formatZoomInput(1.0), '1');
-    expect(formatZoomInput(4.0), '4');
-    expect(formatZoomInput(16.0), '16');
-    expect(formatZoomRangeSummary(0.5, 4.0), '1/2× to 4×');
-
-    expect(validateZoomRange('1/2', '4').error, isNull);
-    expect(validateZoomRange('1/20', '4').error, isNotNull);
-    expect(validateZoomRange('1/2', '20').error, isNotNull);
-    expect(validateZoomRange('4', '1/2').error, isNotNull);
-    expect(validateZoomRange('2', '2').error, isNotNull);
-
-    final bad = CanvasSetupDefaults.fromJson({'zoomMinMag': 0.01, 'zoomMaxMag': 99.0});
-    expect(bad.zoomMinMag, 0.1);
-    expect(bad.zoomMaxMag, 16.0);
-    final inverted = CanvasSetupDefaults.fromJson({'zoomMinMag': 8.0, 'zoomMaxMag': 2.0});
-    expect(inverted.zoomMinMag, 0.1);
-    expect(inverted.zoomMaxMag, 16.0);
-    final good = CanvasSetupDefaults.fromJson({'zoomMinMag': 0.5, 'zoomMaxMag': 4.0});
-    expect(good.zoomMinMag, 0.5);
-    expect(good.zoomMaxMag, 4.0);
-  });
-
   testWidgets('zoom gauge drag and tap stay inside endpoints, respect lock, and show out-of-range markers',
       (tester) async {
     final lo = math.log(0.5) / math.ln10;
@@ -317,7 +284,8 @@ void main() {
     }
   });
 
-  testWidgets('New canvas setup validates and saves limited zoom min/max bounds', (tester) async {
+  testWidgets('New canvas setup omits custom zoom range controls and creates fixed limited zoom',
+      (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1180, 820);
     addTearDown(tester.view.reset);
@@ -346,50 +314,31 @@ void main() {
     await tester.tap(find.text('Open setup'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('setup-zoom-min')), findsOneWidget);
-    expect(find.byKey(const ValueKey('setup-zoom-max')), findsOneWidget);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('setup-zoom-min')));
-    await tester.enterText(find.byKey(const ValueKey('setup-zoom-min')), '1/20');
-    await tester.pump();
-    expect(find.byKey(const ValueKey('setup-zoom-error')), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('setup-create-button'))).onPressed, isNull);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('setup-zoom-reset')));
-    await tester.tap(find.byKey(const ValueKey('setup-zoom-reset')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('setup-zoom-error')), findsNothing);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('setup-zoom-min')));
-    await tester.enterText(find.byKey(const ValueKey('setup-zoom-min')), '1/2');
-    await tester.enterText(find.byKey(const ValueKey('setup-zoom-max')), '4');
-    await tester.pump();
-    expect(find.byKey(const ValueKey('setup-zoom-error')), findsNothing);
+    expect(find.text('Zoom gauge range'), findsNothing);
+    expect(find.byKey(const ValueKey('setup-zoom-min')), findsNothing);
+    expect(find.byKey(const ValueKey('setup-zoom-max')), findsNothing);
+    expect(find.text('Off uses 1/10× to 16× zoom. This choice is fixed after creation.'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('setup-create-button')));
     await tester.pumpAndSettle();
     expect(result, isNotNull);
-    expect(result!.config.zoomMinMag, closeTo(0.5, 1e-6));
-    expect(result!.config.zoomMaxMag, closeTo(4.0, 1e-6));
-    expect(result!.updatedDefaults.zoomMinMag, closeTo(0.5, 1e-6));
-    expect(result!.updatedDefaults.zoomMaxMag, closeTo(4.0, 1e-6));
+    expect(result!.config.spaceKind, core.SpaceKind.infinite);
+    expect(result!.config.infiniteZoom, isFalse);
   });
 
-  testWidgets('live canvas supports gauge drag, custom range edits, and element-driven infinite bounds',
+  testWidgets('live canvas uses fixed 1/10x..16x limited range, gauge drag, lock, and ink-driven infinite bounds',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1024, 768);
     addTearDown(tester.view.reset);
 
     core.newConfiguredCanvas(
-      config: core.NewCanvasConfig(
+      config: const core.NewCanvasConfig(
         spaceKind: core.SpaceKind.infinite,
         pageWidthMm: 210,
         pageHeightMm: 297,
         infiniteZoom: false,
-        zoomMinMag: 0.5,
-        zoomMaxMag: 4.0,
-        defaultPaper: const core.PaperSpecOut(
+        defaultPaper: core.PaperSpecOut(
           pattern: core.PaperPattern.blank,
           paperColor: 0xFFFFFFFF,
           basePattern: core.PaperPattern.grid,
@@ -399,73 +348,48 @@ void main() {
           lineColor: 0xFFCBD5E1,
           imageCoverFit: false,
         ),
-        cover: const core.CoverSpecOut(hasCover: false, showTitle: false),
-        assets: const [],
+        cover: core.CoverSpecOut(hasCover: false, showTitle: false),
+        assets: [],
       ),
     );
 
-    final backs = <int>[];
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
-      home: CanvasScreen(
-        title: 'Zoomed',
-        onBack: () => backs.add(1),
-      ),
+      home: const CanvasScreen(title: 'Zoomed'),
     ));
     await tester.pump();
 
-    expect(find.text('1/2×'), findsOneWidget);
-    expect(find.text('4×'), findsOneWidget);
+    expect(find.text('1/10×'), findsOneWidget);
+    expect(find.text('16×'), findsOneWidget);
 
     final track = tester.getRect(find.byKey(const ValueKey('zoom-gauge-track')));
-    await tester.dragFrom(track.center, Offset(0, -track.height * 0.45));
+    await tester.dragFrom(track.center, Offset(0, -track.height * 0.35));
     await tester.pump();
-    expect(math.pow(10, core.zoomGauge().currentLog10), greaterThan(2.5));
-    expect(math.pow(10, core.zoomGauge().currentLog10), lessThanOrEqualTo(4.01));
-
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await tester.pump();
-    await tester.tap(find.text('Zoom in'));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await tester.pump();
-    await tester.tap(find.text('Zoom in'));
-    await tester.pump();
-    expect(math.pow(10, core.zoomGauge().currentLog10), greaterThan(4.01));
-    expect(find.text('▲ '), findsOneWidget);
+    final draggedMag = math.pow(10, core.zoomGauge().currentLog10);
+    expect(draggedMag, greaterThan(1.5));
+    expect(draggedMag, lessThanOrEqualTo(16.01));
 
     await tester.tap(find.byKey(const ValueKey('inspector-button')));
     await tester.pump();
-    await tester.ensureVisible(find.byKey(const ValueKey('canvas-zoom-min')));
-    expect(find.byKey(const ValueKey('canvas-zoom-min')), findsOneWidget);
-    await tester.enterText(find.byKey(const ValueKey('canvas-zoom-min')), '1/4');
-    await tester.enterText(find.byKey(const ValueKey('canvas-zoom-max')), '8');
-    await tester.ensureVisible(find.byKey(const ValueKey('canvas-zoom-apply')));
-    await tester.tap(find.byKey(const ValueKey('canvas-zoom-apply')));
-    await tester.pump();
-    expect(core.canvasSpaceInfo().zoomMinMag, closeTo(0.25, 1e-6));
-    expect(core.canvasSpaceInfo().zoomMaxMag, closeTo(8.0, 1e-6));
-    expect(find.text('1/4×'), findsOneWidget);
-    expect(find.text('8×'), findsOneWidget);
+    expect(find.text('Zoom gauge range'), findsNothing);
+    expect(find.byKey(const ValueKey('canvas-zoom-min')), findsNothing);
+    expect(find.byKey(const ValueKey('canvas-zoom-max')), findsNothing);
 
     await tester.tap(find.text('Paper'));
     await tester.pump();
-    expect(find.text('1/4× to 8×'), findsOneWidget);
+    expect(find.text('1/10× to 16×'), findsOneWidget);
 
-    expect(core.setZoomLog10(targetLog10: math.log(0.25) / math.ln10, keepHistory: false), isTrue);
-    final p1 = await tester.startGesture(const Offset(360, 380), kind: PointerDeviceKind.touch, pointer: 41);
-    final p2 = await tester.startGesture(const Offset(660, 380), kind: PointerDeviceKind.touch, pointer: 42);
-    for (var i = 0; i < 6; i++) {
-      await p1.moveBy(const Offset(24, 0));
-      await p2.moveBy(const Offset(-24, 0));
-      await tester.pump();
-    }
-    expect(find.byKey(const ValueKey('pinch-exit-indicator')), findsNothing,
-      reason: 'narrowed gauge min 1/4x must not trigger pinch exit');
-    await p1.up();
-    await p2.up();
+    await tester.tap(find.text('View'));
     await tester.pump();
-    expect(backs, isEmpty);
+    await tester.tap(find.text('Lock zoom'));
+    await tester.pump();
+    await tester.tapAt(const Offset(100, 100));
+    await tester.pump();
+
+    final lockedMag = core.zoomGauge().currentLog10;
+    await tester.dragFrom(track.center, Offset(0, track.height * 0.35));
+    await tester.pump();
+    expect(core.zoomGauge().currentLog10, closeTo(lockedMag, 1e-6));
 
     core.newConfiguredCanvas(
       config: const core.NewCanvasConfig(
@@ -509,50 +433,5 @@ void main() {
     core.undo();
     await tester.pump();
     expect(core.zoomGauge().maxLog10!, lessThan(math.log(4.0) / math.ln10));
-  });
-
-  testWidgets('limited zoom range controls lay out cleanly at phone, tablet, and desktop sizes',
-      (tester) async {
-    addTearDown(tester.view.reset);
-    for (final size in [const Size(375, 740), const Size(820, 1180), const Size(1440, 900)]) {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = size;
-
-      core.newConfiguredCanvas(
-        config: core.NewCanvasConfig(
-          spaceKind: core.SpaceKind.infinite,
-          pageWidthMm: 210,
-          pageHeightMm: 297,
-          infiniteZoom: false,
-          zoomMinMag: 0.5,
-          zoomMaxMag: 4.0,
-          defaultPaper: const core.PaperSpecOut(
-            pattern: core.PaperPattern.blank,
-            paperColor: 0xFFFFFFFF,
-            basePattern: core.PaperPattern.grid,
-            spacingMm: 8.0,
-            marginEnabled: false,
-            marginMm: 25.0,
-            lineColor: 0xFFCBD5E1,
-            imageCoverFit: false,
-          ),
-          cover: const core.CoverSpecOut(hasCover: false, showTitle: false),
-          assets: const [],
-        ),
-      );
-
-      await tester.pumpWidget(MaterialApp(
-        theme: CanvelisTheme.dark(),
-        home: CanvasScreen(key: ValueKey(size), title: 'Responsive'),
-      ));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('inspector-button')));
-      await tester.pump();
-      await tester.ensureVisible(find.byKey(const ValueKey('canvas-zoom-apply')));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('canvas-zoom-min')), findsOneWidget);
-      expect(find.byKey(const ValueKey('canvas-zoom-max')), findsOneWidget);
-      expect(tester.takeException(), isNull, reason: 'Dark View zoom range at $size');
-    }
   });
 }

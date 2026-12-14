@@ -889,8 +889,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   final Set<int> _loadingAssets = {};
   core.SpaceKind _spaceKind = core.SpaceKind.infinite;
   bool _infiniteZoom = false;
-  double _zoomMinMag = 0.1;
-  double _zoomMaxMag = 16.0;
   int _activePageIndex = 0;
   int _pageCount = 0;
   double _uiScale = defaultUiScale;
@@ -1361,8 +1359,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _syncSpaceFields(core.CanvasSpaceInfo info) {
     _spaceKind = info.spaceKind;
     _infiniteZoom = info.infiniteZoom;
-    _zoomMinMag = info.zoomMinMag;
-    _zoomMaxMag = info.zoomMaxMag;
     _activePageIndex = info.activePageIndex;
     _pageCount = info.pageCount;
     _pictures.pageWidthMm = info.pageWidthMm;
@@ -1437,14 +1433,6 @@ class _CanvasScreenState extends State<CanvasScreen>
           onInkChanged: (value) {
             setState(() => _inkWanted = value);
             _syncInk();
-          },
-          showZoomRange: _spaceKind == core.SpaceKind.infinite && !_infiniteZoom,
-          zoomMinMag: _zoomMinMag,
-          zoomMaxMag: _zoomMaxMag,
-          onApplyZoomRange: (minMag, maxMag) {
-            final err = core.setZoomBounds(minMag: minMag, maxMag: maxMag);
-            if (err == null) _onSpaceMutated();
-            return err;
           },
           onExport: _openExport,
           onExportRecords: kReleaseMode ? null : () async {

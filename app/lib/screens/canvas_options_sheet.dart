@@ -6,7 +6,6 @@ import '../settings.dart';
 import '../src/rust/api.dart' as core;
 import 'image_import.dart';
 import 'paper_cover_controls.dart';
-import 'zoom_range_controls.dart';
 import '../theme/brand.dart';
 
 /// The Paper or Cover section of the inspector: the same controls as Canvas options, without a header.
@@ -266,11 +265,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                       const SizedBox(width: 12),
                       Expanded(child: _CanvasFact(
                         label: 'Zoom range',
-                        value: _info.infiniteZoom
-                            ? 'Infinite'
-                            : isPages
-                                ? formatZoomRangeSummary(kMinLimitedZoom, kMaxLimitedZoom)
-                                : formatZoomRangeSummary(_info.zoomMinMag, _info.zoomMaxMag),
+                        value: _info.infiniteZoom ? 'Infinite' : '1/10× to 16×',
                       )),
                     ],
                   ),

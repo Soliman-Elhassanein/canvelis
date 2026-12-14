@@ -332,8 +332,6 @@ class CanvasSetupDefaults {
     this.coverDesignId,
     this.coverShowTitle = true,
     this.infiniteZoom = false,
-    this.zoomMinMag = 0.1,
-    this.zoomMaxMag = 16.0,
   });
 
   final core.SpaceKind spaceKind;
@@ -351,8 +349,6 @@ class CanvasSetupDefaults {
   final int? coverDesignId;
   final bool coverShowTitle;
   final bool infiniteZoom;
-  final double zoomMinMag;
-  final double zoomMaxMag;
 
   CanvasSetupDefaults copyWith({
     core.SpaceKind? spaceKind,
@@ -371,8 +367,6 @@ class CanvasSetupDefaults {
     bool clearCoverDesign = false,
     bool? coverShowTitle,
     bool? infiniteZoom,
-    double? zoomMinMag,
-    double? zoomMaxMag,
   }) => CanvasSetupDefaults(
     spaceKind: spaceKind ?? this.spaceKind,
     pagePreset: pagePreset ?? this.pagePreset,
@@ -389,8 +383,6 @@ class CanvasSetupDefaults {
     coverDesignId: clearCoverDesign ? null : (coverDesignId ?? this.coverDesignId),
     coverShowTitle: coverShowTitle ?? this.coverShowTitle,
     infiniteZoom: infiniteZoom ?? this.infiniteZoom,
-    zoomMinMag: zoomMinMag ?? this.zoomMinMag,
-    zoomMaxMag: zoomMaxMag ?? this.zoomMaxMag,
   );
 
   core.PaperSpecOut toPaperSpec() => core.PaperSpecOut(
@@ -423,8 +415,6 @@ class CanvasSetupDefaults {
       pageWidthMm: wMm,
       pageHeightMm: hMm,
       infiniteZoom: infiniteZoom,
-      zoomMinMag: spaceKind == core.SpaceKind.infinite && !infiniteZoom ? zoomMinMag : null,
-      zoomMaxMag: spaceKind == core.SpaceKind.infinite && !infiniteZoom ? zoomMaxMag : null,
       defaultPaper: toPaperSpec(),
       cover: cover,
       assets: const [],
@@ -470,8 +460,6 @@ class CanvasSetupDefaults {
     'coverDesignId': coverDesignId,
     'coverShowTitle': coverShowTitle,
     'infiniteZoom': infiniteZoom,
-    'zoomMinMag': zoomMinMag,
-    'zoomMaxMag': zoomMaxMag,
   };
 
   factory CanvasSetupDefaults.fromJson(Object? raw) {
@@ -513,14 +501,6 @@ class CanvasSetupDefaults {
     final coverDesignId = rawCover is int && rawCover >= 0 && rawCover < 7 ? rawCover : null;
     final coverShowTitle = raw['coverShowTitle'] is bool ? raw['coverShowTitle'] as bool : true;
     final infiniteZoom = raw['infiniteZoom'] is bool ? raw['infiniteZoom'] as bool : false;
-    final rawZoomMin = raw['zoomMinMag'];
-    final rawZoomMax = raw['zoomMaxMag'];
-    var zoomMinMag = rawZoomMin is num && rawZoomMin.isFinite ? rawZoomMin.toDouble().clamp(0.1, 16.0) : 0.1;
-    var zoomMaxMag = rawZoomMax is num && rawZoomMax.isFinite ? rawZoomMax.toDouble().clamp(0.1, 16.0) : 16.0;
-    if (zoomMinMag >= zoomMaxMag - 1e-5) {
-      zoomMinMag = 0.1;
-      zoomMaxMag = 16.0;
-    }
     return CanvasSetupDefaults(
       spaceKind: spaceKind,
       pagePreset: pagePreset,
@@ -537,8 +517,6 @@ class CanvasSetupDefaults {
       coverDesignId: coverDesignId,
       coverShowTitle: coverShowTitle,
       infiniteZoom: infiniteZoom,
-      zoomMinMag: zoomMinMag,
-      zoomMaxMag: zoomMaxMag,
     );
   }
 
@@ -561,9 +539,7 @@ class CanvasSetupDefaults {
           customLineColor == other.customLineColor &&
           coverDesignId == other.coverDesignId &&
           coverShowTitle == other.coverShowTitle &&
-          infiniteZoom == other.infiniteZoom &&
-          zoomMinMag == other.zoomMinMag &&
-          zoomMaxMag == other.zoomMaxMag;
+          infiniteZoom == other.infiniteZoom;
 
   @override
   int get hashCode => Object.hash(
@@ -582,8 +558,6 @@ class CanvasSetupDefaults {
     coverDesignId,
     coverShowTitle,
     infiniteZoom,
-    zoomMinMag,
-    zoomMaxMag,
   );
 }
 

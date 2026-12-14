@@ -14,7 +14,7 @@ import 'stroke.dart';
 // These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `clamp_pages_camera`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `export_snapshot`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `page_rects`, `pages_margin_fraction`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `set_zoom_bounds`, `set_zoom_log10`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `set_zoom_log10`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -44,9 +44,6 @@ Uint8List? imageAssetBytes({required int assetId}) =>
 
 String? setInfiniteZoom({required bool enable}) =>
     RustLib.instance.api.crateApiSetInfiniteZoom(enable: enable);
-
-String? setZoomBounds({required double minMag, required double maxMag}) =>
-    RustLib.instance.api.crateApiSetZoomBounds(minMag: minMag, maxMag: maxMag);
 
 String? setPaper({required PaperSpecOut spec, required bool allPages}) =>
     RustLib.instance.api.crateApiSetPaper(spec: spec, allPages: allPages);
@@ -421,8 +418,6 @@ class BookmarkOut {
 class CanvasSpaceInfo {
   final SpaceKind spaceKind;
   final bool infiniteZoom;
-  final double zoomMinMag;
-  final double zoomMaxMag;
   final double pageWidthMm;
   final double pageHeightMm;
   final int pageCount;
@@ -433,8 +428,6 @@ class CanvasSpaceInfo {
   const CanvasSpaceInfo({
     required this.spaceKind,
     required this.infiniteZoom,
-    required this.zoomMinMag,
-    required this.zoomMaxMag,
     required this.pageWidthMm,
     required this.pageHeightMm,
     required this.pageCount,
@@ -447,8 +440,6 @@ class CanvasSpaceInfo {
   int get hashCode =>
       spaceKind.hashCode ^
       infiniteZoom.hashCode ^
-      zoomMinMag.hashCode ^
-      zoomMaxMag.hashCode ^
       pageWidthMm.hashCode ^
       pageHeightMm.hashCode ^
       pageCount.hashCode ^
@@ -463,8 +454,6 @@ class CanvasSpaceInfo {
           runtimeType == other.runtimeType &&
           spaceKind == other.spaceKind &&
           infiniteZoom == other.infiniteZoom &&
-          zoomMinMag == other.zoomMinMag &&
-          zoomMaxMag == other.zoomMaxMag &&
           pageWidthMm == other.pageWidthMm &&
           pageHeightMm == other.pageHeightMm &&
           pageCount == other.pageCount &&
@@ -810,8 +799,6 @@ class NewCanvasConfig {
   final double pageWidthMm;
   final double pageHeightMm;
   final bool infiniteZoom;
-  final double? zoomMinMag;
-  final double? zoomMaxMag;
   final PaperSpecOut defaultPaper;
   final CoverSpecOut cover;
   final List<ImageAssetIn> assets;
@@ -821,8 +808,6 @@ class NewCanvasConfig {
     required this.pageWidthMm,
     required this.pageHeightMm,
     required this.infiniteZoom,
-    this.zoomMinMag,
-    this.zoomMaxMag,
     required this.defaultPaper,
     required this.cover,
     required this.assets,
@@ -834,8 +819,6 @@ class NewCanvasConfig {
       pageWidthMm.hashCode ^
       pageHeightMm.hashCode ^
       infiniteZoom.hashCode ^
-      zoomMinMag.hashCode ^
-      zoomMaxMag.hashCode ^
       defaultPaper.hashCode ^
       cover.hashCode ^
       assets.hashCode;
@@ -849,8 +832,6 @@ class NewCanvasConfig {
           pageWidthMm == other.pageWidthMm &&
           pageHeightMm == other.pageHeightMm &&
           infiniteZoom == other.infiniteZoom &&
-          zoomMinMag == other.zoomMinMag &&
-          zoomMaxMag == other.zoomMaxMag &&
           defaultPaper == other.defaultPaper &&
           cover == other.cover &&
           assets == other.assets;
