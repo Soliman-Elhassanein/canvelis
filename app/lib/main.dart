@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, kReleaseMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -284,6 +284,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
   Rect? _zoomOrigin;
 
   AppLifecycleListener? _exitListener;
+  bool _confirmingExit = false;
+  Future<void> Function()? _activeCanvasFlush;
 
   @override
   void initState() {
@@ -292,14 +294,60 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (folder != null && folder.isNotEmpty) {
       _rootMissing = !_isFolderReadable(folder);
     }
+    _exitListener = AppLifecycleListener(onExitRequested: _handleExitRequest);
     final updates = widget.updates;
     if (updates != null) {
-      _exitListener = AppLifecycleListener(onExitRequested: () async {
-        await updates.onExit();
-        return ui.AppExitResponse.exit;
-      });
       WidgetsBinding.instance.addPostFrameCallback((_) => updates.onFirstFrame());
     }
+  }
+
+  Future<ui.AppExitResponse> _handleExitRequest() async {
+    final isDesktop = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS);
+    if (isDesktop) {
+      if (_confirmingExit) return ui.AppExitResponse.cancel;
+      final navContext = _navigatorKey.currentContext;
+      if (mounted && navContext != null) {
+        _confirmingExit = true;
+        try {
+          final confirmed = await showDialog<bool>(
+            context: navContext,
+            builder: (context) => AlertDialog(
+              key: const ValueKey('exit-confirm-dialog'),
+              title: const Text('Close Canvelis?'),
+              content: Text(
+                _activeSession != null
+                    ? 'Your canvas will be saved before closing.'
+                    : 'Are you sure you want to close Canvelis?',
+              ),
+              actions: [
+                TextButton(
+                  key: const ValueKey('exit-cancel-button'),
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  key: const ValueKey('exit-confirm-button'),
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true) return ui.AppExitResponse.cancel;
+          await _activeCanvasFlush?.call();
+          await widget.updates?.onExit();
+          return ui.AppExitResponse.exit;
+        } finally {
+          _confirmingExit = false;
+        }
+      }
+    }
+    await _activeCanvasFlush?.call();
+    await widget.updates?.onExit();
+    return ui.AppExitResponse.exit;
   }
 
   @override
@@ -595,6 +643,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         onEnqueueSettings: (next) => _updateSettings(next, optimistic: true),
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
+        onRegisterQuitFlush: (flush) => _activeCanvasFlush = flush,
       );
     }
     if (_rootMissing) {
@@ -712,6 +761,7 @@ class CanvasScreen extends StatefulWidget {
     this.onOpenPath,
     this.pickImageFile,
     this.pickExportLocation = pickSaveLocation,
+    this.onRegisterQuitFlush,
   });
 
   final RunRecords? records;
@@ -735,6 +785,7 @@ class CanvasScreen extends StatefulWidget {
   final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
   final PickSaveLocation pickExportLocation;
+  final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -891,6 +942,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     SchedulerBinding.instance.addTimingsCallback(_records.timings);
     SchedulerBinding.instance.addTimingsCallback(_inkTimings);
     WidgetsBinding.instance.addObserver(this);
+    widget.onRegisterQuitFlush?.call(_flushForQuit);
     _ticker = createTicker((elapsed) {
       final previous = _previousTick;
       if (previous != null) {
@@ -904,6 +956,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void didUpdateWidget(CanvasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.onRegisterQuitFlush != widget.onRegisterQuitFlush) {
+      oldWidget.onRegisterQuitFlush?.call(null);
+      widget.onRegisterQuitFlush?.call(_flushForQuit);
+    }
     if (widget.settings != null && widget.settings != oldWidget.settings) {
       _settings = widget.settings!.copyWith(
         penColor: _settings.penColor,
@@ -2072,14 +2128,19 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   /// The awaitable quit boundary: queued edits are applied and persisted before the app
   /// closes. A failed or stalled save never blocks closing.
-  @override
-  Future<ui.AppExitResponse> didRequestAppExit() async {
+  Future<void> _flushForQuit() async {
     _drainQueue();
     try {
       await _autosave?.flush().timeout(_quitSaveTimeout);
     } catch (error, stack) {
       developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
     }
+  }
+
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() async {
+    if (widget.onRegisterQuitFlush != null) return ui.AppExitResponse.exit;
+    await _flushForQuit();
     return ui.AppExitResponse.exit;
   }
 
@@ -2179,6 +2240,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   void dispose() {
+    widget.onRegisterQuitFlush?.call(null);
     _longPress?.cancel();
     _quietTimer?.cancel();
     _quiet.dispose();
