@@ -3,6 +3,7 @@ import 'dart:developer' show log;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../screens/canvas_toast.dart';
 import '../screens/instant_dropdown.dart';
@@ -21,6 +22,7 @@ Future<void> showExportSheet({
   required double viewportWidth,
   required String canvasName,
   required bool pages,
+  int pageCount = 1,
   required ExportChoice initialChoice,
   required Future<ExportSummary> Function(ExportChoice choice) summary,
   required ExportJob Function(ExportChoice choice) start,
@@ -35,6 +37,7 @@ Future<void> showExportSheet({
   Widget buildBody(BuildContext context) => ExportSheet(
     canvasName: canvasName,
     pages: pages,
+    pageCount: pageCount,
     initialChoice: initialChoice,
     summary: summary,
     start: start,
@@ -210,6 +213,7 @@ class ExportSheet extends StatefulWidget {
     super.key,
     required this.canvasName,
     required this.pages,
+    this.pageCount = 1,
     required this.initialChoice,
     required this.summary,
     required this.start,
@@ -220,6 +224,7 @@ class ExportSheet extends StatefulWidget {
 
   final String canvasName;
   final bool pages;
+  final int pageCount;
   final ExportChoice initialChoice;
   final Future<ExportSummary> Function(ExportChoice choice) summary;
   final ExportJob Function(ExportChoice choice) start;
@@ -240,16 +245,74 @@ class _ExportSheetState extends State<ExportSheet> {
   String? _writing;
   bool _showProgress = false;
   final _cancel = Completer<void>();
+  late final TextEditingController _fromController;
+  late final TextEditingController _toController;
+
+  int get _maxPage => widget.pageCount < 1 ? 1 : widget.pageCount;
+
+  bool get _showPageRange =>
+      _choice.format != ExportFormat.canvelis && widget.pages && _choice.range == ExportRange.pageRange;
+
+  ({bool valid, int from, int to}) get _pageSpan {
+    final from = int.tryParse(_fromController.text.trim());
+    final to = int.tryParse(_toController.text.trim());
+    final valid = from != null && to != null && from >= 1 && to <= _maxPage && from <= to;
+    return (valid: valid, from: from ?? 1, to: to ?? _maxPage);
+  }
+
+  bool get _rangeValid => !_showPageRange || _pageSpan.valid;
 
   @override
   void initState() {
     super.initState();
+    final initialFrom = (widget.initialChoice.pageFrom ?? 1).clamp(1, _maxPage);
+    final initialTo = (widget.initialChoice.pageTo ?? _maxPage).clamp(initialFrom, _maxPage);
+    _fromController = TextEditingController(text: '$initialFrom');
+    _toController = TextEditingController(text: '$initialTo');
+    if (_choice.range == ExportRange.pageRange) {
+      _choice = _choice.withPages(initialFrom, initialTo);
+    }
     _survey();
   }
 
+  @override
+  void dispose() {
+    _fromController.dispose();
+    _toController.dispose();
+    super.dispose();
+  }
+
   void _choose(ExportChoice choice) {
+    var next = choice;
+    if (next.range == ExportRange.pageRange && widget.pages) {
+      var span = _pageSpan;
+      if (!span.valid) {
+        _fromController.text = '1';
+        _toController.text = '$_maxPage';
+        span = (valid: true, from: 1, to: _maxPage);
+      }
+      next = next.withPages(span.from, span.to);
+    }
     setState(() {
-      _choice = choice;
+      _choice = next;
+      _summary = null;
+    });
+    _survey();
+  }
+
+  void _onPageFieldChanged() {
+    final span = _pageSpan;
+    if (!span.valid) {
+      setState(() {});
+      return;
+    }
+    final next = _choice.withPages(span.from, span.to);
+    if (next == _choice) {
+      setState(() {});
+      return;
+    }
+    setState(() {
+      _choice = next;
       _summary = null;
     });
     _survey();
@@ -272,13 +335,23 @@ class _ExportSheetState extends State<ExportSheet> {
     if (summary == null || summary.hasInk) return false;
     return switch (_choice.format) {
       ExportFormat.canvelis => !widget.pages,
-      _ => _choice.range != ExportRange.allPages,
+      _ => _choice.range != ExportRange.allPages && _choice.range != ExportRange.pageRange,
     };
   }
 
   String get _fileLine {
     final name = _choice.suggestedName(widget.canvasName);
     final summary = _summary;
+    if (_showPageRange) {
+      final span = _pageSpan;
+      if (!span.valid) return name;
+      if (_choice.format == ExportFormat.png) {
+        return summary == null ? name : '$name · ${_size(summary.pngSize)}';
+      }
+      final count = span.to - span.from + 1;
+      final word = count == 1 ? 'page' : 'pages';
+      return '$name · $count $word (${span.from}–${span.to})';
+    }
     if (_choice.format != ExportFormat.png || summary == null) return name;
     return '$name · ${_size(summary.pngSize)}';
   }
@@ -382,6 +455,43 @@ class _ExportSheetState extends State<ExportSheet> {
           ),
         );
 
+    Widget pageField(String label, ValueKey<String> key, TextEditingController controller, String semanticLabel) =>
+        Expanded(
+          child: Semantics(
+            label: semanticLabel,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: t.desk,
+                border: Border.all(color: _rangeValid ? t.line : t.danger),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Row(children: [
+                Text(label, style: TextStyle(fontSize: 12, color: t.graphite)),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TextField(
+                    key: key,
+                    controller: controller,
+                    enabled: choosing,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textAlign: TextAlign.center,
+                    style: text.bodyLarge?.copyWith(color: t.ink),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onChanged: (_) => _onPageFieldChanged(),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+
     final footer = _showProgress
         ? [
             Expanded(
@@ -410,7 +520,7 @@ class _ExportSheetState extends State<ExportSheet> {
             FilledButton(
               key: const ValueKey('export-button'),
               style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-              onPressed: choosing && _summary != null && !_empty ? _export : null,
+              onPressed: choosing && _summary != null && !_empty && _rangeValid ? _export : null,
               child: const Text('Export'),
             ),
           ];
@@ -445,6 +555,45 @@ class _ExportSheetState extends State<ExportSheet> {
               row<ExportRange>('Range', _choice.range,
                 [for (final r in ExportRange.ready) if (r.fits(pages: widget.pages)) r], (r) => r.label,
                 (r) => _choose(_choice.withRange(r))),
+            if (_showPageRange)
+              DecoratedBox(
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  child: Row(children: [
+                    Expanded(
+                      flex: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Pages', style: text.bodyLarge?.copyWith(color: t.ink)),
+                          Text('1 to $_maxPage', style: TextStyle(fontSize: 12, color: t.graphite)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 17,
+                      child: Row(children: [
+                        pageField('From', const ValueKey('export-page-from'), _fromController, 'From page'),
+                        const SizedBox(width: 8),
+                        pageField('To', const ValueKey('export-page-to'), _toController, 'To page'),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            if (!_rangeValid) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'Enter pages from 1 to $_maxPage, with From before To.',
+                  key: const ValueKey('export-page-range-error'),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.danger),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Semantics(liveRegion: true, child: Text(_fileLine, style: small)),
             if (_note case final note?) ...[

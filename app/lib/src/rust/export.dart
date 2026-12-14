@@ -168,7 +168,7 @@ class ExportPage {
           strokes == other.strokes;
 }
 
-enum ExportRange { screen, allPages, wholeCanvas }
+enum ExportRange { screen, allPages, pageRange, wholeCanvas }
 
 /// One page sheet drawn on an export page, in export units.
 class ExportSheet {

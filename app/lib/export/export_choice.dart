@@ -16,22 +16,29 @@ enum ExportFormat {
 enum ExportRange {
   screen('What’s on screen'),
   allPages('All pages'),
+  pageRange('Pages'),
   wholeCanvas('Whole canvas');
 
   const ExportRange(this.label);
   final String label;
 
   /// The ranges this build can export; the sheet offers only these.
-  static const ready = [screen, allPages, wholeCanvas];
+  static const ready = [allPages, pageRange, screen, wholeCanvas];
 
-  bool fits({required bool pages}) => this != allPages || pages;
+  bool fits({required bool pages}) => switch (this) {
+    ExportRange.screen => true,
+    ExportRange.allPages || ExportRange.pageRange => pages,
+    ExportRange.wholeCanvas => !pages,
+  };
 }
 
 class ExportChoice {
-  const ExportChoice(this.format, this.range);
+  const ExportChoice(this.format, this.range, {this.pageFrom, this.pageTo});
 
   final ExportFormat format;
   final ExportRange range;
+  final int? pageFrom;
+  final int? pageTo;
 
   /// The choice the sheet opens on. Without a usable remembered choice, page canvases start on
   /// PDF and All pages and infinite canvases on PNG and What's on screen; anything this build
@@ -50,8 +57,18 @@ class ExportChoice {
     return ExportChoice(format, range);
   }
 
-  ExportChoice withFormat(ExportFormat format) => ExportChoice(format, range);
-  ExportChoice withRange(ExportRange range) => ExportChoice(format, range);
+  ExportChoice withFormat(ExportFormat format) =>
+      ExportChoice(format, range, pageFrom: pageFrom, pageTo: pageTo);
+
+  ExportChoice withRange(ExportRange range, {int? pageFrom, int? pageTo}) => ExportChoice(
+    format,
+    range,
+    pageFrom: range == ExportRange.pageRange ? (pageFrom ?? this.pageFrom) : null,
+    pageTo: range == ExportRange.pageRange ? (pageTo ?? this.pageTo) : null,
+  );
+
+  ExportChoice withPages(int from, int to) =>
+      ExportChoice(format, range, pageFrom: from, pageTo: to);
 
   /// The canvas name plus the format's extension; "Canvas" when the name is empty.
   String suggestedName(String canvasName) {
@@ -61,10 +78,14 @@ class ExportChoice {
 
   @override
   bool operator ==(Object other) =>
-      other is ExportChoice && other.format == format && other.range == range;
+      other is ExportChoice &&
+      other.format == format &&
+      other.range == range &&
+      other.pageFrom == pageFrom &&
+      other.pageTo == pageTo;
 
   @override
-  int get hashCode => Object.hash(format, range);
+  int get hashCode => Object.hash(format, range, pageFrom, pageTo);
 }
 
 /// What the sheet shows for one choice: whether the range has ink, how much ink is too deep for

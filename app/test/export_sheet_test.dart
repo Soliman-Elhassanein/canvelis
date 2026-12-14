@@ -52,6 +52,7 @@ void main() {
     bool dark = false,
     bool hasInk = true,
     bool pages = false,
+    int pageCount = 1,
     ExportChoice initial = const ExportChoice(ExportFormat.png, ExportRange.screen),
     _Host? host,
     String? initialDirectory,
@@ -72,6 +73,7 @@ void main() {
           viewportWidth: size.width,
           canvasName: 'Diagram',
           pages: pages,
+          pageCount: pageCount,
           initialChoice: initial,
           summary: h.summary,
           start: h.start,
@@ -143,8 +145,8 @@ void main() {
     }
   }
 
-  testWidgets('offers PNG, PDF, SVG and the Canvelis file, and All pages only on page canvases', (tester) async {
-    await open(tester, pages: true);
+  testWidgets('offers PNG, PDF, SVG and the Canvelis file, and matching ranges per space mode', (tester) async {
+    await open(tester, pages: true, pageCount: 4, initial: ExportChoice.opening(pages: true));
     await tester.tap(find.byKey(const ValueKey('export-format')));
     await tester.pumpAndSettle();
     expect(find.text('Image (PNG)'), findsWidgets);
@@ -157,7 +159,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('What’s on screen'), findsWidgets);
     expect(find.text('All pages'), findsWidgets);
-    expect(find.text('Whole canvas'), findsWidgets);
+    expect(find.text('Pages'), findsWidgets);
+    expect(find.text('Whole canvas'), findsNothing);
     await tester.tap(find.text('What’s on screen').last);
     await tester.pumpAndSettle();
     await tester.tapAt(Offset.zero);
@@ -168,7 +171,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Whole canvas'), findsWidgets);
     expect(find.text('All pages'), findsNothing);
+    expect(find.text('Pages'), findsNothing);
   });
+
+  for (final size in _sizes) {
+    for (final dark in [false, true]) {
+      testWidgets('Pages From/To number fields fit ${size.width.toInt()} × ${size.height.toInt()} '
+          '${dark ? 'dark' : 'light'} and validate', (tester) async {
+        final host = await open(
+          tester,
+          size: size,
+          dark: dark,
+          pages: true,
+          pageCount: 8,
+          initial: ExportChoice.opening(pages: true),
+        );
+        await chooseRange(tester, 'Pages');
+        expect(find.byKey(const ValueKey('export-page-from')), findsOneWidget);
+        expect(find.byKey(const ValueKey('export-page-to')), findsOneWidget);
+        expect(find.text('1 to 8'), findsOneWidget);
+        expect(find.text('Diagram.pdf · 8 pages (1–8)'), findsOneWidget);
+        expect(tester.getSize(find.byKey(const ValueKey('export-page-from'))).height, greaterThanOrEqualTo(48));
+        expect(tester.getSize(find.byKey(const ValueKey('export-page-to'))).height, greaterThanOrEqualTo(48));
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
+        await tester.enterText(find.byKey(const ValueKey('export-page-to')), '4');
+        await tester.pumpAndSettle();
+        expect(find.text('Diagram.pdf · 3 pages (2–4)'), findsOneWidget);
+        expect(exportButton(tester).onPressed, isNotNull);
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-from')), '6');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('export-page-range-error')), findsOneWidget);
+        expect(exportButton(tester).onPressed, isNull);
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-from')), '0');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('export-page-range-error')), findsOneWidget);
+        expect(exportButton(tester).onPressed, isNull);
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
+        await tester.enterText(find.byKey(const ValueKey('export-page-to')), '9');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('export-page-range-error')), findsOneWidget);
+        expect(exportButton(tester).onPressed, isNull);
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-to')), '');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('export-page-range-error')), findsOneWidget);
+        expect(exportButton(tester).onPressed, isNull);
+
+        await tester.enterText(find.byKey(const ValueKey('export-page-to')), '5');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('export-page-range-error')), findsNothing);
+        expect(find.text('Diagram.pdf · 4 pages (2–5)'), findsOneWidget);
+        host.place = (_) => null;
+        await pressExport(tester);
+        expect(host.starts.single, const ExportChoice(ExportFormat.pdf, ExportRange.pageRange, pageFrom: 2, pageTo: 5));
+      });
+    }
+  }
 
   testWidgets('a page canvas opens on PDF and All pages', (tester) async {
     final host = await open(tester, pages: true, initial: ExportChoice.opening(pages: true));

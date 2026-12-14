@@ -115,9 +115,11 @@ void main() {
   }
 
   Future<void> openSheet(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('More'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    if (find.byKey(const ValueKey('inspector-section-view')).evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+    }
     await tester.tap(find.byKey(const ValueKey('inspector-section-view')));
     await tester.pump();
     final button = find.widgetWithText(OutlinedButton, 'Export');
@@ -435,6 +437,51 @@ void main() {
     expect(pagedSvg, contains('transform="translate('));
     expect(pagedSvg, contains('<path '));
     expect(File(canvasPath).readAsBytesSync(), original);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a page canvas exports a custom Pages range to separate PDF pages, SVG, and PNG', (tester) async {
+    await open(tester, pages: 4);
+    await path(tester, [const Offset(550, 400), const Offset(630, 400)]);
+    core.jumpToPage(index: 1, fitMode: 1);
+    await tester.pump();
+    await path(tester, [const Offset(550, 420), const Offset(630, 420)]);
+
+    await openSheet(tester);
+    expect(find.text('All pages'), findsOneWidget);
+    await choose(tester, 'range', 'Pages');
+    await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
+    await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
+    await tester.pump();
+    await survey(tester);
+    expect(find.text('Notes.pdf · 2 pages (2–3)'), findsOneWidget);
+    await exportTo(tester, 'Pages23.pdf');
+
+    final pdfText = String.fromCharCodes(File('${root.path}/Pages23.pdf').readAsBytesSync());
+    expect(pdfText, contains('/Count 2'));
+    expect(RegExp(r'/MediaBox \[0 0 595.276 841.89\]').allMatches(pdfText).length, 2);
+
+    await openSheet(tester);
+    await choose(tester, 'format', 'SVG');
+    await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
+    await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
+    await tester.pump();
+    await survey(tester);
+    expect(find.text('Notes.svg · 2 pages (2–3)'), findsOneWidget);
+    await exportTo(tester, 'Pages23.svg');
+    final svgText = utf8.decode(File('${root.path}/Pages23.svg').readAsBytesSync());
+    expect(svgText, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    expect(svgText, contains('<path '));
+
+    await openSheet(tester);
+    await choose(tester, 'format', 'Image (PNG)');
+    await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
+    await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
+    await tester.pump();
+    await survey(tester);
+    await exportTo(tester, 'Pages23.png');
+    final pngImage = await decode(tester, '${root.path}/Pages23.png');
+    expect(pngImage.$2, greaterThan(pngImage.$1 * 2));
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

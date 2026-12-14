@@ -148,6 +148,8 @@ class CanvasExport {
     final survey = await core.exportSurvey(
       snapshot: snapshot,
       range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
       format: _format(choice.format),
       pngCapPx: pixelCap,
     );
@@ -161,27 +163,45 @@ class CanvasExport {
 
   Future<Uint8List> bytes(ExportChoice choice) => switch (choice.format) {
     ExportFormat.png when !pages && choice.range == ExportRange.screen => screenPng(),
-    ExportFormat.png => _png(choice.range),
-    ExportFormat.pdf => _pdf(choice.range),
-    ExportFormat.svg => _svg(choice.range),
+    ExportFormat.png => _png(choice),
+    ExportFormat.pdf => _pdf(choice),
+    ExportFormat.svg => _svg(choice),
     ExportFormat.canvelis => canvelisCopy(),
   };
 
-  Future<Uint8List> _png(ExportRange range) async {
-    final survey = await summary(ExportChoice(ExportFormat.png, range));
-    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.px);
+  Future<Uint8List> _png(ExportChoice choice) async {
+    final survey = await summary(choice);
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.px,
+    );
     return geometryPng(geometry, survey.pngSize, overlap);
   }
 
-  Future<Uint8List> _pdf(ExportRange range) async {
-    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.pt);
+  Future<Uint8List> _pdf(ExportChoice choice) async {
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.pt,
+    );
     final images = await pdfImages(geometry.images);
     final overlap = this.overlap;
     return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images));
   }
 
-  Future<Uint8List> _svg(ExportRange range) async {
-    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.px);
+  Future<Uint8List> _svg(ExportChoice choice) async {
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.px,
+    );
     final overlap = this.overlap;
     return Isolate.run(() => writeSvg(geometry, overlap: overlap));
   }
@@ -189,6 +209,7 @@ class CanvasExport {
   static geo.ExportRange _range(ExportRange range) => switch (range) {
     ExportRange.screen => geo.ExportRange.screen,
     ExportRange.allPages => geo.ExportRange.allPages,
+    ExportRange.pageRange => geo.ExportRange.pageRange,
     ExportRange.wholeCanvas => geo.ExportRange.wholeCanvas,
   };
 

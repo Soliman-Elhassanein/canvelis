@@ -155,6 +155,8 @@ abstract class RustLibApi extends BaseApi {
   Future<ExportGeometry> crateApiExportGeometry({
     required ExportSnapshotHandle snapshot,
     required ExportRange range,
+    int? pageFrom,
+    int? pageTo,
     required ExportUnit unit,
   });
 
@@ -166,6 +168,8 @@ abstract class RustLibApi extends BaseApi {
   Future<ExportSurvey> crateApiExportSurvey({
     required ExportSnapshotHandle snapshot,
     required ExportRange range,
+    int? pageFrom,
+    int? pageTo,
     required ExportFormat format,
     required int pngCapPx,
   });
@@ -1019,6 +1023,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ExportGeometry> crateApiExportGeometry({
     required ExportSnapshotHandle snapshot,
     required ExportRange range,
+    int? pageFrom,
+    int? pageTo,
     required ExportUnit unit,
   }) {
     return handler.executeNormal(
@@ -1030,6 +1036,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_export_range(range, serializer);
+          sse_encode_opt_box_autoadd_u_32(pageFrom, serializer);
+          sse_encode_opt_box_autoadd_u_32(pageTo, serializer);
           sse_encode_export_unit(unit, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1043,7 +1051,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiExportGeometryConstMeta,
-        argValues: [snapshot, range, unit],
+        argValues: [snapshot, range, pageFrom, pageTo, unit],
         apiImpl: this,
       ),
     );
@@ -1051,7 +1059,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiExportGeometryConstMeta => const TaskConstMeta(
     debugName: "export_geometry",
-    argNames: ["snapshot", "range", "unit"],
+    argNames: ["snapshot", "range", "pageFrom", "pageTo", "unit"],
   );
 
   @override
@@ -1088,6 +1096,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ExportSurvey> crateApiExportSurvey({
     required ExportSnapshotHandle snapshot,
     required ExportRange range,
+    int? pageFrom,
+    int? pageTo,
     required ExportFormat format,
     required int pngCapPx,
   }) {
@@ -1100,6 +1110,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_export_range(range, serializer);
+          sse_encode_opt_box_autoadd_u_32(pageFrom, serializer);
+          sse_encode_opt_box_autoadd_u_32(pageTo, serializer);
           sse_encode_export_format(format, serializer);
           sse_encode_u_32(pngCapPx, serializer);
           pdeCallFfi(
@@ -1114,7 +1126,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiExportSurveyConstMeta,
-        argValues: [snapshot, range, format, pngCapPx],
+        argValues: [snapshot, range, pageFrom, pageTo, format, pngCapPx],
         apiImpl: this,
       ),
     );
@@ -1122,7 +1134,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiExportSurveyConstMeta => const TaskConstMeta(
     debugName: "export_survey",
-    argNames: ["snapshot", "range", "format", "pngCapPx"],
+    argNames: ["snapshot", "range", "pageFrom", "pageTo", "format", "pngCapPx"],
   );
 
   @override
