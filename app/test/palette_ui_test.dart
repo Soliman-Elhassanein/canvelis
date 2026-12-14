@@ -1,5 +1,6 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -545,10 +546,80 @@ void main() {
         expect(tester.getSize(moreBtn).height, greaterThanOrEqualTo(48));
         await tester.tap(moreBtn);
         await tester.pump();
-        expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+        final menu = find.byType(DockMoreOptionsPopover);
+        expect(menu, findsOneWidget);
+        final menuRect = tester.getRect(menu);
+        expect(menuRect.left, greaterThanOrEqualTo(0), reason: '$size ${theme.brightness}');
+        expect(menuRect.top, greaterThanOrEqualTo(0), reason: '$size ${theme.brightness}');
+        expect(menuRect.right, lessThanOrEqualTo(size.width), reason: '$size ${theme.brightness}');
+        expect(menuRect.bottom, lessThanOrEqualTo(size.height), reason: '$size ${theme.brightness}');
         expect(tester.getSize(find.byKey(const ValueKey('floating-palette-switch'))).height, greaterThanOrEqualTo(48));
         expect(tester.takeException(), isNull, reason: '$size ${theme.brightness}');
       }
     }
+  });
+
+  testWidgets('dock More options menu opens anchored directly to the three-dots button across all dock positions and RTL',
+      (tester) async {
+    Future<({Rect dock, Rect more, Rect menu})> openMoreAt(
+      Size size,
+      ToolPosition pos, {
+      TextDirection direction = TextDirection.ltr,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox.shrink());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: Directionality(
+          textDirection: direction,
+          child: CanvasScreen(
+            inkLayer: false,
+            settings: settings.copyWith(defaultToolPosition: pos),
+          ),
+        ),
+      ));
+      await tester.pump();
+      final moreBtn = find.byKey(const ValueKey('dock-more-options'));
+      await tester.ensureVisible(moreBtn);
+      await tester.pump();
+      await tester.tap(moreBtn);
+      await tester.pump();
+      expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+      return (
+        dock: tester.getRect(find.byType(CanvasDock)),
+        more: tester.getRect(moreBtn),
+        menu: tester.getRect(find.byType(DockMoreOptionsPopover)),
+      );
+    }
+
+    final top = await openMoreAt(desktop, ToolPosition.top);
+    expect(top.menu.top, greaterThanOrEqualTo(top.dock.bottom));
+    expect(top.menu.right, closeTo(top.more.right, 1.0));
+    expect(top.menu.center.dx, greaterThan(top.dock.center.dx));
+
+    final bottom = await openMoreAt(desktop, ToolPosition.bottom);
+    expect(bottom.menu.bottom, lessThanOrEqualTo(bottom.dock.top));
+    expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
+    expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
+
+    final left = await openMoreAt(desktop, ToolPosition.left);
+    expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
+    expect(left.menu.left, closeTo(left.dock.left, 1.0));
+
+    final right = await openMoreAt(desktop, ToolPosition.right);
+    expect(right.menu.top, greaterThanOrEqualTo(right.dock.bottom));
+    expect(right.menu.right, closeTo(right.dock.right, 1.0));
+
+    final shortLeft = await openMoreAt(const Size(900, 500), ToolPosition.left);
+    expect(shortLeft.menu.left, greaterThanOrEqualTo(shortLeft.dock.right));
+    expect(shortLeft.menu.bottom, lessThanOrEqualTo(500 - 8));
+    expect(shortLeft.menu.top, greaterThanOrEqualTo(8));
+
+    final topRtl = await openMoreAt(desktop, ToolPosition.top, direction: TextDirection.rtl);
+    expect(topRtl.menu.top, greaterThanOrEqualTo(topRtl.dock.bottom));
+    expect(topRtl.menu.left, closeTo(topRtl.more.left, 1.0));
   });
 }

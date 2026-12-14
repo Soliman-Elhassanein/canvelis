@@ -1488,22 +1488,29 @@ class DockMoreOptionsPopover extends StatelessWidget {
       color: t.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 6,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 280),
+        constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: SwitchListTile(
-            key: const ValueKey('floating-palette-switch'),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text('Floating palette', style: _popoverLabelStyle(context)),
-            subtitle: Text(
-              'Show quick color & size circle',
-              style: TextStyle(fontSize: 12, color: t.graphite),
-            ),
-            value: floatingPaletteVisible,
-            onChanged: onFloatingPaletteChanged,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                key: const ValueKey('floating-palette-switch'),
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                title: Text('Floating palette', style: _popoverLabelStyle(context)),
+                subtitle: Text(
+                  'Show quick color & size circle',
+                  style: TextStyle(fontSize: 12, color: t.graphite),
+                ),
+                value: floatingPaletteVisible,
+                onChanged: onFloatingPaletteChanged,
+              ),
+            ],
           ),
         ),
       ),

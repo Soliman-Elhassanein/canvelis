@@ -30,6 +30,7 @@ class CanvasDock extends StatelessWidget {
     this.eraserMode = EraserMode.part,
     this.onMoreOptions,
     this.moreOptionsOpen = false,
+    this.moreOptionsAnchorKey,
     this.dockKey,
   });
 
@@ -51,6 +52,7 @@ class CanvasDock extends StatelessWidget {
   final ValueChanged<core.Tool>? onHoldTool;
   final VoidCallback? onMoreOptions;
   final bool moreOptionsOpen;
+  final Key? moreOptionsAnchorKey;
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
@@ -122,13 +124,16 @@ class CanvasDock extends StatelessWidget {
       _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, onPressed: onUndo),
       _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, onPressed: onRedo),
       if (onMoreOptions != null)
-        _DockButton(
-          key: const ValueKey('dock-more-options'),
-          icon: _vertical ? Icons.more_vert : Icons.more_horiz,
-          tooltip: 'More options',
-          enabled: true,
-          selected: moreOptionsOpen,
-          onPressed: onMoreOptions,
+        KeyedSubtree(
+          key: moreOptionsAnchorKey,
+          child: _DockButton(
+            key: const ValueKey('dock-more-options'),
+            icon: _vertical ? Icons.more_vert : Icons.more_horiz,
+            tooltip: 'More options',
+            enabled: true,
+            selected: moreOptionsOpen,
+            onPressed: onMoreOptions,
+          ),
         ),
     ];
     return Material(
