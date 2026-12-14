@@ -1,12 +1,17 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:canvelis/export/export_choice.dart';
+import 'package:canvelis/export/export_runner.dart';
+import 'package:canvelis/export/export_sheet.dart';
 import 'package:canvelis/local_store.dart';
 import 'package:canvelis/previews.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/command_bar.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/instant_dropdown.dart';
+import 'package:canvelis/screens/new_canvas_screen.dart';
 import 'package:canvelis/screens/pages_panel.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -217,6 +222,137 @@ void main() {
     await tester.pump();
     expect(calls, 2);
     expect(picked, ToolPosition.right);
+
+    for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: Center(
+            child: InstantDropdown<ToolPosition?>(
+              key: const ValueKey('styled-dropdown'),
+              value: ToolPosition.top,
+              items: const [
+                DropdownMenuItem(value: null, child: Text('Default')),
+                DropdownMenuItem(value: ToolPosition.top, child: Text('Top')),
+              ],
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ));
+      final ctx = tester.element(find.byKey(const ValueKey('styled-dropdown')));
+      final tokens = BrandTokens.of(ctx);
+      final material = tester.widget<Material>(
+        find.descendant(
+          of: find.byKey(const ValueKey('styled-dropdown')),
+          matching: find.byType(Material),
+        ),
+      );
+      expect(material.color, tokens.desk);
+      final closedShape = material.shape! as RoundedRectangleBorder;
+      expect(closedShape.borderRadius, InstantDropdown.shapeRadius);
+      expect(closedShape.side.color, tokens.line);
+
+      await tester.tap(find.byKey(const ValueKey('styled-dropdown')));
+      await tester.pump();
+      final openShape = tester
+          .widget<Material>(
+            find.descendant(
+              of: find.byKey(const ValueKey('styled-dropdown')),
+              matching: find.byType(Material),
+            ),
+          )
+          .shape! as RoundedRectangleBorder;
+      expect(openShape.side.color, tokens.ink);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+    }
+  });
+
+  testWidgets('all standardized dropdown placements render cleanly at phone, tablet, and desktop sizes',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    for (final size in [const Size(375, 740), const Size(820, 1180), const Size(1440, 900)]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                canvasViewSection(
+                  toolPosition: ToolPosition.bottom,
+                  toolPositionOverride: null,
+                  showInkToggle: false,
+                  inkWanted: false,
+                  minimapPosition: MinimapPosition.bottomRight,
+                  zoomGaugePosition: ZoomGaugePosition.right,
+                  keepHeaderHidden: false,
+                  lockZoom: false,
+                  lockPan: false,
+                  onSelectToolPosition: (_) {},
+                  onInkChanged: (_) {},
+                  onMinimapPositionChanged: (_) {},
+                  onZoomGaugePositionChanged: (_) {},
+                  onKeepHeaderHiddenChanged: (_) {},
+                  onLockZoomChanged: (_) {},
+                  onLockPanChanged: (_) {},
+                  onExport: () {},
+                ),
+                ExportSheet(
+                  canvasName: 'Sample',
+                  pages: true,
+                  pageCount: 2,
+                  initialChoice: const ExportChoice(ExportFormat.pdf, ExportRange.allPages),
+                  summary: (_) async => const ExportSummary(hasInk: true),
+                  start: (choice) => ExportJob(
+                    choice.format,
+                    choice.suggestedName('Sample'),
+                    Future.value(Uint8List(0)),
+                  ),
+                  pickLocation: (_, _, {String? initialDirectory}) async => null,
+                  phone: size.width < 600,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+      expect(find.byType(InstantDropdown<ToolPosition?>), findsOneWidget);
+      expect(find.byType(InstantDropdown<ZoomGaugePosition>), findsOneWidget);
+      expect(find.byType(InstantDropdown<MinimapPosition>), findsOneWidget);
+      expect(find.byType(InstantDropdown<ExportFormat>), findsOneWidget);
+      expect(find.byType(InstantDropdown<ExportRange>), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'Dropdown layout at $size');
+    }
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1180, 820);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.dark(),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () => showNewCanvasScreen(
+              context: context,
+              settings: const DeviceSettings(
+                setupDefaults: CanvasSetupDefaults(spaceKind: core.SpaceKind.pages),
+              ),
+              viewportWidth: 1180,
+            ),
+            child: const Text('Setup'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Setup'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InstantDropdown<PageSizePreset>), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('command bar opens its full list immediately without transitions', (tester) async {
@@ -333,6 +469,18 @@ void main() {
       final content = entity.readAsStringSync();
       if (RegExp(r'\bDropdownButton(?:HideUnderline)?\b').hasMatch(content)) {
         hits.add('${entity.path}: raw DropdownButton found');
+      }
+      for (final match in RegExp(r'\bInstantDropdown(?:<[^>]*>)?\(').allMatches(content)) {
+        final call = sliceCall(content, match.end - 1);
+        if (call.contains('underline:') || call.contains('borderRadius:')) {
+          final line = '\n'.allMatches(content.substring(0, match.start)).length + 1;
+          hits.add('${entity.path}:$line: InstantDropdown must use its built-in unified shape');
+        }
+      }
+      if (entity.path.endsWith('new_canvas_screen.dart') &&
+          content.contains('InputDecorator') &&
+          content.contains('InstantDropdown')) {
+        hits.add('${entity.path}: InstantDropdown should not be wrapped in InputDecorator');
       }
       for (final match in RegExp(r'\b(?:PopupMenuButton|showMenu)(?:<[^>]*>)?\(').allMatches(content)) {
         final call = sliceCall(content, match.end - 1);

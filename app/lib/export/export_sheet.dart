@@ -428,26 +428,15 @@ class _ExportSheetState extends State<ExportSheet> {
                 flex: 17,
                 child: Semantics(
                   label: label,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 9),
-                    decoration: BoxDecoration(
-                      color: t.desk,
-                      border: Border.all(color: t.line),
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: InstantDropdown<T>(
-                      key: ValueKey('export-${label.toLowerCase()}'),
-                      value: value,
-                      isExpanded: true,
-                      underline: const SizedBox.shrink(),
-                      borderRadius: BorderRadius.circular(7),
-                      items: [
-                        for (final v in values)
-                          DropdownMenuItem(value: v, child: Text(name(v), overflow: TextOverflow.ellipsis)),
-                      ],
-                      onChanged: choosing ? (v) { if (v != null) onChanged(v); } : null,
-                    ),
+                  child: InstantDropdown<T>(
+                    key: ValueKey('export-${label.toLowerCase()}'),
+                    value: value,
+                    isExpanded: true,
+                    items: [
+                      for (final v in values)
+                        DropdownMenuItem(value: v, child: Text(name(v), overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: choosing ? (v) { if (v != null) onChanged(v); } : null,
                   ),
                 ),
               ),
