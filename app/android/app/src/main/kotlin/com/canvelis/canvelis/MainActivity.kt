@@ -1,11 +1,16 @@
 package com.canvelis.canvelis
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileNotFoundException
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -26,8 +31,13 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val REQUEST_CREATE_EXPORT = 4501
+    }
+
     private data class Point(val x: Float, val y: Float, val pressure: Float)
     private data class Batch(
         val points: List<Point>,
@@ -37,6 +47,9 @@ class MainActivity : FlutterActivity() {
 
     private lateinit var channel: MethodChannel
     private var cursorChannel: MethodChannel? = null
+    private var exportChannel: MethodChannel? = null
+    private var pendingCreateDocument: MethodChannel.Result? = null
+    private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
     private var predictor: MotionEventPredictor? = null
@@ -151,6 +164,109 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/export")
+        exportChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "createDocument" -> {
+                    val suggestedName = call.argument<String>("suggestedName") ?: "Canvas"
+                    val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                    pendingCreateDocument?.success(null)
+                    pendingCreateDocument = result
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = mimeType
+                        putExtra(Intent.EXTRA_TITLE, suggestedName)
+                    }
+                    try {
+                        startActivityForResult(intent, REQUEST_CREATE_EXPORT)
+                    } catch (error: Exception) {
+                        pendingCreateDocument = null
+                        result.error("picker_unavailable", error.message, null)
+                    }
+                }
+                "writeDocument" -> {
+                    val uriString = call.argument<String>("uri")
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (uriString == null || bytes == null) {
+                        result.success("other")
+                        return@setMethodCallHandler
+                    }
+                    val uri = Uri.parse(uriString)
+                    exportExecutor.execute {
+                        val reason = writeContentDocument(uri, bytes)
+                        runOnUiThread { result.success(reason) }
+                    }
+                }
+                "deleteDocument" -> {
+                    val uriString = call.argument<String>("uri")
+                    if (uriString == null) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    val uri = Uri.parse(uriString)
+                    exportExecutor.execute {
+                        deleteContentDocument(uri)
+                        runOnUiThread { result.success(null) }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun writeContentDocument(uri: Uri, bytes: ByteArray): String? {
+        return try {
+            val stream = contentResolver.openOutputStream(uri, "wt") ?: return "placeGone"
+            stream.use {
+                it.write(bytes)
+                it.flush()
+            }
+            null
+        } catch (error: Exception) {
+            deleteContentDocument(uri)
+            mapWriteError(error)
+        }
+    }
+
+    private fun deleteContentDocument(uri: Uri) {
+        try {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun mapWriteError(error: Throwable): String {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is ErrnoException) {
+                return when (current.errno) {
+                    OsConstants.ENOSPC, OsConstants.EDQUOT -> "noSpace"
+                    OsConstants.EACCES, OsConstants.EPERM, OsConstants.EROFS -> "noPermission"
+                    OsConstants.ENOENT, OsConstants.EIO, OsConstants.ENODEV,
+                    OsConstants.ENXIO, OsConstants.ENOTDIR -> "placeGone"
+                    OsConstants.EFBIG -> "tooLarge"
+                    else -> "other"
+                }
+            }
+            if (current is SecurityException) return "noPermission"
+            if (current is FileNotFoundException) return "placeGone"
+            current = current.cause
+        }
+        return "other"
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_CREATE_EXPORT) {
+            val pending = pendingCreateDocument
+            pendingCreateDocument = null
+            if (resultCode == Activity.RESULT_OK) {
+                pending?.success(data?.data?.toString())
+            } else {
+                pending?.success(null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun findFlutterView(root: View?): FlutterView? {
@@ -396,6 +512,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingCreateDocument?.success(null)
+        pendingCreateDocument = null
+        exportChannel?.setMethodCallHandler(null)
+        exportChannel = null
+        exportExecutor.shutdown()
         renderer?.release(cancelPending = true)
         renderer = null
         cursorChannel?.setMethodCallHandler(null)

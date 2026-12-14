@@ -10,9 +10,8 @@ void main() {
   test('a remembered choice is kept when it can be used and dropped when it cannot', () {
     expect(ExportChoice.opening(pages: false, remembered: ExportFormat.canvelis).format, ExportFormat.canvelis);
     expect(ExportChoice.opening(pages: false, remembered: ExportFormat.pdf).format, ExportFormat.pdf);
-    expect(ExportChoice.opening(pages: true, remembered: ExportFormat.svg).format, ExportFormat.pdf,
-        reason: 'SVG is not offered yet');
-    expect(ExportChoice.opening(pages: false, remembered: ExportFormat.svg).format, ExportFormat.png);
+    expect(ExportChoice.opening(pages: true, remembered: ExportFormat.svg).format, ExportFormat.svg);
+    expect(ExportChoice.opening(pages: false, remembered: ExportFormat.svg).format, ExportFormat.svg);
     expect(ExportChoice.opening(pages: false, rememberedRange: ExportRange.allPages).range, ExportRange.screen);
     expect(ExportChoice.opening(pages: false, rememberedRange: ExportRange.wholeCanvas).range, ExportRange.wholeCanvas);
     expect(ExportChoice.opening(pages: true, rememberedRange: ExportRange.screen).range, ExportRange.screen);
@@ -20,8 +19,8 @@ void main() {
     expect(ExportRange.allPages.fits(pages: true), isTrue);
   });
 
-  test('the sheet offers PNG, PDF and the Canvelis file, and every range', () {
-    expect(ExportFormat.ready, [ExportFormat.png, ExportFormat.pdf, ExportFormat.canvelis]);
+  test('the sheet offers PNG, PDF, SVG and the Canvelis file, and every range', () {
+    expect(ExportFormat.ready, [ExportFormat.png, ExportFormat.pdf, ExportFormat.svg, ExportFormat.canvelis]);
     expect(ExportRange.ready, [ExportRange.screen, ExportRange.allPages, ExportRange.wholeCanvas]);
   });
 

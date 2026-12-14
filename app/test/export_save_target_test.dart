@@ -87,6 +87,41 @@ void main() {
     expect(exportFailReason(_osError(27)), ExportFailReason.tooLarge);
     expect(exportFailReason(_osError(17)), ExportFailReason.other);
     expect(exportFailReason(const FileSystemException('no os error')), ExportFailReason.other);
+
+    expect(exportFailReason(_osError(39), isWindows: true), ExportFailReason.noSpace);
+    expect(exportFailReason(_osError(112), isWindows: true), ExportFailReason.noSpace);
+    expect(exportFailReason(_osError(1295), isWindows: true), ExportFailReason.noSpace);
+    expect(exportFailReason(_osError(5), isWindows: true), ExportFailReason.noPermission);
+    expect(exportFailReason(_osError(32), isWindows: true), ExportFailReason.noPermission);
+    expect(exportFailReason(_osError(3), isWindows: true), ExportFailReason.placeGone);
+    expect(exportFailReason(_osError(1117), isWindows: true), ExportFailReason.placeGone);
+    expect(exportFailReason(_osError(223), isWindows: true), ExportFailReason.tooLarge);
+
+    expect(exportFailReason(_osError(28), isMacOS: true), ExportFailReason.noSpace);
+    expect(exportFailReason(_osError(69), isMacOS: true), ExportFailReason.noSpace);
+    expect(exportFailReason(_osError(13), isMacOS: true), ExportFailReason.noPermission);
+    expect(exportFailReason(_osError(20), isMacOS: true), ExportFailReason.placeGone);
+    expect(exportFailReason(_osError(27), isMacOS: true), ExportFailReason.tooLarge);
+  });
+
+  test('cancelling saveExportCancellable before commit deletes any temporary file', () async {
+    final target = '${root.path}/Big.bin';
+    final payload = Uint8List(600 * 1024);
+
+    final immediate = await saveExportCancellable(target, payload, isCancelled: () => true);
+    expect(immediate.cancelled, isTrue);
+    expect(immediate.fail, isNull);
+    expect(names(root), isEmpty);
+
+    var checks = 0;
+    final midWrite = await saveExportCancellable(
+      target,
+      payload,
+      isCancelled: () => ++checks >= 3,
+    );
+    expect(midWrite.cancelled, isTrue);
+    expect(midWrite.fail, isNull);
+    expect(names(root), isEmpty);
   });
 
   group('the open canvas', () {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -405,6 +406,35 @@ void main() {
     expect(initialDirs, [isNull, exportsDir.path]);
     exportsDir.deleteSync(recursive: true);
     expect(existingDirectory(saved?.exportDirectory), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('exports valid SVG for both infinite and multi-page canvases without altering the open file',
+      (tester) async {
+    await open(tester);
+    await path(tester, [const Offset(450, 350), const Offset(600, 380)]);
+    await openSheet(tester);
+    await choose(tester, 'format', 'SVG');
+    expect(find.text('Notes.svg'), findsOneWidget);
+    await exportTo(tester, 'Notes.svg');
+    final infiniteSvg = utf8.decode(File('${root.path}/Notes.svg').readAsBytesSync());
+    expect(infiniteSvg, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    expect(infiniteSvg, contains('<svg '));
+    expect(infiniteSvg, contains('viewBox="0 0 1180 820"'));
+    expect(infiniteSvg, contains('<path '));
+    expect(File(canvasPath).readAsBytesSync(), original);
+
+    await open(tester, pages: 2);
+    await path(tester, [const Offset(550, 400), const Offset(590, 430), const Offset(630, 400)]);
+    await openSheet(tester);
+    await choose(tester, 'format', 'SVG');
+    await exportTo(tester, 'Pages.svg');
+    final pagedSvg = utf8.decode(File('${root.path}/Pages.svg').readAsBytesSync());
+    expect(pagedSvg, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    expect(pagedSvg, contains('<svg '));
+    expect(pagedSvg, contains('transform="translate('));
+    expect(pagedSvg, contains('<path '));
+    expect(File(canvasPath).readAsBytesSync(), original);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

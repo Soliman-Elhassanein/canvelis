@@ -28,6 +28,7 @@ Future<void> showExportSheet({
   String? initialDirectory,
   ShowCanvasToast? onToast,
   ValueChanged<String>? onSavedDirectory,
+  Future<bool> Function(String path)? showInFolder,
 }) async {
   final messenger = onToast == null ? ScaffoldMessenger.of(context) : null;
   final phone = viewportWidth < 600;
@@ -70,6 +71,7 @@ Future<void> showExportSheet({
       onToast: onToast,
       initialDirectory: initialDirectory,
       onSavedDirectory: onSavedDirectory,
+      showInFolder: showInFolder,
     );
   }
 }
@@ -87,19 +89,25 @@ void showExportResult(
   ShowCanvasToast? onToast,
   String? initialDirectory,
   ValueChanged<String>? onSavedDirectory,
+  Future<bool> Function(String path)? showInFolder,
 }) {
   final (result, job) = ended;
-  if (result case ExportSaved(:final path)) {
+  if (result case ExportSaved(:final path) when !isContentUri(path)) {
     final directory = File(path).parent.path;
     if (directory.isNotEmpty && directory != '.') {
       onSavedDirectory?.call(directory);
     }
   }
-  final (text, retry) = switch (result) {
-    ExportSaved(:final fileName) => ('Exported $fileName', false),
-    ExportFailed(:final fileName, :final reason) => (_notSaved(fileName, reason), true),
-    ExportCancelled() => ('Export cancelled', false),
-    ExportPickerCancelled() => (null, false),
+  final desktopFolder = showInFolder != null || Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+  final (text, actionLabel, retry) = switch (result) {
+    ExportSaved(:final fileName, :final path) => (
+      'Exported $fileName',
+      !isContentUri(path) && desktopFolder ? 'Show in folder' : null,
+      false,
+    ),
+    ExportFailed(:final fileName, :final reason) => (_notSaved(fileName, reason), 'Try again', true),
+    ExportCancelled() => ('Export cancelled', null, false),
+    ExportPickerCancelled() => (null, null, false),
   };
   if (text == null) return;
   void retryExport() => unawaited(_tryAgain(
@@ -109,12 +117,20 @@ void showExportResult(
     onToast: onToast,
     initialDirectory: initialDirectory,
     onSavedDirectory: onSavedDirectory,
+    showInFolder: showInFolder,
   ));
+  VoidCallback? onAction;
+  if (retry) {
+    onAction = retryExport;
+  } else if (actionLabel != null && result is ExportSaved) {
+    final reveal = showInFolder ?? showExportInFolder;
+    onAction = () => unawaited(reveal(result.path));
+  }
   if (onToast != null) {
     onToast(
       text,
-      actionLabel: retry ? 'Try again' : null,
-      onAction: retry ? retryExport : null,
+      actionLabel: actionLabel,
+      onAction: onAction,
     );
     return;
   }
@@ -123,9 +139,9 @@ void showExportResult(
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(
       content: Text(text),
-      duration: Duration(seconds: retry ? 10 : 4),
-      action: retry
-          ? SnackBarAction(label: 'Try again', onPressed: retryExport)
+      duration: Duration(seconds: retry ? 10 : (onAction != null ? 6 : 4)),
+      action: actionLabel != null && onAction != null
+          ? SnackBarAction(label: actionLabel, onPressed: onAction)
           : null,
     ));
 }
@@ -137,6 +153,7 @@ Future<void> _tryAgain(
   ShowCanvasToast? onToast,
   String? initialDirectory,
   ValueChanged<String>? onSavedDirectory,
+  Future<bool> Function(String path)? showInFolder,
 }) async {
   String? path;
   try {
@@ -150,6 +167,7 @@ Future<void> _tryAgain(
       onToast: onToast,
       initialDirectory: initialDirectory,
       onSavedDirectory: onSavedDirectory,
+      showInFolder: showInFolder,
     );
     return;
   }
@@ -162,6 +180,7 @@ Future<void> _tryAgain(
     onToast: onToast,
     initialDirectory: initialDirectory,
     onSavedDirectory: onSavedDirectory,
+    showInFolder: showInFolder,
   );
 }
 
@@ -304,7 +323,7 @@ class _ExportSheetState extends State<ExportSheet> {
       Navigator.of(context).pop<ExportEnded>((const ExportPickerCancelled(), job));
       return;
     }
-    final fileName = exportFileName(path);
+    final fileName = exportFileName(path, fallback: job.suggestedName);
     setState(() {
       _phase = _Phase.writing;
       _writing = fileName;

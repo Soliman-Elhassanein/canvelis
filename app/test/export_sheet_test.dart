@@ -57,6 +57,7 @@ void main() {
     String? initialDirectory,
     ShowCanvasToast? onToast,
     ValueChanged<String>? onSavedDirectory,
+    Future<bool> Function(String path)? showInFolder,
   }) async {
     final h = host ?? _Host();
     if (!hasInk) h.look = (_) => const ExportSummary(hasInk: false, pngSize: (2360, 1640));
@@ -78,6 +79,7 @@ void main() {
           initialDirectory: initialDirectory,
           onToast: onToast,
           onSavedDirectory: onSavedDirectory,
+          showInFolder: showInFolder,
         ),
         child: const Text('open'),
       )))),
@@ -141,14 +143,14 @@ void main() {
     }
   }
 
-  testWidgets('offers PNG, PDF and the Canvelis file, and All pages only on page canvases', (tester) async {
+  testWidgets('offers PNG, PDF, SVG and the Canvelis file, and All pages only on page canvases', (tester) async {
     await open(tester, pages: true);
     await tester.tap(find.byKey(const ValueKey('export-format')));
     await tester.pumpAndSettle();
     expect(find.text('Image (PNG)'), findsWidgets);
     expect(find.text('PDF'), findsWidgets);
+    expect(find.text('SVG'), findsWidgets);
     expect(find.text('Canvelis file'), findsWidgets);
-    expect(find.text('SVG'), findsNothing);
     await tester.tap(find.text('Image (PNG)').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('export-range')));
@@ -411,19 +413,30 @@ void main() {
         (tester) async {
       final sub = Directory('${root.path}/exports')..createSync();
       final host = _Host()..place = (name) => '${sub.path}/$name';
+      final expectedFolderAction =
+          (Platform.isLinux || Platform.isWindows || Platform.isMacOS) ? 'Show in folder' : null;
+      final revealedPaths = <String>[];
       await open(
         tester,
         host: host,
         initialDirectory: root.path,
         onToast: host.toast,
         onSavedDirectory: host.savedDirs.add,
+        showInFolder: (path) async {
+          revealedPaths.add(path);
+          return true;
+        },
       );
       await pressExport(tester);
       expect(find.byType(SnackBar), findsNothing);
       expect(host.initialDirs, [root.path]);
       expect(host.savedDirs, [sub.path]);
       expect(host.toasts.single.$1, 'Exported Diagram.png');
-      expect(host.toasts.single.$2, isNull);
+      expect(host.toasts.single.$2, 'Show in folder');
+      host.toasts.single.$3!();
+      await finish(tester);
+      expect(revealedPaths, ['${sub.path}/Diagram.png']);
+      expect(expectedFolderAction, Platform.isLinux || Platform.isWindows || Platform.isMacOS ? 'Show in folder' : null);
 
       final failHost = _Host()
         ..place = ((_) => '${sub.path}/Diagram.cnvl')
@@ -448,6 +461,23 @@ void main() {
       expect(failHost.initialDirs, [sub.path, sub.path]);
       expect(failHost.savedDirs, [root.path]);
       expect(failHost.toasts.last.$1, 'Exported Diagram.cnvl');
+    });
+
+    testWidgets('omits Show in folder and directory saving for Android content URIs', (tester) async {
+      final host = _Host()..toasts;
+      showExportResult(
+        null,
+        (
+          const ExportSaved('Diagram.pdf', 'content://com.android.externalstorage.documents/document/42'),
+          ExportJob(ExportFormat.pdf, 'Diagram.pdf', Future.value(Uint8List.fromList([1]))),
+        ),
+        host.pick,
+        onToast: host.toast,
+        onSavedDirectory: host.savedDirs.add,
+      );
+      expect(host.savedDirs, isEmpty);
+      expect(host.toasts.single.$1, 'Exported Diagram.pdf');
+      expect(host.toasts.single.$2, isNull);
     });
 
     testWidgets('routes Export cancelled through onToast', (tester) async {

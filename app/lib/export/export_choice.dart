@@ -10,7 +10,7 @@ enum ExportFormat {
   final String mimeType;
 
   /// The formats this build can write; the sheet offers only these.
-  static const ready = [png, pdf, canvelis];
+  static const ready = [png, pdf, svg, canvelis];
 }
 
 enum ExportRange {
