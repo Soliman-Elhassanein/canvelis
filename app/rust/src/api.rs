@@ -610,6 +610,47 @@ impl Core {
         (min_mag, NORMAL_MAX_MAG)
     }
 
+    fn clamp_pages_camera(&mut self, center_vertical_if_fits: bool) {
+        if self.viewport[0] <= 0.0 || self.viewport[1] <= 0.0 {
+            return;
+        }
+        let SpaceData::Pages { pages, .. } = &self.space else { return; };
+        if pages.is_empty() {
+            return;
+        }
+        let rects = page_rects_for(pages);
+        let scale = cell_scale(0, self.camera.view_level, self.camera.zoom);
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        let vw = self.viewport[0];
+        let vh = self.viewport[1];
+        let max_half_w = rects.iter().map(|r| ((r[2] - r[0]) * 0.5).abs()).fold(0.0_f64, f64::max);
+        let stack_top = rects.first().map_or(0.0, |r| r[1]);
+        let stack_bottom = rects.last().map_or(0.0, |r| r[3]);
+        let stack_h = (stack_bottom - stack_top).max(0.0);
+
+        let cam = self.camera.pos.relative_to(&CanvasPos::default(), 0, 1.0);
+        if !cam[0].is_finite() || !cam[1].is_finite() {
+            return;
+        }
+        let max_x = (max_half_w - vw / (2.0 * scale)).max(0.0);
+        let clamped_x = cam[0].clamp(-max_x, max_x);
+        let clamped_y = if center_vertical_if_fits {
+            if stack_h * scale <= vh {
+                (stack_top + stack_bottom) * 0.5
+            } else {
+                let inset = (vh / (2.0 * scale)).min(stack_h * 0.5);
+                cam[1].clamp(stack_top + inset, stack_bottom - inset)
+            }
+        } else {
+            cam[1].clamp(stack_top, stack_bottom)
+        };
+        if (clamped_x - cam[0]).abs() > 1e-9 || (clamped_y - cam[1]).abs() > 1e-9 {
+            self.camera = normalize_scale_to_camera([clamped_x, clamped_y], &CanvasPos::default(), 0, scale);
+        }
+    }
+
     fn clamp_camera_to_normal_zoom(&mut self) {
         let (min_mag, max_mag) = self.normal_zoom_bounds();
         let cur_mag = cell_scale(0, self.camera.view_level, self.camera.zoom);
@@ -815,7 +856,11 @@ impl Core {
             CoverKind::None
         };
 
-        self.infinite_zoom = config.infinite_zoom;
+        self.infinite_zoom = if config.space_kind == SpaceKind::Pages {
+            false
+        } else {
+            config.infinite_zoom
+        };
         self.active_page_idx = 0;
         self.active = None;
         self.active_page_id = 0;
@@ -933,6 +978,9 @@ impl Core {
 
     pub fn set_infinite_zoom(&mut self, enable: bool) -> Option<String> {
         if enable {
+            if self.space_kind() == SpaceKind::Pages {
+                return Some("Pages canvases use limited zoom (1/10× to 16×).".to_string());
+            }
             if !self.infinite_zoom {
                 self.infinite_zoom = true;
                 self.bump_nav();
@@ -1646,6 +1694,7 @@ impl Core {
         if self.selecting.is_none() {
             self.needs_initial_fit = false;
             self.camera.pan(dx, dy);
+            self.clamp_pages_camera(false);
             self.bump_nav();
         }
     }
@@ -1682,6 +1731,7 @@ impl Core {
             self.push_view_history();
         }
         self.camera.zoom_at(x, y, effective_factor, self.viewport[0], self.viewport[1]);
+        self.clamp_pages_camera(true);
         self.bump_nav();
         true
     }
@@ -1791,6 +1841,7 @@ impl Core {
         if !self.infinite_zoom {
             self.clamp_camera_to_normal_zoom();
         }
+        self.clamp_pages_camera(false);
         self.bump_nav();
         true
     }
@@ -2033,6 +2084,7 @@ impl Core {
         self.camera.pos = ref_origin
             .shifted_from_level([x / ref_zoom, y / ref_zoom], ref_level)
             .at_level(self.camera.view_level);
+        self.clamp_pages_camera(false);
         self.bump_nav();
     }
 
@@ -2292,7 +2344,11 @@ impl Core {
         meta: DocumentMeta,
     ) {
         self.camera = camera;
-        self.infinite_zoom = meta.infinite_zoom;
+        self.infinite_zoom = if meta.space_kind == SpaceKind::Pages {
+            false
+        } else {
+            meta.infinite_zoom
+        };
         self.next_asset_id = meta.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.assets = meta.assets;
         self.active_page_idx = 0;
@@ -2344,6 +2400,10 @@ impl Core {
                     pages,
                     next_page_id: max_page_id.saturating_add(1).max(1),
                 };
+                if self.viewport[0] > 0.0 && self.viewport[1] > 0.0 {
+                    self.clamp_camera_to_normal_zoom();
+                    self.clamp_pages_camera(false);
+                }
             }
         }
         self.bump_nav();
@@ -2403,6 +2463,10 @@ impl Core {
             let next = [width, height];
             if next != self.viewport {
                 self.viewport = next;
+                if self.space_kind() == SpaceKind::Pages {
+                    self.clamp_camera_to_normal_zoom();
+                    self.clamp_pages_camera(false);
+                }
                 self.bump_nav();
             }
         }
@@ -4933,19 +4997,81 @@ mod pages_paper_tests {
         let zoomed_in_mag = cell_scale(0, phone.camera.view_level, phone.camera.zoom);
         assert!((zoomed_in_mag - 16.0).abs() < 1e-4, "max normal zoom clamps at 16x, got {zoomed_in_mag}");
 
-        assert!(phone.set_infinite_zoom(true).is_none());
-        phone.jump_to_page(0, 1);
-        phone.zoom_at(187.5, 370.0, 100_000.0);
-        assert!(cell_scale(0, phone.camera.view_level, phone.camera.zoom) > 4_000.0);
-        stroke_points(&mut phone, 10, &[[180.0, 370.0], [195.0, 370.0]]);
-        assert!(phone.set_infinite_zoom(false).is_some());
-        assert!(phone.canvas_space_info().infinite_zoom);
-
-        phone.undo();
-        assert!(phone.set_infinite_zoom(false).is_none());
+        assert!(phone.set_infinite_zoom(true).is_some());
         assert!(!phone.canvas_space_info().infinite_zoom);
-        let clamped = cell_scale(0, phone.camera.view_level, phone.camera.zoom);
+
+        let mut inf = Core::default();
+        inf.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        inf.frame(375.0, 740.0, 16_667);
+        assert!(inf.set_infinite_zoom(true).is_none());
+        inf.zoom_at(187.5, 370.0, 100_000.0);
+        assert!(cell_scale(0, inf.camera.view_level, inf.camera.zoom) > 4_000.0);
+        stroke_points(&mut inf, 10, &[[180.0, 370.0], [195.0, 370.0]]);
+        assert!(inf.set_infinite_zoom(false).is_some());
+        assert!(inf.canvas_space_info().infinite_zoom);
+
+        inf.undo();
+        assert!(inf.set_infinite_zoom(false).is_none());
+        assert!(!inf.canvas_space_info().infinite_zoom);
+        let clamped = cell_scale(0, inf.camera.view_level, inf.camera.zoom);
         assert!(clamped <= 16.0 + 1e-6);
+    }
+
+    #[test]
+    fn pages_mode_keeps_pages_centered_on_pan_and_zoom_and_caps_zoom() {
+        let mut core = a4_pages_core(true);
+        assert!(!core.canvas_space_info().infinite_zoom, "Pages forces limited zoom");
+        assert!(core.set_infinite_zoom(true).is_some());
+
+        core.frame(1200.0, 900.0, 16_667);
+        core.pan(500.0, 0.0);
+        let after_right = core.frame(1200.0, 900.0, 16_667);
+        let cx_right = (after_right.pages[0].rect_screen[0] + after_right.pages[0].rect_screen[2]) * 0.5;
+        assert!((cx_right - 600.0).abs() < 1.0, "fit-page horizontal pan keeps page centered: {cx_right}");
+
+        core.pan(-900.0, 0.0);
+        let after_left = core.frame(1200.0, 900.0, 16_667);
+        let cx_left = (after_left.pages[0].rect_screen[0] + after_left.pages[0].rect_screen[2]) * 0.5;
+        assert!((cx_left - 600.0).abs() < 1.0, "left pan keeps page centered: {cx_left}");
+
+        for _ in 0..8 {
+            core.zoom_at(980.0, 120.0, 1.5);
+        }
+        let max_mag = core.normal_zoom_bounds().1;
+        let cur_in = cell_scale(0, core.camera.view_level, core.camera.zoom);
+        assert!((cur_in - max_mag).abs() < 1e-4, "max zoom caps at {max_mag}, got {cur_in}");
+        assert!(!core.zoom_step(1.5), "zoom_step stops at max limit");
+
+        core.pan(20_000.0, 0.0);
+        let edge_right_frame = core.frame(1200.0, 900.0, 16_667);
+        let edge_right = &edge_right_frame.pages[0].rect_screen;
+        assert!(edge_right[0] <= 1.0, "cannot pan empty desk past left page edge: {edge_right:?}");
+        core.pan(-40_000.0, 0.0);
+        let edge_left_frame = core.frame(1200.0, 900.0, 16_667);
+        let edge_left = &edge_left_frame.pages[0].rect_screen;
+        assert!(edge_left[2] >= 1199.0, "cannot pan empty desk past right page edge: {edge_left:?}");
+
+        for _ in 0..20 {
+            core.zoom_at(100.0, 820.0, 0.7);
+        }
+        let min_mag = core.normal_zoom_bounds().0;
+        let cur_out = cell_scale(0, core.camera.view_level, core.camera.zoom);
+        assert!((cur_out - min_mag).abs() < 1e-4, "min zoom caps at {min_mag}, got {cur_out}");
+        assert!(!core.zoom_step(0.7), "zoom_step stops at min limit");
+        let recentered_frame = core.frame(1200.0, 900.0, 16_667);
+        let recentered = &recentered_frame.pages[0].rect_screen;
+        let recentered_x = (recentered[0] + recentered[2]) * 0.5;
+        assert!((recentered_x - 600.0).abs() < 1.0, "zooming out recenters horizontally: {recentered_x}");
+        let recentered_y = (recentered[1] + recentered[3]) * 0.5;
+        assert!((recentered_y - 450.0).abs() < 1.0, "zooming out recenters vertically: {recentered_y}");
     }
 
     #[test]
@@ -4972,8 +5098,18 @@ mod pages_paper_tests {
         assert_eq!(gauge.bookmark_log10.len(), core.bookmarks().len());
         assert!(gauge.bookmark_log10[1] > gauge.bookmark_log10[0]);
 
-        assert!(core.set_infinite_zoom(true).is_none());
-        let open = core.zoom_gauge();
+        let mut open_core = Core::default();
+        open_core.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        assert!(open_core.set_infinite_zoom(true).is_none());
+        let open = open_core.zoom_gauge();
         assert_eq!(open.min_log10, None);
         assert_eq!(open.max_log10, None);
         assert!(!open.at_min);
@@ -5027,7 +5163,7 @@ mod pages_paper_tests {
 
     #[test]
     fn a_copy_with_a_new_id_keeps_pages_paper_assets_bookmarks_and_ink_on_three_levels() {
-        let mut core = a4_pages_core(true);
+        let mut core = a4_pages_core(false);
         assert_eq!(core.add_page(true), 1);
         let image = core.register_image_asset(tiny_png(), 64, 64, false).unwrap();
         let cover = core.register_image_asset(tiny_jpeg(), 100, 140, true).unwrap();
@@ -5047,15 +5183,16 @@ mod pages_paper_tests {
         };
         assert!(core.set_paper(custom.clone(), false).is_none());
 
-        core.jump_to_page(0, 1);
-        let r = core.frame(1000.0, 1200.0, 16_667).pages[0].rect_screen.clone();
-        let c = [f64::from((r[0] + r[2]) * 0.5), f64::from((r[1] + r[3]) * 0.5)];
-        for (id, zoom) in [(1, 1.0), (2, 1e6), (3, 1e5)] {
+        for (id, zoom) in [(1, 0.25), (2, 16.0)] {
+            core.jump_to_page(0, 1);
+            let r = core.frame(1000.0, 1200.0, 16_667).pages[0].rect_screen.clone();
+            let c = [f64::from((r[0] + r[2]) * 0.5), f64::from((r[1] + r[3]) * 0.5)];
             core.zoom_at(c[0], c[1], zoom);
-            core.frame(1000.0, 1200.0, 16_667);
-            stroke_points(&mut core, id, &[[c[0] - 30.0, c[1]], [c[0], c[1] + 10.0], [c[0] + 30.0, c[1]]]);
+            let r_after = core.frame(1000.0, 1200.0, 16_667).pages[0].rect_screen.clone();
+            let p = [f64::from((r_after[0] + r_after[2]) * 0.5), f64::from((r_after[1] + r_after[3]) * 0.5)];
+            stroke_points(&mut core, id, &[[p[0] - 30.0, p[1]], [p[0], p[1] + 10.0], [p[0] + 30.0, p[1]]]);
         }
-        assert!(core.save_bookmark("Deep".to_string()).is_none());
+        assert!(core.save_bookmark("Close".to_string()).is_none());
 
         let page_ink = |core: &Core| {
             let SpaceData::Pages { pages, .. } = &core.space else {
@@ -5070,8 +5207,8 @@ mod pages_paper_tests {
         let mut levels = ink[0].0.clone();
         levels.sort_unstable();
         levels.dedup();
-        assert_eq!(levels.len(), 3, "ink on three levels: {levels:?}");
-        assert_eq!(ink[0].1.len(), 3);
+        assert_eq!(levels.len(), 2, "Pages ink across two levels: {levels:?}");
+        assert_eq!(ink[0].1.len(), 2);
         let pages = core.list_pages();
         let info = core.canvas_space_info();
         let bookmarks = core.bookmarks();
@@ -5097,6 +5234,36 @@ mod pages_paper_tests {
         assert_eq!(reopened.bookmarks(), bookmarks);
         assert_eq!(reopened.image_asset_bytes(image).as_deref(), Some(tiny_png().as_slice()));
         assert_eq!(reopened.image_asset_bytes(cover).as_deref(), Some(tiny_jpeg().as_slice()));
+
+        let mut deep = Core::default();
+        deep.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: true,
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        deep.frame(1000.0, 1200.0, 16_667);
+        for (id, zoom) in [(1, 1.0), (2, 1e6), (3, 1e5)] {
+            deep.zoom_at(500.0, 600.0, zoom);
+            stroke_points(&mut deep, id, &[[470.0, 600.0], [530.0, 600.0]]);
+        }
+        let deep_orig_id = [11_u8; 16];
+        let deep_copy_id = [12_u8; 16];
+        let deep_copy = deep.save_document(&deep_copy_id).unwrap();
+        assert_eq!(
+            crate::document::replace_canvas_id(&deep_copy, &deep_orig_id).as_deref(),
+            Some(deep.save_document(&deep_orig_id).unwrap().as_slice()),
+        );
+        let mut deep_reopened = Core::default();
+        assert_eq!(deep_reopened.open_document(&deep_copy).unwrap(), deep_copy_id);
+        let SpaceData::Infinite { scene, .. } = &deep_reopened.space else { panic!("expected infinite"); };
+        let mut deep_levels: Vec<_> = scene.document().iter().map(|tile| tile.origin.level).collect();
+        deep_levels.sort_unstable();
+        deep_levels.dedup();
+        assert_eq!(deep_levels.len(), 3, "infinite ink preserves all three levels: {deep_levels:?}");
     }
 
     #[test]
