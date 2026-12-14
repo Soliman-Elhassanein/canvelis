@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 949299621;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -804678202;
 
 // Section: executor
 
@@ -2511,6 +2511,40 @@ fn wire__crate__api__set_tool_impl(
         },
     )
 }
+fn wire__crate__api__set_zoom_log10_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_zoom_log10",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_target_log10 = <f64>::sse_decode(&mut deserializer);
+            let api_keep_history = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::set_zoom_log10(
+                    api_target_log10,
+                    api_keep_history,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__undo_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -4316,7 +4350,7 @@ fn pde_ffi_dispatcher_primary_impl(
         58 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         65 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4387,15 +4421,16 @@ fn pde_ffi_dispatcher_sync_impl(
         73 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
         74 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
         75 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

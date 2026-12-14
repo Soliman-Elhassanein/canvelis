@@ -557,6 +557,7 @@ impl Stroke {
 
     pub fn points(&self) -> &[Point] { &self.points }
     pub(crate) fn into_points(self) -> std::sync::Arc<[Point]> { self.points.into() }
+    pub(crate) fn px_per_unit(&self) -> f64 { self.px_per_unit }
     pub fn is_finished(&self) -> bool { self.finished }
     pub fn finish(&mut self) {
         self.finished = true;

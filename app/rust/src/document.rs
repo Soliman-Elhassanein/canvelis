@@ -22,15 +22,19 @@ pub(crate) struct DocumentStroke {
     pub(crate) style: StrokeStyle,
     pub(crate) group: u32,
     pub(crate) offset: [f32; 2],
+    pub(crate) drawn_zoom: f32,
     pub(crate) points: Arc<[Point]>,
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
 /// Version 2 adds each stroke's brush, color and group; version 3 appends saved bookmarks;
 /// version 4 adds space mode, immutable page dimensions, per-page papers and tiles, covers,
-/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets.
+/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets;
+/// version 5 stores each stroke's drawn zoom.
 /// Version 1 strokes open as the default pen, each in its own group.
-pub(crate) const FORMAT_VERSION: u16 = 4;
+pub(crate) const FORMAT_VERSION: u16 = 5;
+pub(crate) const NORMAL_MIN_MAG: f64 = 0.10;
+pub(crate) const NORMAL_MAX_MAG: f64 = 16.0;
 pub(crate) const PX_PER_MM: f64 = 96.0 / 25.4;
 pub(crate) const PAGE_GAP_PX: f64 = 36.0;
 pub(crate) const MIN_PAGE_MM: f64 = 50.0;
@@ -398,14 +402,17 @@ impl Writer {
         self.f32(pos.offset[1]);
     }
 
-    fn tiles(&mut self, tiles: &[DocumentTile]) -> Result<(), String> {
+    fn tiles(&mut self, tiles: &[DocumentTile], version: u16) -> Result<(), String> {
         self.u32(tiles.len() as u32);
         for tile in tiles {
             self.pos(&tile.origin);
             self.u32(tile.strokes.len() as u32);
-            for DocumentStroke { style, group, offset, points } in &tile.strokes {
+            for DocumentStroke { style, group, offset, drawn_zoom, points } in &tile.strokes {
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
+                }
+                if !drawn_zoom.is_finite() || *drawn_zoom < 0.0 {
+                    return Err("a stroke zoom is not usable".to_string());
                 }
                 self.u8(match style.kind {
                     BrushKind::Pen => 0,
@@ -420,6 +427,9 @@ impl Writer {
                     self.f32(point.x);
                     self.f32(point.y);
                     self.f32(point.width);
+                }
+                if version >= 5 {
+                    self.f32(*drawn_zoom);
                 }
             }
         }
@@ -579,7 +589,12 @@ impl Reader<'_> {
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
                 }
-                strokes.push(DocumentStroke { style, group, offset, points: self.points()? });
+                let points = self.points()?;
+                let drawn_zoom = if version >= 5 { self.f32()? } else { 0.0 };
+                if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
+                    return Err("a stroke zoom is not usable".to_string());
+                }
+                strokes.push(DocumentStroke { style, group, offset, drawn_zoom, points });
             }
             tiles.push(DocumentTile { origin, strokes });
         }
@@ -681,7 +696,7 @@ pub(crate) fn serialize(
     writer.pos(&camera.pos);
     writer.i64(camera.view_level);
     writer.f64(camera.zoom);
-    writer.tiles(tiles)?;
+    writer.tiles(tiles, FORMAT_VERSION)?;
     writer.u32(bookmarks.len() as u32);
     for bookmark in bookmarks {
         let name_bytes = bookmark.name.as_bytes();
@@ -724,7 +739,7 @@ pub(crate) fn serialize(
             writer.f64(page.width_mm);
             writer.f64(page.height_mm);
             writer.paper(&page.paper);
-            writer.tiles(&page.tiles)?;
+            writer.tiles(&page.tiles, FORMAT_VERSION)?;
         }
     }
     Ok(writer.bytes)
@@ -922,9 +937,10 @@ mod tests {
                     style: StrokeStyle::DEFAULT_PEN,
                     group: 7,
                     offset: [0.25, -0.5],
+                    drawn_zoom: 1.0,
                     points: points.clone(),
                 },
-                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], points },
+                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
             ],
         }];
         (tiles, Camera::default())
@@ -1087,7 +1103,7 @@ mod tests {
         writer.pos(&camera.pos);
         writer.i64(camera.view_level);
         writer.f64(camera.zoom);
-        writer.tiles(tiles).unwrap();
+        writer.tiles(tiles, 2).unwrap();
         writer.bytes
     }
 
@@ -1511,5 +1527,37 @@ mod tests {
         let mut zero_pages = base_meta.clone();
         zero_pages.pages.clear();
         assert!(serialize(&[], &camera, &id, &bookmarks, &zero_pages).is_err());
+    }
+
+    #[test]
+    fn v5_drawn_zoom_and_v4_backwards_compatibility() {
+        let (mut tiles, camera) = sample();
+        tiles[0].strokes[0].drawn_zoom = 1.0;
+        tiles[0].strokes[1].drawn_zoom = 2.0;
+        let mut meta = DocumentMeta::infinite_default();
+        meta.infinite_zoom = false;
+        let id = [19_u8; ID_BYTES];
+
+        let bytes = serialize(&tiles, &camera, &id, &[], &meta).unwrap();
+        let parsed = parse(&bytes).unwrap();
+        assert_eq!(parsed.tiles[0].strokes[0].drawn_zoom, 1.0);
+        assert_eq!(parsed.tiles[0].strokes[1].drawn_zoom, 2.0);
+
+        // Real v4 bytes without stroke drawn_zoom still decode cleanly.
+        let mut v4_writer = Writer { bytes: Vec::new() };
+        v4_writer.bytes.extend_from_slice(&MAGIC);
+        v4_writer.u16(4);
+        v4_writer.bytes.extend_from_slice(&id);
+        v4_writer.pos(&camera.pos);
+        v4_writer.i64(camera.view_level);
+        v4_writer.f64(camera.zoom);
+        v4_writer.tiles(&tiles, 4).unwrap();
+        v4_writer.u32(0);
+        v4_writer.u8(0);
+        v4_writer.bool(false);
+        v4_writer.paper(&meta.default_paper);
+        v4_writer.u32(0);
+        let parsed_v4 = parse(&v4_writer.bytes).unwrap();
+        assert_eq!(parsed_v4.tiles[0].strokes[0].drawn_zoom, 0.0);
     }
 }

@@ -91,7 +91,7 @@ fn collect_candidates(
         if !scale.is_finite() || scale <= 0.0 || !origin[0].is_finite() || !origin[1].is_finite() {
             continue;
         }
-        for DocumentStroke { style, group, offset, points: pts } in &tile.strokes {
+        for DocumentStroke { style, group, offset, points: pts, .. } in &tile.strokes {
             if pts.is_empty() {
                 continue;
             }
