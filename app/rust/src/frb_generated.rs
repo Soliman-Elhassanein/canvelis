@@ -896,6 +896,8 @@ fn wire__crate__api__export_geometry_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
             >>::sse_decode(&mut deserializer);
             let api_range = <crate::export::ExportRange>::sse_decode(&mut deserializer);
+            let api_page_from = <Option<u32>>::sse_decode(&mut deserializer);
+            let api_page_to = <Option<u32>>::sse_decode(&mut deserializer);
             let api_unit = <crate::export::ExportUnit>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -919,6 +921,8 @@ fn wire__crate__api__export_geometry_impl(
                     let output_ok = Ok::<_, ()>(crate::api::export_geometry(
                         &*api_snapshot_guard,
                         api_range,
+                        api_page_from,
+                        api_page_to,
                         api_unit,
                     ))?;
                     std::result::Result::Ok(output_ok)
@@ -985,6 +989,8 @@ fn wire__crate__api__export_survey_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>,
             >>::sse_decode(&mut deserializer);
             let api_range = <crate::export::ExportRange>::sse_decode(&mut deserializer);
+            let api_page_from = <Option<u32>>::sse_decode(&mut deserializer);
+            let api_page_to = <Option<u32>>::sse_decode(&mut deserializer);
             let api_format = <crate::export::ExportFormat>::sse_decode(&mut deserializer);
             let api_png_cap_px = <u32>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -1009,6 +1015,8 @@ fn wire__crate__api__export_survey_impl(
                     let output_ok = Ok::<_, ()>(crate::api::export_survey(
                         &*api_snapshot_guard,
                         api_range,
+                        api_page_from,
+                        api_page_to,
                         api_format,
                         api_png_cap_px,
                     ))?;
@@ -3074,7 +3082,8 @@ impl SseDecode for crate::export::ExportRange {
         return match inner {
             0 => crate::export::ExportRange::Screen,
             1 => crate::export::ExportRange::AllPages,
-            2 => crate::export::ExportRange::WholeCanvas,
+            2 => crate::export::ExportRange::PageRange,
+            3 => crate::export::ExportRange::WholeCanvas,
             _ => unreachable!("Invalid variant for ExportRange: {}", inner),
         };
     }
@@ -4656,7 +4665,8 @@ impl flutter_rust_bridge::IntoDart for crate::export::ExportRange {
         match self {
             Self::Screen => 0.into_dart(),
             Self::AllPages => 1.into_dart(),
-            Self::WholeCanvas => 2.into_dart(),
+            Self::PageRange => 2.into_dart(),
+            Self::WholeCanvas => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5623,7 +5633,8 @@ impl SseEncode for crate::export::ExportRange {
             match self {
                 crate::export::ExportRange::Screen => 0,
                 crate::export::ExportRange::AllPages => 1,
-                crate::export::ExportRange::WholeCanvas => 2,
+                crate::export::ExportRange::PageRange => 2,
+                crate::export::ExportRange::WholeCanvas => 3,
                 _ => {
                     unimplemented!("");
                 }

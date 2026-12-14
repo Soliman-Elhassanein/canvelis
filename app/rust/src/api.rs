@@ -3311,15 +3311,23 @@ pub fn export_snapshot(viewport_w: f64, viewport_h: f64) -> ExportSnapshotHandle
 pub fn export_survey(
     snapshot: &ExportSnapshotHandle,
     range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
     format: ExportFormat,
     png_cap_px: u32,
 ) -> ExportSurvey {
-    export::export_survey_of(snapshot, range, format, png_cap_px)
+    export::export_survey_of(snapshot, range, page_from, page_to, format, png_cap_px)
 }
 
 /// Pages, paper and ink of a range in export units, deep ink left out. Runs without the core lock.
-pub fn export_geometry(snapshot: &ExportSnapshotHandle, range: ExportRange, unit: ExportUnit) -> ExportGeometry {
-    export::export_geometry_of(snapshot, range, unit)
+pub fn export_geometry(
+    snapshot: &ExportSnapshotHandle,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    unit: ExportUnit,
+) -> ExportGeometry {
+    export::export_geometry_of(snapshot, range, page_from, page_to, unit)
 }
 
 /// Decodes saved file bytes and makes them the current canvas, returning the canvas id.

@@ -1473,6 +1473,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       viewportWidth: MediaQuery.sizeOf(context).width,
       canvasName: widget.title,
       pages: pages,
+      pageCount: pages ? math.max(1, core.canvasSpaceInfo().pageCount) : 1,
       initialChoice: ExportChoice.opening(
         pages: pages,
         remembered: _settings.exportFormat,

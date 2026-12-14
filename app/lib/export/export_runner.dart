@@ -17,6 +17,7 @@ import '../src/rust/scene.dart' show StyleRun;
 import 'export_choice.dart';
 import 'pdf_writer.dart';
 import 'save_target.dart';
+import 'svg_writer.dart';
 
 sealed class ExportResult {
   const ExportResult();
@@ -60,6 +61,12 @@ Future<String?> pickSaveLocation(
   ExportFormat format, {
   String? initialDirectory,
 }) async {
+  if (Platform.isAndroid) {
+    return androidExportChannel.invokeMethod<String?>('createDocument', {
+      'suggestedName': suggestedName,
+      'mimeType': format.mimeType,
+    });
+  }
   final location = await getSaveLocation(
     suggestedName: suggestedName,
     initialDirectory: existingDirectory(initialDirectory),
@@ -141,6 +148,8 @@ class CanvasExport {
     final survey = await core.exportSurvey(
       snapshot: snapshot,
       range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
       format: _format(choice.format),
       pngCapPx: pixelCap,
     );
@@ -154,28 +163,53 @@ class CanvasExport {
 
   Future<Uint8List> bytes(ExportChoice choice) => switch (choice.format) {
     ExportFormat.png when !pages && choice.range == ExportRange.screen => screenPng(),
-    ExportFormat.png => _png(choice.range),
-    ExportFormat.pdf => _pdf(choice.range),
+    ExportFormat.png => _png(choice),
+    ExportFormat.pdf => _pdf(choice),
+    ExportFormat.svg => _svg(choice),
     ExportFormat.canvelis => canvelisCopy(),
-    ExportFormat.svg => Future.error(UnsupportedError('SVG export is not built yet')),
   };
 
-  Future<Uint8List> _png(ExportRange range) async {
-    final survey = await summary(ExportChoice(ExportFormat.png, range));
-    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.px);
+  Future<Uint8List> _png(ExportChoice choice) async {
+    final survey = await summary(choice);
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.px,
+    );
     return geometryPng(geometry, survey.pngSize, overlap);
   }
 
-  Future<Uint8List> _pdf(ExportRange range) async {
-    final geometry = await core.exportGeometry(snapshot: snapshot, range: _range(range), unit: geo.ExportUnit.pt);
+  Future<Uint8List> _pdf(ExportChoice choice) async {
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.pt,
+    );
     final images = await pdfImages(geometry.images);
     final overlap = this.overlap;
     return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images));
   }
 
+  Future<Uint8List> _svg(ExportChoice choice) async {
+    final geometry = await core.exportGeometry(
+      snapshot: snapshot,
+      range: _range(choice.range),
+      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
+      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
+      unit: geo.ExportUnit.px,
+    );
+    final overlap = this.overlap;
+    return Isolate.run(() => writeSvg(geometry, overlap: overlap));
+  }
+
   static geo.ExportRange _range(ExportRange range) => switch (range) {
     ExportRange.screen => geo.ExportRange.screen,
     ExportRange.allPages => geo.ExportRange.allPages,
+    ExportRange.pageRange => geo.ExportRange.pageRange,
     ExportRange.wholeCanvas => geo.ExportRange.wholeCanvas,
   };
 
@@ -347,21 +381,41 @@ void paintExportPage(
 /// The open canvas as a separate Canvelis file with its own canvas ID.
 Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());
 
-/// The file name shown in messages: the last part of the path the user picked.
-String exportFileName(String path) => path.split(Platform.pathSeparator).last;
+/// The file name shown in messages: the last part of the path the user picked, or
+/// [fallback] when the platform returns an opaque document URI.
+String exportFileName(String path, {String? fallback}) {
+  if (isContentUri(path)) return fallback ?? 'Canvas';
+  return path.split(RegExp(r'[/\\]')).last;
+}
 
-/// Writes [job] to [path] once its content is ready. When [cancel] completes first, nothing is
-/// written; once the write has begun it finishes and its real result is returned.
+/// Writes [job] to [path] once its content is ready. When [cancel] completes before the final
+/// commit, nothing is left behind; once the write has committed it finishes and its real result
+/// is returned.
 Future<ExportResult> writeExport(ExportJob job, String path, {Future<void>? cancel}) async {
-  final fileName = exportFileName(path);
+  final fileName = exportFileName(path, fallback: job.suggestedName);
+  var cancelled = false;
+  cancel?.then((_) => cancelled = true);
   final bytes = await Future.any<Uint8List?>([
     job.bytes,
     if (cancel != null) cancel.then((_) => _cancelled),
   ]);
-  if (identical(bytes, _cancelled)) return const ExportCancelled();
-  if (bytes == null) return ExportFailed(fileName, ExportFailReason.other);
-  final reason = await saveExport(path, bytes, openCanvasPath: job.openCanvasPath);
-  return reason == null ? ExportSaved(fileName, path) : ExportFailed(fileName, reason);
+  if (cancelled || identical(bytes, _cancelled)) {
+    await deleteAndroidExport(path);
+    return const ExportCancelled();
+  }
+  if (bytes == null) {
+    await deleteAndroidExport(path);
+    return ExportFailed(fileName, ExportFailReason.other);
+  }
+  final outcome = await saveExportCancellable(
+    path,
+    bytes,
+    openCanvasPath: job.openCanvasPath,
+    isCancelled: () => cancelled,
+  );
+  if (outcome.cancelled) return const ExportCancelled();
+  if (outcome.fail case final reason?) return ExportFailed(fileName, reason);
+  return ExportSaved(fileName, path);
 }
 
 final _cancelled = Uint8List(0);

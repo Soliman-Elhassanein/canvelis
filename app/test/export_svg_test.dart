@@ -1,0 +1,245 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:canvelis/export/svg_writer.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/export.dart';
+import 'package:canvelis/src/rust/scene.dart';
+import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+PaperSpecOut _paper(PaperPattern pattern, {int color = 0xFFFFFFFF, int? image}) => PaperSpecOut(
+  pattern: pattern,
+  paperColor: color,
+  basePattern: PaperPattern.lined,
+  spacingMm: 8,
+  marginEnabled: false,
+  marginMm: 25,
+  lineColor: 0xFFD6DCE6,
+  imageAssetId: image,
+  imageCoverFit: true,
+);
+
+ExportSheet _sheet(double l, double t, double r, double b, PaperSpecOut paper, {bool edge = false}) =>
+    ExportSheet(left: l, top: t, right: r, bottom: b, widthMm: 210, heightMm: 297, paper: paper, edge: edge);
+
+ExportStroke _triangleRun(int color, int start, int count, {bool highlighter = false, int? sheet, bool overflow = false}) =>
+    ExportStroke(
+      color: color,
+      highlighter: highlighter,
+      sheet: sheet,
+      overflow: overflow,
+      indexStart: start,
+      indexCount: count,
+      outlineStart: 0,
+      outlineCount: 0,
+      outlinePointStart: 0,
+      bounds: Float32List(4),
+    );
+
+ExportStroke _outlineRun(int color, {bool highlighter = false, int? sheet, bool overflow = false}) =>
+    ExportStroke(
+      color: color,
+      highlighter: highlighter,
+      sheet: sheet,
+      overflow: overflow,
+      indexStart: 0,
+      indexCount: 0,
+      outlineStart: 0,
+      outlineCount: 1,
+      outlinePointStart: 0,
+      bounds: Float32List(4),
+    );
+
+Mesh _squareTriangles(double x, double y, double size) => Mesh(
+  vertices: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
+  indices: Uint32List.fromList([0, 1, 2, 0, 3, 2]),
+  outlinePoints: Float32List(0),
+  outlineCounts: Uint32List(0),
+);
+
+Mesh _squareOutline(double x, double y, double size) => Mesh(
+  vertices: Float32List(0),
+  indices: Uint32List(0),
+  outlinePoints: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
+  outlineCounts: Uint32List.fromList([4]),
+);
+
+ExportPage _page({
+  double width = 794,
+  double height = 1123,
+  double left = 0,
+  double top = 0,
+  int? desk,
+  ExportInfinitePaper? infinite,
+  List<ExportSheet> sheets = const [],
+  Mesh? mesh,
+  List<ExportStroke> strokes = const [],
+}) => ExportPage(
+  width: width,
+  height: height,
+  left: left,
+  top: top,
+  desk: desk,
+  infinitePaper: infinite,
+  sheets: sheets,
+  mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
+  strokes: strokes,
+);
+
+void main() {
+  test('empty geometry returns a zero-sized valid SVG root', () {
+    final svg = utf8.decode(writeSvg(
+      const ExportGeometry(pages: [], droppedDeepInk: 0, unitPerPx: 1, stackWidth: 0, stackHeight: 0, images: []),
+      overlap: HighlighterOverlap.blend,
+    ));
+    expect(svg, contains('<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" viewBox="0 0 0 0"/>'));
+  });
+
+  test('renders multi-page stacked SVG with balanced groups, clean outlines, and paper rules', () {
+    final svg = utf8.decode(writeSvg(
+      ExportGeometry(
+        pages: [
+          _page(
+            width: 794,
+            height: 1123,
+            left: 0,
+            top: 0,
+            sheets: [_sheet(0, 0, 794, 1123, _paper(PaperPattern.lined))],
+            mesh: _squareOutline(100, 120, 40),
+            strokes: [_outlineRun(0xFF202020, sheet: 0)],
+          ),
+          _page(
+            width: 794,
+            height: 1123,
+            left: 0,
+            top: 1147,
+            sheets: [_sheet(0, 0, 794, 1123, _paper(PaperPattern.grid))],
+            mesh: _squareTriangles(200, 220, 30),
+            strokes: [_triangleRun(0xFF1A56DB, 0, 6, sheet: 0)],
+          ),
+        ],
+        droppedDeepInk: 0,
+        unitPerPx: 1,
+        stackWidth: 794,
+        stackHeight: 2270,
+        images: const [],
+      ),
+      overlap: HighlighterOverlap.blend,
+    ));
+
+    expect(svg, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    expect(svg, contains('width="794" height="2270" viewBox="0 0 794 2270"'));
+    expect(svg, contains('<rect x="0" y="0" width="794" height="2270" fill="#ffffff"/>'));
+    expect(svg, contains('transform="translate(0, 1147)"'));
+    expect(svg, contains('<path fill="#202020" fill-rule="nonzero" d="M 100 120 L 140 120 L 140 160 L 100 160 Z"/>'));
+    expect(svg, contains('<path fill="#1a56db" fill-rule="nonzero" d="M 200 220 L 230 220 L 230 250 Z M 200 220 L 230 250 L 200 250 Z"/>'));
+    expect(RegExp(r'<line ').allMatches(svg).length, greaterThan(40));
+    expect('<g'.allMatches(svg).length, '</g>'.allMatches(svg).length);
+    expect(svg.trimRight(), endsWith('</svg>'));
+  });
+
+  test('highlighters match light-paper blend modes and dark-paper alpha', () {
+    ExportGeometry highlight(int paper) => ExportGeometry(
+      pages: [
+        _page(
+          width: 300,
+          height: 300,
+          sheets: [_sheet(0, 0, 300, 300, _paper(PaperPattern.blank, color: paper))],
+          mesh: _squareOutline(10, 10, 100),
+          strokes: [_outlineRun(0xFFF5C518, highlighter: true, sheet: 0)],
+        ),
+      ],
+      droppedDeepInk: 0,
+      unitPerPx: 1,
+      stackWidth: 300,
+      stackHeight: 300,
+      images: const [],
+    );
+
+    final lightBlend = utf8.decode(writeSvg(highlight(0xFFFFFFFF), overlap: HighlighterOverlap.blend));
+    final lightDarken = utf8.decode(writeSvg(highlight(0xFFFFFFFF), overlap: HighlighterOverlap.darken));
+    final darkBlend = utf8.decode(writeSvg(highlight(0xFF1E1E1E), overlap: HighlighterOverlap.blend));
+    final darkDarken = utf8.decode(writeSvg(highlight(0xFF1E1E1E), overlap: HighlighterOverlap.darken));
+
+    expect(lightBlend, contains('style="mix-blend-mode:darken"'));
+    expect(lightDarken, contains('style="mix-blend-mode:multiply"'));
+    expect(darkBlend, contains('fill="#f5c518" fill-opacity="0.376"'));
+    expect(darkBlend, isNot(contains('mix-blend-mode')));
+    expect(darkDarken, contains('fill="#f5c518" fill-opacity="0.439"'));
+  });
+
+  test('overflow ink sits in a faint layer beneath the sheet and draws page edges and clipped patterns', () {
+    final svg = utf8.decode(writeSvg(
+      ExportGeometry(
+        pages: [
+          _page(
+            width: 800,
+            height: 600,
+            desk: 0xFFFFFFFF,
+            sheets: [_sheet(100, 50, 400, 500, _paper(PaperPattern.dotted), edge: true)],
+            mesh: _squareOutline(380, 100, 60),
+            strokes: [_outlineRun(0xFFAA0000, sheet: 0, overflow: true)],
+          ),
+        ],
+        droppedDeepInk: 0,
+        unitPerPx: 1,
+        stackWidth: 800,
+        stackHeight: 600,
+        images: const [],
+      ),
+      overlap: HighlighterOverlap.blend,
+    ));
+
+    expect(svg, contains('<rect x="0" y="0" width="800" height="600" fill="#ffffff"/>'));
+    expect(svg, contains('<g opacity="0.32">'));
+    expect(
+      svg.indexOf('<g opacity="0.32">'),
+      lessThan(svg.indexOf('<rect x="100" y="50" width="300" height="450" fill="#ffffff"/>')),
+    );
+    expect(svg, contains('fill="none" stroke="#d5dae2" stroke-width="1"'));
+    expect(svg, contains(' h 0.001'));
+    expect('<g'.allMatches(svg).length, '</g>'.allMatches(svg).length);
+  });
+
+  test('infinite paper dots and embedded background images render into SVG cleanly', () {
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 2, 0, 3, 3, 1, 0x11, 0, 0xFF, 0xD9]);
+    final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]);
+    final svg = utf8.decode(writeSvg(
+      ExportGeometry(
+        pages: [
+          _page(
+            width: 600,
+            height: 400,
+            infinite: ExportInfinitePaper(
+              paper: _paper(PaperPattern.dotted),
+              pattern: const InfinitePatternFrame(
+                coarseSpacingPx: 64, fineSpacingPx: 16, fineAlpha: 0.5, phaseXPx: 3, phaseYPx: 5),
+            ),
+            sheets: [
+              _sheet(10, 10, 200, 200, _paper(PaperPattern.customImage, image: 1)),
+              _sheet(220, 10, 420, 200, _paper(PaperPattern.customImage, image: 2)),
+            ],
+            mesh: _squareOutline(10, 10, 20),
+            strokes: [_outlineRun(0xFF202020)],
+          ),
+        ],
+        droppedDeepInk: 0,
+        unitPerPx: 1,
+        stackWidth: 600,
+        stackHeight: 400,
+        images: [
+          ExportImage(assetId: 1, jpeg: true, widthPx: 3, heightPx: 2, bytes: jpeg),
+          ExportImage(assetId: 2, jpeg: false, widthPx: 2, heightPx: 2, bytes: png),
+        ],
+      ),
+      overlap: HighlighterOverlap.blend,
+    ));
+
+    expect(svg, contains('href="data:image/jpeg;base64,${base64Encode(jpeg)}"'));
+    expect(svg, contains('href="data:image/png;base64,${base64Encode(png)}"'));
+    expect(svg, contains('stroke-linecap="round"'));
+    expect('<g'.allMatches(svg).length, '</g>'.allMatches(svg).length);
+  });
+}

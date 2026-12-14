@@ -31,6 +31,7 @@ const FAR_UNITS: f64 = 1e12;
 pub enum ExportRange {
     Screen,
     AllPages,
+    PageRange,
     WholeCanvas,
 }
 
@@ -255,14 +256,20 @@ fn infinite_paper(paper: &PaperSpecOut, camera_px: &Camera, size_px: [f64; 2]) -
     }
 }
 
-fn layout<'a>(snapshot: &'a Snapshot, range: ExportRange, unit: ExportUnit) -> Layout<'a> {
+fn layout<'a>(
+    snapshot: &'a Snapshot,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    unit: ExportUnit,
+) -> Layout<'a> {
     let u = unit.per_px();
     let one = |plan: Plan<'a>| -> Layout<'a> { Layout { stack: plan.size, pages: vec![plan], unit_per_px: u } };
     match snapshot.meta.space_kind {
         SpaceKind::Infinite => {
             let (camera_px, size_px) = match range {
                 ExportRange::Screen => (snapshot.camera.clone(), snapshot.viewport),
-                ExportRange::AllPages | ExportRange::WholeCanvas => {
+                ExportRange::AllPages | ExportRange::PageRange | ExportRange::WholeCanvas => {
                     match scene_of(&snapshot.tiles).fit_bounds(&snapshot.camera) {
                         Some((origin, level, bounds)) => whole_frame(snapshot, &origin, level, bounds),
                         None => (snapshot.camera.clone(), snapshot.viewport),
@@ -282,11 +289,19 @@ fn layout<'a>(snapshot: &'a Snapshot, range: ExportRange, unit: ExportUnit) -> L
         SpaceKind::Pages => {
             let pages = &snapshot.meta.pages;
             let rects = page_rects(pages.iter().map(|p| (p.width_mm, p.height_mm)));
-            if range == ExportRange::AllPages {
-                let width = rects.iter().map(|r| (r[2] - r[0]) * u).fold(0.0, f64::max);
-                let mut plans = Vec::with_capacity(pages.len());
+            if range == ExportRange::AllPages || range == ExportRange::PageRange {
+                let slice = if range == ExportRange::AllPages || pages.is_empty() {
+                    0..pages.len()
+                } else {
+                    let max_page = pages.len() as u32;
+                    let from_1 = page_from.unwrap_or(1).clamp(1, max_page) as usize;
+                    let to_1 = page_to.unwrap_or(max_page).clamp(from_1 as u32, max_page) as usize;
+                    (from_1 - 1)..to_1
+                };
+                let width = rects[slice.clone()].iter().map(|r| (r[2] - r[0]) * u).fold(0.0, f64::max);
+                let mut plans = Vec::with_capacity(slice.len());
                 let mut y = 0.0;
-                for (page, rect) in pages.iter().zip(&rects) {
+                for (page, rect) in pages[slice.clone()].iter().zip(&rects[slice]) {
                     let size = [(rect[2] - rect[0]) * u, (rect[3] - rect[1]) * u];
                     let center = CanvasPos::default().shifted([(rect[2] - rect[0]) / 2.0, (rect[3] - rect[1]) / 2.0]);
                     plans.push(Plan {
@@ -420,13 +435,20 @@ fn png_size(size_px: [f64; 2], cap_pixels: u32) -> (u32, u32, bool) {
     }
 }
 
-pub(crate) fn survey(snapshot: &Snapshot, range: ExportRange, format: ExportFormat, png_cap_px: u32) -> ExportSurvey {
+pub(crate) fn survey(
+    snapshot: &Snapshot,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    format: ExportFormat,
+    png_cap_px: u32,
+) -> ExportSurvey {
     if format == ExportFormat::Canvelis {
         let has_ink = scene_of(&snapshot.tiles).has_ink()
             || snapshot.meta.pages.iter().any(|p| scene_of(&p.tiles).has_ink());
         return ExportSurvey { has_ink, deep_ink_count: 0, png_width: 0, png_height: 0, png_limited: false };
     }
-    let layout = layout(snapshot, range, format.unit());
+    let layout = layout(snapshot, range, page_from, page_to, format.unit());
     let (mut has_ink, mut deep_ink_count) = (false, 0u32);
     for plan in &layout.pages {
         each_stroke(plan, |placed| {
@@ -478,8 +500,14 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
     });
 }
 
-pub(crate) fn geometry(snapshot: &Snapshot, range: ExportRange, unit: ExportUnit) -> ExportGeometry {
-    let layout = layout(snapshot, range, unit);
+pub(crate) fn geometry(
+    snapshot: &Snapshot,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    unit: ExportUnit,
+) -> ExportGeometry {
+    let layout = layout(snapshot, range, page_from, page_to, unit);
     let mut dropped_deep_ink = 0u32;
     let mut pages = Vec::with_capacity(layout.pages.len());
     let mut stroke_mesh = Mesh::default();
@@ -546,12 +574,25 @@ pub(crate) fn geometry(snapshot: &Snapshot, range: ExportRange, unit: ExportUnit
     }
 }
 
-pub fn export_survey_of(handle: &ExportSnapshotHandle, range: ExportRange, format: ExportFormat, png_cap_px: u32) -> ExportSurvey {
-    survey(&handle.0, range, format, png_cap_px)
+pub fn export_survey_of(
+    handle: &ExportSnapshotHandle,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    format: ExportFormat,
+    png_cap_px: u32,
+) -> ExportSurvey {
+    survey(&handle.0, range, page_from, page_to, format, png_cap_px)
 }
 
-pub fn export_geometry_of(handle: &ExportSnapshotHandle, range: ExportRange, unit: ExportUnit) -> ExportGeometry {
-    geometry(&handle.0, range, unit)
+pub fn export_geometry_of(
+    handle: &ExportSnapshotHandle,
+    range: ExportRange,
+    page_from: Option<u32>,
+    page_to: Option<u32>,
+    unit: ExportUnit,
+) -> ExportGeometry {
+    geometry(&handle.0, range, page_from, page_to, unit)
 }
 
 #[cfg(test)]
@@ -620,7 +661,7 @@ mod tests {
         let screen = screen_boxes(core);
         let handle = snapshot(core);
         for unit in [ExportUnit::Px, ExportUnit::Pt] {
-            let g = export_geometry_of(&handle, ExportRange::Screen, unit);
+            let g = export_geometry_of(&handle, ExportRange::Screen, None, None, unit);
             let k = g.unit_per_px;
             let page = &g.pages[0];
             assert_eq!([page.width, page.height], [VIEW[0] * k, VIEW[1] * k]);
@@ -664,7 +705,7 @@ mod tests {
         core.zoom_at(edge[0], edge[1], 1.0 / 65_536.0);
         let colors = assert_placed_like_screen(&mut core);
         assert!(colors.contains(&b) && colors.contains(&a), "{colors:x?}");
-        assert_eq!(export_survey_of(&snapshot(&core), ExportRange::Screen, ExportFormat::Pdf, u32::MAX).deep_ink_count, 1,
+        assert_eq!(export_survey_of(&snapshot(&core), ExportRange::Screen, None, None, ExportFormat::Pdf, u32::MAX).deep_ink_count, 1,
             "the stroke drawn a level deeper is far too thin here");
     }
 
@@ -682,20 +723,20 @@ mod tests {
         let handle = snapshot(&core);
         for range in [ExportRange::Screen, ExportRange::WholeCanvas] {
             for format in [ExportFormat::Pdf, ExportFormat::Svg, ExportFormat::Png] {
-                let survey = export_survey_of(&handle, range, format, u32::MAX);
+                let survey = export_survey_of(&handle, range, None, None, format, u32::MAX);
                 assert!(survey.has_ink);
                 assert_eq!(survey.deep_ink_count, 2, "{range:?} {format:?}");
             }
-            let g = export_geometry_of(&handle, range, ExportUnit::Pt);
+            let g = export_geometry_of(&handle, range, None, None, ExportUnit::Pt);
             assert_eq!(g.dropped_deep_ink, 2);
             assert_eq!(g.pages[0].strokes.len(), 1);
         }
 
         core.zoom_at(500.0, 400.0, 1_000.0);
         let deeper = snapshot(&core);
-        assert_eq!(export_survey_of(&deeper, ExportRange::Screen, ExportFormat::Pdf, u32::MAX).deep_ink_count, 1,
+        assert_eq!(export_survey_of(&deeper, ExportRange::Screen, None, None, ExportFormat::Pdf, u32::MAX).deep_ink_count, 1,
             "at 1,000× only the millionth stroke is too thin");
-        assert_eq!(export_geometry_of(&deeper, ExportRange::Screen, ExportUnit::Pt).pages[0].strokes.len(), 1,
+        assert_eq!(export_geometry_of(&deeper, ExportRange::Screen, None, None, ExportUnit::Pt).pages[0].strokes.len(), 1,
             "the first and second strokes share a color and become one run");
     }
 
@@ -711,7 +752,7 @@ mod tests {
         draw(&mut core, 3, &[[500.0, 280.0], [500.0, 320.0]]);
 
         let colors = |core: &Core| -> Vec<u32> {
-            let g = export_geometry_of(&snapshot(core), ExportRange::WholeCanvas, ExportUnit::Px);
+            let g = export_geometry_of(&snapshot(core), ExportRange::WholeCanvas, None, None, ExportUnit::Px);
             g.pages[0].strokes.iter().map(|s| s.color).collect()
         };
         assert_eq!(colors(&core), vec![0xFF22_2222]);
@@ -725,8 +766,8 @@ mod tests {
         core.frame(VIEW[0], VIEW[1], 16_667);
         draw(&mut core, 1, &[[300.0, 300.0], [700.0, 300.0]]);
         let handle = snapshot(&core);
-        let before = export_geometry_of(&handle, ExportRange::Screen, ExportUnit::Pt);
-        let survey = export_survey_of(&handle, ExportRange::WholeCanvas, ExportFormat::Png, u32::MAX);
+        let before = export_geometry_of(&handle, ExportRange::Screen, None, None, ExportUnit::Pt);
+        let survey = export_survey_of(&handle, ExportRange::WholeCanvas, None, None, ExportFormat::Png, u32::MAX);
 
         draw(&mut core, 2, &[[300.0, 500.0], [700.0, 500.0]]);
         core.set_tool(Tool::EraseStroke);
@@ -734,18 +775,18 @@ mod tests {
         core.pan(100.0, 50.0);
         core.zoom_at(500.0, 400.0, 3.0);
 
-        assert_eq!(export_geometry_of(&handle, ExportRange::Screen, ExportUnit::Pt), before);
-        assert_eq!(export_survey_of(&handle, ExportRange::WholeCanvas, ExportFormat::Png, u32::MAX), survey);
+        assert_eq!(export_geometry_of(&handle, ExportRange::Screen, None, None, ExportUnit::Pt), before);
+        assert_eq!(export_survey_of(&handle, ExportRange::WholeCanvas, None, None, ExportFormat::Png, u32::MAX), survey);
         assert_eq!(before.pages[0].strokes.len(), 1);
     }
 
     #[test]
     fn an_empty_canvas_has_no_ink_and_the_screen_image_is_twice_the_view() {
         let core = Core::default();
-        let survey = export_survey_of(&snapshot(&core), ExportRange::Screen, ExportFormat::Png, u32::MAX);
+        let survey = export_survey_of(&snapshot(&core), ExportRange::Screen, None, None, ExportFormat::Png, u32::MAX);
         assert_eq!(survey, ExportSurvey { has_ink: false, deep_ink_count: 0, png_width: 2000, png_height: 1600,
             png_limited: false });
-        let canvelis = export_survey_of(&snapshot(&core), ExportRange::Screen, ExportFormat::Canvelis, u32::MAX);
+        let canvelis = export_survey_of(&snapshot(&core), ExportRange::Screen, None, None, ExportFormat::Canvelis, u32::MAX);
         assert!(!canvelis.has_ink);
     }
 
@@ -755,7 +796,7 @@ mod tests {
         core.frame(VIEW[0], VIEW[1], 16_667);
         draw(&mut core, 1, &[[100.0, 100.0], [300.0, 150.0]]);
         draw(&mut core, 2, &[[600.0, 500.0], [900.0, 700.0]]);
-        let g = export_geometry_of(&snapshot(&core), ExportRange::WholeCanvas, ExportUnit::Px);
+        let g = export_geometry_of(&snapshot(&core), ExportRange::WholeCanvas, None, None, ExportUnit::Px);
         let page = &g.pages[0];
         let b = page_boxes(page)[&StrokeStyleDefault::COLOR];
         let margin = WHOLE_CANVAS_MARGIN_PX;
@@ -776,7 +817,7 @@ mod tests {
         core.zoom_at(500.0, 400.0, 1.0 / 5_000.0);
         draw(&mut core, 2, &[[100.0, 100.0], [900.0, 700.0]]);
         core.zoom_at(500.0, 400.0, 5_000.0 * 2_000.0);
-        let g = export_geometry_of(&snapshot(&core), ExportRange::WholeCanvas, ExportUnit::Pt);
+        let g = export_geometry_of(&snapshot(&core), ExportRange::WholeCanvas, None, None, ExportUnit::Pt);
         assert!(g.pages[0].width.max(g.pages[0].height) <= MAX_PAGE_PT + 1e-6, "{} {}", g.pages[0].width, g.pages[0].height);
     }
 
@@ -813,7 +854,7 @@ mod tests {
         draw(&mut core, 2, &[at(0.8, 0.5), at(1.4, 0.55)]);
         assert_placed_like_screen(&mut core);
 
-        let g = export_geometry_of(&snapshot(&core), ExportRange::Screen, ExportUnit::Pt);
+        let g = export_geometry_of(&snapshot(&core), ExportRange::Screen, None, None, ExportUnit::Pt);
         assert_eq!(g.pages.len(), 1);
         let page = &g.pages[0];
         assert_eq!([page.width, page.height], [VIEW[0] * 0.75, VIEW[1] * 0.75], "the page is the view itself");
@@ -831,7 +872,7 @@ mod tests {
         draw(&mut core, 1, &[[r[0] + 20.0, r[1] + 30.0], [r[0] - 200.0, r[1] + 40.0]]);
         let handle = snapshot(&core);
 
-        let all = export_geometry_of(&handle, ExportRange::AllPages, ExportUnit::Pt);
+        let all = export_geometry_of(&handle, ExportRange::AllPages, None, None, ExportUnit::Pt);
         assert_eq!(all.pages.len(), 2);
         for page in &all.pages {
             assert!((page.width - 210.0 / 25.4 * 72.0).abs() < 1e-6 && (page.height - 297.0 / 25.4 * 72.0).abs() < 1e-6);
@@ -844,7 +885,7 @@ mod tests {
         assert!((all.stack_height - (2.0 * all.pages[0].height + PAGE_GAP_PX * 0.75)).abs() < 1e-6);
         assert!((all.pages[1].top - (all.pages[0].height + PAGE_GAP_PX * 0.75)).abs() < 1e-6);
 
-        let whole = export_geometry_of(&handle, ExportRange::WholeCanvas, ExportUnit::Pt);
+        let whole = export_geometry_of(&handle, ExportRange::WholeCanvas, None, None, ExportUnit::Pt);
         assert_eq!(whole.pages.len(), 1);
         let page = &whole.pages[0];
         assert_eq!(page.sheets.len(), 2);
@@ -859,9 +900,45 @@ mod tests {
         let height = page.sheets[0].bottom - page.sheets[0].top;
         assert!((gap / height - PAGE_GAP_PX / (297.0 * crate::document::PX_PER_MM)).abs() < 1e-6, "stacked with their gap");
 
-        assert_eq!(export_survey_of(&handle, ExportRange::AllPages, ExportFormat::Pdf, u32::MAX).deep_ink_count, 0);
-        let png = export_survey_of(&handle, ExportRange::AllPages, ExportFormat::Png, u32::MAX);
+        assert_eq!(export_survey_of(&handle, ExportRange::AllPages, None, None, ExportFormat::Pdf, u32::MAX).deep_ink_count, 0);
+        let png = export_survey_of(&handle, ExportRange::AllPages, None, None, ExportFormat::Png, u32::MAX);
         assert_eq!(png.png_width, (all.pages[0].width / 0.75 * 2.0).ceil() as u32);
+    }
+
+    #[test]
+    fn page_range_exports_only_the_chosen_pages_at_paper_size() {
+        let mut core = pages_core(4);
+        core.jump_to_page(1, 1);
+        let r2 = core.frame(VIEW[0], VIEW[1], 16_667)
+            .pages
+            .iter()
+            .find(|p| p.page_number == 2)
+            .unwrap()
+            .rect_screen
+            .clone();
+        pen(&mut core, 0xFF00_AA00);
+        draw(&mut core, 1, &[
+            [f64::from(r2[0]) + 20.0, f64::from(r2[1]) + 20.0],
+            [f64::from(r2[0]) + 80.0, f64::from(r2[1]) + 40.0],
+        ]);
+
+        let handle = snapshot(&core);
+        let sub = export_geometry_of(&handle, ExportRange::PageRange, Some(2), Some(3), ExportUnit::Pt);
+        assert_eq!(sub.pages.len(), 2);
+        assert_eq!(sub.pages[0].strokes.len(), 1);
+        assert!(sub.pages[1].strokes.is_empty());
+        assert!((sub.pages[1].top - (sub.pages[0].height + PAGE_GAP_PX * 0.75)).abs() < 1e-6);
+
+        let sub_survey = export_survey_of(&handle, ExportRange::PageRange, Some(2), Some(3), ExportFormat::Png, u32::MAX);
+        assert!(sub_survey.has_ink);
+        let only_last_two = export_survey_of(&handle, ExportRange::PageRange, Some(3), Some(4), ExportFormat::Png, u32::MAX);
+        assert!(!only_last_two.has_ink);
+
+        let single = export_geometry_of(&handle, ExportRange::PageRange, Some(3), Some(3), ExportUnit::Pt);
+        assert_eq!(single.pages.len(), 1);
+
+        let clamped = export_geometry_of(&handle, ExportRange::PageRange, Some(10), Some(2), ExportUnit::Pt);
+        assert_eq!(clamped.pages.len(), 1);
     }
 
     #[test]
