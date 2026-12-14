@@ -792,10 +792,10 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                               if (presets.isHighlighter && !forSelection) ...[
                                 const SizedBox(height: 4),
                                 Text('When highlighters overlap', style: _popoverLabelStyle(context)),
+                                const SizedBox(height: 6),
                                 InstantDropdown<HighlighterOverlap>(
                                   value: widget.overlap,
                                   isExpanded: true,
-                                  underline: Divider(height: 1, color: BrandTokens.of(context).line),
                                   items: [
                                     for (final option in HighlighterOverlap.values)
                                       DropdownMenuItem(value: option, child: Text(option.label)),
@@ -1179,18 +1179,21 @@ Widget canvasViewSection({
   final sectionTitle = Theme.of(context).textTheme.titleSmall;
   Widget placement<T>(
     String label, T value, List<DropdownMenuItem<T>> items, ValueChanged<T> onChanged,
-  ) => Row(children: [
-    Expanded(child: Text(label, style: sectionTitle)),
-    Semantics(
-      label: label,
-      child: InstantDropdown<T>(
-        key: ValueKey(label),
-        value: value,
-        items: items,
-        onChanged: (value) { if (value != null) onChanged(value); },
+  ) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(children: [
+      Expanded(child: Text(label, style: sectionTitle)),
+      Semantics(
+        label: label,
+        child: InstantDropdown<T>(
+          key: ValueKey(label),
+          value: value,
+          items: items,
+          onChanged: (value) { if (value != null) onChanged(value); },
+        ),
       ),
-    ),
-  ]);
+    ]),
+  );
   return Padding(
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
     child: Column(
@@ -1209,22 +1212,16 @@ Widget canvasViewSection({
             onChanged: onChanged,
           ),
         Divider(height: 24, color: tokens.line),
-        Row(
-          children: [
-            Expanded(child: Text('Tool position', style: sectionTitle)),
-            Semantics(
-              label: 'Tool position',
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  border: Border.all(color: tokens.line),
-                  borderRadius: BorderRadius.circular(9),
-                ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(child: Text('Tool position', style: sectionTitle)),
+              Semantics(
+                label: 'Tool position',
                 child: InstantDropdown<ToolPosition?>(
                   key: const ValueKey('canvas-tool-position'),
                   value: toolPositionOverride,
-                  underline: const SizedBox.shrink(),
-                  borderRadius: BorderRadius.circular(9),
                   items: const [
                     DropdownMenuItem(value: null, child: Text('Default')),
                     DropdownMenuItem(value: ToolPosition.top, child: Text('Top')),
@@ -1235,8 +1232,8 @@ Widget canvasViewSection({
                   onChanged: onSelectToolPosition,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         placement('Zoom gauge', zoomGaugePosition, [
           DropdownMenuItem(

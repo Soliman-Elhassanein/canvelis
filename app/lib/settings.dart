@@ -34,6 +34,30 @@ enum EraserMode {
 /// The app theme the user picked. [system] follows the device.
 enum ThemeChoice { system, light, dark }
 
+/// Minimum allowed whole-app chrome scale (75%).
+const double minUiScale = 0.75;
+
+/// Maximum allowed whole-app chrome scale (150%).
+const double maxUiScale = 1.50;
+
+/// Default whole-app chrome scale (100%).
+const double defaultUiScale = 1.0;
+
+/// Step increment for whole-app chrome scaling (5%).
+const double uiScaleStep = 0.05;
+
+/// Clamps and snaps [scale] to the nearest valid 5% step within [minUiScale]..[maxUiScale].
+double normalizeUiScale(double scale) {
+  if (!scale.isFinite) return defaultUiScale;
+  final clamped = scale.clamp(minUiScale, maxUiScale).toDouble();
+  final pct = ((clamped - minUiScale) / uiScaleStep).round() * 5 + 75;
+  return pct.clamp(75, 150) / 100.0;
+}
+
+/// Parses a persisted [uiScale] value, falling back to [defaultUiScale] when invalid.
+double parseUiScale(Object? raw) =>
+    raw is num ? normalizeUiScale(raw.toDouble()) : defaultUiScale;
+
 /// A canvas in the Desk's Recent row: its canvas ID and its path relative to the canvas folder.
 class RecentCanvas {
   const RecentCanvas({required this.id, required this.path});
@@ -602,6 +626,7 @@ class DeviceSettings {
     this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
     this.themeChoice = ThemeChoice.system,
+    this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
     this.shortcutOverrides = const {},
@@ -646,6 +671,7 @@ class DeviceSettings {
   final bool autoUpdate;
   final CanvasSetupDefaults setupDefaults;
   final ThemeChoice themeChoice;
+  final double uiScale;
 
   /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID. Paths are
   /// relative to [canvasFolder], so changing the folder through [copyWith] clears the list.
@@ -713,6 +739,7 @@ class DeviceSettings {
     bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
     ThemeChoice? themeChoice,
+    double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
     Map<String, List<StoredKey>>? shortcutOverrides,
@@ -751,6 +778,7 @@ class DeviceSettings {
     autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
     themeChoice: themeChoice ?? this.themeChoice,
+    uiScale: uiScale != null ? normalizeUiScale(uiScale) : this.uiScale,
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
@@ -793,6 +821,7 @@ class DeviceSettings {
     'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
     'themeMode': themeChoice.name,
+    'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
@@ -874,6 +903,7 @@ class DeviceSettings {
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
       themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,
+      uiScale: parseUiScale(json['uiScale']),
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())

@@ -44,6 +44,7 @@ import 'screens/paper_cover_controls.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'theme/app_scale.dart';
 import 'theme/brand.dart';
 import 'theme/zoom_route.dart';
 import 'trash_store.dart';
@@ -704,6 +705,10 @@ class _CanvelisAppState extends State<CanvelisApp> {
         ThemeChoice.light => ThemeMode.light,
         ThemeChoice.dark => ThemeMode.dark,
       },
+      builder: (context, child) => AppScaleWrapper(
+        scale: _settings.uiScale,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: ZoomSwitcher(
         origin: _zoomOrigin,
         zooms: (screen) => screen is CanvasScreen,
@@ -888,6 +893,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   double _zoomMaxMag = 16.0;
   int _activePageIndex = 0;
   int _pageCount = 0;
+  double _uiScale = defaultUiScale;
 
   /// Bumps whenever pages, paper or the active page may have changed, so open inspector
   /// sections reread the core.
@@ -950,6 +956,16 @@ class _CanvasScreenState extends State<CanvasScreen>
       _previousTick = elapsed;
       setState(() {});
     })..start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextScale = AppScale.of(context);
+    if ((nextScale - _uiScale).abs() >= 1e-4) {
+      _uiScale = nextScale;
+      _syncInk();
+    }
   }
 
   @override
@@ -1722,6 +1738,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   bool get _nativeInkDrawsBrush => !_handSelected && _tool == core.Tool.draw &&
+      (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _settings.penColor == DrawingPresets.pen.defaultColor &&
       _settings.penWidth == DrawingPresets.pen.defaultWidth;
 
@@ -2524,7 +2541,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               );
         final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || restyling != null;
         final overlayOpen = _inspector != null || popoverOpen;
-        final cursorScale = MediaQuery.devicePixelRatioOf(context).round().clamp(1, 4);
+        final cursorScale = View.of(context).devicePixelRatio.round().clamp(1, 4);
         final brushCursorDiameter = _isEraser(_tool) ? eraserCursorDiameterPx : _brushWidth;
         final CanvasCursorKind? customCursorKind;
         final MouseCursor canvasCursor;
@@ -2544,7 +2561,10 @@ class _CanvasScreenState extends State<CanvasScreen>
           canvasCursor = CanvasImageCursor.select(_settings.selectMode, scale: cursorScale);
         } else if (_tool == core.Tool.draw || _tool == core.Tool.highlight || _isEraser(_tool)) {
           customCursorKind = CanvasCursorKind.brush;
-          canvasCursor = CanvasImageCursor.brush(diameter: brushCursorDiameter, scale: cursorScale);
+          canvasCursor = CanvasImageCursor.brush(
+            diameter: brushCursorDiameter * _uiScale,
+            scale: cursorScale,
+          );
         } else {
           customCursorKind = null;
           canvasCursor = MouseCursor.defer;

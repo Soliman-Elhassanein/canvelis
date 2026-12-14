@@ -731,35 +731,25 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           Row(
             children: [
               Expanded(
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: BrandTokens.of(context).line),
-                    ),
-                  ),
-                  child: InstantDropdown<PageSizePreset>(
-                    key: const ValueKey('setup-size-dropdown'),
-                    value: _preset,
-                    isExpanded: true,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      for (final p in PageSizePreset.values)
-                        DropdownMenuItem(
-                          value: p,
-                          child: Text(
-                            p == PageSizePreset.custom
-                                ? 'Custom'
-                                : '${p.label} (${p.shortMm.round()} × ${p.longMm.round()} mm)',
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                child: InstantDropdown<PageSizePreset>(
+                  key: const ValueKey('setup-size-dropdown'),
+                  value: _preset,
+                  isExpanded: true,
+                  items: [
+                    for (final p in PageSizePreset.values)
+                      DropdownMenuItem(
+                        value: p,
+                        child: Text(
+                          p == PageSizePreset.custom
+                              ? 'Custom'
+                              : '${p.label} (${p.shortMm.round()} × ${p.longMm.round()} mm)',
+                          overflow: TextOverflow.ellipsis,
                         ),
-                    ],
-                    onChanged: (next) {
-                      if (next != null) _selectPreset(next);
-                    },
-                  ),
+                      ),
+                  ],
+                  onChanged: (next) {
+                    if (next != null) _selectPreset(next);
+                  },
                 ),
               ),
               const SizedBox(width: 8),

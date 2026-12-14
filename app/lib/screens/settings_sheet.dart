@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
+import '../theme/app_scale.dart';
 import '../theme/brand.dart';
 import '../theme/wordmark.dart';
 import '../updates/app_updates.dart';
@@ -54,7 +57,7 @@ Future<void> showSettingsSheet({
 
 /// The pages of Settings, in the order they are listed.
 enum SettingsSection {
-  general('General', 'Canvas folder, theme', Icons.settings_outlined),
+  general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
   drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   about('About', 'Version, updates', Icons.info_outline);
@@ -95,6 +98,8 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   bool _busy = false;
   String? _error;
   String? _updateError;
+  double? _draftUiScale;
+  bool _draggingUiScale = false;
   late SettingsSection? _section = widget.viewportWidth < 600 ? null : SettingsSection.general;
   final _recordFocus = FocusNode(debugLabel: 'record-shortcut');
   String? _listeningId;
@@ -129,6 +134,12 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     }
   }
 
+  void _saveUiScale(double nextScale) {
+    final normalized = normalizeUiScale(nextScale);
+    if ((normalized - _settings.uiScale).abs() < 1e-4) return;
+    _save(_settings.copyWith(uiScale: normalized));
+  }
+
   Future<void> _changeFolder() async {
     if (_busy) return;
     setState(() {
@@ -150,8 +161,9 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final phone = widget.viewportWidth < 600;
-    final section = _section;
+    final effectiveWidth = math.min(widget.viewportWidth, MediaQuery.sizeOf(context).width);
+    final phone = effectiveWidth < 600;
+    final section = phone ? _section : (_section ?? SettingsSection.general);
     final page = section == null ? null : SingleChildScrollView(
       key: ValueKey('settings-page-${section.name}'),
       padding: const EdgeInsets.all(20),
@@ -295,6 +307,113 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         semanticsPrefix: 'Theme',
         tooltipPrefix: 'Use theme',
         onSelected: (choice) => _save(_settings.copyWith(themeChoice: choice)),
+      ),
+      const SizedBox(height: 24),
+      ..._appSizeControl(t, heading),
+    ];
+  }
+
+  List<Widget> _appSizeControl(BrandTokens t, TextStyle heading) {
+    final displayScale = normalizeUiScale(_draftUiScale ?? _settings.uiScale);
+    final maxHere = AppScale.maxFor(context);
+    final pct = (displayScale * 100).round();
+    final maxPct = (maxHere * 100).round();
+    final capped = pct > maxPct;
+    final readout = capped ? '$pct% (max $maxPct% here)' : '$pct%';
+    final isDefault = (displayScale - defaultUiScale).abs() < 1e-4;
+    return [
+      Row(
+        children: [
+          Text('App size', style: heading),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              readout,
+              key: const ValueKey('settings-ui-scale-readout'),
+              textAlign: TextAlign.end,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.ink),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        decoration: BoxDecoration(
+          color: t.desk,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: t.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: t.ink,
+                      thumbColor: t.ink,
+                      inactiveTrackColor: t.line,
+                      overlayColor: t.ink.withValues(alpha: 0.12),
+                    ),
+                    child: Slider(
+                      key: const ValueKey('settings-ui-scale-slider'),
+                      value: displayScale,
+                      min: minUiScale,
+                      max: maxUiScale,
+                      divisions: 15,
+                      label: '$pct%',
+                      semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+                      onChangeStart: (value) {
+                        setState(() {
+                          _draggingUiScale = true;
+                          _draftUiScale = normalizeUiScale(value);
+                        });
+                      },
+                      onChanged: (value) {
+                        final snapped = normalizeUiScale(value);
+                        if (_draggingUiScale) {
+                          setState(() => _draftUiScale = snapped);
+                        } else {
+                          _saveUiScale(snapped);
+                        }
+                      },
+                      onChangeEnd: (value) {
+                        final snapped = normalizeUiScale(_draftUiScale ?? value);
+                        setState(() {
+                          _draggingUiScale = false;
+                          _draftUiScale = null;
+                        });
+                        _saveUiScale(snapped);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Semantics(
+                  button: true,
+                  label: 'Reset app size',
+                  child: Tooltip(
+                    message: 'Reset to 100%',
+                    child: OutlinedButton(
+                      key: const ValueKey('settings-ui-scale-reset'),
+                      onPressed: isDefault ? null : () => _saveUiScale(defaultUiScale),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48)),
+                      child: const Text('Reset'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Scales buttons, labels, panels, and settings across the app.',
+              style: TextStyle(fontSize: 12, color: t.graphite),
+            ),
+          ],
+        ),
       ),
     ];
   }
