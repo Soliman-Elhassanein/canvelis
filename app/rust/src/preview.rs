@@ -91,7 +91,7 @@ fn collect_candidates(
         if !scale.is_finite() || scale <= 0.0 || !origin[0].is_finite() || !origin[1].is_finite() {
             continue;
         }
-        for DocumentStroke { style, group, offset, points: pts } in &tile.strokes {
+        for DocumentStroke { style, group, offset, points: pts, .. } in &tile.strokes {
             if pts.is_empty() {
                 continue;
             }
@@ -333,6 +333,8 @@ mod tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: false,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut {
                 pattern: PaperPattern::Grid,
                 paper_color: 0xFFFD_F6E3,

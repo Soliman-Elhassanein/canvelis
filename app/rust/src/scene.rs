@@ -170,19 +170,71 @@ pub(crate) struct TileStroke {
     pub(crate) group: u32,
     pub(crate) points: Arc<[Point]>,
     pub(crate) offset: [f32; 2],
+    pub(crate) drawn_zoom: f32,
     bounds: [f32; 4],
     hidden: bool,
 }
 
 impl TileStroke {
     fn document(&self) -> DocumentStroke {
-        DocumentStroke { style: self.style, group: self.group, offset: self.offset, points: self.points.clone() }
+        DocumentStroke {
+            style: self.style,
+            group: self.group,
+            offset: self.offset,
+            drawn_zoom: self.drawn_zoom,
+            points: self.points.clone(),
+        }
     }
 
-    pub(crate) fn new(style: StrokeStyle, group: u32, points: Arc<[Point]>, offset: [f32; 2]) -> Self {
+    pub(crate) fn new(
+        style: StrokeStyle,
+        group: u32,
+        points: Arc<[Point]>,
+        offset: [f32; 2],
+        drawn_zoom: f32,
+    ) -> Self {
         let bounds = crate::stroke::curve_bounds(&points, offset);
-        Self { style, group, points, offset, bounds, hidden: false }
+        Self { style, group, points, offset, drawn_zoom, bounds, hidden: false }
     }
+}
+
+fn stroke_zoom_log10(tile_level: i64, stroke: &TileStroke) -> Option<f64> {
+    let base = (tile_level as f64) * 16.0 * std::f64::consts::LOG10_2;
+    if stroke.drawn_zoom.is_finite() && stroke.drawn_zoom > 0.0 {
+        let z = base + f64::from(stroke.drawn_zoom).log10();
+        return z.is_finite().then_some(z);
+    }
+    let mut sum = 0.0_f64;
+    let mut count = 0_usize;
+    for p in stroke.points.iter() {
+        let w = f64::from(p.width);
+        if w.is_finite() && w > 0.0 {
+            sum += w;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let mean_width = sum / (count as f64);
+    let ref_px = if stroke.style.kind == BrushKind::Highlight { 18.0 } else { 3.0 };
+    let z = base + (ref_px / mean_width).log10();
+    z.is_finite().then_some(z)
+}
+
+fn tile_zoom_range(tile_level: i64, strokes: &[TileStroke]) -> Option<(f64, f64)> {
+    let mut range: Option<(f64, f64)> = None;
+    for stroke in strokes {
+        if stroke.hidden {
+            continue;
+        }
+        let Some(z) = stroke_zoom_log10(tile_level, stroke) else { continue; };
+        range = Some(match range {
+            Some((lo, hi)) => (lo.min(z), hi.max(z)),
+            None => (z, z),
+        });
+    }
+    range
 }
 
 /// One reversible edit to a tile: `removed` strokes at `index` were replaced by `inserted`.
@@ -218,6 +270,7 @@ struct Tile {
     origin: CanvasPos,
     strokes: Vec<TileStroke>,
     bounds: [f32; 4],
+    zoom_range: Option<(f64, f64)>,
     visible: Vec<usize>,
     mesh: Mesh,
     runs: Vec<StyleRun>,
@@ -271,8 +324,9 @@ impl Scene {
     pub(crate) fn add(&mut self, stroke: Stroke) -> Option<Change> {
         if stroke.points().is_empty() { return None; }
         let (anchor, style) = (stroke.anchor.clone(), stroke.style);
+        let drawn_zoom = stroke.px_per_unit() as f32;
         let group = self.new_group();
-        Some(self.insert(&anchor, style, group, stroke.into_points()))
+        Some(self.insert(&anchor, style, group, drawn_zoom, stroke.into_points()))
     }
 
     pub(crate) fn new_group(&mut self) -> u32 {
@@ -281,7 +335,14 @@ impl Scene {
         group
     }
 
-    pub(crate) fn insert(&mut self, anchor: &CanvasPos, style: StrokeStyle, group: u32, points: Arc<[Point]>) -> Change {
+    pub(crate) fn insert(
+        &mut self,
+        anchor: &CanvasPos,
+        style: StrokeStyle,
+        group: u32,
+        drawn_zoom: f32,
+        points: Arc<[Point]>,
+    ) -> Change {
         let key = (anchor.level, std::array::from_fn(|axis| &anchor.cell[axis] >> 8usize));
         if self.last_block.as_ref() != Some(&key)
             || self.tiles.last().is_some_and(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
@@ -291,6 +352,7 @@ impl Scene {
             self.tiles.push(Tile {
                 origin, strokes: Vec::new(),
                 bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+                zoom_range: None,
                 visible: Vec::new(), mesh: Mesh::default(), runs: Vec::new(), cached: false,
             });
         }
@@ -299,7 +361,7 @@ impl Scene {
         let offset = anchor.relative_to(&tile.origin, tile.origin.level, 1.0).map(|value| value as f32);
         let change = Change {
             tile: id, index: tile.strokes.len(), removed: Vec::new(),
-            inserted: vec![TileStroke::new(style, group, points, offset)],
+            inserted: vec![TileStroke::new(style, group, points, offset, drawn_zoom)],
         };
         self.apply(&change, true);
         change
@@ -340,8 +402,14 @@ impl Scene {
     }
 
     pub(crate) fn set_hidden(&mut self, selection: &[(usize, usize)], hidden: bool) {
+        let mut touched = HashSet::new();
         for &(tile, index) in selection {
             self.tiles[tile].strokes[index].hidden = hidden;
+            touched.insert(tile);
+        }
+        for id in touched {
+            let level = self.tiles[id].origin.level;
+            self.tiles[id].zoom_range = tile_zoom_range(level, &self.tiles[id].strokes);
         }
     }
 
@@ -454,6 +522,7 @@ impl Scene {
                 tile.bounds[axis + 2] = tile.bounds[axis + 2].max(stroke.bounds[axis + 2]);
             }
         }
+        tile.zoom_range = tile_zoom_range(tile.origin.level, &tile.strokes);
         tile.cached = false;
     }
 
@@ -485,10 +554,14 @@ impl Scene {
                     local.cut(&stroke.points)
                 };
                 let Some(pieces) = pieces else { index += 1; continue; };
-                let (style, group, offset) = (stroke.style, stroke.group, stroke.offset);
+                let (style, group, offset, drawn_zoom) =
+                    (stroke.style, stroke.group, stroke.offset, stroke.drawn_zoom);
                 let change = Change {
                     tile: id, index, removed: vec![stroke.clone()],
-                    inserted: pieces.into_iter().map(|piece| TileStroke::new(style, group, piece.into(), offset)).collect(),
+                    inserted: pieces
+                        .into_iter()
+                        .map(|piece| TileStroke::new(style, group, piece.into(), offset, drawn_zoom))
+                        .collect(),
                 };
                 index += change.inserted.len();
                 self.apply(&change, true);
@@ -533,7 +606,7 @@ impl Scene {
         for tile in tiles {
             let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
             let strokes: Vec<TileStroke> = tile.strokes.into_iter()
-                .map(|stroke| TileStroke::new(stroke.style, stroke.group, stroke.points, stroke.offset))
+                .map(|stroke| TileStroke::new(stroke.style, stroke.group, stroke.points, stroke.offset, stroke.drawn_zoom))
                 .inspect(|stroke| {
                     self.next_group = self.next_group.max(stroke.group.wrapping_add(1));
                     for axis in 0..2 {
@@ -544,10 +617,11 @@ impl Scene {
                 .collect();
             let origin = tile.origin;
             let level = origin.level;
+            let zoom_range = tile_zoom_range(level, &strokes);
             let block = std::array::from_fn(|axis| origin.cell[axis].clone() >> 8usize);
             self.last_block = Some((level, block));
             self.tiles.push(Tile {
-                origin, strokes, bounds, visible: Vec::new(), mesh: Mesh::default(), runs: Vec::new(),
+                origin, strokes, bounds, zoom_range, visible: Vec::new(), mesh: Mesh::default(), runs: Vec::new(),
                 cached: false,
             });
         }
@@ -555,6 +629,18 @@ impl Scene {
 
     pub(crate) fn has_ink(&self) -> bool {
         self.tiles.iter().any(|t| t.strokes.iter().any(|s| !s.hidden))
+    }
+
+    pub(crate) fn element_zoom_bounds_log10(&self) -> Option<(f64, f64)> {
+        let mut range: Option<(f64, f64)> = None;
+        for tile in &self.tiles {
+            let Some((lo, hi)) = tile.zoom_range else { continue; };
+            range = Some(match range {
+                Some((cur_lo, cur_hi)) => (cur_lo.min(lo), cur_hi.max(hi)),
+                None => (lo, hi),
+            });
+        }
+        range
     }
 
     pub(crate) fn has_overflow_beyond_rect(&self, width_px: f64, height_px: f64) -> bool {
@@ -1349,7 +1435,7 @@ mod tests {
             let stroke = line(CanvasPos::default().shifted([0.0, y]), 100.0, 4.0);
             let (anchor, style) = (stroke.anchor.clone(), stroke.style);
             let group = inserted.new_group();
-            inserted.insert(&anchor, style, group, stroke.into_points());
+            inserted.insert(&anchor, style, group, stroke.px_per_unit() as f32, stroke.into_points());
         }
         assert_eq!(inserted.snapshot(), added.snapshot());
 
@@ -1361,7 +1447,7 @@ mod tests {
             StrokeEdit::Replace(TileStroke { style: MARKER, ..s.clone() })
         });
         let moved = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |s, _, _| {
-            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]]))
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]], s.drawn_zoom))
         });
         let deleted = scene.edit(&camera, VIEW, &all[1..], [0.0; 2], |_, _, _| StrokeEdit::Delete);
         let kept = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |_, _, _| StrokeEdit::Keep);

@@ -8,8 +8,8 @@ use crate::coords::{cell_scale, Camera, CanvasPos, LEVEL_SCALE};
 use crate::document::{
     self, CoverKind, DocumentBookmark, DocumentClass, DocumentMeta, DocumentPage, DocumentTile,
     ImageAsset, ImageMime, ParsedDocument, DEFAULT_LINE_COLOR, DEFAULT_PAPER_COLOR,
-    MAX_IMAGE_ASSETS, MAX_PAGES, MAX_TOTAL_ASSET_BYTES, MAX_PAGE_MM, MIN_PAGE_MM, PAGE_GAP_PX,
-    PX_PER_MM,
+    MAX_IMAGE_ASSETS, MAX_PAGES, MAX_TOTAL_ASSET_BYTES, MAX_PAGE_MM, MIN_PAGE_MM, NORMAL_MAX_MAG,
+    NORMAL_MIN_MAG, PAGE_GAP_PX, PX_PER_MM,
 };
 use crate::exact::{covered, drawn};
 use crate::export::{
@@ -36,8 +36,6 @@ const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
 pub const ROTATE_HANDLE_PX: f64 = 40.0;
 const TAP_PX: f64 = 8.0;
 const CLONE_SHIFT_PX: f64 = 24.0;
-const NORMAL_MAX_MAG: f64 = 16.0;
-const NORMAL_MIN_MAG: f64 = 0.10;
 const PAGES_MAX_MARGIN_FRAC: f64 = 0.20;
 const PAGES_MIN_MARGIN_FRAC: f64 = 0.03;
 
@@ -130,6 +128,8 @@ pub struct PageSummaryOut {
 pub struct CanvasSpaceInfo {
     pub space_kind: SpaceKind,
     pub infinite_zoom: bool,
+    pub zoom_min_mag: f64,
+    pub zoom_max_mag: f64,
     pub page_width_mm: f64,
     pub page_height_mm: f64,
     pub page_count: u32,
@@ -153,6 +153,8 @@ pub struct NewCanvasConfig {
     pub page_width_mm: f64,
     pub page_height_mm: f64,
     pub infinite_zoom: bool,
+    pub zoom_min_mag: Option<f64>,
+    pub zoom_max_mag: Option<f64>,
     pub default_paper: PaperSpecOut,
     pub cover: CoverSpecOut,
     pub assets: Vec<ImageAssetIn>,
@@ -345,6 +347,8 @@ pub struct Core {
     pub camera: Camera,
     space: SpaceData,
     infinite_zoom: bool,
+    zoom_min_mag: f64,
+    zoom_max_mag: f64,
     assets: Vec<ImageAsset>,
     next_asset_id: u32,
     active_page_idx: usize,
@@ -410,6 +414,8 @@ impl Default for Core {
             camera: Camera::default(),
             space: SpaceData::Infinite { scene: Scene::default(), paper: PaperSpecOut::default() },
             infinite_zoom: true,
+            zoom_min_mag: NORMAL_MIN_MAG,
+            zoom_max_mag: NORMAL_MAX_MAG,
             assets: Vec::new(),
             next_asset_id: 1,
             active_page_idx: 0,
@@ -800,6 +806,8 @@ impl Core {
         self.camera = Camera::default();
         self.space = SpaceData::Infinite { scene, paper: PaperSpecOut::default() };
         self.infinite_zoom = true;
+        self.zoom_min_mag = NORMAL_MIN_MAG;
+        self.zoom_max_mag = NORMAL_MAX_MAG;
         self.assets.clear();
         self.next_asset_id = 1;
         self.active_page_idx = 0;
@@ -868,6 +876,17 @@ impl Core {
         } else {
             config.infinite_zoom
         };
+        let (zoom_min_mag, zoom_max_mag) = if config.space_kind == SpaceKind::Infinite && !self.infinite_zoom {
+            document::sanitize_zoom_bounds(
+                config.zoom_min_mag.unwrap_or(NORMAL_MIN_MAG),
+                config.zoom_max_mag.unwrap_or(NORMAL_MAX_MAG),
+            )
+            .unwrap_or((NORMAL_MIN_MAG, NORMAL_MAX_MAG))
+        } else {
+            (NORMAL_MIN_MAG, NORMAL_MAX_MAG)
+        };
+        self.zoom_min_mag = zoom_min_mag;
+        self.zoom_max_mag = zoom_max_mag;
         self.active_page_idx = 0;
         self.active = None;
         self.active_page_id = 0;
@@ -925,6 +944,8 @@ impl Core {
             SpaceData::Infinite { paper, .. } => CanvasSpaceInfo {
                 space_kind: SpaceKind::Infinite,
                 infinite_zoom: self.infinite_zoom,
+                zoom_min_mag: self.zoom_min_mag,
+                zoom_max_mag: self.zoom_max_mag,
                 page_width_mm: 210.0,
                 page_height_mm: 297.0,
                 page_count: 0,
@@ -942,6 +963,8 @@ impl Core {
             } => CanvasSpaceInfo {
                 space_kind: SpaceKind::Pages,
                 infinite_zoom: self.infinite_zoom,
+                zoom_min_mag: NORMAL_MIN_MAG,
+                zoom_max_mag: NORMAL_MAX_MAG,
                 page_width_mm: *page_width_mm,
                 page_height_mm: *page_height_mm,
                 page_count: pages.len() as u32,
@@ -1016,6 +1039,22 @@ impl Core {
         self.infinite_zoom = false;
         self.clamp_camera_to_normal_zoom();
         self.bump_nav();
+        None
+    }
+
+    pub fn set_zoom_bounds(&mut self, min_mag: f64, max_mag: f64) -> Option<String> {
+        if self.infinite_zoom || self.space_kind() == SpaceKind::Pages {
+            return Some("Zoom gauge limits apply to limited-zoom Infinite canvases only.".to_string());
+        }
+        let (min_mag, max_mag) = match document::sanitize_zoom_bounds(min_mag, max_mag) {
+            Ok(pair) => pair,
+            Err(err) => return Some(err),
+        };
+        if (self.zoom_min_mag - min_mag).abs() > 1e-12 || (self.zoom_max_mag - max_mag).abs() > 1e-12 {
+            self.zoom_min_mag = min_mag;
+            self.zoom_max_mag = max_mag;
+            self.bump_nav();
+        }
         None
     }
 
@@ -1714,6 +1753,50 @@ impl Core {
         self.zoom_view(self.viewport[0] / 2.0, self.viewport[1] / 2.0, factor, true)
     }
 
+    pub fn set_zoom_log10(&mut self, target_log10: f64, keep_history: bool) -> bool {
+        if self.selecting.is_some() || !target_log10.is_finite() {
+            return false;
+        }
+        let clamped_log10 = if !self.infinite_zoom {
+            let (abs_min, abs_max) = self.normal_zoom_bounds();
+            target_log10.clamp(abs_min.log10(), abs_max.log10())
+        } else {
+            target_log10
+        };
+        let cur_log10 = self.magnification_log10();
+        if (clamped_log10 - cur_log10).abs() <= 1e-6 {
+            return false;
+        }
+        let target_log2 = clamped_log10 * std::f64::consts::LOG2_10;
+        let raw_level = (target_log2 / 16.0).floor();
+        if !raw_level.is_finite() {
+            return false;
+        }
+        let mut target_level = raw_level.clamp(-4000.0, 4000.0) as i64;
+        let mut target_zoom = (target_log2 - 16.0 * (target_level as f64)).exp2();
+        if !target_zoom.is_finite() || target_zoom <= 0.0 {
+            return false;
+        }
+        if target_zoom >= LEVEL_SCALE && target_level < 4000 {
+            target_level += 1;
+            target_zoom /= LEVEL_SCALE;
+        } else if target_zoom < 1.0 && target_level > -4000 {
+            target_level -= 1;
+            target_zoom *= LEVEL_SCALE;
+        }
+        target_zoom = target_zoom.clamp(1.0, LEVEL_SCALE - 1e-9);
+        self.needs_initial_fit = false;
+        if keep_history {
+            self.push_view_history();
+        }
+        self.camera.pos.refine(target_level);
+        self.camera.view_level = target_level;
+        self.camera.zoom = target_zoom;
+        self.clamp_pages_camera();
+        self.bump_nav();
+        true
+    }
+
     fn zoom_view(&mut self, x: f64, y: f64, factor: f64, keep_history: bool) -> bool {
         if self.selecting.is_some() || !factor.is_finite() || factor <= 0.0 {
             return false;
@@ -2219,17 +2302,36 @@ impl Core {
 
     pub fn zoom_gauge(&self) -> ZoomGaugeOut {
         let current_log10 = self.magnification_log10();
-        let (min_log10, max_log10) = if self.infinite_zoom {
-            (None, None)
+        let (min_log10, max_log10, at_min) = if self.infinite_zoom {
+            const MIN_ELEMENT_SPAN_LOG10: f64 = 0.602_059_991_327_962_4;
+            let (lo, hi) = match &self.space {
+                SpaceData::Infinite { scene, .. } => match scene.element_zoom_bounds_log10() {
+                    None => (NORMAL_MIN_MAG.log10(), NORMAL_MAX_MAG.log10()),
+                    Some((raw_lo, raw_hi)) => {
+                        if raw_hi - raw_lo < MIN_ELEMENT_SPAN_LOG10 {
+                            let mid = (raw_lo + raw_hi) * 0.5;
+                            (mid - MIN_ELEMENT_SPAN_LOG10 * 0.5, mid + MIN_ELEMENT_SPAN_LOG10 * 0.5)
+                        } else {
+                            (raw_lo, raw_hi)
+                        }
+                    }
+                },
+                SpaceData::Pages { .. } => (NORMAL_MIN_MAG.log10(), NORMAL_MAX_MAG.log10()),
+            };
+            (lo, hi, false)
         } else {
-            let (min_mag, max_mag) = self.normal_zoom_bounds();
-            (Some(min_mag.log10()), Some(max_mag.log10()))
+            let (abs_min, abs_max) = self.normal_zoom_bounds();
+            let (lo, hi) = match &self.space {
+                SpaceData::Infinite { .. } => (self.zoom_min_mag.log10(), self.zoom_max_mag.log10()),
+                SpaceData::Pages { .. } => (abs_min.log10(), abs_max.log10()),
+            };
+            (lo, hi, current_log10 <= abs_min.log10() + 1e-6)
         };
         ZoomGaugeOut {
             current_log10,
-            min_log10,
-            max_log10,
-            at_min: min_log10.is_some_and(|min| current_log10 <= min + 1e-6),
+            min_log10: Some(min_log10),
+            max_log10: Some(max_log10),
+            at_min,
             bookmark_log10: self
                 .bookmarks
                 .iter()
@@ -2281,6 +2383,8 @@ impl Core {
                 let meta = DocumentMeta {
                     space_kind: SpaceKind::Infinite,
                     infinite_zoom: self.infinite_zoom,
+                    zoom_min_mag: self.zoom_min_mag,
+                    zoom_max_mag: self.zoom_max_mag,
                     default_paper: paper.clone(),
                     page_width_mm: 210.0,
                     page_height_mm: 297.0,
@@ -2311,6 +2415,8 @@ impl Core {
                 let meta = DocumentMeta {
                     space_kind: SpaceKind::Pages,
                     infinite_zoom: self.infinite_zoom,
+                    zoom_min_mag: NORMAL_MIN_MAG,
+                    zoom_max_mag: NORMAL_MAX_MAG,
                     default_paper: default_paper.clone(),
                     page_width_mm: *page_width_mm,
                     page_height_mm: *page_height_mm,
@@ -2355,6 +2461,16 @@ impl Core {
             false
         } else {
             meta.infinite_zoom
+        };
+        self.zoom_min_mag = if meta.space_kind == SpaceKind::Infinite && !self.infinite_zoom {
+            meta.zoom_min_mag
+        } else {
+            NORMAL_MIN_MAG
+        };
+        self.zoom_max_mag = if meta.space_kind == SpaceKind::Infinite && !self.infinite_zoom {
+            meta.zoom_max_mag
+        } else {
+            NORMAL_MAX_MAG
         };
         self.next_asset_id = meta.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.assets = meta.assets;
@@ -2900,7 +3016,19 @@ impl Core {
             {
                 return StrokeEdit::Keep;
             }
-            StrokeEdit::Replace(TileStroke::new(s.style, s.group, points.unwrap_or_else(|| s.points.clone()), offset))
+            let drawn_zoom = if s.drawn_zoom > 0.0 && k.is_finite() && k > 0.0 {
+                let scaled = (f64::from(s.drawn_zoom) / k) as f32;
+                if scaled.is_finite() && scaled > 0.0 { scaled } else { s.drawn_zoom }
+            } else {
+                s.drawn_zoom
+            };
+            StrokeEdit::Replace(TileStroke::new(
+                s.style,
+                s.group,
+                points.unwrap_or_else(|| s.points.clone()),
+                offset,
+                drawn_zoom,
+            ))
         });
         let wrapped = changes.into_iter().map(|c| (pid, c)).collect();
         self.record_strokes(wrapped);
@@ -3021,7 +3149,7 @@ impl Core {
                 .iter()
                 .map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom })
                 .collect();
-            let change = scene.insert(&anchor, clip.style, group, points);
+            let change = scene.insert(&anchor, clip.style, group, zoom, points);
             sel.push(change.tile_index());
             changes.push((pid, change));
         }
@@ -3059,7 +3187,7 @@ impl Core {
             } else {
                 s.points.clone()
             };
-            StrokeEdit::Replace(TileStroke::new(style, s.group, points, s.offset))
+            StrokeEdit::Replace(TileStroke::new(style, s.group, points, s.offset, s.drawn_zoom))
         });
         if changes.is_empty() {
             return;
@@ -3142,6 +3270,10 @@ pub fn image_asset_bytes(asset_id: u32) -> Option<Vec<u8>> { core().lock().unwra
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_infinite_zoom(enable: bool) -> Option<String> { core().lock().unwrap().set_infinite_zoom(enable) }
 #[flutter_rust_bridge::frb(sync)]
+pub fn set_zoom_bounds(min_mag: f64, max_mag: f64) -> Option<String> {
+    core().lock().unwrap().set_zoom_bounds(min_mag, max_mag)
+}
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_paper(spec: PaperSpecOut, all_pages: bool) -> Option<String> {
     core().lock().unwrap().set_paper(spec, all_pages)
 }
@@ -3186,6 +3318,10 @@ pub fn zoom_at(x: f64, y: f64, factor: f64) { core().lock().unwrap().zoom_at(x, 
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_step(factor: f64) -> bool { core().lock().unwrap().zoom_step(factor) }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_zoom_log10(target_log10: f64, keep_history: bool) -> bool {
+    core().lock().unwrap().set_zoom_log10(target_log10, keep_history)
+}
 #[flutter_rust_bridge::frb(sync)]
 pub fn home() { core().lock().unwrap().home(); }
 #[flutter_rust_bridge::frb(sync)]
@@ -4930,6 +5066,8 @@ mod pages_paper_tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
@@ -4984,6 +5122,8 @@ mod pages_paper_tests {
             page_width_mm: 594.0,
             page_height_mm: 841.0,
             infinite_zoom: false,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
@@ -4997,6 +5137,8 @@ mod pages_paper_tests {
             page_width_mm: 2000.0,
             page_height_mm: 2000.0,
             infinite_zoom: false,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
@@ -5021,6 +5163,8 @@ mod pages_paper_tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: false,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
@@ -5163,15 +5307,151 @@ mod pages_paper_tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: false,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
         });
         assert!(open_core.set_infinite_zoom(true).is_none());
         let open = open_core.zoom_gauge();
-        assert_eq!(open.min_log10, None);
-        assert_eq!(open.max_log10, None);
+        assert_eq!(open.min_log10, Some(NORMAL_MIN_MAG.log10()));
+        assert_eq!(open.max_log10, Some(NORMAL_MAX_MAG.log10()));
         assert!(!open.at_min);
+    }
+
+    #[test]
+    fn infinite_zoom_gauge_tracks_drawn_elements_and_shrinks_on_delete() {
+        let mut core = Core::default();
+        core.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: true,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        core.frame(1000.0, 800.0, 16_667);
+
+        let empty = core.zoom_gauge();
+        assert_eq!(empty.min_log10, Some(NORMAL_MIN_MAG.log10()));
+        assert_eq!(empty.max_log10, Some(NORMAL_MAX_MAG.log10()));
+        assert!(!empty.at_min);
+
+        stroke_points(&mut core, 1, &[[460.0, 400.0], [540.0, 400.0]]);
+        assert!(core.set_zoom_log10(4.0_f64.log10(), true));
+        stroke_points(&mut core, 2, &[[460.0, 400.0], [540.0, 400.0]]);
+        let two = core.zoom_gauge();
+        assert!((two.min_log10.unwrap() - 0.0).abs() < 1e-4, "min {two:?}");
+        assert!((two.max_log10.unwrap() - 4.0_f64.log10()).abs() < 1e-4, "max {two:?}");
+
+        assert!(core.set_zoom_log10(500.0_f64.log10(), true));
+        assert!((core.zoom_gauge().max_log10.unwrap() - 4.0_f64.log10()).abs() < 1e-4);
+
+        stroke_points(&mut core, 3, &[[460.0, 400.0], [540.0, 400.0]]);
+        let after_deep = core.zoom_gauge();
+        assert!((after_deep.max_log10.unwrap() - 500.0_f64.log10()).abs() < 1e-4);
+
+        assert!(core.set_zoom_log10(0.01_f64.log10(), true));
+        stroke_points(&mut core, 4, &[[460.0, 400.0], [540.0, 400.0]]);
+        let after_wide = core.zoom_gauge();
+        assert!((after_wide.min_log10.unwrap() - (-2.0)).abs() < 1e-4);
+
+        assert!(core.set_zoom_log10(5000.0_f64.log10(), false));
+        let scrolled_away = core.zoom_gauge();
+        assert!((scrolled_away.min_log10.unwrap() - (-2.0)).abs() < 1e-4);
+        assert!((scrolled_away.max_log10.unwrap() - 500.0_f64.log10()).abs() < 1e-4);
+        assert!(!scrolled_away.at_min);
+
+        core.undo();
+        assert!((core.zoom_gauge().min_log10.unwrap() - 0.0).abs() < 1e-4);
+        assert!((core.zoom_gauge().max_log10.unwrap() - 500.0_f64.log10()).abs() < 1e-4);
+
+        core.undo();
+        assert!((core.zoom_gauge().max_log10.unwrap() - 4.0_f64.log10()).abs() < 1e-4);
+
+        core.undo();
+        core.undo();
+        let back_empty = core.zoom_gauge();
+        assert_eq!(back_empty.min_log10, Some(NORMAL_MIN_MAG.log10()));
+        assert_eq!(back_empty.max_log10, Some(NORMAL_MAX_MAG.log10()));
+    }
+
+    #[test]
+    fn limited_zoom_bounds_persist_and_keep_absolute_wheel_range() {
+        let mut core = Core::default();
+        core.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            zoom_min_mag: Some(0.5),
+            zoom_max_mag: Some(4.0),
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        core.frame(1000.0, 800.0, 16_667);
+
+        let g1 = core.zoom_gauge();
+        assert!((g1.min_log10.unwrap() - 0.5_f64.log10()).abs() < 1e-9);
+        assert!((g1.max_log10.unwrap() - 4.0_f64.log10()).abs() < 1e-9);
+
+        assert!(core.set_zoom_bounds(0.05, 4.0).is_some());
+        assert!(core.set_zoom_bounds(0.5, 20.0).is_some());
+        assert!(core.set_zoom_bounds(4.0, 0.5).is_some());
+        assert!(core.set_zoom_bounds(2.0, 2.0).is_some());
+
+        core.zoom_at(500.0, 400.0, 0.5);
+        assert!(!core.zoom_gauge().at_min, "narrowed gauge min 1/2x must not set at_min");
+
+        core.zoom_at(500.0, 400.0, 0.01);
+        let at_abs_min = core.zoom_gauge();
+        assert!((at_abs_min.current_log10 - NORMAL_MIN_MAG.log10()).abs() < 1e-6);
+        assert!((at_abs_min.min_log10.unwrap() - 0.5_f64.log10()).abs() < 1e-9);
+        assert!(at_abs_min.at_min);
+
+        assert!(core.set_zoom_bounds(0.25, 8.0).is_none());
+        let saved = core.save_document(&[31_u8; 16]).unwrap();
+        let mut reopened = Core::default();
+        reopened.open_document(&saved).unwrap();
+        let info = reopened.canvas_space_info();
+        assert!((info.zoom_min_mag - 0.25).abs() < 1e-9);
+        assert!((info.zoom_max_mag - 8.0).abs() < 1e-9);
+        let rg = reopened.zoom_gauge();
+        assert!((rg.min_log10.unwrap() - 0.25_f64.log10()).abs() < 1e-9);
+        assert!((rg.max_log10.unwrap() - 8.0_f64.log10()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_zoom_log10_handles_extreme_ranges_without_camera_drift() {
+        let mut core = Core::default();
+        core.new_configured_canvas(NewCanvasConfig {
+            space_kind: SpaceKind::Infinite,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: true,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
+            default_paper: PaperSpecOut::default(),
+            cover: CoverSpecOut::none(),
+            assets: Vec::new(),
+        });
+        core.frame(1000.0, 800.0, 16_667);
+        assert!(core.set_zoom_log10(40.0, false));
+        core.pan(-123.5, 47.25);
+        let anchor_pos = core.camera.pos.clone();
+
+        assert!(core.set_zoom_log10(-20.0, true));
+        assert!((core.magnification_log10() - (-20.0)).abs() < 1e-4);
+        assert!(core.can_view_back());
+
+        assert!(core.set_zoom_log10(40.0, false));
+        assert!((core.magnification_log10() - 40.0).abs() < 1e-4);
+        assert_eq!(core.camera.pos.relative_to(&anchor_pos, 0, 1.0), [0.0, 0.0]);
     }
 
     #[test]
@@ -5300,6 +5580,8 @@ mod pages_paper_tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: true,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut::default(),
             cover: CoverSpecOut::none(),
             assets: Vec::new(),
@@ -5380,6 +5662,8 @@ mod pages_paper_tests {
             page_width_mm: 210.0,
             page_height_mm: 297.0,
             infinite_zoom: true,
+            zoom_min_mag: None,
+            zoom_max_mag: None,
             default_paper: PaperSpecOut {
                 pattern: PaperPattern::Dotted,
                 spacing_mm: 10.0,

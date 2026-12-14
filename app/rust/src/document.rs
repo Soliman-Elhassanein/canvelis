@@ -22,15 +22,19 @@ pub(crate) struct DocumentStroke {
     pub(crate) style: StrokeStyle,
     pub(crate) group: u32,
     pub(crate) offset: [f32; 2],
+    pub(crate) drawn_zoom: f32,
     pub(crate) points: Arc<[Point]>,
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
 /// Version 2 adds each stroke's brush, color and group; version 3 appends saved bookmarks;
 /// version 4 adds space mode, immutable page dimensions, per-page papers and tiles, covers,
-/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets.
+/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets;
+/// version 5 stores each stroke's drawn zoom and configured limited-zoom range.
 /// Version 1 strokes open as the default pen, each in its own group.
-pub(crate) const FORMAT_VERSION: u16 = 4;
+pub(crate) const FORMAT_VERSION: u16 = 5;
+pub(crate) const NORMAL_MIN_MAG: f64 = 0.10;
+pub(crate) const NORMAL_MAX_MAG: f64 = 16.0;
 pub(crate) const PX_PER_MM: f64 = 96.0 / 25.4;
 pub(crate) const PAGE_GAP_PX: f64 = 36.0;
 pub(crate) const MIN_PAGE_MM: f64 = 50.0;
@@ -154,6 +158,8 @@ pub(crate) struct DocumentPage {
 pub(crate) struct DocumentMeta {
     pub(crate) space_kind: SpaceKind,
     pub(crate) infinite_zoom: bool,
+    pub(crate) zoom_min_mag: f64,
+    pub(crate) zoom_max_mag: f64,
     pub(crate) default_paper: PaperSpecOut,
     pub(crate) page_width_mm: f64,
     pub(crate) page_height_mm: f64,
@@ -167,6 +173,8 @@ impl DocumentMeta {
         Self {
             space_kind: SpaceKind::Infinite,
             infinite_zoom: true,
+            zoom_min_mag: NORMAL_MIN_MAG,
+            zoom_max_mag: NORMAL_MAX_MAG,
             default_paper: PaperSpecOut::default(),
             page_width_mm: 210.0,
             page_height_mm: 297.0,
@@ -175,6 +183,21 @@ impl DocumentMeta {
             pages: Vec::new(),
         }
     }
+}
+
+pub(crate) fn sanitize_zoom_bounds(min_mag: f64, max_mag: f64) -> Result<(f64, f64), String> {
+    if !min_mag.is_finite() || !max_mag.is_finite() {
+        return Err("Zoom limits must be numbers.".to_string());
+    }
+    if min_mag < NORMAL_MIN_MAG - 1e-9 || max_mag > NORMAL_MAX_MAG + 1e-9 {
+        return Err("Zoom limits must stay inside 1/10× to 16×.".to_string());
+    }
+    let min = min_mag.clamp(NORMAL_MIN_MAG, NORMAL_MAX_MAG);
+    let max = max_mag.clamp(NORMAL_MIN_MAG, NORMAL_MAX_MAG);
+    if min >= max - 1e-6 {
+        return Err("Min zoom must be smaller than Max zoom.".to_string());
+    }
+    Ok((min, max))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -398,14 +421,17 @@ impl Writer {
         self.f32(pos.offset[1]);
     }
 
-    fn tiles(&mut self, tiles: &[DocumentTile]) -> Result<(), String> {
+    fn tiles(&mut self, tiles: &[DocumentTile], version: u16) -> Result<(), String> {
         self.u32(tiles.len() as u32);
         for tile in tiles {
             self.pos(&tile.origin);
             self.u32(tile.strokes.len() as u32);
-            for DocumentStroke { style, group, offset, points } in &tile.strokes {
+            for DocumentStroke { style, group, offset, drawn_zoom, points } in &tile.strokes {
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
+                }
+                if !drawn_zoom.is_finite() || *drawn_zoom < 0.0 {
+                    return Err("a stroke zoom is not usable".to_string());
                 }
                 self.u8(match style.kind {
                     BrushKind::Pen => 0,
@@ -420,6 +446,9 @@ impl Writer {
                     self.f32(point.x);
                     self.f32(point.y);
                     self.f32(point.width);
+                }
+                if version >= 5 {
+                    self.f32(*drawn_zoom);
                 }
             }
         }
@@ -579,7 +608,12 @@ impl Reader<'_> {
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
                 }
-                strokes.push(DocumentStroke { style, group, offset, points: self.points()? });
+                let points = self.points()?;
+                let drawn_zoom = if version >= 5 { self.f32()? } else { 0.0 };
+                if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
+                    return Err("a stroke zoom is not usable".to_string());
+                }
+                strokes.push(DocumentStroke { style, group, offset, drawn_zoom, points });
             }
             tiles.push(DocumentTile { origin, strokes });
         }
@@ -643,6 +677,7 @@ pub(crate) fn serialize(
         return Err(format!("too many images ({})", meta.assets.len()));
     }
     validate_page_dims(meta.page_width_mm, meta.page_height_mm)?;
+    let (zoom_min_mag, zoom_max_mag) = sanitize_zoom_bounds(meta.zoom_min_mag, meta.zoom_max_mag)?;
     let mut asset_ids = HashSet::with_capacity(meta.assets.len());
     let mut total_asset_bytes = 0_usize;
     for asset in &meta.assets {
@@ -681,7 +716,7 @@ pub(crate) fn serialize(
     writer.pos(&camera.pos);
     writer.i64(camera.view_level);
     writer.f64(camera.zoom);
-    writer.tiles(tiles)?;
+    writer.tiles(tiles, FORMAT_VERSION)?;
     writer.u32(bookmarks.len() as u32);
     for bookmark in bookmarks {
         let name_bytes = bookmark.name.as_bytes();
@@ -724,9 +759,11 @@ pub(crate) fn serialize(
             writer.f64(page.width_mm);
             writer.f64(page.height_mm);
             writer.paper(&page.paper);
-            writer.tiles(&page.tiles)?;
+            writer.tiles(&page.tiles, FORMAT_VERSION)?;
         }
     }
+    writer.f64(zoom_min_mag);
+    writer.f64(zoom_max_mag);
     Ok(writer.bytes)
 }
 
@@ -871,9 +908,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
                 let page_tiles = reader.tiles(version, &mut next_group)?;
                 pages.push(DocumentPage { id, width_mm, height_mm, paper, tiles: page_tiles });
             }
+            let (zoom_min_mag, zoom_max_mag) = if version >= 5 {
+                sanitize_zoom_bounds(reader.f64()?, reader.f64()?)?
+            } else {
+                (NORMAL_MIN_MAG, NORMAL_MAX_MAG)
+            };
             DocumentMeta {
                 space_kind,
                 infinite_zoom,
+                zoom_min_mag,
+                zoom_max_mag,
                 default_paper,
                 page_width_mm,
                 page_height_mm,
@@ -882,9 +926,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
                 pages,
             }
         } else {
+            let (zoom_min_mag, zoom_max_mag) = if version >= 5 {
+                sanitize_zoom_bounds(reader.f64()?, reader.f64()?)?
+            } else {
+                (NORMAL_MIN_MAG, NORMAL_MAX_MAG)
+            };
             DocumentMeta {
                 space_kind,
                 infinite_zoom,
+                zoom_min_mag,
+                zoom_max_mag,
                 default_paper,
                 page_width_mm: 210.0,
                 page_height_mm: 297.0,
@@ -922,9 +973,10 @@ mod tests {
                     style: StrokeStyle::DEFAULT_PEN,
                     group: 7,
                     offset: [0.25, -0.5],
+                    drawn_zoom: 1.0,
                     points: points.clone(),
                 },
-                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], points },
+                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
             ],
         }];
         (tiles, Camera::default())
@@ -963,6 +1015,8 @@ mod tests {
         let meta = DocumentMeta {
             space_kind: SpaceKind::Pages,
             infinite_zoom: false,
+            zoom_min_mag: NORMAL_MIN_MAG,
+            zoom_max_mag: NORMAL_MAX_MAG,
             default_paper: custom_pattern.clone(),
             page_width_mm: 210.0,
             page_height_mm: 297.0,
@@ -1087,7 +1141,7 @@ mod tests {
         writer.pos(&camera.pos);
         writer.i64(camera.view_level);
         writer.f64(camera.zoom);
-        writer.tiles(tiles).unwrap();
+        writer.tiles(tiles, 2).unwrap();
         writer.bytes
     }
 
@@ -1511,5 +1565,50 @@ mod tests {
         let mut zero_pages = base_meta.clone();
         zero_pages.pages.clear();
         assert!(serialize(&[], &camera, &id, &bookmarks, &zero_pages).is_err());
+    }
+
+    #[test]
+    fn v5_zoom_bounds_and_v4_backwards_compatibility() {
+        let (mut tiles, camera) = sample();
+        tiles[0].strokes[0].drawn_zoom = 1.0;
+        tiles[0].strokes[1].drawn_zoom = 2.0;
+        let mut meta = DocumentMeta::infinite_default();
+        meta.infinite_zoom = false;
+        meta.zoom_min_mag = 0.5;
+        meta.zoom_max_mag = 4.0;
+        let id = [19_u8; ID_BYTES];
+
+        let bytes = serialize(&tiles, &camera, &id, &[], &meta).unwrap();
+        let parsed = parse(&bytes).unwrap();
+        assert_eq!(parsed.meta.zoom_min_mag, 0.5);
+        assert_eq!(parsed.meta.zoom_max_mag, 4.0);
+        assert_eq!(parsed.tiles[0].strokes[0].drawn_zoom, 1.0);
+        assert_eq!(parsed.tiles[0].strokes[1].drawn_zoom, 2.0);
+
+        for (bad_min, bad_max) in [(0.05, 4.0), (0.5, 20.0), (4.0, 2.0), (2.0, 2.0), (f64::NAN, 4.0)] {
+            let mut bad_meta = meta.clone();
+            bad_meta.zoom_min_mag = bad_min;
+            bad_meta.zoom_max_mag = bad_max;
+            assert!(serialize(&tiles, &camera, &id, &[], &bad_meta).is_err());
+        }
+
+        // Real v4 bytes without stroke drawn_zoom or trailing zoom bounds still decode cleanly.
+        let mut v4_writer = Writer { bytes: Vec::new() };
+        v4_writer.bytes.extend_from_slice(&MAGIC);
+        v4_writer.u16(4);
+        v4_writer.bytes.extend_from_slice(&id);
+        v4_writer.pos(&camera.pos);
+        v4_writer.i64(camera.view_level);
+        v4_writer.f64(camera.zoom);
+        v4_writer.tiles(&tiles, 4).unwrap();
+        v4_writer.u32(0);
+        v4_writer.u8(0);
+        v4_writer.bool(false);
+        v4_writer.paper(&meta.default_paper);
+        v4_writer.u32(0);
+        let parsed_v4 = parse(&v4_writer.bytes).unwrap();
+        assert_eq!(parsed_v4.meta.zoom_min_mag, NORMAL_MIN_MAG);
+        assert_eq!(parsed_v4.meta.zoom_max_mag, NORMAL_MAX_MAG);
+        assert_eq!(parsed_v4.tiles[0].strokes[0].drawn_zoom, 0.0);
     }
 }

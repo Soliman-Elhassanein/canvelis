@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 949299621;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1141351016;
 
 // Section: executor
 
@@ -2511,6 +2511,71 @@ fn wire__crate__api__set_tool_impl(
         },
     )
 }
+fn wire__crate__api__set_zoom_bounds_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_zoom_bounds",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_min_mag = <f64>::sse_decode(&mut deserializer);
+            let api_max_mag = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::set_zoom_bounds(api_min_mag, api_max_mag))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__set_zoom_log10_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_zoom_log10",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_target_log10 = <f64>::sse_decode(&mut deserializer);
+            let api_keep_history = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::set_zoom_log10(
+                    api_target_log10,
+                    api_keep_history,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__undo_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2904,6 +2969,8 @@ impl SseDecode for crate::api::CanvasSpaceInfo {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_spaceKind = <crate::api::SpaceKind>::sse_decode(deserializer);
         let mut var_infiniteZoom = <bool>::sse_decode(deserializer);
+        let mut var_zoomMinMag = <f64>::sse_decode(deserializer);
+        let mut var_zoomMaxMag = <f64>::sse_decode(deserializer);
         let mut var_pageWidthMm = <f64>::sse_decode(deserializer);
         let mut var_pageHeightMm = <f64>::sse_decode(deserializer);
         let mut var_pageCount = <u32>::sse_decode(deserializer);
@@ -2913,6 +2980,8 @@ impl SseDecode for crate::api::CanvasSpaceInfo {
         return crate::api::CanvasSpaceInfo {
             space_kind: var_spaceKind,
             infinite_zoom: var_infiniteZoom,
+            zoom_min_mag: var_zoomMinMag,
+            zoom_max_mag: var_zoomMaxMag,
             page_width_mm: var_pageWidthMm,
             page_height_mm: var_pageHeightMm,
             page_count: var_pageCount,
@@ -3685,6 +3754,8 @@ impl SseDecode for crate::api::NewCanvasConfig {
         let mut var_pageWidthMm = <f64>::sse_decode(deserializer);
         let mut var_pageHeightMm = <f64>::sse_decode(deserializer);
         let mut var_infiniteZoom = <bool>::sse_decode(deserializer);
+        let mut var_zoomMinMag = <Option<f64>>::sse_decode(deserializer);
+        let mut var_zoomMaxMag = <Option<f64>>::sse_decode(deserializer);
         let mut var_defaultPaper = <crate::api::PaperSpecOut>::sse_decode(deserializer);
         let mut var_cover = <crate::api::CoverSpecOut>::sse_decode(deserializer);
         let mut var_assets = <Vec<crate::api::ImageAssetIn>>::sse_decode(deserializer);
@@ -3693,6 +3764,8 @@ impl SseDecode for crate::api::NewCanvasConfig {
             page_width_mm: var_pageWidthMm,
             page_height_mm: var_pageHeightMm,
             infinite_zoom: var_infiniteZoom,
+            zoom_min_mag: var_zoomMinMag,
+            zoom_max_mag: var_zoomMaxMag,
             default_paper: var_defaultPaper,
             cover: var_cover,
             assets: var_assets,
@@ -4316,7 +4389,7 @@ fn pde_ffi_dispatcher_primary_impl(
         58 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         65 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4387,15 +4460,17 @@ fn pde_ffi_dispatcher_sync_impl(
         73 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
         74 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
         75 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__set_zoom_bounds_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4465,6 +4540,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CanvasSpaceInfo {
         [
             self.space_kind.into_into_dart().into_dart(),
             self.infinite_zoom.into_into_dart().into_dart(),
+            self.zoom_min_mag.into_into_dart().into_dart(),
+            self.zoom_max_mag.into_into_dart().into_dart(),
             self.page_width_mm.into_into_dart().into_dart(),
             self.page_height_mm.into_into_dart().into_dart(),
             self.page_count.into_into_dart().into_dart(),
@@ -5018,6 +5095,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::NewCanvasConfig {
             self.page_width_mm.into_into_dart().into_dart(),
             self.page_height_mm.into_into_dart().into_dart(),
             self.infinite_zoom.into_into_dart().into_dart(),
+            self.zoom_min_mag.into_into_dart().into_dart(),
+            self.zoom_max_mag.into_into_dart().into_dart(),
             self.default_paper.into_into_dart().into_dart(),
             self.cover.into_into_dart().into_dart(),
             self.assets.into_into_dart().into_dart(),
@@ -5506,6 +5585,8 @@ impl SseEncode for crate::api::CanvasSpaceInfo {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::SpaceKind>::sse_encode(self.space_kind, serializer);
         <bool>::sse_encode(self.infinite_zoom, serializer);
+        <f64>::sse_encode(self.zoom_min_mag, serializer);
+        <f64>::sse_encode(self.zoom_max_mag, serializer);
         <f64>::sse_encode(self.page_width_mm, serializer);
         <f64>::sse_encode(self.page_height_mm, serializer);
         <u32>::sse_encode(self.page_count, serializer);
@@ -6101,6 +6182,8 @@ impl SseEncode for crate::api::NewCanvasConfig {
         <f64>::sse_encode(self.page_width_mm, serializer);
         <f64>::sse_encode(self.page_height_mm, serializer);
         <bool>::sse_encode(self.infinite_zoom, serializer);
+        <Option<f64>>::sse_encode(self.zoom_min_mag, serializer);
+        <Option<f64>>::sse_encode(self.zoom_max_mag, serializer);
         <crate::api::PaperSpecOut>::sse_encode(self.default_paper, serializer);
         <crate::api::CoverSpecOut>::sse_encode(self.cover, serializer);
         <Vec<crate::api::ImageAssetIn>>::sse_encode(self.assets, serializer);

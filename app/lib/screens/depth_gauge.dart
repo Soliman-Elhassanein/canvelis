@@ -29,6 +29,7 @@ class DepthGauge extends StatelessWidget {
     required this.onAddBookmark,
     required this.onToggleMinimap,
     required this.onAction,
+    this.onZoomToLog10,
     this.labelsOnLeft = true,
   });
 
@@ -49,6 +50,7 @@ class DepthGauge extends StatelessWidget {
   final VoidCallback onAddBookmark;
   final VoidCallback onToggleMinimap;
   final ValueChanged<GaugeAction> onAction;
+  final void Function(double log10, {required bool recordHistory})? onZoomToLog10;
 
   /// Labels and the marker sit on the canvas side: left of a right-edge gauge, right of a left one.
   final bool labelsOnLeft;
@@ -79,6 +81,32 @@ class DepthGauge extends StatelessWidget {
     if (lo != null && hi != null) return (lo, hi);
     final values = [g.currentLog10, ...g.bookmarkLog10];
     return (math.min(-1.0, values.reduce(math.min)), math.max(math.log(16) / math.ln10, values.reduce(math.max)) + 1);
+  }
+
+  /// Labeled ticks evenly distributed inside `[lo, hi]`, up to [maxTicks] (clamped to 2..7).
+  static List<double> displayTicks(double lo, double hi, {int maxTicks = 7}) {
+    final limit = maxTicks.clamp(2, 7);
+    final base = ticks(lo, hi, maxTicks: limit);
+    if (!lo.isFinite || !hi.isFinite || hi <= lo + 1e-9 || lo < -2.5 || hi > 3.0) {
+      return base;
+    }
+    final span = hi - lo;
+    final hasLo = (base.first - lo).abs() <= 1e-4;
+    final hasHi = (base.last - hi).abs() <= 1e-4;
+    if (hasLo && hasHi && base.length <= limit) return base;
+    final keep = base
+        .where((v) => (v - lo).abs() > span * 0.14 && (hi - v).abs() > span * 0.14)
+        .toList();
+    final interiorLimit = math.max(0, limit - 2);
+    if (keep.length > interiorLimit) {
+      if (interiorLimit == 0) return [lo, hi];
+      final step = keep.length / interiorLimit;
+      final sampled = <double>[
+        for (var k = 0; k < interiorLimit; k++) keep[((k + 0.5) * step).floor()],
+      ];
+      return [lo, ...sampled, hi];
+    }
+    return [lo, ...keep, hi];
   }
 
   /// Labeled ticks evenly distributed inside `[lo, hi]`, up to [maxTicks] (clamped to 2..7).
@@ -242,7 +270,15 @@ class DepthGauge extends StatelessWidget {
     );
   }
 
-  Widget _marker(BuildContext context, double y, Widget child, {Key? key, VoidCallback? onTap, String? semanticLabel}) {
+  Widget _marker(
+    BuildContext context,
+    double y,
+    Widget child, {
+    Key? key,
+    VoidCallback? onTap,
+    bool outlined = false,
+    String? semanticLabel,
+  }) {
     final t = BrandTokens.of(context);
     return Positioned(
       top: y - 24,
@@ -264,12 +300,13 @@ class DepthGauge extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: t.penTip,
+              color: outlined ? t.surface : t.penTip,
               borderRadius: BorderRadius.circular(15),
+              border: outlined ? Border.all(color: t.penTip, width: 2) : null,
               boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 2))],
             ),
             child: DefaultTextStyle(
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.onPenTip),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: outlined ? t.penTip : t.onPenTip),
               child: child,
             ),
           ),
@@ -278,49 +315,25 @@ class DepthGauge extends StatelessWidget {
     );
   }
 
-  Widget _zoomScale(BuildContext context, double h) {
-    final t = BrandTokens.of(context);
-    final (lo, hi) = range(gauge);
-    final span = hi - lo;
-    double y(double v) => span <= 1e-9 ? h / 2 : (hi - v.clamp(lo, hi)) / span * h;
-    final maxTicks = math.max(2, math.min(7, (h / 28).floor()));
-    return Stack(clipBehavior: Clip.none, children: [
-      for (final v in ticks(lo, hi, maxTicks: maxTicks)) ...[
-        Positioned(
-          top: y(v) - 0.5,
-          right: 12,
-          width: 12,
-          height: 1,
-          child: ColoredBox(color: t.graphite.withValues(alpha: 0.6)),
-        ),
-        _label(context, y(v), ZoomLabel(tickLabel(v))),
-      ],
-      for (var i = 0; i < gauge.bookmarkLog10.length; i++)
-        Positioned(
-          top: y(gauge.bookmarkLog10[i]) - 12,
-          left: 0,
-          width: 30,
-          height: 24,
-          child: Tooltip(
-            message: i < bookmarkNames.length ? bookmarkNames[i] : 'Bookmark',
-            child: Semantics(
-              container: true,
-              button: true,
-              label: 'Jump to bookmark ${i < bookmarkNames.length ? bookmarkNames[i] : i + 1}',
-              excludeSemantics: true,
-              child: GestureDetector(
-                key: ValueKey('gauge-flag-$i'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onJumpBookmark(i),
-                child: CustomPaint(painter: _FlagPainter(t.ink)),
-              ),
-            ),
-          ),
-        ),
-      _marker(context, y(gauge.currentLog10), ZoomLabel(readout),
-        semanticLabel: 'Zoom $readout'),
-    ]);
-  }
+  Widget _zoomScale(BuildContext context, double h) => _ZoomScaleTrack(
+    height: h,
+    gauge: gauge,
+    readout: readout,
+    bookmarkNames: bookmarkNames,
+    zoomLocked: zoomLocked,
+    labelsOnLeft: labelsOnLeft,
+    onJumpBookmark: onJumpBookmark,
+    onZoomToLog10: onZoomToLog10,
+    buildLabel: (y, child) => _label(context, y, child),
+    buildMarker: (y, child, {required bool outlined, required String semanticLabel}) => _marker(
+      context,
+      y,
+      child,
+      key: const ValueKey('zoom-indicator-pill'),
+      outlined: outlined,
+      semanticLabel: semanticLabel,
+    ),
+  );
 
   Widget _pageScale(BuildContext context, double h, int count) {
     final t = BrandTokens.of(context);
@@ -389,4 +402,141 @@ class _FlagPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FlagPainter old) => old.color != color;
+}
+
+class _ZoomScaleTrack extends StatefulWidget {
+  const _ZoomScaleTrack({
+    required this.height,
+    required this.gauge,
+    required this.readout,
+    required this.bookmarkNames,
+    required this.zoomLocked,
+    required this.labelsOnLeft,
+    required this.onJumpBookmark,
+    required this.onZoomToLog10,
+    required this.buildLabel,
+    required this.buildMarker,
+  });
+
+  final double height;
+  final core.ZoomGaugeOut gauge;
+  final String readout;
+  final List<String> bookmarkNames;
+  final bool zoomLocked;
+  final bool labelsOnLeft;
+  final ValueChanged<int> onJumpBookmark;
+  final void Function(double log10, {required bool recordHistory})? onZoomToLog10;
+  final Widget Function(double y, Widget child) buildLabel;
+  final Widget Function(double y, Widget child, {required bool outlined, required String semanticLabel}) buildMarker;
+
+  @override
+  State<_ZoomScaleTrack> createState() => _ZoomScaleTrackState();
+}
+
+class _ZoomScaleTrackState extends State<_ZoomScaleTrack> {
+  bool _recordedDragHistory = false;
+
+  void _zoomAt(double dy, {required bool isTap}) {
+    final cb = widget.onZoomToLog10;
+    if (cb == null || widget.zoomLocked || widget.height <= 1e-6) return;
+    final (lo, hi) = DepthGauge.range(widget.gauge);
+    final span = hi - lo;
+    if (span <= 1e-9 || !lo.isFinite || !hi.isFinite) return;
+    final frac = (dy / widget.height).clamp(0.0, 1.0);
+    final target = (hi - frac * span).clamp(lo, hi);
+    final recordHistory = isTap || !_recordedDragHistory;
+    if (!isTap && (target - widget.gauge.currentLog10).abs() > 1e-6) {
+      _recordedDragHistory = true;
+    }
+    cb(target, recordHistory: recordHistory);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final h = widget.height;
+    final (lo, hi) = DepthGauge.range(widget.gauge);
+    final span = hi - lo;
+    double y(double v) => span <= 1e-9 ? h / 2 : (hi - v.clamp(lo, hi)) / span * h;
+    final maxTicks = math.max(2, math.min(7, (h / 28).floor()));
+    final canScrub = !widget.zoomLocked && widget.onZoomToLog10 != null && span > 1e-9;
+
+    final above = widget.gauge.currentLog10 > hi + 1e-4;
+    final below = widget.gauge.currentLog10 < lo - 1e-4;
+    final markerPrefix = above ? '▲ ' : below ? '▼ ' : '';
+    final markerSemantic = above
+        ? 'Zoom ${widget.readout}, above gauge range'
+        : below
+            ? 'Zoom ${widget.readout}, below gauge range'
+            : 'Zoom ${widget.readout}';
+
+    final content = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        for (final v in DepthGauge.displayTicks(lo, hi, maxTicks: maxTicks)) ...[
+          Positioned(
+            top: y(v) - 0.5,
+            right: 12,
+            width: 12,
+            height: 1,
+            child: ColoredBox(color: t.graphite.withValues(alpha: 0.6)),
+          ),
+          widget.buildLabel(y(v), ZoomLabel(DepthGauge.tickLabel(v))),
+        ],
+        for (var i = 0; i < widget.gauge.bookmarkLog10.length; i++)
+          Positioned(
+            top: y(widget.gauge.bookmarkLog10[i]) - 12,
+            left: 0,
+            width: 30,
+            height: 24,
+            child: Tooltip(
+              message: i < widget.bookmarkNames.length ? widget.bookmarkNames[i] : 'Bookmark',
+              child: Semantics(
+                container: true,
+                button: true,
+                label: 'Jump to bookmark ${i < widget.bookmarkNames.length ? widget.bookmarkNames[i] : i + 1}',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  key: ValueKey('gauge-flag-$i'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => widget.onJumpBookmark(i),
+                  child: CustomPaint(painter: _FlagPainter(t.ink)),
+                ),
+              ),
+            ),
+          ),
+        widget.buildMarker(
+          y(widget.gauge.currentLog10),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (markerPrefix.isNotEmpty) Text(markerPrefix),
+              ZoomLabel(widget.readout),
+            ],
+          ),
+          outlined: above || below,
+          semanticLabel: markerSemantic,
+        ),
+      ],
+    );
+
+    if (!canScrub) return content;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeUpDown,
+      child: GestureDetector(
+        key: const ValueKey('zoom-gauge-track'),
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (d) => _zoomAt(d.localPosition.dy, isTap: true),
+        onVerticalDragStart: (d) {
+          _recordedDragHistory = false;
+          _zoomAt(d.localPosition.dy, isTap: false);
+        },
+        onVerticalDragUpdate: (d) => _zoomAt(d.localPosition.dy, isTap: false),
+        onVerticalDragEnd: (_) => _recordedDragHistory = false,
+        onVerticalDragCancel: () => _recordedDragHistory = false,
+        child: content,
+      ),
+    );
+  }
 }

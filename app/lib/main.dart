@@ -883,6 +883,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   final Map<int, ui.Image> _assetImages = {};
   final Set<int> _loadingAssets = {};
   core.SpaceKind _spaceKind = core.SpaceKind.infinite;
+  bool _infiniteZoom = false;
+  double _zoomMinMag = 0.1;
+  double _zoomMaxMag = 16.0;
   int _activePageIndex = 0;
   int _pageCount = 0;
 
@@ -905,11 +908,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _claimKeyboardFocusAfterFirstFrame();
     core.invalidateTiles();
     final spaceInfo = core.canvasSpaceInfo();
-    _spaceKind = spaceInfo.spaceKind;
-    _activePageIndex = spaceInfo.activePageIndex;
-    _pageCount = spaceInfo.pageCount;
-    _pictures.pageWidthMm = spaceInfo.pageWidthMm;
-    _pictures.pageHeightMm = spaceInfo.pageHeightMm;
+    _syncSpaceFields(spaceInfo);
     _records = widget.records ?? RunRecords();
     _ink = InkLayer(_records.nativeSamples);
     _input = CanvasInput(
@@ -1343,6 +1342,17 @@ class _CanvasScreenState extends State<CanvasScreen>
     return core.jumpToPage(index: target, fitMode: 1);
   });
 
+  void _syncSpaceFields(core.CanvasSpaceInfo info) {
+    _spaceKind = info.spaceKind;
+    _infiniteZoom = info.infiniteZoom;
+    _zoomMinMag = info.zoomMinMag;
+    _zoomMaxMag = info.zoomMaxMag;
+    _activePageIndex = info.activePageIndex;
+    _pageCount = info.pageCount;
+    _pictures.pageWidthMm = info.pageWidthMm;
+    _pictures.pageHeightMm = info.pageHeightMm;
+  }
+
   void _onSpaceMutated() {
     _pullOverscrollPx = 0.0;
     _bookmarkNames = _readBookmarkNames();
@@ -1350,12 +1360,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (mounted) {
       setState(() {
         _spaceRevision++;
-        final info = core.canvasSpaceInfo();
-        _spaceKind = info.spaceKind;
-        _activePageIndex = info.activePageIndex;
-        _pageCount = info.pageCount;
-        _pictures.pageWidthMm = info.pageWidthMm;
-        _pictures.pageHeightMm = info.pageHeightMm;
+        _syncSpaceFields(core.canvasSpaceInfo());
       });
     }
   }
@@ -1416,6 +1421,14 @@ class _CanvasScreenState extends State<CanvasScreen>
           onInkChanged: (value) {
             setState(() => _inkWanted = value);
             _syncInk();
+          },
+          showZoomRange: _spaceKind == core.SpaceKind.infinite && !_infiniteZoom,
+          zoomMinMag: _zoomMinMag,
+          zoomMaxMag: _zoomMaxMag,
+          onApplyZoomRange: (minMag, maxMag) {
+            final err = core.setZoomBounds(minMag: minMag, maxMag: maxMag);
+            if (err == null) _onSpaceMutated();
+            return err;
           },
           onExport: _openExport,
           onExportRecords: kReleaseMode ? null : () async {
@@ -1611,6 +1624,12 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _zoomFromMenu(double factor) {
     if (!_lockZoom) _runNavigation(() => core.zoomStep(factor: factor));
+  }
+
+  void _zoomFromGauge(double log10, {required bool recordHistory}) {
+    if (!_lockZoom) {
+      _runNavigation(() => core.setZoomLog10(targetLog10: log10, keepHistory: recordHistory));
+    }
   }
 
   ZoomGaugePosition _gaugePosition(ToolPosition toolbar) =>
@@ -2196,7 +2215,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   List<String> _readBookmarkNames() => [for (final b in core.bookmarks()) b.name];
 
   bool _pinchExitAllowedFor(core.ZoomGaugeOut gauge) =>
-      widget.onBack != null && !_lockZoom && gauge.minLog10 != null;
+      widget.onBack != null && !_lockZoom && !_infiniteZoom;
 
   void _trackPinchExit(double oldDistance, double newDistance) {
     final gauge = core.zoomGauge();
@@ -2847,6 +2866,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onPageMarker: _openPagesPanel,
               onAddBookmark: _addBookmark,
               onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
+              onZoomToLog10: _zoomFromGauge,
               onAction: (action) => switch (action) {
                 GaugeAction.zoomIn => _zoomFromMenu(1.5),
                 GaugeAction.zoomOut => _zoomFromMenu(1 / 1.5),

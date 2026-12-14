@@ -11,6 +11,7 @@ import 'image_import.dart';
 import 'instant_dropdown.dart';
 import 'paper_cover_controls.dart';
 import 'paper_painter.dart';
+import 'zoom_range_controls.dart';
 import '../theme/brand.dart';
 
 /// Result returned when the user finishes configuring a new canvas.
@@ -110,6 +111,12 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   late final TextEditingController _customHController = TextEditingController(
     text: widget.initialDefaults.customHeightMm.round().toString(),
   );
+  late final TextEditingController _zoomMinController = TextEditingController(
+    text: formatZoomInput(widget.initialDefaults.zoomMinMag),
+  );
+  late final TextEditingController _zoomMaxController = TextEditingController(
+    text: formatZoomInput(widget.initialDefaults.zoomMaxMag),
+  );
 
   late core.SpaceKind _spaceKind = widget.initialDefaults.spaceKind;
   late PageSizePreset _preset = widget.initialDefaults.pagePreset;
@@ -144,6 +151,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     _titleController.dispose();
     _customWController.dispose();
     _customHController.dispose();
+    _zoomMinController.dispose();
+    _zoomMaxController.dispose();
     _coverPreviewImage?.dispose();
     _paperPreviewImage?.dispose();
     super.dispose();
@@ -193,8 +202,19 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     );
   }
 
+  bool get _hasZoomRangeFields =>
+      _spaceKind == core.SpaceKind.infinite && !_infiniteZoom;
+
+  ({double? min, double? max, String? error}) get _zoomRangeValidation => _hasZoomRangeFields
+      ? validateZoomRange(_zoomMinController.text, _zoomMaxController.text)
+      : (min: kMinLimitedZoom, max: kMaxLimitedZoom, error: null);
+
   bool get _canCreate =>
-      _titleError == null && _customError == null && !_pickingCover && !_pickingPaper;
+      _titleError == null &&
+      _customError == null &&
+      _zoomRangeValidation.error == null &&
+      !_pickingCover &&
+      !_pickingPaper;
 
   void _selectPreset(PageSizePreset next) {
     setState(() {
@@ -383,11 +403,16 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     ];
 
     final effectiveCover = _spaceKind == core.SpaceKind.pages ? _cover : PaperPalette.noCover;
+    final zoomBounds = _zoomRangeValidation;
+    final zoomMinMag = _hasZoomRangeFields ? (zoomBounds.min ?? kMinLimitedZoom) : widget.initialDefaults.zoomMinMag;
+    final zoomMaxMag = _hasZoomRangeFields ? (zoomBounds.max ?? kMaxLimitedZoom) : widget.initialDefaults.zoomMaxMag;
     final config = core.NewCanvasConfig(
       spaceKind: _spaceKind,
       pageWidthMm: wMm,
       pageHeightMm: hMm,
       infiniteZoom: _spaceKind == core.SpaceKind.pages ? false : _infiniteZoom,
+      zoomMinMag: _hasZoomRangeFields ? zoomMinMag : null,
+      zoomMaxMag: _hasZoomRangeFields ? zoomMaxMag : null,
       defaultPaper: effectivePaper,
       cover: effectiveCover,
       assets: assets,
@@ -411,6 +436,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       coverDesignId: _cover.hasCover && _cover.imageAssetId == null ? _cover.builtInDesign : null,
       coverShowTitle: _cover.showTitle,
       infiniteZoom: _infiniteZoom,
+      zoomMinMag: zoomMinMag,
+      zoomMaxMag: zoomMaxMag,
     );
 
     final trimmed = _titleController.text.trim();
@@ -841,6 +868,33 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             value: _infiniteZoom,
             onChanged: (value) => setState(() => _infiniteZoom = value),
           ),
+          if (!_infiniteZoom) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Zoom gauge range',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Customize drag endpoints inside 1/10× to 16×.',
+              style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
+            ),
+            const SizedBox(height: 8),
+            ZoomRangeFields(
+              minController: _zoomMinController,
+              maxController: _zoomMaxController,
+              minFieldKey: const ValueKey('setup-zoom-min'),
+              maxFieldKey: const ValueKey('setup-zoom-max'),
+              resetButtonKey: const ValueKey('setup-zoom-reset'),
+              errorKey: const ValueKey('setup-zoom-error'),
+              errorText: _zoomRangeValidation.error,
+              onChanged: () => setState(() {}),
+              onReset: () => setState(() {
+                _zoomMinController.text = formatZoomInput(kMinLimitedZoom);
+                _zoomMaxController.text = formatZoomInput(kMaxLimitedZoom);
+              }),
+            ),
+          ],
         ],
       ],
     );
