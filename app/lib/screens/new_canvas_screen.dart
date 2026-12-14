@@ -387,7 +387,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       spaceKind: _spaceKind,
       pageWidthMm: wMm,
       pageHeightMm: hMm,
-      infiniteZoom: _infiniteZoom,
+      infiniteZoom: _spaceKind == core.SpaceKind.pages ? false : _infiniteZoom,
       defaultPaper: effectivePaper,
       cover: effectiveCover,
       assets: assets,
@@ -824,22 +824,24 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             ],
           ],
         ],
-        const SizedBox(height: 10),
-        SwitchListTile(
-          key: const ValueKey('setup-infinite-zoom-switch'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            'Infinite zoom',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
+        if (_spaceKind == core.SpaceKind.infinite) ...[
+          const SizedBox(height: 10),
+          SwitchListTile(
+            key: const ValueKey('setup-infinite-zoom-switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Infinite zoom',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
+            ),
+            subtitle: Text(
+              'Off uses 1/10× to 16× zoom. This choice is fixed after creation.',
+              style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
+            ),
+            value: _infiniteZoom,
+            onChanged: (value) => setState(() => _infiniteZoom = value),
           ),
-          subtitle: Text(
-            'Off uses 1/10× to 16× zoom. This choice is fixed after creation.',
-            style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite),
-          ),
-          value: _infiniteZoom,
-          onChanged: (value) => setState(() => _infiniteZoom = value),
-        ),
+        ],
       ],
     );
   }

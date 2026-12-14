@@ -480,6 +480,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
 
+    // Pages mode always uses limited zoom, so the Infinite zoom toggle stays hidden there.
+    expect(find.byKey(const ValueKey('setup-infinite-zoom-switch')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('setup-space-infinite')));
+    await _pumpFrames(tester);
+    expect(find.byKey(const ValueKey('setup-infinite-zoom-switch')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('setup-space-pages')));
+    await _pumpFrames(tester);
+    expect(find.byKey(const ValueKey('setup-infinite-zoom-switch')), findsNothing);
+
     await tester.enterText(find.byKey(const ValueKey('setup-title-field')), 'Studio Notes');
     await tester.tap(find.byKey(const ValueKey('setup-size-dropdown')));
     await _pumpFrames(tester);
@@ -596,6 +605,82 @@ void main() {
 
     await tester.tap(find.byTooltip('Hand'));
     await _pumpFrames(tester);
+    List<double> firstPageRect() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single.frame.pages.first.rectScreen;
+    final horizBefore = firstPageRect();
+    final handHoriz = await tester.startGesture(
+      const Offset(590, 410),
+      kind: PointerDeviceKind.mouse,
+    );
+    await handHoriz.moveBy(const Offset(240, 0));
+    await _pumpFrames(tester, 2);
+    await handHoriz.moveBy(const Offset(-480, 0));
+    await _pumpFrames(tester, 2);
+    await handHoriz.up();
+    await _pumpFrames(tester);
+    final horizAfter = firstPageRect();
+    expect((horizAfter[0] + horizAfter[2]) / 2, closeTo((horizBefore[0] + horizBefore[2]) / 2, 1.0));
+
+    // Repeated wheel zoom and zoom steps stay horizontally centered and stop at limits.
+    for (var i = 0; i < 6; i++) {
+      await tester.sendEventToBinding(const PointerScrollEvent(
+        position: Offset(960, 200),
+        scrollDelta: Offset(0, -300),
+      ));
+      await _pumpFrames(tester);
+    }
+    for (var i = 0; i < 12; i++) {
+      await tester.sendEventToBinding(const PointerScrollEvent(
+        position: Offset(180, 700),
+        scrollDelta: Offset(0, 300),
+      ));
+      await _pumpFrames(tester);
+    }
+    final zoomedOut = firstPageRect();
+    expect((zoomedOut[0] + zoomedOut[2]) / 2, closeTo(590.0, 1.0));
+    expect(core.zoomStep(factor: 0.7), isFalse);
+
+    Future<void> panEdge(Offset delta, {int steps = 6}) async {
+      final drag = await tester.startGesture(const Offset(590, 410), kind: PointerDeviceKind.mouse);
+      for (var i = 0; i < steps; i++) {
+        await drag.moveBy(delta);
+        await _pumpFrames(tester);
+      }
+      await drag.up();
+      await _pumpFrames(tester);
+    }
+
+    core.jumpToPage(index: 0, fitMode: 1);
+    await _pumpFrames(tester);
+    core.zoomStep(factor: 3.0);
+    await _pumpFrames(tester);
+    await panEdge(const Offset(400, 400));
+    final tlMid = firstPageRect();
+    await panEdge(const Offset(-400, -400));
+    final brMid = firstPageRect();
+    final midLeftMargin = tlMid[0];
+    final midTopMargin = tlMid[1];
+    final midRightMargin = 1180.0 - brMid[2];
+    final midBottomMargin = 820.0 - brMid[3];
+    expect(midLeftMargin, inInclusiveRange(10.0, 1180.0 * 0.20 + 1.0));
+    expect(midRightMargin, inInclusiveRange(10.0, 1180.0 * 0.20 + 1.0));
+    expect(midTopMargin, inInclusiveRange(10.0, 820.0 * 0.20 + 1.0));
+    expect(midBottomMargin, inInclusiveRange(10.0, 820.0 * 0.20 + 1.0));
+
+    core.zoomStep(factor: 10.0);
+    await _pumpFrames(tester);
+    await panEdge(const Offset(1200, 1200), steps: 18);
+    final tlMax = firstPageRect();
+    await panEdge(const Offset(-1200, -1200), steps: 18);
+    final brMax = firstPageRect();
+    expect(tlMax[0], inInclusiveRange(5.0, midLeftMargin - 10.0));
+    expect(1180.0 - brMax[2], inInclusiveRange(5.0, midRightMargin - 10.0));
+    expect(tlMax[1], inInclusiveRange(5.0, midTopMargin - 10.0));
+    expect(820.0 - brMax[3], inInclusiveRange(5.0, midBottomMargin - 10.0));
+
+    core.jumpToPage(index: 0, fitMode: 1);
+    await _pumpFrames(tester);
+
     double? lastPageBottom() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((paint) => paint.painter).whereType<CanvasPainter>().single.frame.lastPageBottomY;
     final beforeHand = lastPageBottom()!;
