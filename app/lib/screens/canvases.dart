@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -1069,7 +1070,14 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   void _openSheet(BuildContext tileContext, FolderEntry entry, PreviewResult? preview) {
     final box = tileContext.findRenderObject() as RenderBox?;
-    final origin = box != null && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+    final navigatorBox = Navigator.maybeOf(tileContext)?.context.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(
+              Offset.zero,
+              ancestor: navigatorBox != null && navigatorBox.hasSize ? navigatorBox : null,
+            ) &
+            box.size
+        : null;
     unawaited(_openCanvasOrShowInfo(entry, preview, origin: origin));
   }
 
@@ -1744,93 +1752,104 @@ class _SplitCreateFab extends StatelessWidget {
       elevation: 4,
       shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Tooltip(
-            message: 'New canvas',
-            child: Semantics(
-              button: true,
-              label: 'New canvas',
-              excludeSemantics: true,
-              child: InkWell(
-                onTap: disabled ? null : onQuickCreate,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 52, minWidth: 112),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.add, color: BrandTokens.of(context).onInk, size: 20),
-                        const SizedBox(width: 8),
-                        Column(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: math.max(0.0, MediaQuery.sizeOf(context).width - 32),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Tooltip(
+                message: 'New canvas',
+                child: Semantics(
+                  button: true,
+                  label: 'New canvas',
+                  excludeSemantics: true,
+                  child: InkWell(
+                    onTap: disabled ? null : onQuickCreate,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 52, minWidth: 112),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'New canvas',
-                              style: TextStyle(
-                                color: BrandTokens.of(context).onInk,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                height: 1.15,
-                              ),
-                            ),
-                            Text(
-                              summary,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: BrandTokens.of(context).onInk.withValues(alpha: 0.9),
-                                fontSize: 11,
-                                height: 1.15,
+                            Icon(Icons.add, color: BrandTokens.of(context).onInk, size: 20),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'New canvas',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: BrandTokens.of(context).onInk,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.15,
+                                    ),
+                                  ),
+                                  Text(
+                                    summary,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: BrandTokens.of(context).onInk.withValues(alpha: 0.9),
+                                      fontSize: 11,
+                                      height: 1.15,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          Container(width: 1, height: 30, color: BrandTokens.of(context).onInk.withValues(alpha: 0.28)),
-          Tooltip(
-            message: 'New canvas setup',
-            child: Semantics(
-              button: true,
-              label: 'New canvas setup',
-              excludeSemantics: true,
-              child: InkWell(
-                key: const ValueKey('new-canvas-setup-button'),
-                onTap: disabled ? null : onSetup,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 68, minHeight: 52),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Paper…',
-                          style: TextStyle(
-                            color: BrandTokens.of(context).onInk,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+            Container(width: 1, height: 30, color: BrandTokens.of(context).onInk.withValues(alpha: 0.28)),
+            Tooltip(
+              message: 'New canvas setup',
+              child: Semantics(
+                button: true,
+                label: 'New canvas setup',
+                excludeSemantics: true,
+                child: InkWell(
+                  key: const ValueKey('new-canvas-setup-button'),
+                  onTap: disabled ? null : onSetup,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 68, minHeight: 52),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Paper…',
+                            style: TextStyle(
+                              color: BrandTokens.of(context).onInk,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                        SizedBox(width: 2),
-                        Icon(Icons.chevron_right, color: BrandTokens.of(context).onInk, size: 18),
-                      ],
+                          SizedBox(width: 2),
+                          Icon(Icons.chevron_right, color: BrandTokens.of(context).onInk, size: 18),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
