@@ -24,12 +24,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_AddTicketPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicketPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_ExportSnapshotHandlePtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandlePtr;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_IntakeItemPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_SaveTargetPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr;
+
+  @protected
+  AddTicket
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    dynamic raw,
+  );
 
   @protected
   ExportSnapshotHandle
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    dynamic raw,
+  );
+
+  @protected
+  IntakeItem
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    dynamic raw,
+  );
+
+  @protected
+  SaveTarget
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    dynamic raw,
+  );
+
+  @protected
+  AddTicket
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
     dynamic raw,
   );
 
@@ -40,13 +76,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AddTicket
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    dynamic raw,
+  );
+
+  @protected
   ExportSnapshotHandle
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
     dynamic raw,
   );
 
   @protected
+  IntakeItem
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    dynamic raw,
+  );
+
+  @protected
+  SaveTarget
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  AddBudget dco_decode_add_budget(dynamic raw);
+
+  @protected
+  AddOutcome dco_decode_add_outcome(dynamic raw);
+
+  @protected
+  AddStatus dco_decode_add_status(dynamic raw);
 
   @protected
   BookmarkOut dco_decode_bookmark_out(dynamic raw);
@@ -55,10 +118,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  IntakeItem
+  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    dynamic raw,
+  );
+
+  @protected
+  AddBudget dco_decode_box_autoadd_add_budget(dynamic raw);
+
+  @protected
   CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
 
   @protected
   CoverSpecOut dco_decode_box_autoadd_cover_spec_out(dynamic raw);
+
+  @protected
+  DecodeImage dco_decode_box_autoadd_decode_image(dynamic raw);
 
   @protected
   ExportInfinitePaper dco_decode_box_autoadd_export_infinite_paper(dynamic raw);
@@ -68,6 +143,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  FloatingState dco_decode_box_autoadd_floating_state(dynamic raw);
 
   @protected
   InfinitePatternFrame dco_decode_box_autoadd_infinite_pattern_frame(
@@ -82,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut dco_decode_box_autoadd_paper_spec_out(dynamic raw);
+
+  @protected
+  (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
@@ -118,6 +199,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreateStatus dco_decode_create_status(dynamic raw);
+
+  @protected
+  DecodeImage dco_decode_decode_image(dynamic raw);
+
+  @protected
+  EmbedFrame dco_decode_embed_frame(dynamic raw);
+
+  @protected
+  EmbedListItem dco_decode_embed_list_item(dynamic raw);
+
+  @protected
+  ExportEmbed dco_decode_export_embed(dynamic raw);
 
   @protected
   ExportFormat dco_decode_export_format(dynamic raw);
@@ -162,6 +255,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileStamp dco_decode_file_stamp(dynamic raw);
 
   @protected
+  FloatingEmbedOut dco_decode_floating_embed_out(dynamic raw);
+
+  @protected
+  FloatingState dco_decode_floating_state(dynamic raw);
+
+  @protected
   FrameOut dco_decode_frame_out(dynamic raw);
 
   @protected
@@ -177,6 +276,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InfinitePatternFrame dco_decode_infinite_pattern_frame(dynamic raw);
 
   @protected
+  IntakeResult dco_decode_intake_result(dynamic raw);
+
+  @protected
+  LayerStep dco_decode_layer_step(dynamic raw);
+
+  @protected
+  List<IntakeItem>
+  dco_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    dynamic raw,
+  );
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -184,6 +295,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckResult> dco_decode_list_check_result(dynamic raw);
+
+  @protected
+  List<EmbedFrame> dco_decode_list_embed_frame(dynamic raw);
+
+  @protected
+  List<EmbedListItem> dco_decode_list_embed_list_item(dynamic raw);
+
+  @protected
+  List<ExportEmbed> dco_decode_list_export_embed(dynamic raw);
 
   @protected
   List<ExportImage> dco_decode_list_export_image(dynamic raw);
@@ -198,7 +318,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExportStroke> dco_decode_list_export_stroke(dynamic raw);
 
   @protected
+  List<FloatingEmbedOut> dco_decode_list_floating_embed_out(dynamic raw);
+
+  @protected
   List<ImageAssetIn> dco_decode_list_image_asset_in(dynamic raw);
+
+  @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<MinimapPageRect> dco_decode_list_minimap_page_rect(dynamic raw);
@@ -216,13 +342,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSummaryOut> dco_decode_list_page_summary_out(dynamic raw);
 
   @protected
+  List<PreviewEmbed> dco_decode_list_preview_embed(dynamic raw);
+
+  @protected
   List<PreviewStroke> dco_decode_list_preview_stroke(dynamic raw);
 
   @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
+  List<double> dco_decode_list_prim_f_64_loose(dynamic raw);
+
+  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
 
   @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
@@ -235,6 +370,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<(SkipReason, int)> dco_decode_list_record_skip_reason_u_32(dynamic raw);
 
   @protected
   List<StyleRun> dco_decode_list_style_run(dynamic raw);
@@ -276,7 +414,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  IntakeItem?
+  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    dynamic raw,
+  );
+
+  @protected
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
+  DecodeImage? dco_decode_opt_box_autoadd_decode_image(dynamic raw);
 
   @protected
   ExportInfinitePaper? dco_decode_opt_box_autoadd_export_infinite_paper(
@@ -290,6 +437,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FloatingState? dco_decode_opt_box_autoadd_floating_state(dynamic raw);
+
+  @protected
   InfinitePatternFrame? dco_decode_opt_box_autoadd_infinite_pattern_frame(
     dynamic raw,
   );
@@ -299,6 +449,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut? dco_decode_opt_box_autoadd_paper_spec_out(dynamic raw);
+
+  @protected
+  (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
@@ -337,10 +490,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PaperSpecOut dco_decode_paper_spec_out(dynamic raw);
 
   @protected
+  PreviewEmbed dco_decode_preview_embed(dynamic raw);
+
+  @protected
   PreviewOut dco_decode_preview_out(dynamic raw);
 
   @protected
   PreviewStroke dco_decode_preview_stroke(dynamic raw);
+
+  @protected
+  (double, double) dco_decode_record_f_64_f_64(dynamic raw);
+
+  @protected
+  (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
 
   @protected
   RenameFileOut dco_decode_rename_file_out(dynamic raw);
@@ -362,6 +524,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SelectionOut dco_decode_selection_out(dynamic raw);
+
+  @protected
+  SkipReason dco_decode_skip_reason(dynamic raw);
 
   @protected
   SpaceKind dco_decode_space_kind(dynamic raw);
@@ -397,8 +562,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ZoomGaugeOut dco_decode_zoom_gauge_out(dynamic raw);
 
   @protected
+  AddTicket
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExportSnapshotHandle
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IntakeItem
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SaveTarget
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AddTicket
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
     SseDeserializer deserializer,
   );
 
@@ -409,8 +598,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AddTicket
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExportSnapshotHandle
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IntakeItem
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SaveTarget
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     SseDeserializer deserializer,
   );
 
@@ -418,10 +625,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AddBudget sse_decode_add_budget(SseDeserializer deserializer);
+
+  @protected
+  AddOutcome sse_decode_add_outcome(SseDeserializer deserializer);
+
+  @protected
+  AddStatus sse_decode_add_status(SseDeserializer deserializer);
+
+  @protected
   BookmarkOut sse_decode_bookmark_out(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  IntakeItem
+  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AddBudget sse_decode_box_autoadd_add_budget(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_box_autoadd_canvas_handle(
@@ -434,6 +659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DecodeImage sse_decode_box_autoadd_decode_image(SseDeserializer deserializer);
+
+  @protected
   ExportInfinitePaper sse_decode_box_autoadd_export_infinite_paper(
     SseDeserializer deserializer,
   );
@@ -443,6 +671,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  FloatingState sse_decode_box_autoadd_floating_state(
+    SseDeserializer deserializer,
+  );
 
   @protected
   InfinitePatternFrame sse_decode_box_autoadd_infinite_pattern_frame(
@@ -459,6 +692,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut sse_decode_box_autoadd_paper_spec_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double) sse_decode_box_autoadd_record_f_64_f_64(
     SseDeserializer deserializer,
   );
 
@@ -499,6 +737,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreateStatus sse_decode_create_status(SseDeserializer deserializer);
+
+  @protected
+  DecodeImage sse_decode_decode_image(SseDeserializer deserializer);
+
+  @protected
+  EmbedFrame sse_decode_embed_frame(SseDeserializer deserializer);
+
+  @protected
+  EmbedListItem sse_decode_embed_list_item(SseDeserializer deserializer);
+
+  @protected
+  ExportEmbed sse_decode_export_embed(SseDeserializer deserializer);
 
   @protected
   ExportFormat sse_decode_export_format(SseDeserializer deserializer);
@@ -545,6 +795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileStamp sse_decode_file_stamp(SseDeserializer deserializer);
 
   @protected
+  FloatingEmbedOut sse_decode_floating_embed_out(SseDeserializer deserializer);
+
+  @protected
+  FloatingState sse_decode_floating_state(SseDeserializer deserializer);
+
+  @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer);
 
   @protected
@@ -562,6 +818,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  IntakeResult sse_decode_intake_result(SseDeserializer deserializer);
+
+  @protected
+  LayerStep sse_decode_layer_step(SseDeserializer deserializer);
+
+  @protected
+  List<IntakeItem>
+  sse_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -569,6 +837,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
+
+  @protected
+  List<EmbedFrame> sse_decode_list_embed_frame(SseDeserializer deserializer);
+
+  @protected
+  List<EmbedListItem> sse_decode_list_embed_list_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExportEmbed> sse_decode_list_export_embed(SseDeserializer deserializer);
 
   @protected
   List<ExportImage> sse_decode_list_export_image(SseDeserializer deserializer);
@@ -585,7 +864,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FloatingEmbedOut> sse_decode_list_floating_embed_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ImageAssetIn> sse_decode_list_image_asset_in(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
     SseDeserializer deserializer,
   );
 
@@ -613,6 +902,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PreviewEmbed> sse_decode_list_preview_embed(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PreviewStroke> sse_decode_list_preview_stroke(
     SseDeserializer deserializer,
   );
@@ -621,7 +915,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
+  List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer);
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
 
   @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
@@ -634,6 +934,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<(SkipReason, int)> sse_decode_list_record_skip_reason_u_32(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<StyleRun> sse_decode_list_style_run(SseDeserializer deserializer);
@@ -675,7 +980,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  IntakeItem?
+  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DecodeImage? sse_decode_opt_box_autoadd_decode_image(
     SseDeserializer deserializer,
   );
 
@@ -691,6 +1007,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FloatingState? sse_decode_opt_box_autoadd_floating_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   InfinitePatternFrame? sse_decode_opt_box_autoadd_infinite_pattern_frame(
     SseDeserializer deserializer,
   );
@@ -700,6 +1021,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut? sse_decode_opt_box_autoadd_paper_spec_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double)? sse_decode_opt_box_autoadd_record_f_64_f_64(
     SseDeserializer deserializer,
   );
 
@@ -744,10 +1070,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PaperSpecOut sse_decode_paper_spec_out(SseDeserializer deserializer);
 
   @protected
+  PreviewEmbed sse_decode_preview_embed(SseDeserializer deserializer);
+
+  @protected
   PreviewOut sse_decode_preview_out(SseDeserializer deserializer);
 
   @protected
   PreviewStroke sse_decode_preview_stroke(SseDeserializer deserializer);
+
+  @protected
+  (double, double) sse_decode_record_f_64_f_64(SseDeserializer deserializer);
+
+  @protected
+  (SkipReason, int) sse_decode_record_skip_reason_u_32(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
@@ -769,6 +1106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SelectionOut sse_decode_selection_out(SseDeserializer deserializer);
+
+  @protected
+  SkipReason sse_decode_skip_reason(SseDeserializer deserializer);
 
   @protected
   SpaceKind sse_decode_space_kind(SseDeserializer deserializer);
@@ -805,8 +1145,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    AddTicket self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
     ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    IntakeItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    SaveTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    AddTicket self,
     SseSerializer serializer,
   );
 
@@ -819,8 +1187,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    AddTicket self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
     ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    IntakeItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    SaveTarget self,
     SseSerializer serializer,
   );
 
@@ -828,10 +1217,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_add_budget(AddBudget self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_add_outcome(AddOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_add_status(AddStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bookmark_out(BookmarkOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    IntakeItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_add_budget(
+    AddBudget self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_canvas_handle(
@@ -846,6 +1257,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_decode_image(
+    DecodeImage self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_export_infinite_paper(
     ExportInfinitePaper self,
     SseSerializer serializer,
@@ -856,6 +1273,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_floating_state(
+    FloatingState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_infinite_pattern_frame(
@@ -875,6 +1298,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_paper_spec_out(
     PaperSpecOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_f_64_f_64(
+    (double, double) self,
     SseSerializer serializer,
   );
 
@@ -930,6 +1359,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_create_status(CreateStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_decode_image(DecodeImage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_embed_frame(EmbedFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_embed_list_item(EmbedListItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_embed(ExportEmbed self, SseSerializer serializer);
+
+  @protected
   void sse_encode_export_format(ExportFormat self, SseSerializer serializer);
 
   @protected
@@ -978,6 +1419,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_stamp(FileStamp self, SseSerializer serializer);
 
   @protected
+  void sse_encode_floating_embed_out(
+    FloatingEmbedOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_floating_state(FloatingState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer);
 
   @protected
@@ -996,6 +1446,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_intake_result(IntakeResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_layer_step(LayerStep self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    List<IntakeItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -1007,6 +1470,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_check_result(
     List<CheckResult> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_embed_frame(
+    List<EmbedFrame> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_embed_list_item(
+    List<EmbedListItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_export_embed(
+    List<ExportEmbed> self,
     SseSerializer serializer,
   );
 
@@ -1035,8 +1516,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_floating_embed_out(
+    List<FloatingEmbedOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_image_asset_in(
     List<ImageAssetIn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
     SseSerializer serializer,
   );
 
@@ -1071,6 +1564,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_preview_embed(
+    List<PreviewEmbed> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_preview_stroke(
     List<PreviewStroke> self,
     SseSerializer serializer,
@@ -1083,8 +1582,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_f_64_loose(
+    List<double> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_32_loose(
+    List<int> self,
     SseSerializer serializer,
   );
 
@@ -1106,6 +1617,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_skip_reason_u_32(
+    List<(SkipReason, int)> self,
     SseSerializer serializer,
   );
 
@@ -1164,8 +1681,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    IntakeItem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_canvas_handle(
     CanvasHandle? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_decode_image(
+    DecodeImage? self,
     SseSerializer serializer,
   );
 
@@ -1182,6 +1712,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_floating_state(
+    FloatingState? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_infinite_pattern_frame(
     InfinitePatternFrame? self,
     SseSerializer serializer,
@@ -1193,6 +1729,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_paper_spec_out(
     PaperSpecOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_f_64_f_64(
+    (double, double)? self,
     SseSerializer serializer,
   );
 
@@ -1254,10 +1796,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_paper_spec_out(PaperSpecOut self, SseSerializer serializer);
 
   @protected
+  void sse_encode_preview_embed(PreviewEmbed self, SseSerializer serializer);
+
+  @protected
   void sse_encode_preview_out(PreviewOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_stroke(PreviewStroke self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_record_f_64_f_64(
+    (double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_skip_reason_u_32(
+    (SkipReason, int) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_rename_file_out(RenameFileOut self, SseSerializer serializer);
@@ -1279,6 +1836,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_selection_out(SelectionOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_skip_reason(SkipReason self, SseSerializer serializer);
 
   @protected
   void sse_encode_space_kind(SpaceKind self, SseSerializer serializer);
@@ -1329,6 +1889,40 @@ class RustLibWire implements BaseWire {
     : _lookup = dynamicLibrary.lookup;
 
   void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicketPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicketPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicketPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicket =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddTicketPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
     ffi.Pointer<ffi.Void> ptr,
   ) {
@@ -1360,5 +1954,73 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandlePtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 }

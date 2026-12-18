@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart' show Colors;
+
 import 'canvas.dart' show highlighterInk;
 import 'canvas_folder.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
@@ -136,6 +138,7 @@ class PreviewCache {
         : infiniteAspect;
     final isPlainBlankInfinite = preview.spaceKind == core.SpaceKind.infinite &&
         preview.strokes.isEmpty &&
+        preview.embeds.isEmpty &&
         preview.paper.pattern == core.PaperPattern.blank &&
         preview.paper.paperColor == 0xFFFFFFFF;
     if (isPlainBlankInfinite) {
@@ -182,7 +185,7 @@ class PreviewCache {
     final (widthPx, heightPx) = sizeFor(aspect);
     final rect = ui.Rect.fromLTWH(0, 0, widthPx.toDouble(), heightPx.toDouble());
     final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder, rect);
+    final canvas = ui.Canvas(recorder, rect)..clipRect(rect);
 
     if (preview.spaceKind == core.SpaceKind.pages && preview.cover.hasCover) {
       ui.Image? coverImg;
@@ -222,6 +225,24 @@ class PreviewCache {
               phaseYPx: 4,
             ),
           );
+        }
+        for (final embed in preview.embeds) {
+          final rect = ui.Rect.fromLTRB(
+            embed.left * widthPx, embed.top * heightPx,
+            embed.right * widthPx, embed.bottom * heightPx,
+          );
+          final index = embed.image;
+          final image = index == null ? null : await decodeUiImage(preview.embedImages[index], targetWidth: 256);
+          if (image == null) {
+            canvas.drawRect(rect, ui.Paint()..color = Colors.grey.shade400);
+          } else {
+            try {
+              canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+                rect, ui.Paint()..filterQuality = ui.FilterQuality.medium);
+            } finally {
+              image.dispose();
+            }
+          }
         }
         _paintPreviewStrokes(
           canvas,

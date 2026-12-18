@@ -40,10 +40,20 @@ bool _isJpeg(Uint8List bytes) =>
     bytes.length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
 
 /// Decodes raw PNG or JPEG bytes into a `ui.Image`. Caller owns disposal.
-Future<ui.Image?> decodeUiImage(Uint8List bytes) async {
+Future<ui.Image?> decodeUiImage(Uint8List bytes, {int? targetWidth}) async {
   ui.Codec? codec;
   try {
-    codec = await ui.instantiateImageCodec(bytes);
+    if (targetWidth == null) {
+      codec = await ui.instantiateImageCodec(bytes);
+    } else {
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      codec = await ui.instantiateImageCodecWithSize(
+        buffer,
+        getTargetSize: (width, height) => width >= height
+            ? ui.TargetImageSize(width: math.min(width, targetWidth))
+            : ui.TargetImageSize(height: math.min(height, targetWidth)),
+      );
+    }
     final frame = await codec.getNextFrame();
     return frame.image;
   } catch (_) {

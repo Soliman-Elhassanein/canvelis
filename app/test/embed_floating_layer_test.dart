@@ -1,0 +1,555 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:canvelis/embeds/floating_layer.dart';
+import 'package:canvelis/embeds/minimized_button.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
+import 'package:canvelis/screens/floating_palette.dart';
+import 'package:canvelis/screens/minimap.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const settings = DeviceSettings(
+  penPopupShown: true,
+  defaultToolPosition: ToolPosition.left,
+  seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
+);
+const desktop = Size(1440, 900);
+
+Future<void> onLinux(Future<void> Function() body) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+  try {
+    await body();
+  } finally {
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
+Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSettings deviceSettings = settings}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(const SizedBox.shrink());
+  core.loadScene(seed: BigInt.zero, strokes: 0);
+  await tester.pumpWidget(MaterialApp(
+    home: CanvasScreen(inkLayer: false, settings: deviceSettings, onUpdateSettings: (next) async => next),
+  ));
+  await tester.pump();
+}
+
+/// Adds the 64 × 48 fixture pinned at the center, zoomed so it shows at [zoom] times that.
+Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
+  final png = await tester.runAsync(() => File('test/fixtures/embeds/clean/opaque.png').readAsBytes());
+  final ticket = core.beginAddImages(at: at == null ? null : (at.dx, at.dy));
+  final intake = await tester.runAsync(() => core.intakeBytes(bytes: png!, budgetLeft: core.addBudget(ticket: ticket)));
+  final id = core.addImages(ticket: ticket, items: [intake!.item!]).added.single;
+  if (zoom != 1) {
+    final c = tester.view.physicalSize.center(Offset.zero);
+    core.zoomAt(x: c.dx, y: c.dy, factor: zoom);
+  }
+  await tester.pump();
+  return id;
+}
+
+Future<int> floatImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
+  final id = await addImage(tester, zoom: zoom, at: at);
+  core.selectEmbeds(ids: [id]);
+  await tester.pump();
+  await tester.tap(find.byTooltip('Float on screen'));
+  await tester.pump();
+  return id;
+}
+
+Rect pictureRect(WidgetTester tester, int id) => tester.getRect(find.byKey(ValueKey('floating-picture-$id')));
+Rect gripRect(WidgetTester tester, int id) => tester.getRect(find.byKey(ValueKey('floating-grip-$id')));
+List<int> floatingOrder() =>
+    [for (final e in core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).floatingEmbeds) e.id];
+
+/// How many strokes a rectangle selection of [area] takes.
+Future<int> strokesIn(WidgetTester tester, Rect area) async {
+  core.setTool(tool: core.Tool.select);
+  core.setSelectMode(mode: core.SelectMode.rectangle);
+  for (final (i, p) in [area.topLeft, area.center, area.bottomRight].indexed) {
+    if (i == 0) core.pointerDown(id: BigInt.from(900), x: p.dx, y: p.dy, tUs: BigInt.zero);
+    if (i > 0) core.pointerMove(id: BigInt.from(900), x: p.dx, y: p.dy, tUs: BigInt.from(i * 4000));
+  }
+  core.pointerUp(id: BigInt.from(900), tUs: BigInt.from(20000));
+  final count = core.selectionCount();
+  core.clearSelection();
+  return count;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  group('fit', () {
+    const area = Rect.fromLTRB(80, 70, 1432, 892);
+
+    test('a rectangle that fits is shown as chosen', () {
+      const chosen = Rect.fromLTWH(300, 300, 200, 150);
+      expect(fitFloating(chosen, area, phone: false).rect, chosen);
+    });
+
+    test('it stays inside the area with room for the grip, by the smallest move', () {
+      for (final chosen in const [
+        Rect.fromLTWH(-500, 200, 200, 150),
+        Rect.fromLTWH(1400, 880, 200, 150),
+        Rect.fromLTWH(600, 10, 200, 150),
+      ]) {
+        final rect = fitFloating(chosen, area, phone: false).rect;
+        expect(rect.size, chosen.size);
+        expect(rect.left, greaterThanOrEqualTo(area.left));
+        expect(rect.right, lessThanOrEqualTo(area.right));
+        expect(rect.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
+        expect(rect.bottom, lessThanOrEqualTo(area.bottom));
+        final dx = (chosen.left - rect.left).abs(), dy = (chosen.top - rect.top).abs();
+        final need = Offset(
+          math.max(0, math.max(area.left - chosen.left, chosen.right - area.right)),
+          math.max(0, math.max(area.top + floatingGripHeight - chosen.top, chosen.bottom - area.bottom)),
+        );
+        expect((dx, dy), (need.dx, need.dy));
+      }
+    });
+
+    test('at least 96 px on its longer side, shape kept', () {
+      final rect = fitFloating(const Rect.fromLTWH(400, 400, 64, 48), area, phone: false).rect;
+      expect(rect.longestSide, floatingMinSide);
+      expect(rect.width / rect.height, closeTo(64 / 48, 1e-9));
+      expect(rect.center, const Offset(432, 424));
+    });
+
+    test('at most half the area on a phone and 80% on a tablet or desktop, shrunk the least', () {
+      const phoneArea = Rect.fromLTRB(16, 70, 367, 668);
+      for (final (space, phone, cap) in [(phoneArea, true, 0.5), (area, false, 0.8)]) {
+        final rect = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone).rect;
+        final share = rect.width * rect.height / (space.width * space.height);
+        expect(share, lessThanOrEqualTo(cap + 1e-9));
+        expect(rect.width / rect.height, closeTo(4 / 3, 1e-9));
+        final roomy = rect.width >= space.width - 1e-6 || rect.height >= space.height - floatingGripHeight - 1e-6;
+        expect(share > cap - 1e-6 || roomy, isTrue, reason: 'shrunk no more than the cap or the room needs');
+      }
+    });
+
+    test('the chosen rectangle returns when it fits again', () {
+      const chosen = Rect.fromLTWH(900, 600, 300, 200);
+      const small = Rect.fromLTRB(16, 70, 600, 500);
+      expect(fitFloating(chosen, small, phone: false).rect, isNot(chosen));
+      expect(fitFloating(chosen, area, phone: false).rect, chosen);
+    });
+
+    test('the actions go above the grip, else below, else over the picture', () {
+      expect(fitFloating(const Rect.fromLTWH(300, 400, 200, 150), area, phone: false).bar, FloatingBarPlace.above);
+      expect(fitFloating(const Rect.fromLTWH(300, 100, 200, 150), area, phone: false).bar, FloatingBarPlace.below);
+      expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false).bar, FloatingBarPlace.over);
+    });
+  });
+
+  testWidgets('fitting a picture to a smaller window writes nothing back', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    final chosen = [3000.0, 2000.0, 400.0, 300.0];
+    core.moveFloatingEmbed(id: id, rect: chosen, commit: true);
+    await tester.pump();
+    tester.view.physicalSize = const Size(820, 1180);
+    await tester.pump();
+    final shown = pictureRect(tester, id);
+    expect(shown.right, lessThanOrEqualTo(820));
+    tester.view.physicalSize = desktop;
+    await tester.pump();
+    final frame = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero);
+    expect(frame.floatingEmbeds.single.rect.toList(), chosen);
+  }));
+
+  testWidgets('a press on a floating picture never draws, erases, selects or pans, with any tool or pointer',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    for (final tool in ['Pen', 'Highlighter', 'Eraser', 'Select']) {
+      await tester.tap(find.byTooltip(tool).first);
+      await tester.pump();
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+        final before = pictureRect(tester, id);
+        final view = core.zoomReadout();
+        final gesture = await tester.startGesture(before.center, kind: kind);
+        await tester.pump();
+        for (var i = 1; i <= 4; i++) {
+          await gesture.moveBy(const Offset(10, 6));
+          await tester.pump();
+        }
+        await gesture.up();
+        await tester.pump();
+        expect(pictureRect(tester, id), before.shift(const Offset(40, 24)), reason: '$tool $kind moves it');
+        expect(core.zoomReadout(), view);
+        expect(core.selectionCount(), 0);
+        expect(core.canUndo(), isTrue);
+      }
+    }
+    expect(await strokesIn(tester, Offset.zero & desktop), 0);
+  }));
+
+  testWidgets('a stroke that began on the canvas goes on under a floating picture', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    final r = pictureRect(tester, id);
+    await tester.tap(find.byTooltip('Pen').first);
+    await tester.pump();
+    final gesture = await tester.startGesture(r.centerLeft.translate(-120, 0), kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    for (var x = -100.0; x <= r.width + 120; x += 20) {
+      await gesture.moveTo(r.centerLeft.translate(x, 0));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+    expect(await strokesIn(tester, Offset.zero & desktop), 1);
+    core.pointerDown(id: BigInt.from(901), x: 2, y: 2, tUs: BigInt.zero);
+    core.pointerMove(id: BigInt.from(901), x: desktop.width - 2, y: desktop.height - 2, tUs: BigInt.from(4000));
+    core.pointerUp(id: BigInt.from(901), tUs: BigInt.from(8000));
+    final box = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).selection!.bounds;
+    expect(box[0], lessThan(r.left - 100));
+    expect(box[2], greaterThan(r.right + 100), reason: 'the stroke was not cut where it met the picture');
+  }));
+
+  testWidgets('writing fades the grip and resize mark while the image stays visible', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    final rect = pictureRect(tester, id);
+    await tester.tap(find.byTooltip('Pen').first);
+    await tester.pump();
+    final grip = find.byKey(ValueKey('floating-grip-$id'));
+    final resize = find.byKey(const ValueKey('floating-resize'));
+    final picture = find.byKey(ValueKey('floating-picture-$id'));
+    Finder fade(Finder child) => find.ancestor(of: child, matching: find.byType(AnimatedOpacity));
+    final stroke = await tester.startGesture(const Offset(1100, 680), kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    await stroke.moveBy(const Offset(30, 12));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<AnimatedOpacity>(fade(grip).first).opacity, 0.4);
+    expect(tester.widget<AnimatedOpacity>(fade(resize).first).opacity, 0.12);
+    expect(fade(picture), findsNothing);
+    expect(pictureRect(tester, id), rect);
+    await stroke.up();
+    await tester.pump();
+    expect(tester.widget<AnimatedOpacity>(fade(grip).first).opacity, 1);
+  }));
+
+  testWidgets('wheel and pinch over a floating picture leave the canvas still', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    final r = pictureRect(tester, id);
+    final view = core.zoomReadout();
+    await tester.sendEventToBinding(PointerScrollEvent(position: r.center, scrollDelta: const Offset(0, -240)));
+    await tester.pump();
+    expect(core.zoomReadout(), view);
+    final a = await tester.startGesture(r.center.translate(-20, 0), kind: PointerDeviceKind.touch, pointer: 41);
+    final b = await tester.startGesture(r.center.translate(20, 0), kind: PointerDeviceKind.touch, pointer: 42);
+    await tester.pump();
+    await a.moveBy(const Offset(-30, 0));
+    await b.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await a.up();
+    await b.up();
+    await tester.pump();
+    expect(core.zoomReadout(), view);
+  }));
+
+  testWidgets('a palm the canvas would ignore is ignored on a floating picture', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    await tester.tap(find.byTooltip('Pen').first);
+    await tester.pump();
+    final pen = await tester.startGesture(const Offset(1100, 700), kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    final before = pictureRect(tester, id);
+    final palm = await tester.startGesture(before.center, kind: PointerDeviceKind.touch, pointer: 77);
+    await tester.pump();
+    await palm.moveBy(const Offset(50, 40));
+    await tester.pump();
+    await palm.up();
+    await pen.up();
+    await tester.pump();
+    expect(pictureRect(tester, id), before);
+  }));
+
+  testWidgets('the grip is joined to the picture; drags move without actions; a double press shows them',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+    expect(gripRect(tester, id).center.dx, pictureRect(tester, id).center.dx);
+    final grip = tester.getRect(find.bySemanticsLabel(RegExp('^Show actions for ')));
+    expect(grip.size, const Size(48, 48));
+
+    await tester.dragFrom(gripRect(tester, id).center, const Offset(-60, 30), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(find.byTooltip('Pin to canvas'), findsNothing);
+
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      for (final target in [() => pictureRect(tester, id).center, () => gripRect(tester, id).center]) {
+        await tester.tapAt(target(), kind: kind);
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.tapAt(target(), kind: kind);
+        await tester.pump();
+        expect(find.byTooltip('Pin to canvas'), findsOneWidget, reason: '$kind');
+        expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+        final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
+        expect(bar.bottom, lessThanOrEqualTo(gripRect(tester, id).top));
+        await tester.tapAt(const Offset(1200, 820), kind: kind);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byTooltip('Pin to canvas'), findsNothing, reason: 'a press outside hides them');
+      }
+    }
+    await tester.tapAt(pictureRect(tester, id).center);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(pictureRect(tester, id).center);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byTooltip('Pin to canvas'), findsNothing, reason: 'Esc hides them');
+    for (final button in [find.byTooltip('Drag to move · double-click for actions'), find.byKey(const ValueKey('floating-resize'))]) {
+      expect(tester.getSize(button).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+    }
+  }));
+
+  testWidgets('actions of a lower picture show above the one over it, and touching never reorders',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final lower = await floatImage(tester);
+    core.moveFloatingEmbed(id: lower, rect: [500, 300, 240, 180], commit: true);
+    final upper = await floatImage(tester, zoom: 1, at: const Offset(800, 500));
+    core.moveFloatingEmbed(id: upper, rect: [540, 150, 240, 200], commit: true);
+    await tester.pump();
+    final order = floatingOrder();
+    expect(order, [lower, upper]);
+
+    final visible = Offset(520, pictureRect(tester, lower).center.dy + 60);
+    await tester.dragFrom(visible, const Offset(10, 0));
+    await tester.pump();
+    expect(floatingOrder(), order);
+    await tester.tapAt(visible);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(visible);
+    await tester.pump();
+    expect(floatingOrder(), order);
+    final pin = find.byTooltip('Pin to canvas');
+    expect(pin, findsOneWidget);
+    expect(tester.getRect(pin).overlaps(pictureRect(tester, upper)), isTrue,
+        reason: 'the bar sits where the upper picture is, and still takes the press');
+    await tester.tap(pin);
+    await tester.pump();
+    expect(floatingOrder(), [upper]);
+  }));
+
+  testWidgets('Layer opens for one picture and explains; with two it moves and disables at the ends',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final first = await floatImage(tester);
+    await tester.tapAt(pictureRect(tester, first).center);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(pictureRect(tester, first).center);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await tester.pump();
+    expect(find.text('Float or clone another image to change the order.'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(LayerMenu), findsNothing);
+
+    final second = await floatImage(tester, zoom: 1, at: const Offset(300, 300));
+    expect(floatingOrder(), [first, second]);
+    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await tester.pump();
+    InkWell row(String step) => tester.widget<InkWell>(find.byKey(ValueKey('layer-$step')));
+    expect(row('up').onTap, isNotNull);
+    expect(row('down').onTap, isNull);
+    await tester.tap(find.byKey(const ValueKey('layer-up')));
+    await tester.pump();
+    expect(floatingOrder(), [second, first]);
+    expect(row('up').onTap, isNull);
+    expect(row('bottom').onTap, isNotNull);
+    core.undo();
+    await tester.pump();
+    expect(floatingOrder(), [first, second]);
+  }));
+
+  testWidgets('the Layer keys move the focused floating picture or the one selected image', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final a = await floatImage(tester);
+    final b = await floatImage(tester, zoom: 1, at: const Offset(300, 300));
+    await tester.tapAt(pictureRect(tester, a).bottomRight.translate(-60, -4));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(floatingOrder(), [b, a]);
+  }));
+
+  testWidgets('undo waits while a floating picture is being dragged', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    final start = pictureRect(tester, id);
+    final gesture = await tester.startGesture(start.center, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await gesture.moveBy(const Offset(80, 40));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(find.byKey(ValueKey('floating-picture-$id')), findsOneWidget, reason: 'the float was not undone mid-drag');
+    await gesture.moveBy(const Offset(20, 10));
+    await gesture.up();
+    await tester.pump();
+    expect(pictureRect(tester, id), start.shift(const Offset(100, 50)));
+    core.undo();
+    await tester.pump();
+    expect(pictureRect(tester, id), start);
+  }));
+
+  testWidgets('phone Clone stays clear of the palette, side dock, gauge and minimized button through undo',
+      (tester) => onLinux(() async {
+    const size = Size(375, 740);
+    await openCanvas(tester, size: size);
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    final first = await floatImage(tester);
+    final id = await floatImage(tester, zoom: 1);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+
+    Future<Finder> showClone(int id) async {
+      final picture = pictureRect(tester, id);
+      final at = picture.bottomRight - const Offset(56, 16);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(at);
+      await tester.pump();
+      final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
+      for (final control in [CanvasDock, DepthGauge, FloatingPalette, MinimizedButton]) {
+        final finder = find.byType(control);
+        if (finder.evaluate().isNotEmpty) expect(bar.overlaps(tester.getRect(finder)), isFalse, reason: '$control');
+      }
+      final clone = find.byTooltip('Clone (Ctrl+D)').hitTestable();
+      expect(clone, findsOneWidget);
+      expect(tester.getSize(clone).shortestSide, greaterThanOrEqualTo(48));
+      return clone;
+    }
+
+    expect(find.byKey(ValueKey('floating-picture-$first')), findsNothing);
+    await tester.tap(await showClone(id));
+    await tester.pump();
+    final copy = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero)
+        .floatingEmbeds.singleWhere((e) => e.state == core.FloatingState.open).id;
+    expect(copy, isNot(anyOf(id, first)));
+    expect(find.byKey(ValueKey('floating-picture-$id')), findsNothing);
+    await showClone(copy);
+    core.undo();
+    await tester.pump();
+    expect(find.byKey(ValueKey('floating-picture-$copy')), findsNothing);
+    expect(core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero)
+        .floatingEmbeds.where((e) => e.state == core.FloatingState.open), isEmpty);
+    core.redo();
+    await tester.pump();
+    expect(find.byKey(ValueKey('floating-picture-$copy')), findsOneWidget);
+    expect(find.byKey(ValueKey('floating-picture-$id')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('picture, grip, actions and Layer menu stay on screen and clear of the app controls at every size, '
+      'dock edge and theme', (tester) => onLinux(() async {
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1180, 820), desktop]) {
+      for (final dock in ToolPosition.values) {
+        for (final dark in [false, true]) {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          await tester.pumpWidget(const SizedBox.shrink());
+          core.loadScene(seed: BigInt.zero, strokes: 0);
+          await tester.pumpWidget(MaterialApp(
+            theme: CanvelisTheme.light(),
+            darkTheme: CanvelisTheme.dark(),
+            themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+            home: MediaQuery(
+              data: MediaQueryData(size: size, disableAnimations: true),
+              child: CanvasScreen(inkLayer: false, settings: DeviceSettings(penPopupShown: true,
+                defaultToolPosition: dock, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'}),
+                onUpdateSettings: (next) async => next),
+            ),
+          ));
+          await tester.pump();
+          await tester.tap(find.byTooltip('Select'));
+          await tester.pump();
+          final id = await addImage(tester, zoom: 3);
+          core.selectEmbeds(ids: [id]);
+          await tester.pump();
+          final bar = tester.getRect(find.byType(SelectionActionBar));
+          expect(bar.left >= 0 && bar.right <= size.width, isTrue, reason: '$size $dock: selection bar $bar is cut off');
+          for (final control in [find.byType(CanvasDock), find.byType(DepthGauge)]) {
+            expect(bar.overlaps(tester.getRect(control)), isFalse,
+                reason: '$size $dock: selection bar $bar covers ${tester.getRect(control)}');
+          }
+          expect(core.floatEmbed(id: id), isTrue);
+          await tester.pump();
+          final where = '$size $dock ${dark ? 'dark' : 'light'}';
+          final screen = Offset.zero & size;
+          final controls = [
+            tester.getRect(find.byType(CanvasDock)),
+            tester.getRect(find.byType(CanvasTopBar)),
+            tester.getRect(find.byType(DepthGauge)),
+          ];
+          await tester.tapAt(pictureRect(tester, id).center);
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.tapAt(pictureRect(tester, id).center);
+          await tester.pump();
+          await tester.tap(find.byTooltip('Layer: move up or down'));
+          await tester.pump();
+          final shown = [
+            pictureRect(tester, id), gripRect(tester, id),
+            tester.getRect(find.byKey(ValueKey('floating-actions-$id'))),
+            tester.getRect(find.byType(LayerMenu)),
+          ];
+          for (final rect in shown) {
+            expect(screen.contains(rect.topLeft) && screen.contains(rect.bottomRight.translate(-0.01, -0.01)), isTrue,
+                reason: '$where: $rect is cut off');
+            for (final control in shown.indexOf(rect) == 3 ? const <Rect>[] : controls) {
+              expect(rect.overlaps(control), isFalse, reason: '$where: $rect is under $control');
+            }
+          }
+          for (final button in [find.byTooltip('Pin to canvas'), find.byTooltip('Clone (Ctrl+D)'),
+              find.byTooltip('Layer: move up or down'),
+              find.byKey(const ValueKey('floating-resize'))]) {
+            expect(tester.getSize(button.first).shortestSide, greaterThanOrEqualTo(48), reason: where);
+          }
+          // The Layer menu is a menu: nothing of the app is drawn over it.
+          final painted = find.byWidgetPredicate((w) => w is DepthGauge || w is CanvasMinimapOverlay ||
+              w is FloatingPalette || w is CanvasDock || w is LayerMenu).evaluate().map((e) => e.widget.runtimeType);
+          expect(painted.last, LayerMenu, reason: '$where: $painted');
+          final menu = tester.getRect(find.byType(LayerMenu));
+          for (final at in [menu.topLeft.translate(4, 4), menu.center, menu.bottomRight.translate(-4, -4)]) {
+            expect(tester.hitTestOnBinding(at).path.any((e) => e.target == tester.renderObject(find.byType(LayerMenu))),
+                isTrue, reason: '$where: something covers the Layer menu at $at');
+          }
+          expect(BrandTokens.of(tester.element(find.byType(FloatingLayer))).surface,
+              (dark ? BrandTokens.dark : BrandTokens.light).surface, reason: where);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+}

@@ -288,6 +288,24 @@ void main() {
     expect(find.text('Diagram.cnvl'), findsOneWidget);
   });
 
+  for (final size in _sizes) {
+    testWidgets('deep image and floating warnings fit at ${size.width.toInt()} px', (tester) async {
+      final host = _Host()..look = (_) => const ExportSummary(
+        hasInk: true,
+        deepInk: 1,
+        hasDeepEmbed: true,
+        floatingLeftOut: 1,
+      );
+      await open(tester, size: size, host: host, initial: const ExportChoice(ExportFormat.pdf, ExportRange.screen));
+      expect(find.text(
+        'Some ink or images are too small to see in other apps. The Canvelis file keeps every detail.',
+      ), findsOneWidget);
+      expect(find.text("1 floating embed won't be in this file. Pin it to include it."), findsOneWidget);
+      expect(find.byKey(const ValueKey('export-use-canvelis')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('the screen image of deep ink says nothing; other ranges warn', (tester) async {
     await open(tester, host: deepHost());
     expect(find.byKey(const ValueKey('export-note')), findsNothing);

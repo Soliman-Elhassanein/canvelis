@@ -263,12 +263,14 @@ void main() {
     addTearDown(pictures.dispose);
 
     final overflowMesh = _rectMesh(30, 30, 90, 50);
-    final frame = core.FrameOut(
+    final frame = core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: const [],
       activeMesh: _rectMesh(0, 0, 0, 0),
       spaceKind: core.SpaceKind.pages,
       pages: [
         core.PageFrameOut(
+          pinnedEmbeds: const [],
           pageId: BigInt.one,
           pageNumber: 1,
           rectScreen: Float32List.fromList([16, 12, 56, 80]),
@@ -286,6 +288,7 @@ void main() {
           hasOverflow: true,
         ),
         core.PageFrameOut(
+          pinnedEmbeds: const [],
           pageId: BigInt.two,
           pageNumber: 2,
           rectScreen: Float32List.fromList([68, 12, 108, 80]),
@@ -321,12 +324,14 @@ void main() {
       lineColor: 0xFFCBD5E1,
       imageCoverFit: false,
     );
-    final darkFrame = core.FrameOut(
+    final darkFrame = core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: const [],
       activeMesh: Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
       spaceKind: core.SpaceKind.pages,
       pages: [
         core.PageFrameOut(
+          pinnedEmbeds: const [],
           pageId: BigInt.one,
           pageNumber: 1,
           rectScreen: Float32List.fromList([0, 0, 96, 96]),

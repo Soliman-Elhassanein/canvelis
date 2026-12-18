@@ -18,7 +18,8 @@ Mesh triangles(List<double> positions) => Mesh(
   outlineCounts: Uint32List(0),
 );
 
-FrameOut tileFrame(Mesh? mesh, {double scale = 1, double x = 0}) => FrameOut(
+FrameOut tileFrame(Mesh? mesh, {double scale = 1, double x = 0}) => FrameOut(floatingEmbeds: const [],
+  pinnedEmbeds: const [],
   tiles: [VisibleTile(id: BigInt.one,
     transform: Transform(scale: scale, translateX: x, translateY: 0),
     changedMesh: mesh, bounds: Float32List(4))],
@@ -86,7 +87,8 @@ void main() {
     expect(alpha(data, 2, 2), 0);
     expect(alpha(data, 22, 2), 255);
 
-    final empty = FrameOut(
+    final empty = FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: [],
       activeMesh: triangles([]),
       spaceKind: SpaceKind.infinite,
@@ -118,7 +120,8 @@ void main() {
   test('active mesh uses its own transform on every frame', () async {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
-    final frame = FrameOut(
+    final frame = FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: [],
       activeMesh: triangles([0, 0, 10, 0, 0, 10]),
       activeTransform: const Transform(scale: 2, translateX: 20, translateY: 10),
@@ -186,7 +189,8 @@ void main() {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
     final mesh = triangles([0, 0, 64, 0, 0, 64, 0, 0, 64, 0, 64, 64]);
-    final frame = FrameOut(
+    final frame = FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: [],
       activeMesh: mesh,
       activeStyle: run(0xFF38BDF8, 0, 6, highlighter: true),
@@ -207,7 +211,8 @@ void main() {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
     final ink = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
-    final frame = FrameOut(
+    final frame = FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
@@ -219,6 +224,8 @@ void main() {
         scale: 1,
         angle: 0,
         moved: Float32List.fromList([0, 0]),
+        hasEmbed: false,
+        hasInk: true,
       ),
       spaceKind: SpaceKind.infinite,
       pages: const [],
@@ -242,10 +249,50 @@ void main() {
     expect(marksOutsideInk(export), 0, reason: 'the export has no box, outline or handles');
   });
 
+  test('a selection holding an image has no rotate handle', () async {
+    final pictures = TilePictures();
+    addTearDown(pictures.dispose);
+    Future<int> marksAbove(bool hasEmbed) async {
+      final frame = FrameOut(floatingEmbeds: const [],
+        pinnedEmbeds: const [],
+        tiles: [],
+        activeMesh: triangles([]),
+        selection: SelectionOut(
+          outline: Float32List(0),
+          bounds: Float32List.fromList([12, 52, 52, 62]),
+          styles: const [],
+          pivot: Float32List(0),
+          scale: 1,
+          angle: 0,
+          moved: Float32List(0),
+          hasEmbed: hasEmbed,
+          hasInk: true,
+        ),
+        spaceKind: SpaceKind.infinite,
+        pages: const [],
+        activePageIndex: 0,
+        pageCount: 0,
+      );
+      final data = await pixels((canvas) {
+        canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 64, 64), ui.Paint()..color = const ui.Color(0xffffffff));
+        pictures.paint(canvas, frame);
+      });
+      return [
+        for (var y = 0; y < 40; y++)
+          for (var x = 0; x < 64; x++)
+            if (rgb(data, x, y) != 0xffffff) 1,
+      ].length;
+    }
+
+    expect(await marksAbove(false), greaterThan(0));
+    expect(await marksAbove(true), 0);
+  });
+
   test('overlapping lasso fill uses even-odd rule so overlapping loops cancel their tint', () async {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
-    final frame = FrameOut(
+    final frame = FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
@@ -260,6 +307,8 @@ void main() {
         scale: 1,
         angle: 0,
         moved: Float32List.fromList([0, 0]),
+        hasEmbed: false,
+        hasInk: true,
       ),
       spaceKind: SpaceKind.infinite,
       pages: const [],

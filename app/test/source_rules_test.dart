@@ -17,6 +17,14 @@ List<String> _trackedFiles() {
 }
 
 void main() {
+  test('autosave leaves canvas bytes in Rust', () {
+    for (final path in ['lib/canvas_session.dart', 'lib/local_store.dart']) {
+      final source = File(path).readAsStringSync();
+      expect(source, isNot(contains('saveDocument')), reason: path);
+      expect(source, contains('core.saveCanvas('), reason: path);
+    }
+  });
+
   test('public files never cite the private specs, research or docs', () {
     final hits = <String>[];
     for (final path in _trackedFiles()) {

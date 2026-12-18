@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 
-enum InspectorSection { paper, pages, view, cover, bookmarks }
+enum InspectorSection { paper, pages, view, cover, bookmarks, embeds }
 
 /// Canvas settings in one panel with no dark overlay, so changes show on the canvas as you pick:
 /// a side panel on wide windows, a bottom sheet on narrow ones that drags between 60% and full
@@ -35,6 +35,7 @@ class Inspector extends StatefulWidget {
     InspectorSection.view => 'View',
     InspectorSection.cover => 'Cover',
     InspectorSection.bookmarks => 'Bookmarks',
+    InspectorSection.embeds => 'Embeds',
   };
 
   @override
@@ -70,8 +71,9 @@ class _InspectorState extends State<Inspector> {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final bookmarks = widget.section == InspectorSection.bookmarks;
-    final section = bookmarks || _sections.contains(widget.section) ? widget.section : InspectorSection.paper;
-    final title = bookmarks ? 'Bookmarks' : 'Canvas';
+    final standalone = bookmarks || widget.section == InspectorSection.embeds;
+    final section = standalone || _sections.contains(widget.section) ? widget.section : InspectorSection.paper;
+    final title = standalone ? Inspector.label(section) : 'Canvas';
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 8, 4),
       child: Row(children: [
@@ -79,9 +81,9 @@ class _InspectorState extends State<Inspector> {
           child: Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
         ),
         IconButton(
-          tooltip: 'Close',
+          tooltip: section == InspectorSection.embeds ? 'Close embeds' : 'Close',
           style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
-          icon: Icon(Icons.close, color: t.ink, semanticLabel: bookmarks ? 'Close bookmarks' : 'Close canvas settings'),
+          icon: Icon(Icons.close, color: t.ink, semanticLabel: standalone ? 'Close ${title.toLowerCase()}' : 'Close canvas settings'),
           onPressed: widget.onClose,
         ),
       ]),
@@ -186,7 +188,7 @@ class _InspectorState extends State<Inspector> {
               ),
             ),
           header,
-          if (!bookmarks) tabs,
+          if (!standalone) tabs,
           Divider(height: 1, color: t.line),
           body,
         ]),

@@ -76,14 +76,14 @@ class ControlledStore extends LocalStore {
   Completer<void>? gate;
 
   @override
-  Future<void> write(Uint8List bytes) async {
-    writes.add(bytes);
+  Future<void> save(Uint8List id) async {
+    await super.save(id);
+    writes.add((await read())!);
     final pending = gate;
     if (pending != null) {
       gate = null;
       await pending.future;
     }
-    await super.write(bytes);
   }
 }
 

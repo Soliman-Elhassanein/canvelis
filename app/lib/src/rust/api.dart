@@ -11,10 +11,126 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `brush`, `bump_nav`, `clamp_camera_to_normal_zoom`, `clamp_pages_camera`, `collect_referenced_asset_ids`, `copied`, `core`, `corners`, `drag_amount`, `effective_spacing_mm`, `erase_to`, `export_snapshot`, `finish_select`, `for_each_scene_mut`, `frame_page_internal`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `live_minimap_extent`, `move_slot`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `page_rects`, `pages_margin_fraction`, `paste_strokes`, `push_view_history`, `record_action`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selection_box`, `selection_out`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Clip`, `Core`, `Drag`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `restyle_selection`, `save_bookmark`, `save_document`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `set_zoom_log10`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
+// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `add_budget`, `add_images`, `allocate_asset_id`, `apply_embed_change`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `begin_add_images`, `brush`, `bump_nav`, `can_add_embed_copies`, `check_paper_asset`, `clamp_camera_to_normal_zoom`, `clamp_pages_camera`, `clone_embed`, `collect_referenced_asset_ids`, `copied`, `copy_floating_embed`, `core`, `corners`, `delete_embed`, `drag_amount`, `effective_spacing_mm`, `embed_clip`, `embed_list_mut`, `embed_lists`, `embeds_idle`, `empty`, `erase_to`, `export_snapshot`, `find_embed`, `finish_select`, `float_embed`, `floating_frames`, `for_each_scene_mut`, `frame_page_internal`, `go_to_embed`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `list_embeds`, `live_minimap_extent`, `move_embed`, `move_floating_embed`, `move_slot`, `moved_place`, `nearest_page`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `page_rects`, `pages_margin_fraction`, `paste_clips`, `pin_embed`, `pinned_frames`, `push_view_history`, `record_action`, `record_edit`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `reorder_embed`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selected_embed_rects`, `selection_box`, `selection_out`, `set_floating_embed_state`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AddAt`, `Clip`, `Core`, `Drag`, `EmbedChange`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `resize_selection_step`, `restyle_selection`, `save_bookmark`, `save_document`, `select_embeds`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `set_zoom_log10`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
+
+AddTicket beginAddImages({(double, double)? at}) =>
+    RustLib.instance.api.crateApiBeginAddImages(at: at);
+
+AddBudget addBudget({required AddTicket ticket}) =>
+    RustLib.instance.api.crateApiAddBudget(ticket: ticket);
+
+AddOutcome addImages({
+  required AddTicket ticket,
+  required List<IntakeItem> items,
+}) => RustLib.instance.api.crateApiAddImages(ticket: ticket, items: items);
+
+bool deleteEmbed({required int id}) =>
+    RustLib.instance.api.crateApiDeleteEmbed(id: id);
+
+int? cloneEmbed({required int id}) =>
+    RustLib.instance.api.crateApiCloneEmbed(id: id);
+
+/// True while a stroke, erase or select gesture runs; `add_images` then returns `Busy`. Dart asks
+/// first because a call to `add_images` consumes its items.
+bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
+
+/// Selects the given pinned embeds, as after an add.
+void selectEmbeds({required List<int> ids}) =>
+    RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
+
+/// Pinned → floating at its on-screen rectangle; one undo step.
+bool floatEmbed({required int id}) =>
+    RustLib.instance.api.crateApiFloatEmbed(id: id);
+
+/// Floating → pinned at `shown` (left, top, width, height), the rectangle on screen; one undo step.
+bool pinEmbed({required int id, required List<double> shown}) =>
+    RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown);
+
+/// A live drag with `commit: false` (no undo); one undo step on commit.
+bool moveFloatingEmbed({
+  required int id,
+  required List<double> rect,
+  required bool commit,
+}) => RustLib.instance.api.crateApiMoveFloatingEmbed(
+  id: id,
+  rect: rect,
+  commit: commit,
+);
+
+/// No undo step. Dart applies the one-open rule on phones by minimizing the others first.
+bool setFloatingEmbedState({required int id, required FloatingState state}) =>
+    RustLib.instance.api.crateApiSetFloatingEmbedState(id: id, state: state);
+
+/// False, with no undo step, when the embed cannot move further.
+bool reorderEmbed({required int id, required LayerStep step}) =>
+    RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
+
+/// Frames and selects a pinned embed, saving the previous view.
+bool goToEmbed({
+  required int id,
+  required double width,
+  required double height,
+  (double, double)? offset,
+}) => RustLib.instance.api.crateApiGoToEmbed(
+  id: id,
+  width: width,
+  height: height,
+  offset: offset,
+);
+
+List<EmbedListItem> listEmbeds() => RustLib.instance.api.crateApiListEmbeds();
+
+Future<IntakeResult> intakeFile({
+  required String path,
+  required AddBudget budgetLeft,
+  Uint8List? icc,
+}) => RustLib.instance.api.crateApiIntakeFile(
+  path: path,
+  budgetLeft: budgetLeft,
+  icc: icc,
+);
+
+Future<IntakeResult> intakeBytes({
+  required List<int> bytes,
+  required AddBudget budgetLeft,
+  Uint8List? icc,
+}) => RustLib.instance.api.crateApiIntakeBytes(
+  bytes: bytes,
+  budgetLeft: budgetLeft,
+  icc: icc,
+);
+
+/// Supply raw RGBA for JPEG and Flutter's encoded PNG bytes otherwise.
+Future<IntakeResult> finishDecoded({
+  required List<int> rgba,
+  required int width,
+  required int height,
+  required bool jpeg,
+  required String name,
+  required AddBudget budgetLeft,
+}) => RustLib.instance.api.crateApiFinishDecoded(
+  rgba: rgba,
+  width: width,
+  height: height,
+  jpeg: jpeg,
+  name: name,
+  budgetLeft: budgetLeft,
+);
+
+Future<IntakeItem?> fixtureImage({
+  required List<int> bytes,
+  required int width,
+  required int height,
+  required bool jpeg,
+}) => RustLib.instance.api.crateApiFixtureImage(
+  bytes: bytes,
+  width: width,
+  height: height,
+  jpeg: jpeg,
+);
 
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
@@ -209,7 +325,10 @@ void deleteSelection() => RustLib.instance.api.crateApiDeleteSelection();
 
 void cutSelection() => RustLib.instance.api.crateApiCutSelection();
 
-void copySelection() => RustLib.instance.api.crateApiCopySelection();
+bool copySelection() => RustLib.instance.api.crateApiCopySelection();
+
+bool copyFloatingEmbed({required int id, required bool cut}) =>
+    RustLib.instance.api.crateApiCopyFloatingEmbed(id: id, cut: cut);
 
 void cloneSelection() => RustLib.instance.api.crateApiCloneSelection();
 
@@ -218,6 +337,9 @@ void paste({required double x, required double y}) =>
 
 void nudgeSelection({required double dx, required double dy}) =>
     RustLib.instance.api.crateApiNudgeSelection(dx: dx, dy: dy);
+
+void resizeSelectionStep({required double px}) =>
+    RustLib.instance.api.crateApiResizeSelectionStep(px: px);
 
 void restyleSelection({
   required bool highlighter,
@@ -295,6 +417,29 @@ Future<Uint8List> openDocument({required List<int> bytes}) =>
 
 Future<OpenFileOut> canvasFileOpen({required String path}) =>
     RustLib.instance.api.crateApiCanvasFileOpen(path: path);
+
+SaveTarget createTarget({required String path, required String journalDir}) =>
+    RustLib.instance.api.crateApiCreateTarget(
+      path: path,
+      journalDir: journalDir,
+    );
+
+SaveTarget saveTarget({
+  required CanvasHandle handle,
+  required String journalDir,
+}) => RustLib.instance.api.crateApiSaveTarget(
+  handle: handle,
+  journalDir: journalDir,
+);
+
+SaveTarget pathTarget({required String path}) =>
+    RustLib.instance.api.crateApiPathTarget(path: path);
+
+Future<SaveFileOut> saveCanvas({
+  required SaveTarget target,
+  required List<int> canvasId,
+}) =>
+    RustLib.instance.api.crateApiSaveCanvas(target: target, canvasId: canvasId);
 
 Future<CreateFileOut> canvasFileCreate({
   required String path,
@@ -390,6 +535,66 @@ Future<PreviewOut> previewStrokes({
 
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
+abstract class AddTicket implements RustOpaqueInterface {}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IntakeItem>>
+abstract class IntakeItem implements RustOpaqueInterface {}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SaveTarget>>
+abstract class SaveTarget implements RustOpaqueInterface {}
+
+class AddBudget {
+  final int embedsLeft;
+  final int bytesLeft;
+  final List<Uint8List> hashes;
+
+  const AddBudget({
+    required this.embedsLeft,
+    required this.bytesLeft,
+    required this.hashes,
+  });
+
+  @override
+  int get hashCode =>
+      embedsLeft.hashCode ^ bytesLeft.hashCode ^ hashes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AddBudget &&
+          runtimeType == other.runtimeType &&
+          embedsLeft == other.embedsLeft &&
+          bytesLeft == other.bytesLeft &&
+          hashes == other.hashes;
+}
+
+class AddOutcome {
+  final AddStatus status;
+  final Uint32List added;
+  final List<(SkipReason, int)> skipped;
+
+  const AddOutcome({
+    required this.status,
+    required this.added,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode => status.hashCode ^ added.hashCode ^ skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AddOutcome &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          added == other.added &&
+          skipped == other.skipped;
+}
+
+enum AddStatus { added, stale, busy, failed }
 
 class BookmarkOut {
   final int index;
@@ -546,9 +751,193 @@ class CreateFileOut {
 
 enum CreateStatus { ok, exists, unsupported, failed }
 
+/// Clean image without orientation tags. Composite partial frames at the offset
+/// on the given transparent canvas before applying the EXIF orientation once.
+class DecodeImage {
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final int offsetX;
+  final int offsetY;
+  final int orientation;
+  final bool jpeg;
+  final String name;
+
+  const DecodeImage({
+    required this.bytes,
+    required this.width,
+    required this.height,
+    required this.offsetX,
+    required this.offsetY,
+    required this.orientation,
+    required this.jpeg,
+    required this.name,
+  });
+
+  @override
+  int get hashCode =>
+      bytes.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      offsetX.hashCode ^
+      offsetY.hashCode ^
+      orientation.hashCode ^
+      jpeg.hashCode ^
+      name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DecodeImage &&
+          runtimeType == other.runtimeType &&
+          bytes == other.bytes &&
+          width == other.width &&
+          height == other.height &&
+          offsetX == other.offsetX &&
+          offsetY == other.offsetY &&
+          orientation == other.orientation &&
+          jpeg == other.jpeg &&
+          name == other.name;
+}
+
+class EmbedFrame {
+  final int id;
+  final int assetId;
+  final Float32List rect;
+  final bool damaged;
+  final bool selected;
+
+  const EmbedFrame({
+    required this.id,
+    required this.assetId,
+    required this.rect,
+    required this.damaged,
+    required this.selected,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      assetId.hashCode ^
+      rect.hashCode ^
+      damaged.hashCode ^
+      selected.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EmbedFrame &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          assetId == other.assetId &&
+          rect == other.rect &&
+          damaged == other.damaged &&
+          selected == other.selected;
+}
+
+class EmbedListItem {
+  final int id;
+  final String name;
+  final bool floating;
+  final int? pageIndex;
+  final FloatingState? state;
+  final int assetId;
+  final bool damaged;
+
+  /// Counted from the top of its group: open floating embeds, or the pinned ones of one scene.
+  final int layerIndex;
+  final int layerCount;
+
+  const EmbedListItem({
+    required this.id,
+    required this.name,
+    required this.floating,
+    this.pageIndex,
+    this.state,
+    required this.assetId,
+    required this.damaged,
+    required this.layerIndex,
+    required this.layerCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      floating.hashCode ^
+      pageIndex.hashCode ^
+      state.hashCode ^
+      assetId.hashCode ^
+      damaged.hashCode ^
+      layerIndex.hashCode ^
+      layerCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EmbedListItem &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          floating == other.floating &&
+          pageIndex == other.pageIndex &&
+          state == other.state &&
+          assetId == other.assetId &&
+          damaged == other.damaged &&
+          layerIndex == other.layerIndex &&
+          layerCount == other.layerCount;
+}
+
 enum FileClass { readable, corrupt, newerVersion }
 
+class FloatingEmbedOut {
+  final int id;
+  final int assetId;
+  final String name;
+
+  /// Left, top, width and height in logical px, as the user chose it; Dart fits it to the area.
+  final Float64List rect;
+  final FloatingState state;
+  final bool damaged;
+
+  const FloatingEmbedOut({
+    required this.id,
+    required this.assetId,
+    required this.name,
+    required this.rect,
+    required this.state,
+    required this.damaged,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      assetId.hashCode ^
+      name.hashCode ^
+      rect.hashCode ^
+      state.hashCode ^
+      damaged.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FloatingEmbedOut &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          assetId == other.assetId &&
+          name == other.name &&
+          rect == other.rect &&
+          state == other.state &&
+          damaged == other.damaged;
+}
+
+enum FloatingState { open, minimized, closed }
+
 class FrameOut {
+  final List<EmbedFrame> pinnedEmbeds;
+
+  /// Every floating embed in draw order, open or not.
+  final List<FloatingEmbedOut> floatingEmbeds;
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
 
@@ -567,6 +956,8 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    required this.pinnedEmbeds,
+    required this.floatingEmbeds,
     required this.tiles,
     required this.activeMesh,
     this.activeStyle,
@@ -585,6 +976,8 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      pinnedEmbeds.hashCode ^
+      floatingEmbeds.hashCode ^
       tiles.hashCode ^
       activeMesh.hashCode ^
       activeStyle.hashCode ^
@@ -605,6 +998,8 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          pinnedEmbeds == other.pinnedEmbeds &&
+          floatingEmbeds == other.floatingEmbeds &&
           tiles == other.tiles &&
           activeMesh == other.activeMesh &&
           activeStyle == other.activeStyle &&
@@ -655,6 +1050,48 @@ class ImageAssetIn {
           heightPx == other.heightPx &&
           bytes == other.bytes;
 }
+
+/// Exactly one of item, needs_icc and needs_decode is populated on success.
+/// Only a ready item contributes a hash and a byte cost to the add budget.
+class IntakeResult {
+  final IntakeItem? item;
+  final Uint8List? needsIcc;
+  final DecodeImage? needsDecode;
+  final Uint8List sha256;
+  final int cost;
+
+  const IntakeResult({
+    this.item,
+    this.needsIcc,
+    this.needsDecode,
+    required this.sha256,
+    required this.cost,
+  });
+
+  static Future<IntakeResult> default_() =>
+      RustLib.instance.api.crateApiIntakeResultDefault();
+
+  @override
+  int get hashCode =>
+      item.hashCode ^
+      needsIcc.hashCode ^
+      needsDecode.hashCode ^
+      sha256.hashCode ^
+      cost.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IntakeResult &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          needsIcc == other.needsIcc &&
+          needsDecode == other.needsDecode &&
+          sha256 == other.sha256 &&
+          cost == other.cost;
+}
+
+enum LayerStep { up, down, top, bottom }
 
 class MinimapPageRect {
   final double left;
@@ -868,6 +1305,7 @@ class OpenFileOut {
 enum OpenStatus { ok, notFound, denied, other }
 
 class PageFrameOut {
+  final List<EmbedFrame> pinnedEmbeds;
   final BigInt pageId;
   final int pageNumber;
   final Float32List rectScreen;
@@ -880,6 +1318,7 @@ class PageFrameOut {
   final bool hasOverflow;
 
   const PageFrameOut({
+    required this.pinnedEmbeds,
     required this.pageId,
     required this.pageNumber,
     required this.rectScreen,
@@ -894,6 +1333,7 @@ class PageFrameOut {
 
   @override
   int get hashCode =>
+      pinnedEmbeds.hashCode ^
       pageId.hashCode ^
       pageNumber.hashCode ^
       rectScreen.hashCode ^
@@ -910,6 +1350,7 @@ class PageFrameOut {
       identical(this, other) ||
       other is PageFrameOut &&
           runtimeType == other.runtimeType &&
+          pinnedEmbeds == other.pinnedEmbeds &&
           pageId == other.pageId &&
           pageNumber == other.pageNumber &&
           rectScreen == other.rectScreen &&
@@ -1116,6 +1557,10 @@ class SelectionOut {
   final double angle;
   final Float32List moved;
 
+  /// True when a pinned embed is selected: Dart hides the rotate handle.
+  final bool hasEmbed;
+  final bool hasInk;
+
   const SelectionOut({
     required this.outline,
     required this.bounds,
@@ -1125,6 +1570,8 @@ class SelectionOut {
     required this.scale,
     required this.angle,
     required this.moved,
+    required this.hasEmbed,
+    required this.hasInk,
   });
 
   @override
@@ -1136,7 +1583,9 @@ class SelectionOut {
       pivot.hashCode ^
       scale.hashCode ^
       angle.hashCode ^
-      moved.hashCode;
+      moved.hashCode ^
+      hasEmbed.hashCode ^
+      hasInk.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1150,7 +1599,19 @@ class SelectionOut {
           pivot == other.pivot &&
           scale == other.scale &&
           angle == other.angle &&
-          moved == other.moved;
+          moved == other.moved &&
+          hasEmbed == other.hasEmbed &&
+          hasInk == other.hasInk;
+}
+
+enum SkipReason {
+  notImage,
+  damaged,
+  tooLarge,
+  unreadable,
+  overTwenty,
+  embedLimit,
+  byteLimit,
 }
 
 enum SpaceKind { infinite, pages }

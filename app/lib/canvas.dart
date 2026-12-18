@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
+import 'embeds/embed_images.dart';
 import 'screens/paper_painter.dart';
 import 'settings.dart';
 import 'src/rust/api.dart';
@@ -14,6 +15,9 @@ import 'src/rust/stroke.dart';
 import 'theme/brand.dart';
 
 class TilePictures {
+  final embeds = EmbedImages((id) => imageAssetBytes(assetId: id));
+  double pixelRatio = 1;
+
   final Map<BigInt, ui.Picture> _pictures = {};
   ui.Picture? _floating;
 
@@ -139,6 +143,7 @@ class TilePictures {
       if (paper != null && viewport.width > 0 && viewport.height > 0) {
         paintInfinitePaper(canvas, viewport, paper, frame.infinitePattern);
       }
+      _paintEmbeds(canvas, frame.pinnedEmbeds);
       _paintTiles(canvas, frame.tiles);
       _paintActive(
         canvas,
@@ -164,6 +169,7 @@ class TilePictures {
       if (!page.hasOverflow && page.activeTransform == null) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       canvas.saveLayer(viewportRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
+      _paintEmbeds(canvas, page.pinnedEmbeds);
       _paintTiles(canvas, page.tiles);
       _paintActive(
         canvas,
@@ -197,6 +203,7 @@ class TilePictures {
         backgroundImage: page.paper.imageAssetId != null ? assets[page.paper.imageAssetId!] : null,
         cullRect: viewportRect,
       );
+      _paintEmbeds(canvas, page.pinnedEmbeds);
       _paintTiles(canvas, page.tiles);
       _paintActive(
         canvas,
@@ -251,13 +258,23 @@ class TilePictures {
     final box = ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]);
     final top = ui.Offset(box.center.dx, box.top - selectionRotateHandle);
     _dashed(canvas, ui.Path()..addRect(box));
-    canvas.drawLine(box.topCenter, top, ui.Paint()..color = selectionColor..strokeWidth = 1.5);
+    if (!selection.hasEmbed) {
+      canvas.drawLine(box.topCenter, top, ui.Paint()..color = selectionColor..strokeWidth = 1.5);
+    }
     for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
       _handle(canvas, corner, 7, null);
     }
     _handle(canvas, box.center, 16, Icons.open_with);
-    _handle(canvas, top, 16, Icons.rotate_right);
+    if (!selection.hasEmbed) _handle(canvas, top, 16, Icons.rotate_right);
     canvas.restore();
+  }
+
+  void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames) {
+    for (final frame in frames) {
+      final r = frame.rect;
+      embeds.paint(canvas, ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]), frame.assetId,
+        damaged: frame.damaged, pixelRatio: pixelRatio);
+    }
   }
 
   static void _dashed(ui.Canvas canvas, ui.Path path) {
@@ -292,6 +309,7 @@ class TilePictures {
   }
 
   void dispose() {
+    embeds.dispose();
     _floating?.dispose();
     _floating = null;
     for (final picture in _pictures.values) {
@@ -463,11 +481,45 @@ void _drawIndices(ui.Canvas canvas, Mesh mesh, Uint32List meshIndices, ui.Paint 
 }
 
 class CanvasPainter extends CustomPainter {
-  CanvasPainter(this.frame, this.pictures, {this.recording});
+  CanvasPainter(this.frame, this.pictures, {this.recording, this.onGoToEmbed, this.textDirection});
 
   final FrameOut frame;
   final TilePictures pictures;
   final ui.Picture? recording;
+  final void Function(EmbedListItem)? onGoToEmbed;
+  final ui.TextDirection? textDirection;
+
+  @override
+  SemanticsBuilderCallback? get semanticsBuilder {
+    final onGoTo = onGoToEmbed;
+    final direction = textDirection;
+    if (onGoTo == null || direction == null) return null;
+    return (size) {
+      final frames = [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds];
+      if (frames.isEmpty) return [];
+      final items = {for (final item in listEmbeds()) item.id: item};
+      final result = <CustomPainterSemantics>[];
+      for (final embed in frames) {
+        final item = items[embed.id];
+        if (item == null) continue;
+        final r = embed.rect;
+        final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]).intersect(ui.Offset.zero & size);
+        if (rect.isEmpty) continue;
+        final place = item.pageIndex == null ? 'on the canvas' : 'page ${item.pageIndex! + 1}';
+        result.add(CustomPainterSemantics(
+          rect: rect,
+          properties: SemanticsProperties(
+            image: true,
+            label: 'Image, ${item.name}, pinned, $place',
+            textDirection: direction,
+            selected: embed.selected,
+            onTap: () => onGoTo(item),
+          ),
+        ));
+      }
+      return result;
+    };
+  }
 
   @override
   void paint(ui.Canvas canvas, Size size) {

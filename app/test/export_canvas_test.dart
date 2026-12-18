@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas.dart';
+import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/local_store.dart';
@@ -10,6 +13,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/export.dart' as geo;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
@@ -160,8 +164,7 @@ void main() {
 
   int pixelAt((int, int, ByteData) image, int x, int y) {
     final (width, _, rgba) = image;
-    final i = (y * width + x) * 4;
-    return rgba.getUint8(i) << 16 | rgba.getUint8(i + 1) << 8 | rgba.getUint8(i + 2);
+    return _pixelAtRgba(rgba, width, x, y);
   }
 
   Future<void> exportTo(WidgetTester tester, String name) async {
@@ -170,6 +173,83 @@ void main() {
     await finish(tester);
     expect(find.text('Exported $name'), findsOneWidget);
   }
+
+  _embedExportComparison();
+
+  test('PNG, PDF and SVG exports include a cleaned image without device markers', () async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
+    await AddImages().run(['test/fixtures/embeds/intake/device.png']);
+    await AddImages(at: (700, 400)).run(['test/fixtures/embeds/clean/transparent.png']);
+    expect(core.listEmbeds(), hasLength(2));
+    final export = CanvasExport(
+      snapshot: core.exportSnapshot(viewportW: 1000, viewportH: 800),
+      pages: false,
+      overlap: HighlighterOverlap.blend,
+      screenPng: null,
+    );
+    for (final format in [ExportFormat.png, ExportFormat.pdf, ExportFormat.svg]) {
+      final bytes = await export.bytes(ExportChoice(format, ExportRange.screen));
+      expect(latin1.decode(bytes), isNot(contains('CNVL')), reason: format.name);
+      switch (format) {
+        case ExportFormat.png:
+          final codec = await ui.instantiateImageCodec(bytes);
+          final image = (await codec.getNextFrame()).image;
+          try {
+            final rgba = (await image.toByteData())!;
+            expect(pixelAt((image.width, image.height, rgba), image.width ~/ 2, image.height ~/ 2),
+                isNot(anyOf(0xFFFFFF, 0xBDBDBD)));
+          } finally {
+            image.dispose();
+            codec.dispose();
+          }
+        case ExportFormat.pdf:
+          expect(latin1.decode(bytes), contains('/Subtype /Image'));
+          expect(latin1.decode(bytes), contains('/SMask'));
+        case ExportFormat.svg:
+          final data = RegExp(r'data:image/png;base64,([^"]+)').firstMatch(utf8.decode(bytes));
+          final png = ByteData.sublistView(base64Decode(data!.group(1)!));
+          for (var i = 8; i + 12 <= png.lengthInBytes;) {
+            final length = png.getUint32(i);
+            final type = String.fromCharCodes(List.generate(4, (j) => png.getUint8(i + 4 + j)));
+            final chunk = png.buffer.asUint8List(i + 8, length);
+            expect(latin1.decode(chunk), isNot(contains('CNVL')));
+            if (type == 'iCCP') {
+              final profile = ZLibDecoder().convert(chunk.sublist(chunk.indexOf(0) + 2));
+              expect(latin1.decode(profile), isNot(contains('CNVL')));
+              expect(latin1.decode(profile), isNot(contains('\u0000C\u0000N\u0000V\u0000L')));
+            }
+            i += length + 12;
+          }
+        case ExportFormat.canvelis:
+          fail('unexpected format');
+      }
+    }
+  });
+
+  testWidgets('the export sheet counts all floating states and hides the notice for a Canvelis copy', (tester) async {
+    await open(tester);
+    await tester.runAsync(() => AddImages().run(List.filled(4, 'test/fixtures/embeds/clean/opaque.png')));
+    final ids = core.listEmbeds().map((embed) => embed.id).toList();
+    expect(ids, hasLength(4));
+    expect(core.floatEmbed(id: ids[0]), isTrue);
+    expect(core.floatEmbed(id: ids[1]), isTrue);
+    expect(core.floatEmbed(id: ids[2]), isTrue);
+    expect(core.setFloatingEmbedState(id: ids[1], state: core.FloatingState.minimized), isTrue);
+    expect(core.setFloatingEmbedState(id: ids[2], state: core.FloatingState.closed), isTrue);
+    await tester.pump();
+    await openSheet(tester);
+    const notice = "3 floating embeds won't be in this file. Pin them to include them.";
+    expect(find.text(notice), findsOneWidget);
+    await chooseCanvelisFile(tester);
+    expect(find.text(notice), findsNothing);
+    await exportTo(tester, 'Embeds.cnvl');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => core.openDocument(bytes: File('${root.path}/Embeds.cnvl').readAsBytesSync()));
+    expect(core.listEmbeds().map((embed) => embed.state), unorderedEquals([
+      null, core.FloatingState.open, core.FloatingState.minimized, core.FloatingState.closed,
+    ]));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('What’s on screen saves the canvas at twice its size without any controls', (tester) async {
     await open(tester);
@@ -484,4 +564,207 @@ void main() {
     expect(pngImage.$2, greaterThan(pngImage.$1 * 2));
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+}
+
+
+Iterable<String> _pdfPageContent(Uint8List bytes) sync* {
+  final pdf = latin1.decode(bytes);
+  for (final page in RegExp(r'/Contents (\d+) 0 R').allMatches(pdf)) {
+    final id = page.group(1);
+    final stream = RegExp(
+      '(?:^|\n)$id 0 obj\n' r'<<\s+/Length (\d+) /Filter /FlateDecode >>\nstream\n',
+    ).firstMatch(pdf)!;
+    final length = int.parse(stream.group(1)!);
+    yield latin1.decode(ZLibDecoder().convert(bytes.sublist(stream.end, stream.end + length)));
+  }
+}
+
+void _expectRect(Rect actual, Rect expected, {required String reason}) {
+  for (final (a, b) in [
+    (actual.left, expected.left), (actual.top, expected.top),
+    (actual.right, expected.right), (actual.bottom, expected.bottom),
+  ]) {
+    expect(a, closeTo(b, 1), reason: reason);
+  }
+}
+
+void _embedExportComparison() {
+  for (final kind in core.SpaceKind.values) {
+    test('Embed exports match the canvas placement and ink order on ${kind.name}', () async {
+      const size = Size(800, 600);
+      const imagePath = 'test/fixtures/embeds/clean/1x1.png';
+      final pages = kind == core.SpaceKind.pages;
+      core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: kind).toNewCanvasConfig());
+      final pictures = TilePictures()..viewport = size;
+      addTearDown(pictures.dispose);
+      core.FrameOut frame() {
+        final out = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16667));
+        pictures.update(out);
+        return out;
+      }
+
+      Rect rect(List<double> values) => Rect.fromLTWH(values[0], values[1], values[2], values[3]);
+
+      frame();
+      if (pages) core.addPage(afterActive: true);
+      final pagePositions = <(Rect, Rect)>[];
+      for (var i = 0; i < (pages ? 2 : 1); i++) {
+        if (pages) expect(core.jumpToPage(index: i, fitMode: 1), isTrue);
+        frame();
+        final x = 370.0 + i * 70;
+        await AddImages(at: (x, 300)).run([imagePath]);
+        final placed = frame();
+        final sheet = pages ? placed.pages.singleWhere((page) => page.pageNumber == i + 1) : null;
+        final embed = rect((sheet?.pinnedEmbeds ?? placed.pinnedEmbeds).single.rect);
+        if (sheet != null) {
+          final r = sheet.rectScreen;
+          pagePositions.add((Rect.fromLTRB(r[0], r[1], r[2], r[3]), embed));
+        }
+
+        core.setTool(tool: core.Tool.draw);
+        core.setPenStyle(color: 0xffff0000, widthPx: 8);
+        final center = embed.center;
+        core.pointerDown(id: BigInt.one, x: center.dx - 14, y: center.dy, tUs: BigInt.zero);
+        for (var step = 1; step <= 7; step++) {
+          core.pointerMove(id: BigInt.one, x: center.dx - 14 + 4 * step, y: center.dy,
+              tUs: BigInt.from(step * 8000));
+        }
+        core.pointerUp(id: BigInt.one, tUs: BigInt.from(64000));
+        frame();
+      }
+      if (pages) core.jumpToPage(index: 0, fitMode: 1);
+      frame();
+      await AddImages(at: (600, 300), onAdded: (ids) {
+        expect(core.floatEmbed(id: ids.single), isTrue);
+      }).run([imagePath]);
+
+      final shown = frame();
+      final visible = pages ? shown.pages.firstWhere((page) => page.pageNumber == 1).pinnedEmbeds.single
+          : shown.pinnedEmbeds.single;
+      if (!pages) {
+        final ready = Completer<void>();
+        pictures.embeds.onChanged = ready.complete;
+        if (pictures.embeds.lookup(visible.assetId, rect(visible.rect).longestSide, 1) == null) {
+          await ready.future.timeout(const Duration(seconds: 10));
+        }
+        pictures.embeds.onChanged = null;
+      }
+      final snapshot = core.exportSnapshot(viewportW: size.width, viewportH: size.height);
+      final export = CanvasExport(
+        snapshot: snapshot, pages: pages, overlap: HighlighterOverlap.blend,
+        screenPng: () => screenPng(pictures, shown, size),
+      );
+      final asset = core.imageAssetBytes(assetId: visible.assetId)!;
+      for (final range in ExportRange.ready.where((range) => range.fits(pages: pages))) {
+        final geometry = await core.exportGeometry(
+          snapshot: snapshot, range: geo.ExportRange.values.byName(range.name),
+          pageFrom: 2, pageTo: 2, unit: geo.ExportUnit.px,
+        );
+        final expected = switch (range) {
+          ExportRange.screen => [rect(visible.rect)],
+          ExportRange.wholeCanvas => [
+            Rect.fromLTRB(24, 24, geometry.stackWidth - 24, geometry.stackHeight - 24),
+          ],
+          ExportRange.allPages || ExportRange.pageRange => [
+            for (final (i, page) in geometry.pages.indexed)
+              _pageLocalEmbed(pagePositions[range == ExportRange.pageRange ? 1 : i], page.width),
+          ],
+        };
+        expect(geometry.pages, hasLength(range == ExportRange.allPages ? 2 : 1), reason: range.name);
+        for (final (i, page) in geometry.pages.indexed) {
+          final embed = page.embeds.single;
+          expect(embed.assetId, visible.assetId);
+          _expectRect(Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom), expected[i], reason: range.name);
+        }
+
+        for (final format in [ExportFormat.png, ExportFormat.pdf, ExportFormat.svg]) {
+          final reason = '${format.name} ${range.name}';
+          final bytes = await export.bytes(ExportChoice(format, range, pageFrom: 2, pageTo: 2));
+          switch (format) {
+            case ExportFormat.png:
+              final codec = await ui.instantiateImageCodec(bytes);
+              final image = (await codec.getNextFrame()).image;
+              try {
+                final rgba = (await image.toByteData())!;
+                final scale = image.width / geometry.stackWidth;
+                for (final (i, page) in geometry.pages.indexed) {
+                  final target = expected[i].shift(Offset(page.left, page.top));
+                  var left = image.width, top = image.height, right = -1, bottom = -1;
+                  for (var y = (page.top * scale).round();
+                      y < math.min(image.height, ((page.top + page.height) * scale).round()); y++) {
+                    for (var x = 0; x < image.width; x++) {
+                      if (_pixelAtRgba(rgba, image.width, x, y) != 0x17416c) continue;
+                      left = math.min(left, x);
+                      top = math.min(top, y);
+                      right = math.max(right, x);
+                      bottom = math.max(bottom, y);
+                    }
+                  }
+                  expect(right, greaterThan(left), reason: reason);
+                  _expectRect(Rect.fromLTRB(left / scale, top / scale, (right + 1) / scale, (bottom + 1) / scale),
+                      target, reason: reason);
+                  expect(_pixelAtRgba(rgba, image.width, (target.center.dx * scale).floor(),
+                      (target.center.dy * scale).floor()), 0xff0000, reason: reason);
+                }
+              } finally {
+                image.dispose();
+                codec.dispose();
+              }
+            case ExportFormat.pdf:
+              final contents = _pdfPageContent(bytes).toList();
+              expect(contents, hasLength(expected.length), reason: reason);
+              expect(latin1.decode(bytes), contains('/Subtype /Image'), reason: reason);
+              for (final (i, content) in contents.indexed) {
+                final placement = RegExp(r'(\S+) 0 0 (\S+) (\S+) (\S+) cm /Im\d+ Do Q').allMatches(content).single;
+                final [width, negativeHeight, left, bottom] = [
+                  for (var group = 1; group <= 4; group++) double.parse(placement.group(group)!) / 0.75,
+                ];
+                _expectRect(Rect.fromLTWH(left, bottom + negativeHeight, width, -negativeHeight),
+                    expected[i], reason: reason);
+                expect(content.indexOf('1 0 0 rg'), greaterThan(placement.end), reason: reason);
+              }
+            case ExportFormat.svg:
+              final svg = utf8.decode(bytes);
+              expect(svg, contains('href="data:image/png;base64,${base64Encode(asset)}"'), reason: reason);
+              final placements = RegExp(r'<use href="#embed-\d+" transform="matrix\((\S+) 0 0 (\S+) (\S+) (\S+)\)"')
+                  .allMatches(svg).toList();
+              expect(placements, hasLength(expected.length), reason: reason);
+              for (final (i, placement) in placements.indexed) {
+                final [width, height, left, top] = [
+                  for (var group = 1; group <= 4; group++) double.parse(placement.group(group)!),
+                ];
+                _expectRect(Rect.fromLTWH(left, top, width, height), expected[i], reason: reason);
+                final end = i + 1 == placements.length ? svg.length : placements[i + 1].start;
+                expect(svg.substring(placement.end, end), contains('fill="#ff0000"'), reason: reason);
+              }
+            case ExportFormat.canvelis:
+              fail('Canvelis exports are checked by reopening the full document');
+          }
+        }
+      }
+
+      final id = Uint8List(16);
+      final before = await core.saveDocument(canvasId: id);
+      final copy = await export.bytes(const ExportChoice(ExportFormat.canvelis, ExportRange.screen));
+      core.newCanvas();
+      await core.openDocument(bytes: copy);
+      expect(core.listEmbeds().where((embed) => embed.floating), hasLength(1));
+      expect(core.listEmbeds().where((embed) => !embed.floating), hasLength(pages ? 2 : 1));
+      expect(await core.saveDocument(canvasId: id), orderedEquals(before));
+    });
+  }
+}
+
+int _pixelAtRgba(ByteData rgba, int width, int x, int y) {
+  final i = (y * width + x) * 4;
+  return rgba.getUint8(i) << 16 | rgba.getUint8(i + 1) << 8 | rgba.getUint8(i + 2);
+}
+
+Rect _pageLocalEmbed((Rect, Rect) position, double pageWidth) {
+  final (sheet, embed) = position;
+  final scale = pageWidth / sheet.width;
+  return Rect.fromLTWH(
+    (embed.left - sheet.left) * scale, (embed.top - sheet.top) * scale,
+    embed.width * scale, embed.height * scale,
+  );
 }

@@ -1,5 +1,6 @@
 use crate::api::{CoverSpecOut, PaperSpecOut, SpaceKind};
-use crate::coords::{cell_scale, CanvasPos};
+use crate::coords::{cell_scale, Camera, CanvasPos};
+use crate::embed::{pinned_rects, Embed, EmbedContent};
 use crate::document::{
     self, CoverKind, DocumentClass, DocumentStroke, DocumentTile, ImageAsset, ParsedDocument,
     PX_PER_MM,
@@ -42,10 +43,21 @@ impl Candidate {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct PreviewEmbed {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub image: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct PreviewOut {
     pub ok: bool,
     pub newer_version: bool,
     pub strokes: Vec<PreviewStroke>,
+    pub embeds: Vec<PreviewEmbed>,
+    pub embed_images: Vec<Vec<u8>>,
     pub message: Option<String>,
     pub space_kind: SpaceKind,
     pub page_count: u32,
@@ -62,6 +74,8 @@ fn error_preview(newer_version: bool, message: &str) -> PreviewOut {
         ok: false,
         newer_version,
         strokes: Vec::new(),
+        embeds: Vec::new(),
+        embed_images: Vec::new(),
         message: Some(message.to_string()),
         space_kind: SpaceKind::Infinite,
         page_count: 0,
@@ -76,7 +90,47 @@ fn error_preview(newer_version: bool, message: &str) -> PreviewOut {
 
 fn asset_bytes(assets: &[ImageAsset], id: Option<u32>) -> Option<Vec<u8>> {
     let target = id?;
-    assets.iter().find(|a| a.id == target).map(|a| a.bytes.clone())
+    assets.iter().find(|a| a.id == target).map(|a| a.bytes.to_vec())
+}
+
+fn preview_embeds(
+    embeds: &[Embed],
+    assets: &[ImageAsset],
+    camera: &Camera,
+    [w, h]: [f64; 2],
+) -> (Vec<PreviewEmbed>, Vec<Vec<u8>>) {
+    const MAX_IMAGES: usize = 16;
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    let mut visible: Vec<_> = pinned_rects(embeds, camera, [w, h])
+        .filter_map(|(embed, [x, y, width, height])| {
+            let (right, bottom) = (x + width, y + height);
+            (x < w && y < h && right > 0.0 && bottom > 0.0
+                && right.is_finite() && bottom.is_finite()).then_some((embed, PreviewEmbed {
+                left: x / w, top: y / h, right: right / w, bottom: bottom / h, image: None,
+            }))
+        }).collect();
+    let mut image_ids = Vec::new();
+    let mut images = Vec::new();
+    let mut used_bytes = 0;
+    let mut accept_new_assets = true;
+    for (embed, preview) in visible.iter_mut().rev() {
+        if embed.damaged { continue; }
+        let EmbedContent::Image { asset_id } = embed.content;
+        if let Some(i) = image_ids.iter().position(|id| *id == asset_id) {
+            preview.image = Some(i as u32);
+        } else if accept_new_assets && images.len() < MAX_IMAGES {
+            let Some(asset) = assets.iter().find(|a| a.id == asset_id) else { continue; };
+            if asset.bytes.len() > MAX_BYTES - used_bytes {
+                accept_new_assets = false;
+                continue;
+            }
+            preview.image = Some(images.len() as u32);
+            used_bytes += asset.bytes.len();
+            image_ids.push(asset_id);
+            images.push(asset.bytes.to_vec());
+        }
+    }
+    (visible.into_iter().map(|(_, preview)| preview).collect(), images)
 }
 
 fn collect_candidates(
@@ -197,10 +251,14 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                     )
                 })
             };
+            let (embeds, embed_images) =
+                preview_embeds(&meta.embeds, &meta.assets, &camera, [REF_WIDTH, REF_HEIGHT]);
             PreviewOut {
                 ok: true,
                 newer_version: false,
                 strokes: decimate_candidates(candidates, budget),
+                embeds,
+                embed_images,
                 message: None,
                 space_kind: SpaceKind::Infinite,
                 page_count: 0,
@@ -233,10 +291,22 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             };
             let paper_image_bytes = asset_bytes(&meta.assets, first.paper.image_asset_id);
             let cover_image_bytes = asset_bytes(&meta.assets, cover_asset);
+            let page_camera = Camera {
+                pos: origin_zero.shifted([page_w_px / 2.0, page_h_px / 2.0]),
+                view_level: 0,
+                zoom: 1.0,
+            };
+            let (embeds, embed_images) = if meta.cover == CoverKind::None {
+                preview_embeds(&first.embeds, &meta.assets, &page_camera, [page_w_px, page_h_px])
+            } else {
+                (Vec::new(), Vec::new())
+            };
             PreviewOut {
                 ok: true,
                 newer_version: false,
                 strokes: decimate_candidates(candidates, budget),
+                embeds,
+                embed_images,
                 message: None,
                 space_kind: SpaceKind::Pages,
                 page_count: meta.pages.len() as u32,
@@ -255,6 +325,64 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
 mod tests {
     use super::*;
     use crate::api::{Core, ImageAssetIn, NewCanvasConfig, PaperPattern, Tool};
+
+    fn pinned_preview(id: u32, asset_id: u32, x: f64) -> Embed {
+        Embed {
+            id,
+            name: format!("Image {id}"),
+            content: EmbedContent::Image { asset_id },
+            place: crate::embed::EmbedPlace::Pinned {
+                origin: CanvasPos::default().shifted([x, 0.0]),
+                size: [20.0, 10.0],
+            },
+            damaged: false,
+        }
+    }
+
+    fn preview_asset(id: u32, bytes: std::sync::Arc<[u8]>) -> ImageAsset {
+        ImageAsset {
+            id,
+            mime: document::ImageMime::Png,
+            width_px: 64,
+            height_px: 48,
+            bytes,
+            sha256: [0; 32],
+        }
+    }
+
+    #[test]
+    fn saved_preview_keeps_draw_order_and_returns_shared_asset_only_once() {
+        let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+        let mut meta = document::DocumentMeta::infinite_default();
+        meta.assets.push(preview_asset(1, png.as_slice().into()));
+        meta.embeds = vec![pinned_preview(1, 1, 0.0), pinned_preview(2, 1, 10.0),
+            pinned_preview(3, 1, REF_WIDTH)];
+        let bytes = document::serialize(&[], &Camera::default(), &[7; 16], &[], &meta).unwrap();
+        let out = preview_strokes(&bytes, 0);
+        assert!(out.ok, "{:?}", out.message);
+        assert_eq!(out.embed_images, [png.to_vec()]);
+        assert_eq!(out.embeds.len(), 2);
+        assert_eq!((out.embeds[0].image, out.embeds[1].image), (Some(0), Some(0)));
+        assert!((out.embeds[0].left - 0.5).abs() < 1e-8);
+        assert!((out.embeds[1].left - 0.51).abs() < 1e-8);
+    }
+
+    #[test]
+    fn preview_image_caps_favor_the_front_and_keep_boxes_for_the_rest() {
+        let embeds: Vec<_> = (1..=17).map(|id| pinned_preview(id, id, f64::from(id))).collect();
+        let assets: Vec<_> = (1..=17).map(|id| preview_asset(id, vec![id as u8].into())).collect();
+        let (rects, images) = preview_embeds(&embeds, &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT]);
+        assert_eq!(images.len(), 16);
+        assert_eq!(images[0], [17]);
+        assert_eq!(rects[0].image, None);
+        assert_eq!(rects[16].image, Some(0));
+
+        let large: std::sync::Arc<[u8]> = vec![0; 16 * 1024 * 1024].into();
+        let assets: Vec<_> = (1..=3).map(|id| preview_asset(id, large.clone())).collect();
+        let (rects, images) = preview_embeds(&embeds[..3], &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT]);
+        assert_eq!(images.iter().map(Vec::len).sum::<usize>(), 32 * 1024 * 1024);
+        assert_eq!(rects.iter().map(|r| r.image).collect::<Vec<_>>(), [None, Some(1), Some(0)]);
+    }
 
     #[test]
     fn preview_is_deterministic_handles_errors_and_leaves_core_untouched() {
