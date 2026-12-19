@@ -1,0 +1,231 @@
+{
+  "provenance": "Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1",
+  "steps": [
+    {
+      "action": "open",
+      "args": {
+        "selectMode": "lasso",
+        "pen": [
+          4280295456,
+          3.0
+        ],
+        "highlighter": [
+          4294296856,
+          20.0
+        ],
+        "smoothing": 0.5,
+        "prediction": false
+      },
+      "calls": [
+        "setTool(draw)",
+        "setSelectMode(lasso)",
+        "setPenStyle(4280295456, 3.0)",
+        "setHighlighterStyle(4294296856, 20.0)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            600.0,
+            400.0
+          ],
+          [
+            700.0,
+            400.0
+          ],
+          [
+            800.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "autosave.edited",
+        "pointerDown(1, 600.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "pointerUp(1, 0)"
+      ]
+    },
+    {
+      "action": "switchTool",
+      "args": {
+        "tool": "select"
+      },
+      "calls": [
+        "finishStroke()",
+        "setTool(select)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            700.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "canPaste() -> true",
+        "autosave.edited",
+        "pointerDown(2, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(2, 700.0, 400.0, null, 0)",
+        "pointerUp(2, 0)"
+      ]
+    },
+    {
+      "action": "copy",
+      "calls": [
+        "selectionCount() -> 1",
+        "copySelection() -> true"
+      ]
+    },
+    {
+      "action": "paste",
+      "calls": [
+        "canPaste() -> true",
+        "paste(600.0, 400.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "duplicate",
+      "calls": [
+        "selectionCount() -> 1",
+        "cloneSelection()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "nudge",
+      "args": {
+        "dx": 1.0,
+        "dy": 0.0
+      },
+      "calls": [
+        "selectionCount() -> 1",
+        "nudgeSelection(1.0, 0.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "nudge",
+      "args": {
+        "dx": 0.0,
+        "dy": 10.0
+      },
+      "calls": [
+        "selectionCount() -> 1",
+        "nudgeSelection(0.0, 10.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "resize",
+      "args": {
+        "px": 1.0
+      },
+      "calls": [
+        "selectionCount() -> 1",
+        "resizeSelectionStep(1.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "resize",
+      "args": {
+        "px": -10.0
+      },
+      "calls": [
+        "selectionCount() -> 1",
+        "resizeSelectionStep(-10.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "cut",
+      "calls": [
+        "selectionCount() -> 1",
+        "selectionCount() -> 1",
+        "cutSelection()",
+        "autosave.edited",
+        "selectionCount() -> 0"
+      ]
+    },
+    {
+      "action": "cut",
+      "calls": [
+        "selectionCount() -> 0",
+        "selectionCount() -> 0",
+        "selectionCount() -> 0"
+      ]
+    },
+    {
+      "action": "paste",
+      "calls": [
+        "canPaste() -> true",
+        "paste(600.0, 400.0)",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "cloneButton",
+      "calls": [
+        "selectionCount() -> 1",
+        "cloneSelection()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "copyButton",
+      "calls": [
+        "selectionCount() -> 1",
+        "copySelection() -> true"
+      ]
+    },
+    {
+      "action": "deleteButton",
+      "calls": [
+        "selectionCount() -> 1",
+        "selectionCount() -> 1",
+        "deleteSelection()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "delete",
+      "calls": [
+        "selectionCount() -> 0",
+        "selectionCount() -> 0"
+      ]
+    },
+    {
+      "action": "copy",
+      "calls": [
+        "selectionCount() -> 0"
+      ]
+    },
+    {
+      "action": "close",
+      "calls": [
+        "finishStroke()",
+        "autosave.flush",
+        "autosave.save"
+      ]
+    }
+  ]
+}

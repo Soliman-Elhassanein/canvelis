@@ -1,0 +1,124 @@
+{
+  "provenance": "Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1",
+  "steps": [
+    {
+      "action": "open",
+      "args": {
+        "selectMode": "lasso",
+        "pen": [
+          4280295456,
+          3.0
+        ],
+        "highlighter": [
+          4294296856,
+          20.0
+        ],
+        "smoothing": 0.5,
+        "prediction": false
+      },
+      "calls": [
+        "setTool(draw)",
+        "setSelectMode(lasso)",
+        "setPenStyle(4280295456, 3.0)",
+        "setHighlighterStyle(4294296856, 20.0)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": 1
+      },
+      "calls": [
+        "finishStroke()",
+        "jumpToPage(1, 1) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": -1
+      },
+      "calls": [
+        "finishStroke()",
+        "jumpToPage(0, 1) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": -1
+      },
+      "calls": [
+        "finishStroke()"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": -1
+      },
+      "calls": [
+        "finishStroke()"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": 1
+      },
+      "calls": [
+        "finishStroke()",
+        "jumpToPage(1, 1) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "fitPage",
+      "calls": [
+        "finishStroke()",
+        "jumpToPage(1, 1) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "fitWidth",
+      "calls": [
+        "finishStroke()",
+        "jumpToPage(1, 2) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "home",
+      "calls": [
+        "finishStroke()",
+        "home()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "close",
+      "calls": [
+        "finishStroke()",
+        "autosave.flush",
+        "autosave.save"
+      ]
+    }
+  ]
+}

@@ -4,9 +4,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../canvas.dart' show paintHighlighter;
+import '../canvas/render/flutter_presenter.dart' show paintHighlighter;
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show LayerStep, SelectMode;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -1433,8 +1433,8 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
 class SelectModePopover extends StatelessWidget {
   const SelectModePopover({super.key, required this.mode, required this.onChanged});
 
-  final core.SelectMode mode;
-  final ValueChanged<core.SelectMode> onChanged;
+  final SelectMode mode;
+  final ValueChanged<SelectMode> onChanged;
 
   @override
   Widget build(BuildContext context) => _ModePopover(
@@ -1442,8 +1442,8 @@ class SelectModePopover extends StatelessWidget {
     selected: mode,
     onChanged: onChanged,
     options: const [
-      (core.SelectMode.lasso, DockToolKind.lasso, 'Lasso', 'Select with Lasso'),
-      (core.SelectMode.rectangle, DockToolKind.rectangle, 'Rectangle', 'Select with Rectangle'),
+      (SelectMode.lasso, DockToolKind.lasso, 'Lasso', 'Select with Lasso'),
+      (SelectMode.rectangle, DockToolKind.rectangle, 'Rectangle', 'Select with Rectangle'),
     ],
   );
 }
@@ -1723,8 +1723,8 @@ class LayerMenu extends StatelessWidget {
   final int count;
 
   /// The shortcut of each step, as shown.
-  final Map<core.LayerStep, String> keys;
-  final ValueChanged<core.LayerStep> onStep;
+  final Map<LayerStep, String> keys;
+  final ValueChanged<LayerStep> onStep;
 
   /// Why the order cannot change; shown alone.
   final String? note;
@@ -1734,7 +1734,7 @@ class LayerMenu extends StatelessWidget {
     final t = BrandTokens.of(context);
     final sub = TextStyle(fontSize: 12, color: t.graphite);
     final note = this.note;
-    Widget row(core.LayerStep step, IconData icon, String label, bool enabled) => Semantics(
+    Widget row(LayerStep step, IconData icon, String label, bool enabled) => Semantics(
       button: true,
       enabled: enabled,
       label: label,
@@ -1743,7 +1743,7 @@ class LayerMenu extends StatelessWidget {
         excludeFromSemantics: true,
         child: InkWell(
           key: ValueKey('layer-${step.name}'),
-          autofocus: enabled && (step == core.LayerStep.top || (index == 0 && step == core.LayerStep.down)),
+          autofocus: enabled && (step == LayerStep.top || (index == 0 && step == LayerStep.down)),
           onTap: enabled ? () => onStep(step) : null,
           child: ExcludeSemantics(
             child: ConstrainedBox(
@@ -1783,10 +1783,10 @@ class LayerMenu extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     child: Text('$name · ${layerPlace(index, count)}', style: sub),
                   ),
-                  row(core.LayerStep.top, Icons.vertical_align_top, 'Move to top', index > 0),
-                  row(core.LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
-                  row(core.LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
-                  row(core.LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', index < count - 1),
+                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', index > 0),
+                  row(LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
+                  row(LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
+                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', index < count - 1),
                 ]),
         ),
       ),

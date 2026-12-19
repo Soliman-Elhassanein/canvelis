@@ -1,0 +1,223 @@
+use std::collections::HashSet;
+
+use crate::coords::{cell_scale, Camera, CanvasPos};
+use crate::exact::ExactView;
+
+pub const MAX_EMBEDS: usize = 200;
+pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
+pub const MAX_NAME_BYTES: usize = 255;
+pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_INPUT_PIXELS: u64 = 100_000_000;
+pub const MAX_ICC_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_IMAGES_PER_ADD: usize = 20;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Embed {
+    pub id: u32,
+    pub name: String,
+    pub content: EmbedContent,
+    pub place: EmbedPlace,
+    pub damaged: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmbedContent {
+    Image { asset_id: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EmbedPlace {
+    Pinned { origin: CanvasPos, size: [f64; 2] },
+    Floating { rect: [f64; 4], state: FloatingState },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingState {
+    Open,
+    Minimized,
+    Closed,
+}
+
+pub fn pinned_rects<'a>(
+    embeds: &'a [Embed],
+    camera: &Camera,
+    [width, height]: [f64; 2],
+) -> impl Iterator<Item = (&'a Embed, [f64; 4])> + use<'a> {
+    let camera = camera.clone();
+    embeds.iter().filter_map(move |embed| {
+        let EmbedPlace::Pinned { origin, size } = &embed.place else { return None; };
+        let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
+        let [w, h] = size.map(|side| side * scale);
+        let [x, y] = ExactView::new(&camera, origin, width, height).screen_origin();
+        [x, y, w, h].iter().all(|v| v.is_finite()).then_some((embed, [x, y, w, h]))
+    })
+}
+
+pub fn image_name(name: &str, number: u32) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return format!("Image {number}");
+    }
+    name[..name.floor_char_boundary(MAX_NAME_BYTES)].trim_end().to_owned()
+}
+
+pub fn valid_size(size: [f64; 2]) -> bool {
+    size.into_iter().all(|side| side.is_finite() && side > 0.0)
+}
+
+pub fn lasso_picks(polygon: &[[f64; 2]], [x, y, w, h]: [f64; 4]) -> bool {
+    if polygon.len() < 3 || !valid_size([w, h]) { return false; }
+    let bounds = polygon.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+        |[l, t, r, b], &[x, y]| [l.min(x), t.min(y), r.max(x), b.max(y)]);
+    let width = ((bounds[2] - x) / w).min(1.0) - ((bounds[0] - x) / w).max(0.0);
+    let height = ((bounds[3] - y) / h).min(1.0) - ((bounds[1] - y) / h).max(0.0);
+    if width <= 0.0 || height <= 0.0 || width * height < 0.5 - 8.0 * f64::EPSILON { return false; }
+
+    let mut clipped = polygon.to_vec();
+    for (axis, limit, direction) in [(0, x, 1.0), (0, x + w, -1.0), (1, y, 1.0), (1, y + h, -1.0)] {
+        let input = std::mem::take(&mut clipped);
+        let Some(&last) = input.last() else { return false; };
+        let mut a = last;
+        for b in input {
+            let inside_a = direction * (a[axis] - limit) >= 0.0;
+            let inside_b = direction * (b[axis] - limit) >= 0.0;
+            if inside_a != inside_b {
+                let k = (limit - a[axis]) / (b[axis] - a[axis]);
+                let mut point = a;
+                point[axis] = limit;
+                point[1 - axis] += k * (b[1 - axis] - a[1 - axis]);
+                clipped.push(point);
+            }
+            if inside_b { clipped.push(b); }
+            a = b;
+        }
+    }
+    for p in &mut clipped {
+        *p = [(p[0] - x) / w, (p[1] - y) / h];
+    }
+    even_odd_area(&clipped) >= 0.5 - 8.0 * f64::EPSILON
+}
+
+fn even_odd_area(polygon: &[[f64; 2]]) -> f64 {
+    if polygon.len() < 3 { return 0.0; }
+    let mut edges: Vec<_> = polygon.iter().copied().zip(polygon.iter().copied().cycle().skip(1))
+        .filter(|(a, b)| a[1] != b[1])
+        .map(|(a, b)| if a[1] < b[1] { (a, b) } else { (b, a) })
+        .collect();
+    edges.sort_unstable_by(|(a, _), (b, _)| a[1].total_cmp(&b[1]));
+    let mut levels: Vec<_> = polygon.iter().map(|p| p[1]).collect();
+    levels.sort_unstable_by(f64::total_cmp);
+    levels.dedup();
+    let mut area = 0.0;
+    let mut next = 0;
+    let mut active: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    for span in levels.windows(2) {
+        let (top, bottom) = (span[0], span[1]);
+        active.retain(|(_, b)| b[1] > top);
+        while next < edges.len() && edges[next].0[1] <= top {
+            active.push(edges[next]);
+            next += 1;
+        }
+        let lines: Vec<_> = active.iter().map(|(a, b)| {
+            let at = |y: f64| a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1]));
+            [at(top), at(bottom)]
+        }).collect();
+        let mut cuts = vec![0.0, 1.0];
+        for (i, a) in lines.iter().enumerate() {
+            for b in &lines[..i] {
+                let first = a[0] - b[0];
+                let last = a[1] - b[1];
+                if first * last < 0.0 { cuts.push(first / (first - last)); }
+            }
+        }
+        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.dedup();
+        let mut crossings = Vec::with_capacity(lines.len());
+        for cut in cuts.windows(2) {
+            let mid = (cut[0] + cut[1]) / 2.0;
+            crossings.clear();
+            crossings.extend(lines.iter().map(|[a, b]| a + (b - a) * mid));
+            crossings.sort_unstable_by(f64::total_cmp);
+            let width: f64 = crossings.as_chunks::<2>().0.iter().map(|pair| pair[1] - pair[0]).sum();
+            area += width * (cut[1] - cut[0]) * (bottom - top);
+        }
+        if area >= 0.5 { break; }
+    }
+    area
+}
+
+#[derive(Default)]
+pub struct EmbedUsage {
+    count: usize,
+    bytes: usize,
+    assets: HashSet<u32>,
+}
+
+impl EmbedUsage {
+    pub fn try_add(&mut self, asset_id: u32, bytes: usize) -> bool {
+        let extra = if self.assets.contains(&asset_id) { 0 } else { bytes };
+        if self.count >= MAX_EMBEDS || extra > MAX_EMBED_BYTES - self.bytes {
+            return false;
+        }
+        self.assets.insert(asset_id);
+        self.count += 1;
+        self.bytes += extra;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_uses_even_odd_fill_for_crossed_and_concave_lassos() {
+        let rect = [10.0, 10.0, 20.0, 20.0];
+        let bow_tie = [[10.0, 10.0], [30.0, 30.0], [10.0, 30.0], [30.0, 10.0]];
+        assert!(lasso_picks(&bow_tie, rect));
+        let notch = [[5.0, 5.0], [35.0, 5.0], [35.0, 35.0], [26.0, 35.0],
+            [26.0, 10.0], [14.0, 10.0], [14.0, 35.0], [5.0, 35.0]];
+        assert!(!lasso_picks(&notch, rect));
+    }
+
+    #[test]
+    fn names_trim_and_stop_at_utf8_boundaries() {
+        assert_eq!(image_name("  \t", 7), "Image 7");
+        assert_eq!(image_name("  photo.png  ", 1), "photo.png");
+        let full = "a".repeat(255);
+        assert_eq!(image_name(&full, 1), full);
+        let prefix = "é".repeat(127);
+        assert_eq!(image_name(&format!("{prefix}🌊"), 2), prefix);
+        assert_eq!(image_name(&format!("{prefix} x"), 2), prefix);
+    }
+
+    #[test]
+    fn both_dimensions_must_be_positive_and_finite() {
+        assert!(valid_size([f64::MIN_POSITIVE, f64::MAX]));
+        for side in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!valid_size([1.0, side]));
+            assert!(!valid_size([side, 1.0]));
+        }
+    }
+
+    #[test]
+    fn repeated_images_still_count_as_embeds() {
+        let mut usage = EmbedUsage::default();
+        for _ in 0..200 {
+            assert!(usage.try_add(1, 100 * 1024 * 1024));
+        }
+        assert!(!usage.try_add(1, 1));
+    }
+
+    #[test]
+    fn paper_asset_counts_once_from_its_first_embed() {
+        let mut usage = EmbedUsage::default();
+        let paper_id = 9;
+        assert!(usage.try_add(1, 100 * 1024 * 1024 - 10));
+        assert!(!usage.try_add(2, 11));
+        assert!(usage.try_add(paper_id, 10));
+        assert!(usage.try_add(paper_id, 10));
+        assert!(!usage.try_add(2, 1));
+        assert_eq!(usage.count, 3);
+    }
+}

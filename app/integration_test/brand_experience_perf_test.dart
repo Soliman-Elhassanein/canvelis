@@ -4,7 +4,7 @@
 // Summaries land in app/build/integration_response_data.json.
 import 'dart:io';
 
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/settings.dart';

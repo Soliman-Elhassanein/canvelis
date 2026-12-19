@@ -3,19 +3,25 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' as core;
+import '../canvas/adapters/rust_engine.dart';
+import '../canvas/app/canvas_controller.dart';
+import '../src/rust/api.dart' show CanvasSpaceInfo, PageSummaryOut;
 import 'cover_painter.dart';
-import 'paper_painter.dart';
+import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
 /// The Pages section of the inspector: add, move, copy and delete pages.
 Widget pagesSection({
+  required CanvasController controller,
+  required RustEngine engine,
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
   required int revision,
   VoidCallback? onOpenCanvasOptions,
 }) => _PagesPanelBody(
+    controller: controller,
+    engine: engine,
     canvasTitle: canvasTitle,
     assetImages: assetImages,
     onMutated: onMutated,
@@ -27,6 +33,8 @@ enum _PageMenuAction { addAfter, duplicate, moveUp, moveDown, delete }
 
 class _PagesPanelBody extends StatefulWidget {
   const _PagesPanelBody({
+    required this.controller,
+    required this.engine,
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
@@ -34,8 +42,14 @@ class _PagesPanelBody extends StatefulWidget {
     this.onOpenCanvasOptions,
   });
 
+  final CanvasController controller;
+
+  /// Reads the pages.
+  final RustEngine engine;
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
+
+  /// The pages or the page in view changed.
   final VoidCallback onMutated;
 
   /// Changes when the pages may have changed outside this panel.
@@ -48,8 +62,8 @@ class _PagesPanelBody extends StatefulWidget {
 }
 
 class _PagesPanelBodyState extends State<_PagesPanelBody> {
-  late core.CanvasSpaceInfo _info;
-  late List<core.PageSummaryOut> _pages;
+  late CanvasSpaceInfo _info;
+  late List<PageSummaryOut> _pages;
   String? _statusMessage;
 
   @override
@@ -65,21 +79,19 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   }
 
   void _reload() {
-    _info = core.canvasSpaceInfo();
-    _pages = core.listPages();
+    _info = widget.engine.canvasSpaceInfo();
+    _pages = widget.engine.listPages();
   }
 
   void _jump(int index, {int fitMode = 1}) {
-    if (index < 0 || index >= _pages.length) return;
-    core.jumpToPage(index: index, fitMode: fitMode);
+    if (!widget.controller.showPage(index, pageCount: _pages.length, fitMode: fitMode)) return;
     _reload();
     setState(() => _statusMessage = null);
     widget.onMutated();
   }
 
   void _addPage({required bool afterActive}) {
-    final inserted = core.addPage(afterActive: afterActive);
-    core.jumpToPage(index: inserted, fitMode: 1);
+    widget.controller.insertPage(afterActive: afterActive);
     setState(() {
       _statusMessage = null;
       _reload();
@@ -90,23 +102,15 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   void _handlePageAction(int index, _PageMenuAction action) {
     switch (action) {
       case _PageMenuAction.addAfter:
-        core.jumpToPage(index: index, fitMode: 0);
-        final inserted = core.addPage(afterActive: true);
-        core.jumpToPage(index: inserted, fitMode: 1);
+        widget.controller.insertPageAfter(index);
       case _PageMenuAction.duplicate:
-        if (core.duplicatePage(index: index)) {
-          core.jumpToPage(index: math.min(index + 1, core.listPages().length - 1), fitMode: 1);
-        }
+        widget.controller.duplicatePage(index);
       case _PageMenuAction.moveUp:
-        if (index > 0 && core.movePage(fromIndex: index, toIndex: index - 1)) {
-          core.jumpToPage(index: index - 1, fitMode: 0);
-        }
+        widget.controller.movePage(index, index - 1, pageCount: _pages.length);
       case _PageMenuAction.moveDown:
-        if (index + 1 < _pages.length && core.movePage(fromIndex: index, toIndex: index + 1)) {
-          core.jumpToPage(index: index + 1, fitMode: 0);
-        }
+        widget.controller.movePage(index, index + 1, pageCount: _pages.length);
       case _PageMenuAction.delete:
-        final err = core.deletePage(index: index);
+        final err = widget.controller.deletePage(index);
         if (err != null) {
           setState(() => _statusMessage = err);
           return;
@@ -367,7 +371,7 @@ class _PageRowTile extends StatelessWidget {
     this.backgroundImage,
   });
 
-  final core.PageSummaryOut page;
+  final PageSummaryOut page;
   final bool active;
   final bool canMoveUp;
   final bool canMoveDown;

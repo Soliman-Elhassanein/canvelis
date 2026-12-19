@@ -4,7 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show SelectMode, Tool;
 import '../theme/brand.dart';
 
 /// The drawing tools as a dock of standing tools, drawn white with a black outline and pointed toward the
@@ -26,7 +26,7 @@ class CanvasDock extends StatelessWidget {
     required this.handSelected,
     required this.onSelectHand,
     this.onHoldTool,
-    this.selectMode = core.SelectMode.lasso,
+    this.selectMode = SelectMode.lasso,
     this.eraserMode = EraserMode.part,
     this.onMoreOptions,
     this.moreOptionsOpen = false,
@@ -35,21 +35,21 @@ class CanvasDock extends StatelessWidget {
   });
 
   final ToolPosition position;
-  final core.Tool selectedTool;
+  final Tool selectedTool;
   final bool handSelected;
   final VoidCallback onSelectHand;
   final (int, double) pen;
   final (int, double) highlighter;
-  final core.SelectMode selectMode;
+  final SelectMode selectMode;
   final EraserMode eraserMode;
   final bool canUndo;
   final bool canRedo;
-  final ValueChanged<core.Tool> onSelectTool;
+  final ValueChanged<Tool> onSelectTool;
   final VoidCallback? onUndo;
   final VoidCallback? onRedo;
 
   /// Called with the tool after a 400 ms hold on Pen or Highlighter.
-  final ValueChanged<core.Tool>? onHoldTool;
+  final ValueChanged<Tool>? onHoldTool;
   final VoidCallback? onMoreOptions;
   final bool moreOptionsOpen;
   final Key? moreOptionsAnchorKey;
@@ -75,19 +75,19 @@ class CanvasDock extends StatelessWidget {
     final compact = !_vertical && MediaQuery.sizeOf(context).width - padding.horizontal < 398;
     final tipSize = compact ? 48.0 : 52.0;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
-    final erasing = selectedTool == core.Tool.erasePart || selectedTool == core.Tool.eraseStroke;
+    final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
-    final tools = <(core.Tool, DockToolKind, String, String, Color, bool)>[
-      (core.Tool.draw, DockToolKind.pen, 'Pen',
+    final tools = <(Tool, DockToolKind, String, String, Color, bool)>[
+      (Tool.draw, DockToolKind.pen, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
-        selectedTool == core.Tool.draw),
-      (core.Tool.highlight, DockToolKind.highlighter, 'Highlighter',
+        selectedTool == Tool.draw),
+      (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
         'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px',
-        Color(highlighter.$1).withValues(alpha: 1), selectedTool == core.Tool.highlight),
+        Color(highlighter.$1).withValues(alpha: 1), selectedTool == Tool.highlight),
       (eraserMode.tool, eraserMode == EraserMode.part ? DockToolKind.erasePart : DockToolKind.eraseStroke, 'Eraser',
         'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, erasing),
-      (core.Tool.select, selectMode == core.SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
-        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == core.Tool.select),
+      (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
+        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == Tool.select),
     ];
     final items = <Widget>[
       for (final (tool, kind, tooltip, label, chip, active) in tools)
@@ -99,11 +99,11 @@ class CanvasDock extends StatelessWidget {
           size: tipSize,
           turns: _turns,
           tooltip: tooltip,
-          semanticLabel: active && !handSelected && (tool == core.Tool.draw || tool == core.Tool.highlight)
+          semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'
               : label,
           onTap: () => onSelectTool(tool),
-          onHold: (tool == core.Tool.draw || tool == core.Tool.highlight) && onHoldTool != null
+          onHold: (tool == Tool.draw || tool == Tool.highlight) && onHoldTool != null
               ? () => onHoldTool!(tool)
               : null,
         ),

@@ -478,6 +478,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
 
   @protected
+  List<VisibleTile>? dco_decode_opt_list_visible_tile(dynamic raw);
+
+  @protected
   PageFrameOut dco_decode_page_frame_out(dynamic raw);
 
   @protected
@@ -1056,6 +1059,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
+
+  @protected
+  List<VisibleTile>? sse_decode_opt_list_visible_tile(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PageFrameOut sse_decode_page_frame_out(SseDeserializer deserializer);
@@ -1777,6 +1785,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_style_run(
     List<StyleRun>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_visible_tile(
+    List<VisibleTile>? self,
     SseSerializer serializer,
   );
 

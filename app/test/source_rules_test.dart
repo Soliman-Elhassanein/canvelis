@@ -16,9 +16,46 @@ List<String> _trackedFiles() {
       .toList();
 }
 
+/// Libraries the controller replay may reach: plain Dart only, so `dart test` runs it on the Dart VM.
+const _plainLibraries = {
+  'dart:async', 'dart:collection', 'dart:convert', 'dart:io', 'dart:math', 'dart:typed_data',
+  'package:fake_async/fake_async.dart', 'package:test/test.dart',
+};
+
+/// Every library outside this package that [entry] reaches through its imports and exports, as
+/// `file: library`.
+List<String> _outsideLibraries(String entry) {
+  final directive = RegExp(r"^(?:import|export) '([^']+)'", multiLine: true);
+  final seen = <String>{};
+  final outside = <String>[];
+  void visit(String path) {
+    if (!seen.add(path)) return;
+    for (final match in directive.allMatches(File(path).readAsStringSync())) {
+      final uri = match[1]!;
+      if (uri.startsWith('package:canvelis/')) {
+        visit('lib/${uri.substring('package:canvelis/'.length)}');
+      } else if (uri.startsWith('package:') || uri.startsWith('dart:')) {
+        outside.add('$path: $uri');
+      } else {
+        visit(Uri.file(path).resolve(uri).toFilePath());
+      }
+    }
+  }
+  visit(entry);
+  return outside;
+}
+
 void main() {
+  test('the controller replay and autosave tests stay plain Dart, off Flutter and the Rust library', () {
+    final outside = _outsideLibraries('test/canvas_controller_test.dart');
+    expect(outside.where((line) => !_plainLibraries.contains(line.split(': ').last)), isEmpty);
+    expect(outside, contains('test/support/controller_replay.dart: package:fake_async/fake_async.dart'));
+    expect(_outsideLibraries('test/support/recording_engine.dart'), contains(contains('package:flutter/')),
+        reason: 'the check sees a Flutter import where there is one');
+  });
+
   test('autosave leaves canvas bytes in Rust', () {
-    for (final path in ['lib/canvas_session.dart', 'lib/local_store.dart']) {
+    for (final path in ['lib/canvas/adapters/file_store.dart', 'lib/canvas/adapters/local_store.dart']) {
       final source = File(path).readAsStringSync();
       expect(source, isNot(contains('saveDocument')), reason: path);
       expect(source, contains('core.saveCanvas('), reason: path);

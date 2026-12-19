@@ -38,6 +38,35 @@ class InputQueue {
   }
 }
 
+/// Splits pan steps into whole device pixels and carries the rest to the next step, so ink
+/// keeps the subpixel position it was rasterized at and the GPU can reuse that work. The rest
+/// is dropped when the pixel ratio changes or when [camera] shows something else moved the view.
+class DevicePixelPan {
+  double _restX = 0;
+  double _restY = 0;
+  double _ratio = 0;
+  Object? _camera;
+
+  /// The part of a ([dx], [dy]) logical pixel step to apply now, in logical pixels.
+  (double, double) take(double dx, double dy, double pixelRatio, {Object? camera}) {
+    if (pixelRatio != _ratio || camera != _camera) {
+      _restX = 0;
+      _restY = 0;
+      _ratio = pixelRatio;
+    }
+    final x = _restX + dx * pixelRatio;
+    final y = _restY + dy * pixelRatio;
+    final stepX = (x + 0.5).floorToDouble();
+    final stepY = (y + 0.5).floorToDouble();
+    _restX = x - stepX;
+    _restY = y - stepY;
+    return (stepX / pixelRatio, stepY / pixelRatio);
+  }
+
+  /// Records the camera as this pan left it.
+  void moved(Object? camera) => _camera = camera;
+}
+
 abstract class InputSink {
   void down(InputSample sample);
   void move(InputSample sample);

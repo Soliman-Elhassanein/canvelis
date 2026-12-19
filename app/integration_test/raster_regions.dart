@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' as frb;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/scene.dart';
@@ -36,7 +36,7 @@ const previewMinScale = 0.5, previewMaxScale = 2.0;
 /// A declared edit keeps its regions' images, cuts the edited rectangle out of
 /// them and draws it from exact vectors until the region is baked again.
 class RasterRegions extends TilePictures {
-  RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false});
+  RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false, super.embeds});
 
   final bool exactPanOnly;
   /// Opt-in: when every pending edit only appended ink at the end of the draw
@@ -503,7 +503,7 @@ class RasterRegions extends TilePictures {
   }
 
   @override
-  void paint(ui.Canvas canvas, core.FrameOut frame, {bool selectionChrome = true}) {
+  void paint(ui.Canvas canvas, core.FrameOut frame, {bool selectionChrome = true, double? pixelRatio}) {
     final offset = shift(frame);
     if (offset == null) {
       if (preview(frame) case (final scale, final origin)) {
@@ -517,7 +517,7 @@ class RasterRegions extends TilePictures {
         return canvas.restore();
       }
       if (deferred.isNotEmpty) throw StateError('Deferred tiles have no source without the cache');
-      return super.paint(canvas, frame, selectionChrome: selectionChrome);
+      return super.paint(canvas, frame, selectionChrome: selectionChrome, pixelRatio: pixelRatio);
     }
     _paintPatched(canvas, frame, offset);
     if (pending.isNotEmpty) {

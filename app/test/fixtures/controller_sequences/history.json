@@ -1,0 +1,141 @@
+{
+  "provenance": "Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1",
+  "steps": [
+    {
+      "action": "open",
+      "args": {
+        "selectMode": "lasso",
+        "pen": [
+          4280295456,
+          3.0
+        ],
+        "highlighter": [
+          4294296856,
+          20.0
+        ],
+        "smoothing": 0.5,
+        "prediction": false
+      },
+      "calls": [
+        "setTool(draw)",
+        "setSelectMode(lasso)",
+        "setPenStyle(4280295456, 3.0)",
+        "setHighlighterStyle(4294296856, 20.0)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            600.0,
+            400.0
+          ],
+          [
+            700.0,
+            400.0
+          ],
+          [
+            800.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "autosave.edited",
+        "pointerDown(1, 600.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "pointerUp(1, 0)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            600.0,
+            600.0
+          ],
+          [
+            700.0,
+            620.0
+          ],
+          [
+            800.0,
+            600.0
+          ]
+        ]
+      },
+      "calls": [
+        "autosave.edited",
+        "pointerDown(2, 600.0, 600.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(2, 700.0, 620.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(2, 800.0, 600.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(2, 800.0, 600.0, null, 0)",
+        "pointerUp(2, 0)"
+      ]
+    },
+    {
+      "action": "undo",
+      "calls": [
+        "canUndo() -> true",
+        "undo()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "undo",
+      "calls": [
+        "canUndo() -> true",
+        "undo()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "undo",
+      "calls": [
+        "canUndo() -> false"
+      ]
+    },
+    {
+      "action": "redo",
+      "calls": [
+        "canRedo() -> true",
+        "redo()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "redo",
+      "calls": [
+        "canRedo() -> true",
+        "redo()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "redo",
+      "calls": [
+        "canRedo() -> false"
+      ]
+    },
+    {
+      "action": "close",
+      "calls": [
+        "finishStroke()",
+        "autosave.flush",
+        "autosave.save"
+      ]
+    }
+  ]
+}

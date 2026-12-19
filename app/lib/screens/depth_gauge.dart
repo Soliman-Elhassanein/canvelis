@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show ZoomGaugeOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
@@ -35,7 +35,7 @@ class DepthGauge extends StatelessWidget {
 
   final double height;
   final String readout;
-  final core.ZoomGaugeOut gauge;
+  final ZoomGaugeOut gauge;
   final List<String> bookmarkNames;
 
   /// Pages on a Pages canvas; null on an Infinite canvas.
@@ -75,7 +75,7 @@ class DepthGauge extends StatelessWidget {
 
   /// The log10 range the scale spans. With Infinite zoom off it's the canvas's real limits;
   /// with it on, it grows to cover the current depth and every bookmark, plus one decade.
-  static (double, double) range(core.ZoomGaugeOut g) {
+  static (double, double) range(ZoomGaugeOut g) {
     final lo = g.minLog10;
     final hi = g.maxLog10;
     if (lo != null && hi != null) return (lo, hi);
@@ -419,7 +419,7 @@ class _ZoomScaleTrack extends StatefulWidget {
   });
 
   final double height;
-  final core.ZoomGaugeOut gauge;
+  final ZoomGaugeOut gauge;
   final String readout;
   final List<String> bookmarkNames;
   final bool zoomLocked;

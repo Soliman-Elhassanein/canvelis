@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart' show highlighterInk;
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show highlighterInk;
 import 'package:canvelis/embeds/add_images.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/screens/image_import.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/previews.dart';

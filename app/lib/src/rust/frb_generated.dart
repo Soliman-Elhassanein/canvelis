@@ -4711,6 +4711,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<VisibleTile>? dco_decode_opt_list_visible_tile(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_visible_tile(raw);
+  }
+
+  @protected
   PageFrameOut dco_decode_page_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -4902,19 +4908,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SelectionOut dco_decode_selection_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SelectionOut(
       outline: dco_decode_list_prim_f_32_strict(arr[0]),
       bounds: dco_decode_list_prim_f_32_strict(arr[1]),
       mesh: dco_decode_opt_box_autoadd_mesh(arr[2]),
       styles: dco_decode_opt_list_style_run(arr[3]),
-      pivot: dco_decode_list_prim_f_32_strict(arr[4]),
-      scale: dco_decode_f_32(arr[5]),
-      angle: dco_decode_f_32(arr[6]),
-      moved: dco_decode_list_prim_f_32_strict(arr[7]),
-      hasEmbed: dco_decode_bool(arr[8]),
-      hasInk: dco_decode_bool(arr[9]),
+      lifted: dco_decode_opt_list_visible_tile(arr[4]),
+      pivot: dco_decode_list_prim_f_32_strict(arr[5]),
+      scale: dco_decode_f_32(arr[6]),
+      angle: dco_decode_f_32(arr[7]),
+      moved: dco_decode_list_prim_f_32_strict(arr[8]),
+      hasEmbed: dco_decode_bool(arr[9]),
+      hasInk: dco_decode_bool(arr[10]),
     );
   }
 
@@ -6640,6 +6647,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<VisibleTile>? sse_decode_opt_list_visible_tile(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_visible_tile(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PageFrameOut sse_decode_page_frame_out(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_pinnedEmbeds = sse_decode_list_embed_frame(deserializer);
@@ -6868,6 +6888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bounds = sse_decode_list_prim_f_32_strict(deserializer);
     var var_mesh = sse_decode_opt_box_autoadd_mesh(deserializer);
     var var_styles = sse_decode_opt_list_style_run(deserializer);
+    var var_lifted = sse_decode_opt_list_visible_tile(deserializer);
     var var_pivot = sse_decode_list_prim_f_32_strict(deserializer);
     var var_scale = sse_decode_f_32(deserializer);
     var var_angle = sse_decode_f_32(deserializer);
@@ -6879,6 +6900,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bounds: var_bounds,
       mesh: var_mesh,
       styles: var_styles,
+      lifted: var_lifted,
       pivot: var_pivot,
       scale: var_scale,
       angle: var_angle,
@@ -8424,6 +8446,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_list_visible_tile(
+    List<VisibleTile>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_visible_tile(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_page_frame_out(PageFrameOut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_embed_frame(self.pinnedEmbeds, serializer);
@@ -8582,6 +8617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_prim_f_32_strict(self.bounds, serializer);
     sse_encode_opt_box_autoadd_mesh(self.mesh, serializer);
     sse_encode_opt_list_style_run(self.styles, serializer);
+    sse_encode_opt_list_visible_tile(self.lifted, serializer);
     sse_encode_list_prim_f_32_strict(self.pivot, serializer);
     sse_encode_f_32(self.scale, serializer);
     sse_encode_f_32(self.angle, serializer);

@@ -11,10 +11,8 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active_selection_context`, `active_stroke_frame`, `add_budget`, `add_images`, `allocate_asset_id`, `apply_embed_change`, `apply_stroke_changes`, `apply_undo_action`, `asset_id_set`, `begin_add_images`, `brush`, `bump_nav`, `can_add_embed_copies`, `check_paper_asset`, `clamp_camera_to_normal_zoom`, `clamp_pages_camera`, `clone_embed`, `collect_referenced_asset_ids`, `copied`, `copy_floating_embed`, `core`, `corners`, `delete_embed`, `drag_amount`, `effective_spacing_mm`, `embed_clip`, `embed_list_mut`, `embed_lists`, `embeds_idle`, `empty`, `erase_to`, `export_snapshot`, `find_embed`, `finish_select`, `float_embed`, `floating_frames`, `for_each_scene_mut`, `frame_page_internal`, `go_to_embed`, `hit_page_at`, `id`, `idle`, `infinite_scene_mut`, `list_embeds`, `live_minimap_extent`, `move_embed`, `move_floating_embed`, `move_slot`, `moved_place`, `nearest_page`, `normal_zoom_bounds`, `normalize_scale_to_camera`, `open_decoded`, `page_camera_for_id`, `page_camera_for`, `page_rect_by_id`, `page_rects_for`, `page_rects`, `pages_margin_fraction`, `paste_clips`, `pin_embed`, `pinned_frames`, `push_view_history`, `record_action`, `record_edit`, `record_strokes`, `register_asset_internal`, `remove_bookmarks_for_page`, `rename_out`, `reorder_embed`, `restore_bookmarks`, `sanitize_paper_against_assets`, `scene_by_id_mut`, `scene_tiles_for_save`, `selected_embed_rects`, `selection_box`, `selection_out`, `set_floating_embed_state`, `snapshot_for_save`, `space_kind`, `start_erase`, `start_select`, `transform_selection`, `validate_bookmark_name`, `zoom_view`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AddAt`, `Clip`, `Core`, `Drag`, `EmbedChange`, `Erasing`, `PageSlot`, `Selecting`, `SpaceData`, `UndoAction`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `add_page`, `bookmarks`, `can_paste`, `can_redo`, `can_undo`, `can_view_back`, `cancel_stroke`, `canvas_space_info`, `clear_selection`, `clone_selection`, `copy_selection`, `cut_selection`, `default`, `defer_meshes`, `delete_bookmark`, `delete_page`, `delete_selection`, `duplicate_page`, `finish_stroke`, `fit_all`, `frame`, `home`, `image_asset_bytes`, `invalidate_tiles`, `jump_to_bookmark`, `jump_to_page`, `list_pages`, `load_scene`, `magnification_log10`, `minimap_begin_navigation`, `minimap_end_navigation`, `minimap_jump_normalized`, `minimap_snapshot`, `move_page`, `navigation_revision`, `new_canvas`, `new_configured_canvas`, `nudge_selection`, `open_document`, `pan`, `paste`, `pointer_down`, `pointer_move`, `pointer_up`, `redo`, `register_image_asset`, `rename_bookmark`, `resize_selection_step`, `restyle_selection`, `save_bookmark`, `save_document`, `select_embeds`, `selection_count`, `set_cover`, `set_highlighter_style`, `set_infinite_zoom`, `set_paper`, `set_pen_style`, `set_prediction`, `set_select_mode`, `set_smoothing`, `set_tool`, `set_zoom_log10`, `undo`, `view_back`, `visible_tiles`, `zoom_at`, `zoom_gauge`, `zoom_readout`, `zoom_step`
+// These functions are ignored because they are not marked as `pub`: `export_snapshot_of`, `frames`, `rename_out`, `session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -364,11 +362,11 @@ FrameOut frame({
 );
 
 /// Encodes the committed ink, overlap order, view, canvas id, bookmarks, and pages/paper into file bytes.
-/// The core is locked only for the shared snapshot, so drawing can continue while it runs.
+/// The session is locked only to take the published snapshot, so drawing can continue while it runs.
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
     RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
 
-/// Takes the canvas and view for an export under the core lock; later edits do not change it.
+/// Takes the canvas and view for an export under the session lock; later edits do not change it.
 ExportSnapshotHandle exportSnapshot({
   required double viewportW,
   required double viewportH,
@@ -378,7 +376,7 @@ ExportSnapshotHandle exportSnapshot({
 );
 
 /// What the Export sheet shows for a range and format: ink, deep ink and the image size.
-/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the core lock.
+/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the session lock.
 Future<ExportSurvey> exportSurvey({
   required ExportSnapshotHandle snapshot,
   required ExportRange range,
@@ -395,7 +393,7 @@ Future<ExportSurvey> exportSurvey({
   pngCapPx: pngCapPx,
 );
 
-/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the core lock.
+/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the session lock.
 Future<ExportGeometry> exportGeometry({
   required ExportSnapshotHandle snapshot,
   required ExportRange range,
@@ -1550,6 +1548,11 @@ class SelectionOut {
   final Mesh? mesh;
   final List<StyleRun>? styles;
 
+  /// Sent instead of `mesh` when the dragged strokes are whole tiles whose last sent meshes
+  /// hold all of them: those tiles at their screen transforms. They leave `tiles` until the
+  /// drag ends and are sent again then.
+  final List<VisibleTile>? lifted;
+
   /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
   /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
   final Float32List pivot;
@@ -1566,6 +1569,7 @@ class SelectionOut {
     required this.bounds,
     this.mesh,
     this.styles,
+    this.lifted,
     required this.pivot,
     required this.scale,
     required this.angle,
@@ -1580,6 +1584,7 @@ class SelectionOut {
       bounds.hashCode ^
       mesh.hashCode ^
       styles.hashCode ^
+      lifted.hashCode ^
       pivot.hashCode ^
       scale.hashCode ^
       angle.hashCode ^
@@ -1596,6 +1601,7 @@ class SelectionOut {
           bounds == other.bounds &&
           mesh == other.mesh &&
           styles == other.styles &&
+          lifted == other.lifted &&
           pivot == other.pivot &&
           scale == other.scale &&
           angle == other.angle &&

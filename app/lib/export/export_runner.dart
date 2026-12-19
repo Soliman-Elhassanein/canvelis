@@ -7,10 +7,11 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' show Colors;
 
-import '../canvas.dart';
-import '../local_store.dart';
+import '../canvas/render/flutter_presenter.dart';
+import '../canvas/render/frame_presenter.dart';
+import '../canvas/adapters/local_store.dart';
 import '../screens/image_import.dart';
-import '../screens/paper_painter.dart';
+import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
 import '../src/rust/export.dart' as geo;
@@ -97,12 +98,12 @@ class ExportJob {
 
 /// The screen as an image at twice its size: the last frame's paper and ink, selected ink
 /// included, without the selection box and handles. Recorded at once; encoding finishes later.
-Future<Uint8List> screenPng(TilePictures pictures, core.FrameOut frame, ui.Size viewport) async {
+Future<Uint8List> screenPng(FramePresenter presenter, core.FrameOut frame, ui.Size viewport) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
     ..scale(2)
     ..clipRect(ui.Offset.zero & viewport);
-  pictures.paint(canvas, frame, selectionChrome: false);
+  presenter.paint(canvas, frame, selectionChrome: false);
   final picture = recorder.endRecording();
   try {
     final size = screenPngSize(viewport);

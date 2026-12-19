@@ -1,4 +1,4 @@
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';

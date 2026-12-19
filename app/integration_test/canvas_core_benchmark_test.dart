@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
@@ -93,11 +93,11 @@ class _Window with WidgetsBindingObserver {
 
   Future<void> open() async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
-    final pictures = raster = rasterMode ? RasterRegions() : null;
     final screen = StatefulBuilder(
       builder: (context, setState) {
         _rebuildCanvas = () => setState(() {});
-        return CanvasScreen(inkLayer: false, records: records, pictures: pictures);
+        return CanvasScreen(inkLayer: false, records: records,
+          presenter: rasterMode ? (images) => raster = RasterRegions(embeds: images) : null);
       },
     );
     final pinned = canvasSize;
@@ -273,13 +273,21 @@ class _Window with WidgetsBindingObserver {
   Future<void> _replay(Operation operation, int actions, FixtureAudit audit,
       Future<void> Function(bool, ExpectedMotion?) step) async {
     final center = origin + clip.center;
-    final bounds = clip.deflate(clip.shortestSide * 0.12);
+    final palette = find.byKey(const ValueKey('floating-palette'));
+    final bounds = replayBounds(clip,
+      palette.evaluate().isEmpty ? null : tester.getRect(palette).shift(-origin));
     for (var action = 0; action < actions; action++) {
       switch (operation) {
         case Operation.draw:
           final committedBefore = audit.committedIndices;
           final points = replayStroke(fixtureSeed, bounds, action);
-          final gesture = await tester.startGesture(origin + points.first,
+          final start = origin + points.first;
+          final hits = tester.hitTestOnBinding(start).path.map((entry) => entry.target).toList();
+          if (!hits.contains(tester.renderObject(canvas))) {
+            throw StateError('Draw action $action starts at $start on '
+              '${hits.isEmpty ? 'nothing' : hits.first.runtimeType}, not on the canvas');
+          }
+          final gesture = await tester.startGesture(start,
             kind: PointerDeviceKind.stylus);
           late final int activeIndices;
           try {
@@ -308,13 +316,16 @@ class _Window with WidgetsBindingObserver {
           final gesture = await tester.startGesture(center,
             kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
           await step(false, null);
+          final start = frame;
+          final script = DevicePixelPanScript(tester.view.devicePixelRatio);
           for (var i = 0; i < 34; i++) {
             final direction = i < 17 ? 1 : -1;
             final delta = Offset(direction * clip.width / 850,
               direction * clip.height / 850);
             await gesture.moveBy(delta, timeStamp: cadence * (i + 1));
-            await step(true, ExpectedMotion.pan(delta));
+            await step(true, ExpectedMotion.pan(script.step(delta)));
           }
+          ExpectedMotion.pan(script.applied).verify(start, frame);
           await gesture.up(timeStamp: cadence * 35);
           await step(false, null);
         case Operation.zoom:
@@ -486,6 +497,79 @@ void main() {
     expect(zoom.matches(before,
       const Transform(scale: 1.01, translateX: 100, translateY: 100)), isFalse);
     expect(zoomOut.matches(before, zoomedOut), isTrue);
+  });
+
+  test('scored pan expects whole device pixel steps and rejects raw, wrong and drifting motion', () {
+    const clip = Rect.fromLTRB(0, 29, 1920, 1080);
+    final raw = Offset(clip.width / 850, clip.height / 850);
+    final script = DevicePixelPanScript(1);
+    final steps = [for (var i = 0; i < 34; i++) script.step(i < 17 ? raw : -raw)];
+    expect(steps.take(4), const [Offset(2, 1), Offset(3, 1), Offset(2, 2), Offset(2, 1)]);
+    expect(steps.skip(17).take(2), const [Offset(-2, -1), Offset(-2, -1)]);
+    var requested = 0.0, applied = 0.0;
+    for (final (i, step) in steps.indexed) {
+      requested += i < 17 ? raw.dx : -raw.dx;
+      applied += step.dx;
+      expect((requested - applied).abs(), lessThanOrEqualTo(0.5), reason: 'x drift at step $i');
+    }
+    expect(script.applied, Offset.zero, reason: 'the full reversal returns to the start');
+
+    const before = Transform(scale: 1, translateX: 100, translateY: 100);
+    const moved = Transform(scale: 1, translateX: 102, translateY: 101);
+    expect(ExpectedMotion.pan(steps.first).matches(before, moved), isTrue);
+    expect(ExpectedMotion.pan(raw).matches(before, moved), isFalse,
+      reason: 'the old raw-fraction expectation cannot match a whole-pixel step');
+    expect(ExpectedMotion.pan(steps.first).matches(before,
+      const Transform(scale: 1, translateX: 103, translateY: 101)), isFalse);
+    expect(ExpectedMotion.pan(steps.first).matches(before,
+      const Transform(scale: 1, translateX: 98, translateY: 99)), isFalse);
+    expect(ExpectedMotion.pan(steps.first).matches(before, before), isFalse);
+    expect(ExpectedMotion.pan(Offset.zero).matches(before,
+      const Transform(scale: 1, translateX: 101, translateY: 100)), isFalse,
+      reason: 'a pan that ends one pixel off its start has drifted');
+
+    for (final ratio in [1.25, 2.0, 2.625]) {
+      final fine = DevicePixelPanScript(ratio);
+      for (var i = 0; i < 34; i++) {
+        final device = fine.step(i < 17 ? raw : -raw) * ratio;
+        expect((device.dx - device.dx.roundToDouble()).abs(), lessThan(1e-9), reason: '$ratio step $i');
+        expect((device.dy - device.dy.roundToDouble()).abs(), lessThan(1e-9), reason: '$ratio step $i');
+      }
+      expect(fine.applied, Offset.zero, reason: '$ratio');
+    }
+  });
+
+  test('scripted strokes never start on the floating palette', () {
+    for (final (clip, palette) in [
+      (const Rect.fromLTRB(0, 29, 1920, 1080), const Rect.fromLTRB(72, 263.4, 226, 417.4)),
+      (const Rect.fromLTRB(0, 29, 1280, 720), const Rect.fromLTRB(72, 177, 226, 331)),
+    ]) {
+      final old = clip.deflate(clip.shortestSide * 0.12);
+      expect(palette.contains(replayStroke(fixtureSeed, old, 18).first), isTrue,
+        reason: 'the uncut bounds put stroke 18 on the palette, so its pointer never reached the canvas');
+      final bounds = replayBounds(clip, palette);
+      expect(bounds.left, palette.right);
+      expect((bounds.top, bounds.right, bounds.bottom), (old.top, old.right, old.bottom));
+      for (var action = 0; action < minActions; action++) {
+        final start = replayStroke(fixtureSeed, bounds, action).first;
+        expect(palette.contains(start), isFalse, reason: '$clip stroke $action starts at $start');
+        expect(clip.contains(start), isTrue, reason: '$clip stroke $action starts at $start');
+      }
+    }
+    const clip = Rect.fromLTRB(0, 0, 1000, 800);
+    expect(replayBounds(clip, null), clip.deflate(96));
+    expect(replayBounds(clip, const Rect.fromLTRB(0, 0, 50, 50)), clip.deflate(96));
+    expect(replayBounds(clip, const Rect.fromLTRB(850, 300, 990, 500)).right, 850);
+  });
+
+  test('a scripted sample must land in exactly one frame of its own', () {
+    Map<String, Object?> frame(int samples) => {'kind': 'frame', 'samples': samples};
+    expect(() => requireOneSampleFrame([frame(1)]), returnsNormally);
+    for (final frames in [<Map<String, Object?>>[], [frame(0)], [frame(2)], [frame(1), frame(1)]]) {
+      expect(() => requireOneSampleFrame(frames), throwsA(isA<StateError>().having(
+        (error) => error.message, 'message', startsWith('Each scripted sample must reach exactly one frame'))),
+        reason: '$frames');
+    }
   });
 
   test('replacement proof rejects changed geometry and tile order with matching sizes', () {
@@ -1205,9 +1289,7 @@ void main() {
                     scored.add(row);
                   }
                 }
-                if (stepFrames.length != 1 || stepFrames.single['samples'] != 1) {
-                  throw StateError('Each scripted sample must reach exactly one frame');
-                }
+                requireOneSampleFrame(stepFrames);
                 if (!validation) scoredRow = stepFrames.single;
               }
               window.verifyGeometry();

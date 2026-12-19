@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../screens/canvas_controls.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show EmbedListItem, FloatingState;
 import '../theme/brand.dart';
-import 'embed_images.dart';
+import '../canvas/render/embed_images.dart';
 
 class EmbedThumbnail extends StatelessWidget {
   const EmbedThumbnail({
@@ -58,15 +58,15 @@ class EmbedsList extends StatelessWidget {
     required this.onDelete,
   });
 
-  final List<core.EmbedListItem> items;
+  final List<EmbedListItem> items;
   final EmbedImages images;
-  final ValueChanged<core.EmbedListItem> onGoTo;
-  final void Function(int id, core.FloatingState state) onState;
-  final ValueChanged<core.EmbedListItem> onSwitch;
+  final ValueChanged<EmbedListItem> onGoTo;
+  final void Function(int id, FloatingState state) onState;
+  final ValueChanged<EmbedListItem> onSwitch;
   final void Function(int id, BuildContext anchor) onLayer;
   final ValueChanged<int> onDelete;
 
-  Widget _row(BuildContext context, core.EmbedListItem item) {
+  Widget _row(BuildContext context, EmbedListItem item) {
     final t = BrandTokens.of(context);
     final mode = item.floating ? 'Floating' : 'Pinned';
     final place =
@@ -74,7 +74,7 @@ class EmbedsList extends StatelessWidget {
         (item.pageIndex == null
             ? 'on the canvas'
             : 'page ${item.pageIndex! + 1}');
-    final closed = item.state == core.FloatingState.closed;
+    final closed = item.state == FloatingState.closed;
     Widget action(
       IconData icon,
       String label,
@@ -153,7 +153,7 @@ class EmbedsList extends StatelessWidget {
               '${closed ? 'Open' : 'Close'} ${item.name}',
               () => onState(
                 item.id,
-                closed ? core.FloatingState.open : core.FloatingState.closed,
+                closed ? FloatingState.open : FloatingState.closed,
               ),
             ),
           action(

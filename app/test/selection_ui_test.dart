@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
@@ -146,6 +147,36 @@ void main() {
         }
       }
     }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('one pump after Clone the move handle and ink follow the entire drag at 0.45158x',
+      (tester) => onLinux(() async {
+    await open(tester, desktop, settings);
+    core.zoomAt(x: 720, y: 450, factor: 0.45158);
+    await tester.pump();
+    await drawAndSelect(tester, const Offset(600, 450), const Offset(800, 450));
+    final move = find.bySemanticsLabel(RegExp('^Move selection'));
+    final original = tester.getCenter(move);
+    await tester.tap(find.byTooltip('Clone (Ctrl+D)'));
+    await tester.pump();
+    final start = tester.getCenter(move);
+    expect((start - original - const Offset(24, 24)).distance, lessThan(0.01));
+    final before = core.visibleTiles().last.bounds;
+    Offset displacement(int step) => Offset(-2.0 * step, 70 * step / 60 + math.sin(step / 5) * 20);
+    final delta = displacement(60);
+    await path(tester, [start, for (var i = 1; i <= 60; i++) start + displacement(i)]);
+    expect((tester.getCenter(move) - start - delta).distance, lessThan(0.01));
+    final after = core.visibleTiles().last.bounds;
+    expect((Offset(after[0] - before[0], after[1] - before[1]) - delta).distance, lessThan(0.01));
+    final next = tester.getCenter(move);
+    final interrupted = await tester.startGesture(next, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await interrupted.moveTo(next + displacement(25));
+    await tester.pump();
+    await interrupted.cancel();
+    await tester.pump();
+    expect((tester.getCenter(move) - next - displacement(25)).distance, lessThan(0.01));
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 

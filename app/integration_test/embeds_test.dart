@@ -5,9 +5,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/canvas/app/ports.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/add_images.dart';
-import 'package:canvelis/local_store.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -592,13 +593,12 @@ void _benchmarks(IntegrationTestWidgetsFlutterBinding binding) {
     expect(created.status, core.SaveStatus.saved);
     final done = Completer<core.SaveStatus>();
     final elapsed = Stopwatch();
-    final autosave = Autosave.custom(canvasId: _id, onFailure: done.completeError,
-      writer: (id) async {
-        final result = await core.saveCanvas(canvasId: id,
-            target: core.saveTarget(handle: created.handle!, journalDir: journal));
-        elapsed.stop();
-        done.complete(result.status);
-      });
+    final autosave = Autosave(_SaveTo(() async {
+      final result = await core.saveCanvas(canvasId: _id,
+          target: core.saveTarget(handle: created.handle!, journalDir: journal));
+      elapsed.stop();
+      done.complete(result.status);
+    }), onFailure: done.completeError);
     await binding.watchPerformance(() async {
       _stroke(core.Tool.draw);
       elapsed.start();
@@ -1069,4 +1069,14 @@ void _finalRegressionCases() {
     expect(total, 200);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
+
+/// Saves the open canvas by running [_save].
+class _SaveTo implements CanvasStore {
+  _SaveTo(this._save);
+
+  final Future<void> Function() _save;
+
+  @override
+  Future<void> save() => _save();
 }

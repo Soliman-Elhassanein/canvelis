@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 // When the app gets a new build, lint or test command, add it to STEPS.
 const STEPS = [
   { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs" "packaging/**/*.test.mjs"' },
-  { name: 'rust core', cmd: 'cargo test --manifest-path app/rust/Cargo.toml' },
-  { name: 'rust lint', cmd: 'cargo clippy --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
+  { name: 'rust core', cmd: 'cargo test --workspace --manifest-path app/rust/Cargo.toml' },
+  { name: 'rust lint', cmd: 'cargo clippy --workspace --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
   { name: 'flutter analyze', cmd: 'cd app && flutter analyze' },
   { name: 'flutter test', cmd: 'cargo build --release --lib --manifest-path app/rust/Cargo.toml && cd app && flutter test' },
 ];

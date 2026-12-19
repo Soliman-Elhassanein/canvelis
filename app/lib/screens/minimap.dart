@@ -4,10 +4,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../canvas.dart' show highlighterInk;
+import '../canvas/render/flutter_presenter.dart' show highlighterInk;
 import '../settings.dart' show HighlighterOverlap;
-import '../src/rust/api.dart' as core;
-import 'paper_painter.dart' show isDarkPaper, pageEdgeColor;
+import '../src/rust/api.dart' show MinimapSnapshot;
+import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
 
 /// Corner minimap card and expandable Canvas map.
@@ -63,7 +63,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final double viewportHeight;
   final Alignment corner;
   final EdgeInsets insets;
-  final core.MinimapSnapshot snapshot;
+  final MinimapSnapshot snapshot;
   final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
   final bool expanded;
@@ -87,6 +87,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
   Timer? _settleTimer;
   int? _activePointer;
   bool _dragging = false;
+  MinimapSnapshot? _inkBase;
 
   @override
   void initState() {
@@ -168,26 +169,41 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
     required Size size,
     required bool drawPins,
     required bool animateBounce,
-  }) =>
-      Listener(
-        key: key,
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (e) => _handlePointerDown(e, size, animateBounce: animateBounce),
-        onPointerMove: (e) => _handlePointerMove(e, size),
-        onPointerUp: (e) => _handlePointerDone(e, animateBounce: animateBounce),
-        onPointerCancel: (e) => _handlePointerDone(e, animateBounce: animateBounce),
-        child: CustomPaint(
-          painter: _MinimapPainter(
-            tokens: BrandTokens.of(context),
-            snapshot: widget.snapshot,
-            infinitePaperColor: widget.infinitePaperColor,
-            highlighterOverlap: widget.highlighterOverlap,
-            drawPins: drawPins,
-            compact: animateBounce,
-            viewportAspect: widget.viewportWidth / math.max(1.0, widget.viewportHeight),
-          ),
-        ),
-      );
+  }) {
+    final shift = _inkBase == null ? null : _inkShift(_inkBase!, widget.snapshot);
+    if (shift == null) _inkBase = widget.snapshot;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final offset = shift == null ? Offset.zero : Offset(
+      (shift.dx * size.width * ratio).roundToDouble() / ratio,
+      (shift.dy * size.height * ratio).roundToDouble() / ratio,
+    );
+    _MinimapPainter layer(_MinimapLayer layer, MinimapSnapshot snapshot) => _MinimapPainter(
+          layer: layer,
+          tokens: BrandTokens.of(context),
+          snapshot: snapshot,
+          infinitePaperColor: widget.infinitePaperColor,
+          highlighterOverlap: widget.highlighterOverlap,
+          drawPins: drawPins,
+          compact: animateBounce,
+          viewportAspect: widget.viewportWidth / math.max(1.0, widget.viewportHeight),
+        );
+    return Listener(
+      key: key,
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) => _handlePointerDown(e, size, animateBounce: animateBounce),
+      onPointerMove: (e) => _handlePointerMove(e, size),
+      onPointerUp: (e) => _handlePointerDone(e, animateBounce: animateBounce),
+      onPointerCancel: (e) => _handlePointerDone(e, animateBounce: animateBounce),
+      child: RepaintBoundary(child: CustomPaint(
+        painter: layer(_MinimapLayer.paper, widget.snapshot),
+        foregroundPainter: layer(_MinimapLayer.screenBox, widget.snapshot),
+        child: ClipRect(child: Transform.translate(
+          offset: offset,
+          child: RepaintBoundary(child: CustomPaint(painter: layer(_MinimapLayer.ink, _inkBase!))),
+        )),
+      )),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -449,8 +465,11 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
   }
 }
 
+enum _MinimapLayer { paper, ink, screenBox }
+
 class _MinimapPainter extends CustomPainter {
   const _MinimapPainter({
+    required this.layer,
     required this.snapshot,
     required this.infinitePaperColor,
     required this.highlighterOverlap,
@@ -460,7 +479,8 @@ class _MinimapPainter extends CustomPainter {
     required this.tokens,
   });
 
-  final core.MinimapSnapshot snapshot;
+  final _MinimapLayer layer;
+  final MinimapSnapshot snapshot;
   final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
   final bool drawPins;
@@ -489,10 +509,21 @@ class _MinimapPainter extends CustomPainter {
     final overlayInk = paperColor == null
         ? tokens.ink
         : isDarkPaper(paperColor) ? Colors.white : Colors.black87;
-    if (paperColor != null) {
-      canvas.drawRect(Offset.zero & size, Paint()..color = Color(paperColor));
-    } else if (snapshot.pageRects.isNotEmpty) {
-      canvas.drawRect(Offset.zero & size, Paint()..color = tokens.desk);
+    if (layer == _MinimapLayer.screenBox) {
+      _paintViewport(canvas, size, paperColor, overlayInk);
+      canvas.restore();
+      return;
+    }
+    if (layer == _MinimapLayer.paper) {
+      if (paperColor != null) {
+        canvas.drawRect(Offset.zero & size, Paint()..color = Color(paperColor));
+      } else if (snapshot.pageRects.isNotEmpty) {
+        canvas.drawRect(Offset.zero & size, Paint()..color = tokens.desk);
+      }
+      canvas.restore();
+      return;
+    }
+    if (paperColor == null) {
       for (final page in snapshot.pageRects) {
         final rect = Rect.fromLTRB(
           page.left * size.width,
@@ -518,28 +549,47 @@ class _MinimapPainter extends CustomPainter {
       layerGroup = null;
     }
 
+    void drawPath(ui.Path path, double width, Paint paint) => canvas.drawPath(
+      path,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    ui.Path? run;
+    var runColor = 0;
+    var runWidth = 0.0;
+    void drawRun() {
+      if (run case final path?) drawPath(path, runWidth, Paint()..color = Color(runColor));
+      run = null;
+    }
+
     final minWidth = compact ? 1.25 : 1.6;
     final maxWidth = size.width * 0.18;
     for (final stroke in snapshot.strokes) {
       final pts = stroke.points;
       if (pts.length < 2) continue;
       final width = (stroke.widthNorm * size.width).clamp(minWidth, maxWidth);
-      final path = ui.Path()..moveTo(pts[0] * size.width, pts[1] * size.height);
+      final opaque = !stroke.isHighlighter && stroke.color >>> 24 == 0xFF;
+      if (!opaque || runColor != stroke.color || runWidth != width) drawRun();
+      final path = opaque ? (run ??= ui.Path()) : ui.Path();
+      path.moveTo(pts[0] * size.width, pts[1] * size.height);
       for (var i = 2; i + 1 < pts.length; i += 2) {
         path.lineTo(pts[i] * size.width, pts[i + 1] * size.height);
       }
       if (pts.length == 2) {
         path.lineTo(pts[0] * size.width, pts[1] * size.height);
       }
+      if (opaque) {
+        closeLayer();
+        runColor = stroke.color;
+        runWidth = width;
+        continue;
+      }
 
-      void draw(Paint paint) => canvas.drawPath(
-        path,
-        paint
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = width
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+      void draw(Paint paint) => drawPath(path, width, paint);
 
       final dark = stroke.isHighlighter && _strokeOnDarkPaper(pts[0], pts[1]);
       if (dark) {
@@ -567,6 +617,7 @@ class _MinimapPainter extends CustomPainter {
         draw(Paint()..color = Color(stroke.color));
       }
     }
+    drawRun();
     closeLayer();
 
     if (drawPins) {
@@ -582,6 +633,10 @@ class _MinimapPainter extends CustomPainter {
       }
     }
 
+    canvas.restore();
+  }
+
+  void _paintViewport(Canvas canvas, Size size, int? paperColor, Color overlayInk) {
     final vpL = snapshot.vpLeft * size.width;
     final vpT = snapshot.vpTop * size.height;
     final vpR = snapshot.vpRight * size.width;
@@ -621,16 +676,78 @@ class _MinimapPainter extends CustomPainter {
         ..strokeWidth = 1.5
         ..color = overlayInk,
     );
-    canvas.restore();
   }
 
   @override
   bool shouldRepaint(_MinimapPainter oldDelegate) =>
-      oldDelegate.snapshot.rev != snapshot.rev ||
+      switch (layer) {
+        _MinimapLayer.paper => oldDelegate.snapshot.pageRects.isEmpty != snapshot.pageRects.isEmpty,
+        _MinimapLayer.ink => !identical(oldDelegate.snapshot, snapshot),
+        _MinimapLayer.screenBox => oldDelegate.snapshot.rev != snapshot.rev,
+      } ||
       oldDelegate.infinitePaperColor != infinitePaperColor ||
       oldDelegate.highlighterOverlap != highlighterOverlap ||
       oldDelegate.drawPins != drawPins ||
       oldDelegate.tokens != tokens ||
       oldDelegate.compact != compact ||
       oldDelegate.viewportAspect != viewportAspect;
+}
+
+Offset? _inkShift(MinimapSnapshot from, MinimapSnapshot to) {
+  if (identical(from, to)) return Offset.zero;
+  if (from.strokes.length != to.strokes.length || from.pins.length != to.pins.length ||
+      from.pageRects.length != to.pageRects.length) {
+    return null;
+  }
+  double? dx;
+  double? dy;
+  bool moved(double a, double b, {required bool x}) {
+    final d = b - a;
+    final first = x ? (dx ??= d) : (dy ??= d);
+    return (d - first).abs() <= 1e-5;
+  }
+  for (var i = 0; i < from.strokes.length; i++) {
+    final (s, t) = (from.strokes[i], to.strokes[i]);
+    if (s.color != t.color || s.isHighlighter != t.isHighlighter || s.widthNorm != t.widthNorm ||
+        s.group != t.group || s.points.length != t.points.length) {
+      return null;
+    }
+    for (var j = 0; j < s.points.length; j++) {
+      if (!moved(s.points[j], t.points[j], x: j.isEven)) return null;
+    }
+  }
+  for (var i = 0; i < from.pins.length; i++) {
+    final (p, q) = (from.pins[i], to.pins[i]);
+    if (p.bookmarkIndex != q.bookmarkIndex || p.name != q.name ||
+        !moved(p.nx, q.nx, x: true) || !moved(p.ny, q.ny, x: false)) {
+      return null;
+    }
+  }
+  for (var i = 0; i < from.pageRects.length; i++) {
+    final (p, q) = (from.pageRects[i], to.pageRects[i]);
+    if (p.paperColor != q.paperColor || !moved(p.left, q.left, x: true) || !moved(p.right, q.right, x: true) ||
+        !moved(p.top, q.top, x: false) || !moved(p.bottom, q.bottom, x: false)) {
+      return null;
+    }
+  }
+  return Offset(dx ?? 0, dy ?? 0);
+}
+
+/// The last minimap snapshot, taken again only when its key, the view and the minimap's shape,
+/// changed.
+class MinimapSnapshots {
+  MinimapSnapshot? _snapshot;
+  Object? _key;
+
+  MinimapSnapshot take(Object key, MinimapSnapshot Function() snapshot) {
+    final last = _snapshot;
+    if (last != null && _key == key) return last;
+    _key = key;
+    return _snapshot = snapshot();
+  }
+
+  void clear() {
+    _snapshot = null;
+    _key = null;
+  }
 }
