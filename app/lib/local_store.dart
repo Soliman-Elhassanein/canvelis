@@ -28,6 +28,13 @@ class LocalStore {
     return platform.readFile(path);
   }
 
+  Future<void> save(Uint8List id) async {
+    final saved = await core.saveCanvas(target: core.pathTarget(path: path!), canvasId: id);
+    if (saved.status != core.SaveStatus.saved) {
+      throw StateError(saved.message ?? saved.status.name);
+    }
+  }
+
   Future<void> write(Uint8List bytes) {
     final path = this.path;
     if (path == null) {
@@ -46,7 +53,7 @@ class Autosave {
   Autosave(LocalStore this.store, {Uint8List? canvasId, this.onFailure})
     : _id = canvasId,
       _supported = store.supported,
-      _writer = ((id) async => store.write(await core.saveDocument(canvasId: id)));
+      _writer = store.save;
 
   Autosave.custom({
     required this._writer,

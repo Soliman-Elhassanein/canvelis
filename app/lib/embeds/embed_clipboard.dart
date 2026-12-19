@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, listEquals;
+import 'package:flutter/services.dart';
+import 'package:super_clipboard/super_clipboard.dart';
+
+import '../src/rust/api.dart' show SkipReason;
+import 'add_images.dart';
+
+const _discoveryChannel = MethodChannel('canvelis/clipboard');
+const _tokenFormat = CustomValueFormat<Uint8List>(
+  applicationId: 'com.canvelis.clipboard-token',
+);
+const _imageFormats = [Formats.png, Formats.jpeg];
+const _maxImageBytes = 50 << 20;
+const _clipboardTimeout = Duration(seconds: 5);
+
+class EmbedClipboard {
+  EmbedClipboard({
+    required this.findFormats,
+    required this.read,
+    required this.write,
+  });
+
+  static Future<bool> systemAvailable() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) return false;
+    try {
+      return await _discoveryChannel.invokeMethod<bool>('isAvailable') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static final system = EmbedClipboard(
+    findFormats: () async =>
+        await _discoveryChannel.invokeListMethod<String>('availableFormats') ??
+        [],
+    read: () async => await SystemClipboard.instance?.read(),
+    write: (items) async {
+      await SystemClipboard.instance?.write(items);
+    },
+  );
+
+  final Future<List<String>> Function() findFormats;
+  final Future<ClipboardReader?> Function() read;
+  final Future<void> Function(List<DataWriterItem>) write;
+
+  Uint8List? _token;
+  Future<void> _writing = Future.value();
+
+  Future<bool> canPaste({required bool internal}) async {
+    if (internal) return true;
+    try {
+      final formats = await findFormats().timeout(_clipboardTimeout);
+      return formats.any(
+        (format) =>
+            _imageFormats.any(
+              (image) => image.receiverFormats.contains(format),
+            ) ||
+            Formats.fileUri.codec.decodingFormats.contains(format),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> copied() {
+    final random = Random.secure();
+    final token = _token = Uint8List.fromList(
+      List.generate(16, (_) => random.nextInt(256)),
+    );
+    _writing = _writing.then((_) async {
+      try {
+        await write([DataWriterItem()..add(_tokenFormat(token))]);
+      } on Exception {
+        return;
+      }
+    });
+    return _writing;
+  }
+
+  /// Null selects the in-app clipboard. A list contains one external add batch.
+  Future<List<ImageInput>?> readPaste({required bool internal}) async {
+    final token = _token;
+    try {
+      await _writing.timeout(_clipboardTimeout);
+      final reader = await read().timeout(_clipboardTimeout);
+      if (reader == null) return null;
+      if (!identical(token, _token)) return const [];
+      if (internal &&
+          token != null &&
+          listEquals(
+            token,
+            await reader.readValue(_tokenFormat).timeout(_clipboardTimeout),
+          )) {
+        return identical(token, _token) ? null : const [];
+      }
+      final files = await Future.wait([
+        for (final item in reader.items)
+          if (item.canProvide(Formats.fileUri))
+            readLocalImagePath(item, timeout: _clipboardTimeout),
+      ]);
+      if (!identical(token, _token)) return const [];
+      if (files.any((file) => file is ImagePath)) return files;
+      for (final format in _imageFormats) {
+        final image = await _readImage(reader, format);
+        if (!identical(token, _token)) return const [];
+        if (image != null) return [image];
+      }
+      return files.isEmpty ? null : files;
+    } catch (_) {
+      return identical(token, _token) ? null : const [];
+    }
+  }
+}
+
+Future<ImageInput> readLocalImagePath(
+  DataReader reader, {
+  Duration? timeout,
+}) async {
+  final result = Completer<Uri?>();
+  ReadProgress? progress;
+  try {
+    progress = reader.getValue(
+      Formats.fileUri,
+      result.complete,
+      onError: (_) => result.complete(null),
+    );
+    if (progress == null) return const RejectedImage(SkipReason.notImage);
+    final uri = timeout == null
+        ? await result.future
+        : await result.future.timeout(timeout);
+    if (uri == null ||
+        !uri.isScheme('file') ||
+        uri.authority.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        !uri.path.startsWith('/')) {
+      return const RejectedImage(SkipReason.notImage);
+    }
+    final path = uri.toFilePath(windows: false);
+    if (path.contains('\u0000')) {
+      return const RejectedImage(SkipReason.notImage);
+    }
+    return ImagePath(path, transferred: true);
+  } catch (_) {
+    progress?.cancel();
+    return const RejectedImage(SkipReason.unreadable);
+  }
+}
+
+Future<ImageInput?> _readImage(
+  ClipboardReader reader,
+  FileFormat format,
+) async {
+  final result = Completer<ImageInput?>();
+  final progress = reader.getFile(
+    format,
+    (file) async {
+      if (result.isCompleted) return;
+      try {
+        if ((file.fileSize ?? 0) > _maxImageBytes) {
+          result.complete(const RejectedImage(SkipReason.tooLarge));
+          return;
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in file.getStream().timeout(_clipboardTimeout)) {
+          if (result.isCompleted) return;
+          if (chunk.length > _maxImageBytes - bytes.length) {
+            result.complete(const RejectedImage(SkipReason.tooLarge));
+            return;
+          }
+          bytes.add(chunk);
+        }
+        if (!result.isCompleted) {
+          result.complete(bytes.isEmpty ? null : ImageBytes(bytes.takeBytes()));
+        }
+      } catch (_) {
+        if (!result.isCompleted) result.complete(null);
+      }
+    },
+    onError: (_) {
+      if (!result.isCompleted) result.complete(null);
+    },
+    allowVirtualFiles: false,
+    synthesizeFilesFromURIs: false,
+  );
+  if (progress == null) return null;
+  return result.future.timeout(
+    _clipboardTimeout,
+    onTimeout: () {
+      progress.cancel();
+      if (!result.isCompleted) result.complete(null);
+      return null;
+    },
+  );
+}

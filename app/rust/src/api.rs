@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use sha2::{Digest, Sha256};
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
 };
@@ -11,6 +12,8 @@ use crate::document::{
     MAX_IMAGE_ASSETS, MAX_PAGES, MAX_TOTAL_ASSET_BYTES, MAX_PAGE_MM, MIN_PAGE_MM, NORMAL_MAX_MAG,
     NORMAL_MIN_MAG, PAGE_GAP_PX, PX_PER_MM,
 };
+pub use crate::embed::FloatingState;
+use crate::embed::{Embed, EmbedContent, EmbedPlace, image_name, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_IMAGES_PER_ADD};
 use crate::exact::{covered, drawn};
 use crate::export::{
     self, ExportFormat, ExportGeometry, ExportRange, ExportSnapshotHandle, ExportSurvey, ExportUnit, Snapshot,
@@ -157,7 +160,35 @@ pub struct NewCanvasConfig {
 }
 
 #[derive(Clone, Debug)]
+pub struct EmbedFrame {
+    pub id: u32,
+    pub asset_id: u32,
+    pub rect: Vec<f32>,
+    pub damaged: bool,
+    pub selected: bool,
+}
+
+/// Selected embed ids of one scene, and the live drag's pivot, scale and move.
+type EmbedMarks = (u64, Vec<u32>, Option<([f64; 2], f64, [f64; 2])>);
+
+fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, marks: &EmbedMarks) -> Vec<EmbedFrame> {
+    let (marked, ids, drag) = marks;
+    scene.visible_embeds(camera, viewport).into_iter().map(|(embed, mut rect)| {
+        let EmbedContent::Image { asset_id } = embed.content;
+        let selected = *marked == pid && ids.contains(&embed.id);
+        if let (true, Some((p, k, d))) = (selected, drag) {
+            rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
+        }
+        EmbedFrame {
+            id: embed.id, asset_id, damaged: embed.damaged, selected,
+            rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
+        }
+    }).collect()
+}
+
+#[derive(Clone, Debug)]
 pub struct PageFrameOut {
+    pub pinned_embeds: Vec<EmbedFrame>,
     pub page_id: u64,
     pub page_number: u32,
     pub rect_screen: Vec<f32>,
@@ -179,10 +210,9 @@ pub struct MinimapPageRect {
     pub paper_color: u32,
 }
 
-struct Clip {
-    style: StrokeStyle,
-    group: u32,
-    points: Vec<Point>,
+enum Clip {
+    Ink { style: StrokeStyle, group: u32, points: Vec<Point> },
+    Embed { source_id: u32, name: String, rect: [f64; 4], asset: Option<IntakeItem> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,10 +248,16 @@ pub struct SelectionOut {
     pub scale: f32,
     pub angle: f32,
     pub moved: Vec<f32>,
+    /// True when a pinned embed is selected: Dart hides the rotate handle.
+    pub has_embed: bool,
+    pub has_ink: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct FrameOut {
+    pub pinned_embeds: Vec<EmbedFrame>,
+    /// Every floating embed in draw order, open or not.
+    pub floating_embeds: Vec<FloatingEmbedOut>,
     pub tiles: Vec<VisibleTile>,
     pub active_mesh: Mesh,
     /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
@@ -316,8 +352,618 @@ enum SpaceData {
     },
 }
 
+enum AddAt {
+    Center,
+    Point(f64, f64),
+}
+
+#[derive(Clone)]
+#[flutter_rust_bridge::frb(opaque)]
+pub struct AddTicket {
+    canvas_generation: u64,
+    target_page_id: Option<u64>,
+    anchor: CanvasPos,
+    view_level: i64,
+    zoom: f64,
+    viewport: [f64; 2],
+    budget: AddBudget,
+}
+
+#[derive(Clone)]
+pub struct AddBudget {
+    pub embeds_left: u32,
+    pub bytes_left: u32,
+    pub hashes: Vec<Vec<u8>>,
+}
+
+#[derive(Clone)]
+#[flutter_rust_bridge::frb(opaque)]
+pub struct IntakeItem {
+    pub(crate) bytes: std::sync::Arc<[u8]>,
+    pub(crate) mime: ImageMime,
+    pub(crate) width_px: u32,
+    pub(crate) height_px: u32,
+    pub(crate) name: String,
+    pub(crate) sha256: [u8; 32],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AddStatus { Added, Stale, Busy, Failed }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SkipReason { NotImage, Damaged, TooLarge, Unreadable, OverTwenty, EmbedLimit, ByteLimit }
+
+pub struct AddOutcome {
+    pub status: AddStatus,
+    pub added: Vec<u32>,
+    pub skipped: Vec<(SkipReason, u32)>,
+}
+
+impl AddOutcome {
+    fn empty(status: AddStatus) -> Self {
+        Self { status, added: vec![], skipped: vec![] }
+    }
+}
+
+impl Core {
+    fn add_budget(&self) -> AddBudget {
+        let (_, images) = collect_referenced_asset_ids(&self.space, &self.floating_embeds);
+        let count = embed_lists(&self.space, &self.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
+        let mut bytes_left = MAX_EMBED_BYTES;
+        let mut hashes = Vec::new();
+        for a in self.assets.iter().filter(|a| images.contains(&a.id)) {
+            bytes_left -= a.bytes.len();
+            hashes.push(a.sha256.to_vec());
+        }
+        AddBudget { embeds_left: (MAX_EMBEDS - count) as u32, bytes_left: bytes_left as u32, hashes }
+    }
+
+    fn nearest_page(&self, point: [f64; 2]) -> Option<u64> {
+        let SpaceData::Pages { pages, .. } = &self.space else { return None; };
+        let [w, h] = self.viewport;
+        let [x, y] = self.camera.screen_to_canvas(point[0], point[1], w, h)
+            .relative_to(&CanvasPos::default(), 0, 1.0);
+        pages.iter().zip(page_rects_for(pages)).map(|(p, [l, t, r, b])| {
+            (p.id, (x - x.clamp(l, r)).hypot(y - y.clamp(t, b)))
+        }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
+    fn begin_add_images(&self, at: AddAt) -> AddTicket {
+        let [w, h] = self.viewport;
+        let point = match at {
+            AddAt::Point(x, y) if x.is_finite() && y.is_finite() => [x, y],
+            _ => [w / 2.0, h / 2.0],
+        };
+        let target_page_id = self.nearest_page(point);
+        let camera = target_page_id.and_then(|id| self.page_camera_for_id(id)).unwrap_or_else(|| self.camera.clone());
+        AddTicket {
+            canvas_generation: self.canvas_generation,
+            target_page_id,
+            anchor: camera.screen_to_canvas(point[0], point[1], w, h).at_level(camera.view_level),
+            view_level: camera.view_level,
+            zoom: camera.zoom,
+            viewport: self.viewport,
+            budget: self.add_budget(),
+        }
+    }
+
+    fn add_images(&mut self, ticket: &AddTicket, items: &[IntakeItem]) -> AddOutcome {
+        if ticket.canvas_generation != self.canvas_generation { return AddOutcome::empty(AddStatus::Stale); }
+        if !self.idle() { return AddOutcome::empty(AddStatus::Busy); }
+        if !crate::embed::valid_size(ticket.viewport) || items.len() > MAX_IMAGES_PER_ADD
+            || items.iter().any(|i| document::validate_image_params(&i.bytes, i.width_px, i.height_px, i.mime).is_err())
+        {
+            return AddOutcome::empty(AddStatus::Failed);
+        }
+        let mut area = ticket.viewport.map(|v| v * 0.6);
+        let mut page_size = None;
+        let pid = if let Some(id) = ticket.target_page_id {
+            let Some((idx, _)) = self.page_rect_by_id(id).or_else(|| {
+                self.page_rect_by_id(self.nearest_page(self.viewport.map(|v| v / 2.0))?)
+            }) else { return AddOutcome::empty(AddStatus::Failed); };
+            let SpaceData::Pages { pages, .. } = &self.space else { return AddOutcome::empty(AddStatus::Failed); };
+            let page = &pages[idx];
+            let scale = cell_scale(0, ticket.view_level, ticket.zoom);
+            let size = [page.width_mm, page.height_mm].map(|mm| mm * PX_PER_MM * scale);
+            area = [area[0].min(size[0]), area[1].min(size[1])];
+            page_size = Some(size);
+            page.id
+        } else { 0 };
+
+        if !crate::embed::valid_size(area) || !ticket.zoom.is_finite() || ticket.zoom <= 0.0 {
+            return AddOutcome::empty(AddStatus::Failed);
+        }
+        let mut budget = self.add_budget();
+        let mut accepted = Vec::new();
+        let mut outcome = AddOutcome::empty(AddStatus::Added);
+        let (mut over_count, mut over_bytes) = (0, 0);
+        let mut width = 0.0_f64;
+        let mut height = 0.0_f64;
+        for item in items {
+            if budget.embeds_left == 0 {
+                over_count += 1;
+                continue;
+            }
+            if !budget.hashes.iter().any(|h| h.as_slice() == item.sha256) {
+                if item.bytes.len() > budget.bytes_left as usize {
+                    over_bytes += 1;
+                    continue;
+                }
+                budget.hashes.push(item.sha256.to_vec());
+                budget.bytes_left -= item.bytes.len() as u32;
+            }
+            budget.embeds_left -= 1;
+            let w = f64::from(item.width_px);
+            let h = f64::from(item.height_px);
+            let scale = (48.0 / w.max(h)).max(1.0);
+            width += w * scale;
+            height = height.max(h * scale);
+            accepted.push((item, w * scale, h * scale));
+        }
+        if over_count > 0 { outcome.skipped.push((SkipReason::EmbedLimit, over_count)); }
+        if over_bytes > 0 { outcome.skipped.push((SkipReason::ByteLimit, over_bytes)); }
+        if accepted.is_empty() { return outcome; }
+        if self.next_embed_id + accepted.len() as u64 > u64::from(u32::MAX) + 1 {
+            return AddOutcome::empty(AddStatus::Failed);
+        }
+        let scale = (area[0] / width).min(area[1] / height).min(1.0);
+        let half = [width * scale / 2.0, height * scale / 2.0];
+        let mut center = ticket.anchor.clone();
+        if let Some(size) = page_size {
+            let pos = center.relative_to(&CanvasPos::default(), ticket.view_level, ticket.zoom);
+            let delta = std::array::from_fn(|i| {
+                (pos[i].max(half[i]).min(size[i] - half[i]) - pos[i]) / ticket.zoom
+            });
+            center = center.shifted(delta);
+        }
+        let mut x = -half[0];
+        let mut changes = vec![];
+        for (item, w, h) in accepted {
+            let asset_id = self.register_asset_internal(item, false).expect("validated embed image");
+            let id = self.next_embed_id as u32;
+            self.next_embed_id += 1;
+            let size = [w * scale / ticket.zoom, h * scale / ticket.zoom];
+            let origin = center.shifted([x / ticket.zoom, -size[1] / 2.0]);
+            x += w * scale;
+            let embed = Embed {
+                id, name: image_name(&item.name, id), content: EmbedContent::Image { asset_id },
+                place: EmbedPlace::Pinned { origin, size }, damaged: false,
+            };
+            let list = &mut self.scene_by_id_mut(pid).unwrap().embeds;
+            changes.push(EmbedChange::Added(Some(pid), list.len(), embed.clone()));
+            list.push(embed);
+            outcome.added.push(id);
+        }
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });
+        outcome
+    }
+
+    fn embed_list_mut(&mut self, scene: Option<u64>) -> &mut Vec<Embed> {
+        match scene {
+            Some(pid) => &mut self.scene_by_id_mut(pid).unwrap().embeds,
+            None => &mut self.floating_embeds,
+        }
+    }
+
+    fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
+        match change {
+            EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
+                let list = self.embed_list_mut(*scene);
+                if forward == matches!(change, EmbedChange::Added(..)) {
+                    list.insert(*index, e.clone());
+                } else {
+                    list.remove(*index);
+                }
+            }
+            EmbedChange::Placed { id, before, after, before_scene, after_scene, before_index, after_index } => {
+                let (src, dst, index, place) = if forward {
+                    (*before_scene, *after_scene, *after_index, after)
+                } else {
+                    (*after_scene, *before_scene, *before_index, before)
+                };
+                let list = self.embed_list_mut(src);
+                let old = list.iter().position(|e| e.id == *id).unwrap();
+                let mut e = list.remove(old);
+                // Open, minimized and closed are not undo steps: a floating embed keeps its state, and
+                // one coming back from the canvas opens.
+                let kept = match e.place { EmbedPlace::Floating { state, .. } => state, _ => FloatingState::Open };
+                e.place = place.clone();
+                if let EmbedPlace::Floating { state, .. } = &mut e.place { *state = kept; }
+                self.embed_list_mut(dst).insert(index, e);
+            }
+            EmbedChange::Reordered { scene, from, to, .. } => {
+                let list = self.embed_list_mut(*scene);
+                if forward { move_slot(list, *from, *to); } else { move_slot(list, *to, *from); }
+            }
+        }
+    }
+
+    /// Idle, and no floating embed is being dragged: undo, redo and embed edits wait for both.
+    fn embeds_idle(&self) -> bool { self.idle() && self.floating_drag.is_none() }
+
+    fn find_embed(&self, id: u32) -> Option<(Option<u64>, usize)> {
+        embed_lists(&self.space, &self.floating_embeds)
+            .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)))
+    }
+
+    fn move_embed(&mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace) {
+        let mut embed = self.embed_list_mut(from).remove(index);
+        let before = std::mem::replace(&mut embed.place, place.clone());
+        let list = self.embed_list_mut(to);
+        let after_index = list.len();
+        list.push(embed);
+        self.selected_embeds.retain(|selected| *selected != id);
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
+            id, before, after: place, before_scene: from, after_scene: to, before_index: index, after_index,
+        }] });
+    }
+
+    fn float_embed(&mut self, id: u32) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some(found @ (Some(pid), _)) = self.find_embed(id) else { return false; };
+        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
+        let vp = self.viewport;
+        let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
+        let Some(rect) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(_, r)| r) else {
+            return false;
+        };
+        if !crate::embed::valid_size([rect[2], rect[3]]) { return false; }
+        self.move_embed(id, found, None, EmbedPlace::Floating { rect, state: FloatingState::Open });
+        true
+    }
+
+    /// Pins at the shown screen rectangle; on Pages, on the page under its center, or moved the
+    /// shortest way onto the nearest page.
+    fn pin_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4]) -> bool {
+        if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !crate::embed::valid_size([w, h]) {
+            return false;
+        }
+        let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
+        let center = [x + w / 2.0, y + h / 2.0];
+        let [vw, vh] = self.viewport;
+        let (pid, shift) = match &self.space {
+            SpaceData::Infinite { .. } => (0, [0.0; 2]),
+            SpaceData::Pages { .. } => match self.hit_page_at(center[0], center[1]) {
+                Some((_, pid, _)) => (pid, [0.0; 2]),
+                None => {
+                    let Some(pid) = self.nearest_page(center) else { return false; };
+                    let Some((_, [l, t, r, b])) = self.page_rect_by_id(pid) else { return false; };
+                    let c = self.camera.screen_to_canvas(center[0], center[1], vw, vh)
+                        .relative_to(&CanvasPos::default(), 0, 1.0);
+                    (pid, [c[0].clamp(l, r) - c[0], c[1].clamp(t, b) - c[1]])
+                }
+            },
+        };
+        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
+        if !shift.iter().all(|v| v.is_finite()) { return false; }
+        let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
+        let size = [w / cam.zoom, h / cam.zoom];
+        if !crate::embed::valid_size(size) { return false; }
+        self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size });
+        true
+    }
+
+    /// A live drag changes the rectangle only; the commit records one undo step from where the
+    /// drag began.
+    fn move_floating_embed(&mut self, id: u32, rect: [f64; 4], commit: bool) -> bool {
+        if !rect.iter().all(|v| v.is_finite()) || !crate::embed::valid_size([rect[2], rect[3]]) { return false; }
+        let Some(index) = self.floating_embeds.iter().position(|e| e.id == id) else { return false; };
+        let place = &mut self.floating_embeds[index].place;
+        if !matches!(place, EmbedPlace::Floating { state: FloatingState::Open, .. }) { return false; }
+        let start = match self.floating_drag.take() {
+            Some((drag, before)) if drag == id => before,
+            _ => place.clone(),
+        };
+        let EmbedPlace::Floating { rect: current, .. } = place else { return false; };
+        *current = rect;
+        if !commit {
+            self.floating_drag = Some((id, start));
+        } else if start != *place {
+            let after = place.clone();
+            self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
+                id, before: start, after, before_scene: None, after_scene: None, before_index: index, after_index: index,
+            }] });
+        }
+        self.bump_nav();
+        true
+    }
+
+    /// Open, minimized or closed; no undo step. A drag on an embed that leaves the screen ends where
+    /// it is, as one move.
+    fn set_floating_embed_state(&mut self, id: u32, state: FloatingState) -> bool {
+        let Some(index) = self.floating_embeds.iter().position(|e| e.id == id) else { return false; };
+        let EmbedPlace::Floating { state: current, rect } = self.floating_embeds[index].place else { return false; };
+        if current == state { return false; }
+        if state != FloatingState::Open && matches!(self.floating_drag, Some((drag, _)) if drag == id) {
+            self.move_floating_embed(id, rect, true);
+        }
+        let EmbedPlace::Floating { state: current, .. } = &mut self.floating_embeds[index].place else { return false; };
+        *current = state;
+        self.bump_nav();
+        true
+    }
+
+    /// Moves a pinned embed among the embeds of its scene, or an open floating one among the open
+    /// floating ones. Nothing else changes the order.
+    fn reorder_embed(&mut self, id: u32, step: LayerStep) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let list = self.embed_list_mut(scene);
+        let group: Vec<usize> = (0..list.len()).filter(|&i| scene.is_some()
+            || matches!(list[i].place, EmbedPlace::Floating { state: FloatingState::Open, .. })).collect();
+        let Some(pos) = group.iter().position(|&i| i == index) else { return false; };
+        let target = match step {
+            LayerStep::Up => pos + 1,
+            LayerStep::Down => pos.wrapping_sub(1),
+            LayerStep::Top => group.len() - 1,
+            LayerStep::Bottom => 0,
+        };
+        let Some(&to) = group.get(target).filter(|_| target != pos) else { return false; };
+        move_slot(list, index, to);
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Reordered {
+            id, scene, from: index, to,
+        }] });
+        true
+    }
+
+    /// Floating first, then pinned by page; front to back in each group.
+    fn list_embeds(&self) -> Vec<EmbedListItem> {
+        let mut items = Vec::new();
+        let groups = std::iter::once((None, None, self.floating_embeds.as_slice())).chain(
+            embed_lists(&self.space, &[]).filter_map(|(scene, list)| scene.map(|_| list)).enumerate()
+                .map(|(page, list)| (Some(page as u32), Some(()), list)));
+        for (page, pinned, list) in groups {
+            let open = |e: &Embed| pinned.is_some()
+                || matches!(e.place, EmbedPlace::Floating { state: FloatingState::Open, .. });
+            let count = list.iter().filter(|e| open(e)).count() as u32;
+            let mut above = 0;
+            for e in list.iter().rev() {
+                let EmbedContent::Image { asset_id } = e.content;
+                let state = match e.place {
+                    EmbedPlace::Floating { state, .. } => Some(state),
+                    EmbedPlace::Pinned { .. } => None,
+                };
+                let (layer_index, layer_count) = if open(e) { above += 1; (above - 1, count) } else { (0, 1) };
+                items.push(EmbedListItem {
+                    id: e.id, name: e.name.clone(), floating: state.is_some(),
+                    page_index: page.filter(|_| matches!(self.space, SpaceData::Pages { .. })),
+                    state, asset_id, damaged: e.damaged, layer_index, layer_count,
+                });
+            }
+        }
+        items
+    }
+
+    fn go_to_embed(&mut self, id: u32, width: f64, height: f64, offset: [f64; 2]) -> bool {
+        if !self.embeds_idle() || ![width, height, offset[0], offset[1]].iter().all(|v| v.is_finite())
+            || width <= 0.0 || height <= 0.0
+        {
+            return false;
+        }
+        let infinite_zoom = self.infinite_zoom;
+        let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
+        let EmbedPlace::Pinned { origin, size } = &self.embed_list_mut(Some(page_id))[index].place else {
+            return false;
+        };
+        let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
+        if !infinite_zoom {
+            let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);
+            if maximum > 0.0 {
+                scale = scale.min(maximum);
+            }
+        }
+        let mut camera = normalize_scale_to_camera(size.map(|side| side / 2.0), origin, origin.level, scale);
+        if let Some((index, [left, top, _, _])) = self.page_rect_by_id(page_id) {
+            camera.pos = camera.pos.shifted_from_level([left, top], 0);
+            self.active_page_idx = index;
+        }
+        camera.pan(offset[0], offset[1]);
+        self.push_view_history();
+        self.needs_initial_fit = false;
+        self.camera = camera;
+        self.framed_embed_view = Some(self.camera.clone());
+        self.select_embeds(&[id]);
+        true
+    }
+
+    fn clone_embed(&mut self, id: u32) -> Option<u32> {
+        if !self.embeds_idle() || !self.can_add_embed_copies(1) { return None; }
+        let (None, index) = self.find_embed(id)? else { return None; };
+        let mut copy = self.floating_embeds[index].clone();
+        let EmbedPlace::Floating { rect, .. } = &mut copy.place else { return None; };
+        rect[0] += CLONE_SHIFT_PX;
+        rect[1] += CLONE_SHIFT_PX;
+        copy.id = self.next_embed_id as u32;
+        self.next_embed_id += 1;
+        let index = self.floating_embeds.len();
+        self.floating_embeds.push(copy.clone());
+        let id = copy.id;
+        self.record_edit(vec![], vec![EmbedChange::Added(None, index, copy)]);
+        Some(id)
+    }
+
+    fn can_add_embed_copies(&self, count: usize) -> bool {
+        let current = embed_lists(&self.space, &self.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
+        current + count <= MAX_EMBEDS && self.next_embed_id + count as u64 <= u64::from(u32::MAX) + 1
+    }
+
+    fn delete_embed(&mut self, id: u32) -> bool {
+        if !self.embeds_idle() { return false; }
+        let found = embed_lists(&self.space, &self.floating_embeds)
+            .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)));
+        let Some((scene, index)) = found else { return false; };
+        self.selected_embeds.retain(|selected| *selected != id);
+        let embed = self.embed_list_mut(scene).remove(index);
+        self.record_action(UndoAction::Edit {
+            strokes: vec![], embeds: vec![EmbedChange::Removed(scene, index, embed)],
+        });
+        true
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn begin_add_images(at: Option<(f64, f64)>) -> AddTicket {
+    let target = at.map_or(AddAt::Center, |(x, y)| AddAt::Point(x, y));
+    core().lock().unwrap().begin_add_images(target)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_budget(ticket: &AddTicket) -> AddBudget { ticket.budget.clone() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_images(ticket: &AddTicket, items: Vec<IntakeItem>) -> AddOutcome {
+    core().lock().unwrap().add_images(ticket, &items)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn delete_embed(id: u32) -> bool { core().lock().unwrap().delete_embed(id) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn clone_embed(id: u32) -> Option<u32> { core().lock().unwrap().clone_embed(id) }
+
+/// True while a stroke, erase or select gesture runs; `add_images` then returns `Busy`. Dart asks
+/// first because a call to `add_images` consumes its items.
+#[flutter_rust_bridge::frb(sync)]
+pub fn gesture_active() -> bool { !core().lock().unwrap().idle() }
+
+/// Selects the given pinned embeds, as after an add.
+#[flutter_rust_bridge::frb(sync)]
+pub fn select_embeds(ids: Vec<u32>) { core().lock().unwrap().select_embeds(&ids); }
+
+#[flutter_rust_bridge::frb(mirror(FloatingState))]
+pub enum _FloatingState { Open, Minimized, Closed }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerStep { Up, Down, Top, Bottom }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloatingEmbedOut {
+    pub id: u32,
+    pub asset_id: u32,
+    pub name: String,
+    /// Left, top, width and height in logical px, as the user chose it; Dart fits it to the area.
+    pub rect: Vec<f64>,
+    pub state: FloatingState,
+    pub damaged: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmbedListItem {
+    pub id: u32,
+    pub name: String,
+    pub floating: bool,
+    pub page_index: Option<u32>,
+    pub state: Option<FloatingState>,
+    pub asset_id: u32,
+    pub damaged: bool,
+    /// Counted from the top of its group: open floating embeds, or the pinned ones of one scene.
+    pub layer_index: u32,
+    pub layer_count: u32,
+}
+
+/// Pinned → floating at its on-screen rectangle; one undo step.
+#[flutter_rust_bridge::frb(sync)]
+pub fn float_embed(id: u32) -> bool { core().lock().unwrap().float_embed(id) }
+
+/// Floating → pinned at `shown` (left, top, width, height), the rectangle on screen; one undo step.
+#[flutter_rust_bridge::frb(sync)]
+pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
+    let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
+    core().lock().unwrap().pin_embed(id, shown)
+}
+
+/// A live drag with `commit: false` (no undo); one undo step on commit.
+#[flutter_rust_bridge::frb(sync)]
+pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
+    let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
+    core().lock().unwrap().move_floating_embed(id, rect, commit)
+}
+
+/// No undo step. Dart applies the one-open rule on phones by minimizing the others first.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
+    core().lock().unwrap().set_floating_embed_state(id, state)
+}
+
+/// False, with no undo step, when the embed cannot move further.
+#[flutter_rust_bridge::frb(sync)]
+pub fn reorder_embed(id: u32, step: LayerStep) -> bool { core().lock().unwrap().reorder_embed(id, step) }
+
+/// Frames and selects a pinned embed, saving the previous view.
+#[flutter_rust_bridge::frb(sync)]
+pub fn go_to_embed(id: u32, width: f64, height: f64, offset: Option<(f64, f64)>) -> bool {
+    let (dx, dy) = offset.unwrap_or_default();
+    core().lock().unwrap().go_to_embed(id, width, height, [dx, dy])
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn list_embeds() -> Vec<EmbedListItem> { core().lock().unwrap().list_embeds() }
+
+/// Clean image without orientation tags. Composite partial frames at the offset
+/// on the given transparent canvas before applying the EXIF orientation once.
+pub struct DecodeImage {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub offset_x: u32,
+    pub offset_y: u32,
+    pub orientation: u8,
+    pub jpeg: bool,
+    pub name: String,
+}
+
+/// Exactly one of item, needs_icc and needs_decode is populated on success.
+/// Only a ready item contributes a hash and a byte cost to the add budget.
+#[derive(Default)]
+pub struct IntakeResult {
+    pub item: Option<IntakeItem>,
+    pub needs_icc: Option<Vec<u8>>,
+    pub needs_decode: Option<DecodeImage>,
+    pub sha256: Vec<u8>,
+    pub cost: u32,
+}
+
+pub fn intake_file(path: String, budget_left: AddBudget, icc: Option<Vec<u8>>) -> Result<IntakeResult, SkipReason> {
+    crate::intake::file(&path, &budget_left, icc.as_deref())
+}
+
+pub fn intake_bytes(bytes: Vec<u8>, budget_left: AddBudget, icc: Option<Vec<u8>>) -> Result<IntakeResult, SkipReason> {
+    crate::intake::parse(&bytes, icc.as_deref(), String::new(), Some(&budget_left))
+}
+
+/// Supply raw RGBA for JPEG and Flutter's encoded PNG bytes otherwise.
+pub fn finish_decoded(rgba: Vec<u8>, width: u32, height: u32, jpeg: bool, name: String, budget_left: AddBudget) -> Result<IntakeResult, SkipReason> {
+    crate::intake::finish(rgba, width, height, jpeg, name, &budget_left)
+}
+
+pub fn fixture_image(bytes: Vec<u8>, width: u32, height: u32, jpeg: bool) -> Option<IntakeItem> {
+    if !cfg!(debug_assertions) && option_env!("CANVELIS_EMBED_BENCH").is_none() {
+        return None;
+    }
+    if !(1..=document::MAX_IMAGE_DIM_PX).contains(&width)
+        || !(1..=document::MAX_IMAGE_DIM_PX).contains(&height)
+        || bytes.is_empty() || bytes.len() > crate::embed::MAX_INPUT_BYTES {
+        return None;
+    }
+    Some(IntakeItem {
+        sha256: Sha256::digest(&bytes).into(), bytes: bytes.into(), width_px: width, height_px: height,
+        mime: if jpeg { ImageMime::Jpeg } else { ImageMime::Png }, name: String::new(),
+    })
+}
+
+pub enum EmbedChange {
+    Added(Option<u64>, usize, Embed),
+    Removed(Option<u64>, usize, Embed),
+    Placed {
+        id: u32, before: EmbedPlace, after: EmbedPlace,
+        before_scene: Option<u64>, after_scene: Option<u64>,
+        before_index: usize, after_index: usize,
+    },
+    Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+}
+
 enum UndoAction {
-    Strokes(Vec<(u64, Change)>),
+    Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
         edits: Vec<(u64, PaperSpecOut, PaperSpecOut)>,
         default_change: Option<(PaperSpecOut, PaperSpecOut)>,
@@ -344,6 +990,12 @@ pub struct Core {
     space: SpaceData,
     infinite_zoom: bool,
     assets: Vec<ImageAsset>,
+    canvas_generation: u64,
+    next_embed_id: u64,
+    floating_embeds: Vec<Embed>,
+    /// The floating embed being dragged and its place when the drag began.
+    floating_drag: Option<(u32, EmbedPlace)>,
+    missing_asset_ids: HashSet<u32>,
     next_asset_id: u32,
     active_page_idx: usize,
     needs_initial_fit: bool,
@@ -362,13 +1014,15 @@ pub struct Core {
     viewport: [f64; 2],
     select_mode: SelectMode,
     selection: Vec<(usize, usize)>,
+    selected_embeds: Vec<u32>,
     selection_page_id: u64,
     selecting: Option<Selecting>,
     floating: Option<(Mesh, Vec<StyleRun>)>,
     clipboard: Vec<Clip>,
     restyled: bool,
     bookmarks: Vec<DocumentBookmark>,
-    view_history: Vec<Camera>,
+    view_history: Vec<(Camera, bool)>,
+    framed_embed_view: Option<Camera>,
     minimap_frozen: Option<(CanvasPos, i64, f64, [f64; 4])>,
     nav_rev: u64,
     minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
@@ -387,6 +1041,22 @@ impl Selecting {
 }
 
 fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
+
+/// A pinned place scaled by `k` around the screen point `pivot`, then moved `d` screen px. The
+/// origin is refined to the view's level first, so a small move keeps its precision when zoomed in.
+fn moved_place(
+    origin: &CanvasPos, size: [f64; 2], cam: &Camera, [w, h]: [f64; 2], pivot: [f64; 2], k: f64, d: [f64; 2],
+) -> Option<EmbedPlace> {
+    let level = origin.level.max(cam.view_level);
+    let units = cell_scale(origin.level, level, 1.0);
+    let origin = origin.at_level(level);
+    let scale = cell_scale(level, cam.view_level, cam.zoom);
+    let p = cam.canvas_to_screen(&origin, w, h);
+    let delta: [f64; 2] = std::array::from_fn(|i| ((k - 1.0) * (p[i] - pivot[i]) + d[i]) / scale);
+    let size = size.map(|side| side * units * k);
+    (delta.iter().chain(&size).all(|v| v.is_finite()) && size.iter().all(|v| *v > 0.0))
+        .then(|| EmbedPlace::Pinned { origin: origin.shifted(delta), size })
+}
 
 struct Erasing {
     id: u64,
@@ -409,6 +1079,11 @@ impl Default for Core {
             space: SpaceData::Infinite { scene: Scene::default(), paper: PaperSpecOut::default() },
             infinite_zoom: true,
             assets: Vec::new(),
+            canvas_generation: 0,
+            next_embed_id: 1,
+            floating_embeds: vec![],
+            floating_drag: None,
+            missing_asset_ids: HashSet::new(),
             next_asset_id: 1,
             active_page_idx: 0,
             needs_initial_fit: false,
@@ -426,6 +1101,7 @@ impl Default for Core {
             viewport: [0.0; 2],
             select_mode: SelectMode::Lasso,
             selection: Vec::new(),
+            selected_embeds: Vec::new(),
             selection_page_id: 0,
             selecting: None,
             floating: None,
@@ -433,6 +1109,7 @@ impl Default for Core {
             restyled: false,
             bookmarks: Vec::new(),
             view_history: Vec::new(),
+            framed_embed_view: None,
             minimap_frozen: None,
             nav_rev: 0,
             minimap_cache: None,
@@ -523,7 +1200,16 @@ fn move_slot<T>(vec: &mut Vec<T>, from: usize, to: usize) {
     vec.insert(to, item);
 }
 
-fn collect_referenced_asset_ids(space: &SpaceData) -> HashSet<u32> {
+fn embed_lists<'a>(space: &'a SpaceData, floating: &'a [Embed]) -> impl Iterator<Item = (Option<u64>, &'a [Embed])> {
+    let (infinite, pages) = match space {
+        SpaceData::Infinite { scene, .. } => (Some((Some(0_u64), scene.embeds.as_slice())), &[][..]),
+        SpaceData::Pages { pages, .. } => (None, pages.as_slice()),
+    };
+    infinite.into_iter().chain(pages.iter().map(|p| (Some(p.id), p.scene.embeds.as_slice())))
+        .chain(std::iter::once((None, floating)))
+}
+
+fn collect_referenced_asset_ids(space: &SpaceData, floating: &[Embed]) -> (HashSet<u32>, HashSet<u32>) {
     let mut ids = HashSet::new();
     match space {
         SpaceData::Infinite { paper, .. } => {
@@ -545,7 +1231,11 @@ fn collect_referenced_asset_ids(space: &SpaceData) -> HashSet<u32> {
             }
         }
     }
-    ids
+    let images = embed_lists(space, floating).flat_map(|(_, list)| list).map(|e| {
+        let EmbedContent::Image { asset_id } = e.content;
+        asset_id
+    }).collect();
+    (ids, images)
 }
 
 fn sanitize_paper_against_assets(
@@ -676,29 +1366,50 @@ impl Core {
         }
     }
 
-    fn register_asset_internal(
-        &mut self,
-        bytes: Vec<u8>,
-        width_px: u32,
-        height_px: u32,
-        mime_is_jpeg: bool,
-    ) -> Result<u32, String> {
-        let mime = if mime_is_jpeg { ImageMime::Jpeg } else { ImageMime::Png };
-        document::validate_image_params(&bytes, width_px, height_px, mime)?;
-        if let Some(existing) = self.assets.iter().find(|a| a.mime == mime && a.bytes == bytes) {
-            return Ok(existing.id);
+    fn check_paper_asset(&self, id: Option<u32>, len: usize) -> Result<(), String> {
+        let (paper, _) = collect_referenced_asset_ids(&self.space, &self.floating_embeds);
+        if len > document::MAX_IMAGE_ASSET_BYTES {
+            return Err("Images must be at most 4 MiB".into());
         }
-        if self.assets.len() >= MAX_IMAGE_ASSETS {
+        if id.is_some_and(|id| paper.contains(&id)) { return Ok(()); }
+        if paper.len() >= MAX_IMAGE_ASSETS {
             return Err(format!("Maximum of {MAX_IMAGE_ASSETS} images reached"));
         }
-        let total: usize = self.assets.iter().map(|a| a.bytes.len()).sum();
-        if total.checked_add(bytes.len()).is_none_or(|t| t > MAX_TOTAL_ASSET_BYTES) {
-            return Err("Total image size in this canvas is too large".to_string());
+        let total: usize = self.assets.iter().filter(|a| paper.contains(&a.id)).map(|a| a.bytes.len()).sum();
+        if len > MAX_TOTAL_ASSET_BYTES.saturating_sub(total) {
+            return Err("Total image size in this canvas is too large".into());
         }
-        let id = self.next_asset_id.max(1);
-        self.next_asset_id = id.wrapping_add(1).max(1);
-        self.assets.push(ImageAsset { id, mime, width_px, height_px, bytes });
+        Ok(())
+    }
+
+    fn register_asset_internal(&mut self, item: &IntakeItem, paper: bool) -> Result<u32, String> {
+        let mut matches = self.assets.iter().filter(|a| a.sha256 == item.sha256);
+        let mut existing = matches.next();
+        if matches.next().is_some() {
+            let (papers, images) = collect_referenced_asset_ids(&self.space, &self.floating_embeds);
+            let referenced = if paper { papers } else { images };
+            existing = self.assets.iter().find(|a| a.sha256 == item.sha256 && referenced.contains(&a.id)).or(existing);
+        }
+        if paper {
+            self.check_paper_asset(existing.map(|a| a.id), item.bytes.len())?;
+        }
+        if let Some(asset) = existing { return Ok(asset.id); }
+        let id = self.allocate_asset_id();
+        self.assets.push(ImageAsset {
+            id, mime: item.mime, width_px: item.width_px, height_px: item.height_px,
+            bytes: item.bytes.clone(), sha256: item.sha256,
+        });
         Ok(id)
+    }
+
+    fn allocate_asset_id(&mut self) -> u32 {
+        let mut id = self.next_asset_id;
+        while self.assets.iter().any(|a| a.id == id) || self.missing_asset_ids.contains(&id)
+        {
+            id = id.wrapping_add(1).max(1);
+        }
+        self.next_asset_id = id.wrapping_add(1).max(1);
+        id
     }
 
     #[cfg(test)]
@@ -798,6 +1509,11 @@ impl Core {
         self.camera = Camera::default();
         self.space = SpaceData::Infinite { scene, paper: PaperSpecOut::default() };
         self.infinite_zoom = true;
+        self.canvas_generation = self.canvas_generation.wrapping_add(1);
+        self.next_embed_id = 1;
+        self.floating_embeds.clear();
+        self.floating_drag = None;
+        self.missing_asset_ids.clear();
         self.assets.clear();
         self.next_asset_id = 1;
         self.active_page_idx = 0;
@@ -806,6 +1522,7 @@ impl Core {
         self.active_page_id = 0;
         self.erasing = None;
         self.selection.clear();
+        self.selected_embeds.clear();
         self.selection_page_id = 0;
         self.selecting = None;
         self.floating = None;
@@ -814,6 +1531,7 @@ impl Core {
         self.redo.clear();
         self.bookmarks.clear();
         self.view_history.clear();
+        self.framed_embed_view = None;
         self.minimap_frozen = None;
         self.active_mesh.clear();
         self.bump_nav();
@@ -821,12 +1539,18 @@ impl Core {
 
     pub fn new_configured_canvas(&mut self, config: NewCanvasConfig) {
         self.camera = Camera::default();
+        self.canvas_generation = self.canvas_generation.wrapping_add(1);
+        self.next_embed_id = 1;
+        self.floating_embeds.clear();
+        self.floating_drag = None;
+        self.missing_asset_ids.clear();
         self.assets.clear();
         self.next_asset_id = 1;
+        self.space = SpaceData::Infinite { scene: Scene::default(), paper: PaperSpecOut::default() };
         let mut asset_map = HashMap::new();
         for item in config.assets {
             if let Ok(assigned) =
-                self.register_asset_internal(item.bytes, item.width_px, item.height_px, item.mime_is_jpeg)
+                self.register_image_asset(item.bytes, item.width_px, item.height_px, item.mime_is_jpeg)
             {
                 asset_map.insert(item.id, assigned);
             }
@@ -871,6 +1595,7 @@ impl Core {
         self.active_page_id = 0;
         self.erasing = None;
         self.selection.clear();
+        self.selected_embeds.clear();
         self.selection_page_id = 0;
         self.selecting = None;
         self.floating = None;
@@ -879,6 +1604,7 @@ impl Core {
         self.redo.clear();
         self.bookmarks.clear();
         self.view_history.clear();
+        self.framed_embed_view = None;
         self.minimap_frozen = None;
         self.active_mesh.clear();
 
@@ -974,11 +1700,18 @@ impl Core {
         height_px: u32,
         mime_is_jpeg: bool,
     ) -> Result<u32, String> {
-        self.register_asset_internal(bytes, width_px, height_px, mime_is_jpeg)
+        let mime = if mime_is_jpeg { ImageMime::Jpeg } else { ImageMime::Png };
+        document::validate_image_params(&bytes, width_px, height_px, mime)?;
+        if bytes.len() > document::MAX_IMAGE_ASSET_BYTES {
+            return Err("Images must be at most 4 MiB".into());
+        }
+        self.register_asset_internal(&IntakeItem {
+            sha256: Sha256::digest(&bytes).into(), bytes: bytes.into(), width_px, height_px, mime, name: String::new(),
+        }, true)
     }
 
     pub fn image_asset_bytes(&self, asset_id: u32) -> Option<Vec<u8>> {
-        self.assets.iter().find(|a| a.id == asset_id).map(|a| a.bytes.clone())
+        self.assets.iter().find(|a| a.id == asset_id).map(|a| a.bytes.to_vec())
     }
 
     pub fn set_infinite_zoom(&mut self, enable: bool) -> Option<String> {
@@ -1020,6 +1753,9 @@ impl Core {
     pub fn set_paper(&mut self, spec: PaperSpecOut, all_pages: bool) -> Option<String> {
         if !self.idle() {
             return Some("Finish the active stroke first".to_string());
+        }
+        if let Some(asset) = self.assets.iter().find(|a| Some(a.id) == spec.image_asset_id) {
+            if let Err(err) = self.check_paper_asset(Some(asset.id), asset.bytes.len()) { return Some(err); }
         }
         let valid_assets = self.asset_id_set();
         if let Err(err) = document::validate_paper(&spec, self.space_kind(), &valid_assets) {
@@ -1085,9 +1821,10 @@ impl Core {
             Err(e) => return Some(e),
         };
         if let CoverKind::Image { asset_id } = kind {
-            if !self.assets.iter().any(|a| a.id == asset_id) {
+            let Some(asset) = self.assets.iter().find(|a| a.id == asset_id) else {
                 return Some("Selected cover image is missing".to_string());
-            }
+            };
+            if let Err(err) = self.check_paper_asset(Some(asset_id), asset.bytes.len()) { return Some(err); }
         }
         let SpaceData::Pages { cover, .. } = &mut self.space else {
             return Some("Covers are available on Pages canvases only".to_string());
@@ -1153,8 +1890,19 @@ impl Core {
         if idx >= pages.len() || pages.len() >= MAX_PAGES {
             return false;
         }
+        let count = pages[idx].scene.embeds.len();
+        if self.floating_embeds.len() + pages.iter().map(|p| p.scene.embeds.len()).sum::<usize>() + count > MAX_EMBEDS
+            || self.next_embed_id + count as u64 > u64::from(u32::MAX) + 1
+        {
+            return false;
+        }
         let mut cloned_scene = Scene::default();
         cloned_scene.load_document(pages[idx].scene.document());
+        cloned_scene.embeds = pages[idx].scene.embeds.clone();
+        for e in &mut cloned_scene.embeds {
+            e.id = self.next_embed_id as u32;
+            self.next_embed_id += 1;
+        }
         let id = *next_page_id;
         *next_page_id = id.wrapping_add(1).max(1);
         let cloned = PageSlot {
@@ -1547,8 +2295,8 @@ impl Core {
     fn idle(&self) -> bool {
         self.active.is_none() && self.erasing.is_none() && self.selecting.is_none()
     }
-    pub fn can_undo(&self) -> bool { self.idle() && !self.undo.is_empty() }
-    pub fn can_redo(&self) -> bool { self.idle() && !self.redo.is_empty() }
+    pub fn can_undo(&self) -> bool { self.embeds_idle() && !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { self.embeds_idle() && !self.redo.is_empty() }
 
     fn apply_stroke_changes(&mut self, changes: &[(u64, Change)], forward: bool) {
         let mut by_page: HashMap<u64, Vec<Change>> = HashMap::new();
@@ -1564,7 +2312,14 @@ impl Core {
 
     fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
         match action {
-            UndoAction::Strokes(changes) => self.apply_stroke_changes(changes, forward),
+            UndoAction::Edit { strokes, embeds } => {
+                self.apply_stroke_changes(strokes, forward);
+                if forward {
+                    for change in embeds.iter() { self.apply_embed_change(change, true); }
+                } else {
+                    for change in embeds.iter().rev() { self.apply_embed_change(change, false); }
+                }
+            }
             UndoAction::Paper { edits, default_change } => {
                 for (pid, before, after) in edits.iter() {
                     let target = if forward { after } else { before };
@@ -1659,7 +2414,7 @@ impl Core {
 
     /// Reverts the last edit. Ignored while a gesture is in progress.
     pub fn undo(&mut self) {
-        if !self.idle() {
+        if !self.embeds_idle() {
             return;
         }
         self.clear_selection();
@@ -1672,7 +2427,7 @@ impl Core {
 
     /// Reapplies the last undone edit. Ignored while a gesture is in progress.
     pub fn redo(&mut self) {
-        if !self.idle() {
+        if !self.embeds_idle() {
             return;
         }
         self.clear_selection();
@@ -1684,13 +2439,14 @@ impl Core {
     }
 
     fn push_view_history(&mut self) {
-        if self.view_history.last().is_some_and(|prev| prev == &self.camera) {
+        if self.view_history.last().is_some_and(|(prev, _)| prev == &self.camera) {
             return;
         }
         if self.view_history.len() >= MAX_VIEW_HISTORY {
             self.view_history.remove(0);
         }
-        self.view_history.push(self.camera.clone());
+        let framed_embed = self.framed_embed_view.as_ref() == Some(&self.camera);
+        self.view_history.push((self.camera.clone(), framed_embed));
         self.bump_nav();
     }
 
@@ -1885,12 +2641,16 @@ impl Core {
         if self.selecting.is_some() {
             return false;
         }
-        let Some(previous) = self.view_history.pop() else { return false; };
+        let Some((previous, framed_embed)) = self.view_history.pop() else { return false; };
         self.camera = previous;
         if !self.infinite_zoom {
             self.clamp_camera_to_normal_zoom();
         }
-        self.clamp_pages_camera();
+        if framed_embed {
+            self.framed_embed_view = Some(self.camera.clone());
+        } else {
+            self.clamp_pages_camera();
+        }
         self.bump_nav();
         true
     }
@@ -2325,7 +3085,8 @@ impl Core {
     pub(crate) fn snapshot_for_save(
         &self,
     ) -> (Vec<DocumentTile>, Camera, Vec<DocumentBookmark>, DocumentMeta) {
-        let referenced = collect_referenced_asset_ids(&self.space);
+        let (mut referenced, images) = collect_referenced_asset_ids(&self.space, &self.floating_embeds);
+        referenced.extend(images);
         let assets: Vec<ImageAsset> = self
             .assets
             .iter()
@@ -2336,6 +3097,8 @@ impl Core {
             SpaceData::Infinite { scene, paper } => {
                 let tiles = self.scene_tiles_for_save(0, scene);
                 let meta = DocumentMeta {
+                    embeds: scene.embeds.clone(),
+                    floating_embeds: self.floating_embeds.clone(),
                     space_kind: SpaceKind::Infinite,
                     infinite_zoom: self.infinite_zoom,
                     default_paper: paper.clone(),
@@ -2358,6 +3121,7 @@ impl Core {
                 let doc_pages = pages
                     .iter()
                     .map(|p| DocumentPage {
+                        embeds: p.scene.embeds.clone(),
                         id: p.id,
                         width_mm: p.width_mm,
                         height_mm: p.height_mm,
@@ -2366,6 +3130,8 @@ impl Core {
                     })
                     .collect();
                 let meta = DocumentMeta {
+                    embeds: vec![],
+                    floating_embeds: self.floating_embeds.clone(),
                     space_kind: SpaceKind::Pages,
                     infinite_zoom: self.infinite_zoom,
                     default_paper: default_paper.clone(),
@@ -2413,6 +3179,14 @@ impl Core {
         } else {
             meta.infinite_zoom
         };
+        self.canvas_generation = self.canvas_generation.wrapping_add(1);
+        self.next_embed_id = meta.all_embeds().map(|e| u64::from(e.id)).max().unwrap_or(0) + 1;
+        self.missing_asset_ids = meta.all_embeds().filter(|e| e.damaged).map(|e| {
+            let EmbedContent::Image { asset_id } = e.content;
+            asset_id
+        }).collect();
+        self.floating_embeds = meta.floating_embeds;
+        self.floating_drag = None;
         self.next_asset_id = meta.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.assets = meta.assets;
         self.active_page_idx = 0;
@@ -2421,6 +3195,7 @@ impl Core {
         self.active_page_id = 0;
         self.erasing = None;
         self.selection.clear();
+        self.selected_embeds.clear();
         self.selection_page_id = 0;
         self.selecting = None;
         self.floating = None;
@@ -2429,6 +3204,7 @@ impl Core {
         self.redo.clear();
         self.bookmarks = bookmarks;
         self.view_history.clear();
+        self.framed_embed_view = None;
         self.minimap_frozen = None;
         self.active_mesh.clear();
 
@@ -2436,6 +3212,7 @@ impl Core {
             SpaceKind::Infinite => {
                 let mut scene = Scene::default();
                 scene.load_document(tiles);
+                scene.embeds = meta.embeds;
                 self.space = SpaceData::Infinite { scene, paper: meta.default_paper };
             }
             SpaceKind::Pages => {
@@ -2447,6 +3224,7 @@ impl Core {
                         max_page_id = max_page_id.max(p.id);
                         let mut scene = Scene::default();
                         scene.load_document(p.tiles);
+                        scene.embeds = p.embeds;
                         PageSlot {
                             id: p.id,
                             width_mm: p.width_mm,
@@ -2541,15 +3319,25 @@ impl Core {
             }
         }
         let [width, height] = self.viewport;
+        let drag = match &self.selecting {
+            Some(Selecting::Drag { kind, pivot, start, now, size, .. }) => {
+                let (k, _, d) = Self::drag_amount(*kind, *pivot, *start, *now, *size);
+                Some((*pivot, k, d))
+            }
+            _ => None,
+        };
+        let marks: EmbedMarks = (self.selection_page_id, self.selected_embeds.clone(), drag);
 
         match self.space_kind() {
             SpaceKind::Infinite => {
                 let mut tiles = Vec::new();
+                let pinned_embeds;
                 let paper_opt;
                 let pattern_opt;
                 {
                     let SpaceData::Infinite { scene, paper } = &mut self.space else { unreachable!(); };
                     scene.frame(&self.camera, width, height, &mut tiles);
+                    pinned_embeds = pinned_frames(scene, &self.camera, self.viewport, 0, &marks);
                     paper_opt = Some(paper.clone());
                     pattern_opt = (paper.pattern != PaperPattern::Blank).then(|| {
                         compute_infinite_pattern(&self.camera, [width, height], effective_spacing_mm(paper))
@@ -2560,6 +3348,8 @@ impl Core {
                     self.active_stroke_frame(&cam, width, height, frame_interval_us);
                 let selection = self.selection_out();
                 FrameOut {
+                    pinned_embeds,
+                    floating_embeds: self.floating_frames(),
                     tiles,
                     active_mesh,
                     active_style,
@@ -2662,7 +3452,8 @@ impl Core {
                             && vp_tl[0] <= w_px
                             && vp_br[1] >= 0.0
                             && vp_tl[1] <= h_px;
-                        if !normal_visible && !inverse_visible {
+                        let pinned_embeds = pinned_frames(&page.scene, &page_cam, [width, height], page.id, &marks);
+                        if !normal_visible && !inverse_visible && pinned_embeds.is_empty() {
                             continue;
                         }
                         let screen_bound = |v: f64, fallback: f64| {
@@ -2724,7 +3515,13 @@ impl Core {
                             (Mesh::default(), None, None)
                         };
 
+                        has_overflow |= pinned_embeds.iter().any(|e| {
+                            let (x, y, w, h) = (e.rect[0], e.rect[1], e.rect[2], e.rect[3]);
+                            x < clamp_rect[0] || y < clamp_rect[1]
+                                || x + w > clamp_rect[2] || y + h > clamp_rect[3]
+                        });
                         visible_pages.push(PageFrameOut {
+                            pinned_embeds,
                             page_id: page.id,
                             page_number: (idx + 1) as u32,
                             rect_screen: clamp_rect,
@@ -2744,6 +3541,8 @@ impl Core {
 
                 let selection = self.selection_out();
                 FrameOut {
+                    pinned_embeds: vec![],
+                    floating_embeds: self.floating_frames(),
                     tiles: Vec::new(),
                     active_mesh: Mesh::default(),
                     active_style: None,
@@ -2763,15 +3562,27 @@ impl Core {
         }
     }
 
+    fn floating_frames(&self) -> Vec<FloatingEmbedOut> {
+        self.floating_embeds.iter().filter_map(|e| {
+            let EmbedPlace::Floating { rect, state } = e.place else { return None; };
+            let EmbedContent::Image { asset_id } = e.content;
+            Some(FloatingEmbedOut { id: e.id, asset_id, name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
+        }).collect()
+    }
+
     pub fn set_select_mode(&mut self, mode: SelectMode) { self.select_mode = mode; }
 
-    pub fn selection_count(&self) -> u32 { self.selection.len() as u32 }
+    pub fn selection_count(&self) -> u32 { (self.selection.len() + self.selected_embeds.len()) as u32 }
 
     pub fn can_paste(&self) -> bool { !self.clipboard.is_empty() }
 
     pub fn clear_selection(&mut self) {
         self.restyled = false;
         self.selecting = None;
+        if !self.selected_embeds.is_empty() {
+            self.selected_embeds.clear();
+            self.bump_nav();
+        }
         if !self.selection.is_empty() {
             let sel = std::mem::take(&mut self.selection);
             let pid = self.selection_page_id;
@@ -2789,7 +3600,7 @@ impl Core {
             self.restyled = false;
             return;
         }
-        self.record_action(UndoAction::Strokes(changes));
+        self.record_action(UndoAction::Edit { strokes: changes, embeds: vec![] });
     }
 
     fn record_action(&mut self, action: UndoAction) {
@@ -2799,18 +3610,54 @@ impl Core {
         self.bump_nav();
     }
 
+    /// Selects pinned embeds of one scene, as after an add; ids in other scenes are left out.
+    pub fn select_embeds(&mut self, ids: &[u32]) {
+        if !self.idle() {
+            return;
+        }
+        self.clear_selection();
+        let Some((Some(pid), list)) = embed_lists(&self.space, &[])
+            .find(|(_, list)| list.iter().any(|e| ids.contains(&e.id)))
+        else { return; };
+        self.selected_embeds = list.iter().filter(|e| ids.contains(&e.id)).map(|e| e.id).collect();
+        self.selection_page_id = pid;
+        self.bump_nav();
+    }
+
+    /// The selected pinned embeds with their exact screen rectangles.
+    fn selected_embed_rects(&self) -> Vec<(u32, [f64; 4])> {
+        if self.selected_embeds.is_empty() {
+            return vec![];
+        }
+        let Some((scene, cam)) = self.active_selection_context() else { return vec![]; };
+        scene.embed_rects(&cam, self.viewport)
+            .filter(|(e, _)| self.selected_embeds.contains(&e.id))
+            .map(|(e, r)| (e.id, r)).collect()
+    }
+
+    /// The selection box and its unpadded size. A box with an embed is its exact outline, so the
+    /// corner handles sit on the picture's corners.
     fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
-        if self.selection.is_empty() {
+        if self.selection.is_empty() && self.selected_embeds.is_empty() {
             return None;
         }
         let (scene, cam) = self.active_selection_context()?;
-        let b = scene.screen_bounds(&cam, self.viewport, &self.selection);
+        let mut b = if self.selection.is_empty() {
+            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]
+        } else {
+            scene.screen_bounds(&cam, self.viewport, &self.selection)
+        };
+        let rects = self.selected_embed_rects();
+        for (_, [x, y, w, h]) in &rects {
+            b = [b[0].min(*x), b[1].min(*y), b[2].max(x + w), b[3].max(y + h)];
+        }
         if !b.iter().all(|v| v.is_finite()) {
             return None;
         }
         let size = [b[2] - b[0], b[3] - b[1]];
         let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-        let half = size.map(|s| s.max(SELECTION_MIN_PX) / 2.0);
+        let least = if rects.is_empty() { SELECTION_MIN_PX } else { 0.0 };
+        let half = size.map(|s| s.max(least) / 2.0);
         Some(([c[0] - half[0], c[1] - half[1], c[0] + half[0], c[1] + half[1]], size))
     }
 
@@ -2819,7 +3666,7 @@ impl Core {
             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
             let near = |h: [f64; 2]| (at[0] - h[0]).abs() <= HANDLE_REACH_PX && (at[1] - h[1]).abs() <= HANDLE_REACH_PX;
             let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-            let grab = if near([c[0], b[1] - ROTATE_HANDLE_PX]) {
+            let grab = if self.selected_embeds.is_empty() && near([c[0], b[1] - ROTATE_HANDLE_PX]) {
                 Some((Drag::Rotate, c))
             } else if let Some(i) = (0..4).find(|&i| near(corners[i])) {
                 Some((Drag::Resize, corners[(i + 2) % 4]))
@@ -2886,43 +3733,44 @@ impl Core {
                 let start = points[0];
                 let tap = points.iter().all(|p| (p[0] - start[0]).hypot(p[1] - start[1]) < TAP_PX);
                 self.clear_selection();
-                match &self.space {
-                    SpaceData::Infinite { scene, .. } => {
-                        self.selection_page_id = 0;
-                        self.selection = if tap {
-                            scene.pick_at(&self.camera, self.viewport, start, TAP_PX).into_iter().collect()
-                        } else if self.select_mode == SelectMode::Rectangle {
-                            scene.select(&self.camera, self.viewport, &corners(start, *points.last().unwrap()))
+                let poly = if self.select_mode == SelectMode::Rectangle {
+                    corners(start, *points.last().unwrap()).to_vec()
+                } else {
+                    points
+                };
+                let viewport = self.viewport;
+                let hits = |scene: &Scene, cam: &Camera| {
+                    if tap {
+                        let ink: Vec<_> = scene.pick_at(cam, viewport, start, TAP_PX).into_iter().collect();
+                        let embeds = if ink.is_empty() {
+                            scene.embed_at(cam, viewport, start).into_iter().collect()
                         } else {
-                            scene.select(&self.camera, self.viewport, &points)
+                            vec![]
                         };
+                        (ink, embeds)
+                    } else {
+                        let ink = scene.select(cam, viewport, &poly);
+                        let embeds = scene.embed_rects(cam, viewport)
+                            .filter(|(_, rect)| crate::embed::lasso_picks(&poly, *rect))
+                            .map(|(embed, _)| embed.id)
+                            .collect();
+                        (ink, embeds)
                     }
-                    SpaceData::Pages { pages, .. } => {
-                        let rects = page_rects_for(pages);
-                        let poly = if self.select_mode == SelectMode::Rectangle {
-                            corners(start, *points.last().unwrap()).to_vec()
-                        } else {
-                            points
-                        };
-                        for (page, rect) in pages.iter().zip(rects) {
-                            if let Some(target_pid) = target_page_id {
-                                if page.id != target_pid {
-                                    continue;
-                                }
-                            }
-                            let page_cam = page_camera_for(&self.camera, rect);
-                            let hits: Vec<(usize, usize)> = if tap {
-                                page.scene.pick_at(&page_cam, self.viewport, start, TAP_PX).into_iter().collect()
-                            } else {
-                                page.scene.select(&page_cam, self.viewport, &poly)
-                            };
-                            if !hits.is_empty() {
-                                self.selection_page_id = page.id;
-                                self.selection = hits;
-                                break;
-                            }
-                        }
-                    }
+                };
+                let picked = match &self.space {
+                    SpaceData::Infinite { scene, .. } => Some((0, hits(scene, &self.camera))),
+                    SpaceData::Pages { pages, .. } => pages.iter().zip(page_rects_for(pages))
+                        .filter(|(page, _)| target_page_id.is_none_or(|pid| page.id == pid))
+                        .find_map(|(page, rect)| {
+                            let picked = hits(&page.scene, &page_camera_for(&self.camera, rect));
+                            (!picked.0.is_empty() || !picked.1.is_empty()).then_some((page.id, picked))
+                        }),
+                };
+                if let Some((pid, (ink, embeds))) = picked {
+                    self.selection_page_id = pid;
+                    self.selection = ink;
+                    self.selected_embeds = embeds;
+                    self.bump_nav();
                 }
             }
             Selecting::Drag { kind, pivot, start, now, size, .. } => {
@@ -2940,14 +3788,31 @@ impl Core {
     }
 
     fn transform_selection(&mut self, pivot: [f64; 2], k: f64, theta: f64, d: [f64; 2]) {
-        if k == 1.0 && theta == 0.0 && d == [0.0; 2] {
+        if !k.is_finite() || k <= 0.0 || (theta != 0.0 && !self.selected_embeds.is_empty())
+            || (k == 1.0 && theta == 0.0 && d == [0.0; 2])
+        {
             return;
         }
         let pid = self.selection_page_id;
         let sel = self.selection.clone();
+        let ids = self.selected_embeds.clone();
         let vp = self.viewport;
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
+        let mut placed = Vec::new();
+        for (index, e) in scene.embeds.iter_mut().enumerate() {
+            let EmbedPlace::Pinned { origin, size } = &e.place else { continue; };
+            if !ids.contains(&e.id) {
+                continue;
+            }
+            if let Some(after) = moved_place(origin, *size, &cam, vp, pivot, k, d) {
+                let before = std::mem::replace(&mut e.place, after.clone());
+                placed.push(EmbedChange::Placed {
+                    id: e.id, before, after, before_scene: Some(pid), after_scene: Some(pid),
+                    before_index: index, after_index: index,
+                });
+            }
+        }
         let changes = scene.edit(&cam, vp, &sel, pivot, |s, scale, pu| {
             let (offset, points) = transformed(s.offset, &s.points, pu, k, theta, [d[0] / scale, d[1] / scale]);
             if !offset.iter().all(|v| v.is_finite())
@@ -2971,85 +3836,136 @@ impl Core {
                 drawn_zoom,
             ))
         });
-        let wrapped = changes.into_iter().map(|c| (pid, c)).collect();
-        self.record_strokes(wrapped);
+        let strokes: Vec<_> = changes.into_iter().map(|c| (pid, c)).collect();
+        self.record_edit(strokes, placed);
+    }
+
+    fn record_edit(&mut self, strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange>) {
+        if embeds.is_empty() {
+            return self.record_strokes(strokes);
+        }
+        self.record_action(UndoAction::Edit { strokes, embeds });
     }
 
     /// Moves the selection by screen pixels, as one undo step (arrow keys).
     pub fn nudge_selection(&mut self, dx: f64, dy: f64) {
-        if self.idle() && dx.is_finite() && dy.is_finite() {
+        if self.embeds_idle() && dx.is_finite() && dy.is_finite() {
             self.transform_selection([0.0; 2], 1.0, 0.0, [dx, dy]);
         }
     }
 
+    pub fn resize_selection_step(&mut self, px: f64) {
+        if !self.embeds_idle() || !px.is_finite() || px == 0.0 { return; }
+        let Some((bounds, [w, h])) = self.selection_box() else { return; };
+        let side = w.max(h);
+        if side > 0.0 {
+            let pivot = [(bounds[0] + bounds[2] - w) / 2.0, (bounds[1] + bounds[3] - h) / 2.0];
+            self.transform_selection(pivot, (side + px).max(4.0) / side, 0.0, [0.0; 2]);
+        }
+    }
+
     pub fn delete_selection(&mut self) {
-        if !self.idle() {
+        if !self.embeds_idle() {
             return;
         }
         let pid = self.selection_page_id;
         let sel = self.selection.clone();
         let vp = self.viewport;
+        let ids = std::mem::take(&mut self.selected_embeds);
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
+        let mut removed = Vec::new();
+        for index in (0..scene.embeds.len()).rev() {
+            if ids.contains(&scene.embeds[index].id) {
+                removed.push(EmbedChange::Removed(Some(pid), index, scene.embeds.remove(index)));
+            }
+        }
         let changes = scene.edit(&cam, vp, &sel, [0.0; 2], |_, _, _| StrokeEdit::Delete);
         let wrapped = changes.into_iter().map(|c| (pid, c)).collect();
-        self.record_strokes(wrapped);
+        self.record_edit(wrapped, removed);
         self.selection.clear();
         self.selection_page_id = 0;
     }
 
     fn copied(&self) -> (Vec<Clip>, Vec<(usize, usize)>, [f64; 2]) {
-        if self.selection.is_empty() {
-            return (Vec::new(), Vec::new(), [0.0; 2]);
-        }
         let Some((scene, cam)) = self.active_selection_context() else {
-            return (Vec::new(), Vec::new(), [0.0; 2]);
+            return (vec![], vec![], [0.0; 2]);
         };
-        let t = scene.screen_bounds(&cam, self.viewport, &self.selection);
-        let (copied, clips) = scene
-            .screen_strokes(&cam, self.viewport, &self.selection, [t[0], t[1]])
+        let Some((b, [w, h])) = self.selection_box() else { return (vec![], vec![], [0.0; 2]); };
+        let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
+        let (copied, mut clips): (Vec<_>, Vec<_>) = scene
+            .screen_strokes(&cam, self.viewport, &self.selection, at)
             .into_iter()
-            .map(|s| (s.tile_index, Clip { style: s.style, group: s.group, points: s.points }))
+            .map(|s| (s.tile_index, Clip::Ink { style: s.style, group: s.group, points: s.points }))
             .unzip();
-        (clips, copied, [t[0], t[1]])
+        clips.extend(scene.embed_rects(&cam, self.viewport)
+            .filter(|(e, [_, _, w, h])| self.selected_embeds.contains(&e.id) && crate::embed::valid_size([*w, *h]))
+            .map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
+        (clips, copied, at)
     }
 
-    pub fn copy_selection(&mut self) {
-        let (strokes, _, _) = self.copied();
-        if !strokes.is_empty() {
-            self.clipboard = strokes;
+    fn copy_floating_embed(&mut self, id: u32, cut: bool) -> bool {
+        if !self.embeds_idle() {
+            return false;
         }
+        let Some(embed) = self.floating_embeds.iter().find(|embed| embed.id == id) else {
+            return false;
+        };
+        let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open } = embed.place else {
+            return false;
+        };
+        let clip = self.embed_clip(embed, [0.0, 0.0, width, height]);
+        if cut && !self.delete_embed(id) {
+            return false;
+        }
+        self.clipboard = vec![clip];
+        true
+    }
+
+    fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Clip {
+        let EmbedContent::Image { asset_id } = embed.content;
+        let asset = self.assets.iter().find(|a| a.id == asset_id && !embed.damaged).map(|a| IntakeItem {
+            bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
+            name: embed.name.clone(), sha256: a.sha256,
+        });
+        Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, asset }
+    }
+
+    pub fn copy_selection(&mut self) -> bool {
+        let (clips, _, _) = self.copied();
+        if clips.is_empty() { return false; }
+        self.clipboard = clips;
+        true
     }
 
     /// Copies, then deletes only what was copied, so strokes too small to copy are never lost.
     pub fn cut_selection(&mut self) {
-        if !self.idle() {
+        if !self.embeds_idle() {
             return;
         }
-        let pid = self.selection_page_id;
-        let (strokes, copied, _) = self.copied();
-        if strokes.is_empty() {
+        let (clips, copied, _) = self.copied();
+        if clips.is_empty() {
             return;
         }
-        self.clipboard = strokes;
-        self.clear_selection();
+        self.selected_embeds.retain(|id| clips.iter().any(|clip|
+            matches!(clip, Clip::Embed { source_id, .. } if source_id == id)));
+        self.clipboard = clips;
         self.selection = copied;
-        self.selection_page_id = pid;
         self.delete_selection();
     }
 
     pub fn clone_selection(&mut self) {
-        if !self.idle() {
+        if !self.embeds_idle() {
             return;
         }
         let pid = self.selection_page_id;
-        let (strokes, _, at) = self.copied();
-        self.paste_strokes(&strokes, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
+        let (clips, _, at) = self.copied();
+        self.paste_clips(&clips, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
     }
 
     /// Pastes the clipboard with its box's top-left corner at screen point (x, y).
     pub fn paste(&mut self, x: f64, y: f64) {
-        if !self.idle() || !x.is_finite() || !y.is_finite() {
+        if !self.embeds_idle() || !x.is_finite() || !y.is_finite() {
             return;
         }
         let target_pid = match &self.space {
@@ -3059,44 +3975,72 @@ impl Core {
                 .map(|(_, pid, _)| pid)
                 .or_else(|| pages.get(self.active_page_idx.min(pages.len().saturating_sub(1))).map(|p| p.id)),
         };
-        let strokes = std::mem::take(&mut self.clipboard);
-        self.paste_strokes(&strokes, [x, y], target_pid);
-        self.clipboard = strokes;
+        let clips = std::mem::take(&mut self.clipboard);
+        self.paste_clips(&clips, [x, y], target_pid);
+        self.clipboard = clips;
     }
 
-    fn paste_strokes(&mut self, strokes: &[Clip], at: [f64; 2], target_page_id: Option<u64>) {
-        if strokes.is_empty() {
-            return;
+    fn paste_clips(&mut self, clips: &[Clip], at: [f64; 2], target_page_id: Option<u64>) {
+        if clips.is_empty() { return; }
+        let Some(pid) = target_page_id else { return; };
+        let Some(cam) = self.page_camera_for_id(pid) else { return; };
+        let [w, h] = self.viewport;
+        let mut places = Vec::new();
+        for clip in clips {
+            let Clip::Embed { name, rect: [x, y, width, height], asset, .. } = clip else { continue; };
+            let point = [at[0] + x, at[1] + y];
+            let size = [width / cam.zoom, height / cam.zoom];
+            if !point.iter().all(|v| v.is_finite()) || !crate::embed::valid_size(size) { return; }
+            let origin = cam.screen_to_canvas(point[0], point[1], w, h).at_level(cam.view_level);
+            places.push((name, EmbedPlace::Pinned { origin, size }, asset));
+        }
+        if !places.is_empty() {
+            if !self.can_add_embed_copies(places.len()) { return; }
+            let budget = self.add_budget();
+            let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
+            let bytes: usize = places.iter().filter_map(|(_, _, asset)| asset.as_ref())
+                .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
+            if bytes > budget.bytes_left as usize { return; }
         }
         self.clear_selection();
-        let pid = match &self.space {
-            SpaceData::Infinite { .. } => 0,
-            SpaceData::Pages { pages, .. } => target_page_id
-                .or_else(|| pages.get(self.active_page_idx.min(pages.len().saturating_sub(1))).map(|p| p.id))
-                .unwrap_or(0),
-        };
-        let Some(cam) = self.page_camera_for_id(pid) else { return; };
-        let vp = self.viewport;
-        let Some(scene) = self.scene_by_id_mut(pid) else { return; };
-        let anchor = cam.screen_to_canvas(at[0], at[1], vp[0], vp[1]).at_level(cam.view_level);
+        let mut added = Vec::new();
+        for (name, place, asset) in places {
+            let asset_id = if let Some(asset) = asset {
+                self.register_asset_internal(asset, false).expect("validated clipboard image")
+            } else {
+                let id = self.allocate_asset_id();
+                self.missing_asset_ids.insert(id);
+                id
+            };
+            let id = self.next_embed_id as u32;
+            self.next_embed_id += 1;
+            let embed = Embed {
+                id, name: name.clone(), place, content: EmbedContent::Image { asset_id }, damaged: asset.is_none(),
+            };
+            let list = self.embed_list_mut(Some(pid));
+            added.push(EmbedChange::Added(Some(pid), list.len(), embed.clone()));
+            list.push(embed);
+            self.selected_embeds.push(id);
+        }
+        let anchor = cam.screen_to_canvas(at[0], at[1], w, h).at_level(cam.view_level);
         let zoom = cam.zoom as f32;
+        let Some(scene) = self.scene_by_id_mut(pid) else { return; };
         let mut groups = HashMap::new();
         let mut changes = Vec::new();
         let mut sel = Vec::new();
-        for clip in strokes {
-            let group = *groups.entry(clip.group).or_insert_with(|| scene.new_group());
-            let points = clip
-                .points
-                .iter()
+        for clip in clips {
+            let Clip::Ink { style, group, points } = clip else { continue; };
+            let group = *groups.entry(*group).or_insert_with(|| scene.new_group());
+            let points = points.iter()
                 .map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom })
                 .collect();
-            let change = scene.insert(&anchor, clip.style, group, zoom, points);
+            let change = scene.insert(&anchor, *style, group, zoom, points);
             sel.push(change.tile_index());
             changes.push((pid, change));
         }
         self.selection = sel;
         self.selection_page_id = pid;
-        self.record_strokes(changes);
+        self.record_edit(changes, added);
     }
 
     /// Recolors or resizes the width of selected strokes of one kind only.
@@ -3135,7 +4079,7 @@ impl Core {
         }
         let wrapped: Vec<(u64, Change)> = changes.into_iter().map(|c| (pid, c)).collect();
         match self.undo.last_mut() {
-            Some(UndoAction::Strokes(last)) if merge && self.restyled => {
+            Some(UndoAction::Edit { strokes: last, embeds }) if merge && self.restyled && embeds.is_empty() => {
                 last.extend(wrapped);
                 self.redo.clear();
                 self.bump_nav();
@@ -3175,7 +4119,9 @@ impl Core {
             _ => (Vec::new(), 1.0, 0.0, Vec::new()),
         };
         let (mesh, styles) = self.floating.take().map_or((None, None), |(m, r)| (Some(m), Some(r)));
-        Some(SelectionOut { outline, bounds, mesh, styles, pivot, scale, angle, moved })
+        let has_embed = !self.selected_embeds.is_empty();
+        let has_ink = !self.selection.is_empty();
+        Some(SelectionOut { outline, bounds, mesh, styles, pivot, scale, angle, moved, has_embed, has_ink })
     }
 }
 
@@ -3342,7 +4288,12 @@ pub fn delete_selection() { core().lock().unwrap().delete_selection(); }
 pub fn cut_selection() { core().lock().unwrap().cut_selection(); }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn copy_selection() { core().lock().unwrap().copy_selection(); }
+pub fn copy_selection() -> bool { core().lock().unwrap().copy_selection() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn copy_floating_embed(id: u32, cut: bool) -> bool {
+    core().lock().unwrap().copy_floating_embed(id, cut)
+}
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn clone_selection() { core().lock().unwrap().clone_selection(); }
@@ -3352,6 +4303,9 @@ pub fn paste(x: f64, y: f64) { core().lock().unwrap().paste(x, y); }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn nudge_selection(dx: f64, dy: f64) { core().lock().unwrap().nudge_selection(dx, dy); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn resize_selection_step(px: f64) { core().lock().unwrap().resize_selection_step(px); }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
@@ -3502,6 +4456,53 @@ pub fn canvas_file_open(path: String) -> OpenFileOut {
             bytes: Vec::new(),
             handle: None,
             message: Some(msg),
+        },
+    }
+}
+
+#[flutter_rust_bridge::frb(opaque)]
+pub enum SaveTarget {
+    Create { path: String, journal_dir: String },
+    Save { handle: CanvasHandle, journal_dir: String },
+    Path { path: String },
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn create_target(path: String, journal_dir: String) -> SaveTarget {
+    SaveTarget::Create { path, journal_dir }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn save_target(handle: CanvasHandle, journal_dir: String) -> SaveTarget {
+    SaveTarget::Save { handle, journal_dir }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn path_target(path: String) -> SaveTarget {
+    SaveTarget::Path { path }
+}
+
+pub fn save_canvas(target: SaveTarget, canvas_id: Vec<u8>) -> SaveFileOut {
+    let failed = |message| SaveFileOut { status: SaveStatus::Failed, handle: None, message: Some(message) };
+    let bytes = match save_document(canvas_id) {
+        Ok(bytes) => bytes,
+        Err(message) => return failed(message),
+    };
+    match target {
+        SaveTarget::Create { path, journal_dir } => {
+            let created = canvas_file_create(path, bytes, journal_dir);
+            let status = match created.status {
+                CreateStatus::Ok => SaveStatus::Saved,
+                CreateStatus::Exists => SaveStatus::Replaced,
+                CreateStatus::Unsupported => SaveStatus::Unsupported,
+                CreateStatus::Failed => SaveStatus::Failed,
+            };
+            SaveFileOut { status, handle: created.handle, message: created.message }
+        }
+        SaveTarget::Save { handle, journal_dir } => canvas_file_save(handle, bytes, journal_dir),
+        SaveTarget::Path { path } => match canvas_file::save_path(Path::new(&path), &bytes) {
+            Ok(()) => SaveFileOut { status: SaveStatus::Saved, handle: None, message: None },
+            Err(err) => failed(err.to_string()),
         },
     }
 }
@@ -3741,6 +4742,217 @@ pub fn deep_zoom_checks() -> Vec<CheckResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn selection_canvas(with_ink: bool) -> Core {
+        let mut core = Core::default();
+        core.frame(1000.0, 800.0, 0);
+        let bytes = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+        let item = IntakeItem {
+            bytes: bytes.as_slice().into(), mime: ImageMime::Png, width_px: 64, height_px: 48,
+            name: "picture".into(), sha256: Sha256::digest(bytes).into(),
+        };
+        let ticket = core.begin_add_images(AddAt::Center);
+        assert_eq!(core.add_images(&ticket, &[item]).added, [1]);
+        if with_ink {
+            selection_tests::gesture(&mut core, &[[480.0, 400.0], [520.0, 400.0]]);
+        }
+        core.set_tool(Tool::Select);
+        core
+    }
+
+    fn select_picture_and_ink(core: &mut Core) {
+        selection_tests::lasso(core, 430.0, 340.0, 570.0, 460.0);
+        assert_eq!(core.selection_count(), 2);
+    }
+
+    fn near_screen(actual: [f64; 4], expected: [f64; 4]) {
+        assert!(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.01),
+            "{actual:?} != {expected:?}");
+    }
+
+    #[test]
+    fn lasso_and_rectangle_select_at_half_the_picture_area() {
+        for mode in [SelectMode::Lasso, SelectMode::Rectangle] {
+            let mut core = selection_canvas(false);
+            core.set_select_mode(mode);
+            let history = core.undo.len();
+            for (right, count) in [(499.0, 0), (500.0, 1), (501.0, 1)] {
+                core.clear_selection();
+                if mode == SelectMode::Lasso {
+                    selection_tests::lasso(&mut core, 460.0, 370.0, right, 430.0);
+                } else {
+                    selection_tests::gesture(&mut core, &[[460.0, 370.0], [right, 430.0]]);
+                }
+                assert_eq!(core.selection_count(), count);
+            }
+            assert_eq!(core.undo.len(), history);
+        }
+    }
+
+    #[test]
+    fn mixed_drag_resize_nudge_and_restyle_use_joint_history() {
+        let mut core = selection_canvas(true);
+        select_picture_and_ink(&mut core);
+        let original_embed = core.infinite_scene().embeds[0].clone();
+        let original_ink = core.infinite_scene().snapshot();
+        let ink_bounds = |core: &Core| core.infinite_scene().screen_bounds(&core.camera, core.viewport, &core.selection);
+        let original_ink_bounds = ink_bounds(&core);
+        let history = core.undo.len();
+        let original_bounds = [468.0, 376.0, 532.0, 424.0];
+
+        core.transform_selection([500.0, 400.0], 1.0, 0.5, [0.0; 2]);
+        assert_eq!(core.undo.len(), history, "rotation refuses the whole mixed selection");
+        assert_eq!(core.infinite_scene().snapshot(), original_ink);
+        near_screen(core.selection_box().unwrap().0, original_bounds);
+        let rotate = [500.0, original_bounds[1] - ROTATE_HANDLE_PX];
+        core.start_select(9, rotate);
+        assert!(matches!(core.selecting, Some(Selecting::Lasso { .. })));
+        core.cancel_stroke();
+        selection_tests::gesture(&mut core, &[[500.0, 400.0], [520.0, 435.0]]);
+        near_screen(core.selection_box().unwrap().0, [488.0, 411.0, 552.0, 459.0]);
+        near_screen(ink_bounds(&core), [
+            original_ink_bounds[0] + 20.0, original_ink_bounds[1] + 35.0,
+            original_ink_bounds[2] + 20.0, original_ink_bounds[3] + 35.0,
+        ]);
+        core.nudge_selection(1.0, -10.0);
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 553.0, 449.0]);
+        let nudged_ink = ink_bounds(&core);
+        selection_tests::gesture(&mut core, &[[553.0, 449.0], [617.0, 497.0]]);
+        near_screen(ink_bounds(&core), std::array::from_fn(|i| {
+            let anchor = [489.0, 401.0][i % 2];
+            anchor + (nudged_ink[i] - anchor) * 2.0
+        }));
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 617.0, 497.0]);
+        core.resize_selection_step(10.0);
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 627.0, 504.5]);
+        core.resize_selection_step(-10.0);
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 617.0, 497.0]);
+        let moved_embed = core.infinite_scene().embeds[0].clone();
+        let moved_ink = core.infinite_scene().snapshot();
+        core.restyle_selection(false, Some(0xAA5500), Some(6.0), false);
+        assert_ne!(core.infinite_scene().snapshot(), moved_ink);
+        assert_eq!(core.infinite_scene().embeds[0], moved_embed);
+        core.resize_selection_step(-200.0);
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 493.0, 404.0]);
+        assert_eq!(core.undo.len(), history + 7);
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds[0], moved_embed);
+        core.undo();
+        assert_eq!(core.infinite_scene().snapshot(), moved_ink);
+        for _ in 0..5 { core.undo(); }
+        assert_eq!(core.infinite_scene().embeds[0], original_embed);
+        assert_eq!(core.infinite_scene().snapshot(), original_ink);
+    }
+
+    #[test]
+    fn mixed_clone_cut_delete_and_cross_canvas_paste_undo_together() {
+        let mut core = selection_canvas(true);
+        select_picture_and_ink(&mut core);
+        let original_embed = core.infinite_scene().embeds[0].clone();
+        let original_ink = core.infinite_scene().snapshot();
+        let history = core.undo.len();
+        core.clone_selection();
+        assert_eq!(core.selection_count(), 2);
+        assert_eq!(core.infinite_scene().embeds.len(), 2);
+        assert_eq!(core.infinite_scene().snapshot().len(), 2);
+        near_screen(core.selection_box().unwrap().0, [492.0, 400.0, 556.0, 448.0]);
+        assert_eq!(core.assets.len(), 1, "clone shares the image asset");
+        assert!(!core.can_paste());
+        assert_eq!(core.undo.len(), history + 1);
+        core.undo();
+        assert_eq!(core.selection_count(), 0);
+        assert_eq!(core.infinite_scene().embeds.as_slice(), std::slice::from_ref(&original_embed));
+        assert_eq!(core.infinite_scene().snapshot(), original_ink);
+
+        select_picture_and_ink(&mut core);
+        assert!(core.copy_selection());
+        assert_eq!(core.undo.len(), history);
+        assert_eq!(core.clipboard.len(), 2);
+        core.cut_selection();
+        assert_eq!(core.undo.len(), history + 1);
+        assert!(core.infinite_scene().embeds.is_empty());
+        assert!(core.infinite_scene().snapshot().is_empty());
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds, [original_embed]);
+        assert_eq!(core.infinite_scene().snapshot(), original_ink);
+        assert!(!core.copy_selection());
+        assert!(core.can_paste());
+
+        select_picture_and_ink(&mut core);
+        core.copy_selection();
+        let destination = Core::default().save_document(&[2; 16]).unwrap();
+        core.open_document(&destination).unwrap();
+        core.frame(1000.0, 800.0, 0);
+        assert!(core.assets.is_empty(), "the source asset table was destroyed");
+        core.paste(200.0, 300.0);
+        assert_eq!(core.selection_count(), 2);
+        assert_eq!(core.infinite_scene().snapshot().len(), 1);
+        assert_eq!(core.infinite_scene().embeds.len(), 1);
+        let pasted = core.infinite_scene().embeds[0].clone();
+        let frame = core.frame(1000.0, 800.0, 0);
+        assert!(frame.floating_embeds.is_empty());
+        assert_eq!(frame.pinned_embeds[0].rect, [200.0, 300.0, 64.0, 48.0]);
+        let Clip::Embed { asset: Some(item), .. } = &core.clipboard[1] else { panic!("image clipboard"); };
+        assert!(std::sync::Arc::ptr_eq(&core.assets[0].bytes, &item.bytes));
+        assert_eq!(core.undo.len(), 1);
+        core.delete_selection();
+        assert_eq!(core.undo.len(), 2);
+        assert!(core.infinite_scene().embeds.is_empty());
+        assert!(core.infinite_scene().snapshot().is_empty());
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds, [pasted]);
+        assert_eq!(core.infinite_scene().snapshot().len(), 1);
+        core.undo();
+        assert!(core.infinite_scene().embeds.is_empty());
+        assert!(core.infinite_scene().snapshot().is_empty());
+    }
+
+    #[test]
+    fn a_mixed_clone_at_the_embed_limit_leaves_the_whole_selection_unchanged() {
+        let mut core = selection_canvas(true);
+        select_picture_and_ink(&mut core);
+        assert!(core.float_embed(1));
+        for id in 1..MAX_EMBEDS as u32 {
+            assert_eq!(core.clone_embed(id), Some(id + 1));
+        }
+        let rect = [468.0, 376.0, 64.0, 48.0];
+        assert!(core.pin_embed(1, rect));
+        core.clear_selection();
+        select_picture_and_ink(&mut core);
+        let history = core.undo.len();
+        let original = core.infinite_scene().snapshot();
+        core.clone_selection();
+        assert_eq!(core.undo.len(), history);
+        assert_eq!(core.selection_count(), 2);
+        assert_eq!(core.infinite_scene().snapshot(), original);
+        assert_eq!(core.infinite_scene().embeds.len(), 1);
+        assert_eq!(core.clone_embed(2), None);
+    }
+
+    #[test]
+    fn floating_clone_and_delete_preserve_mode_and_geometry_through_undo() {
+        let mut core = selection_canvas(false);
+        assert!(core.float_embed(1));
+        let original = core.floating_embeds[0].clone();
+        let history = core.undo.len();
+        let copy = core.clone_embed(1).unwrap();
+        assert_ne!(copy, original.id);
+        assert_eq!(core.floating_embeds[0], original);
+        assert_eq!(core.floating_embeds[1].place,
+            EmbedPlace::Floating { rect: [492.0, 400.0, 64.0, 48.0], state: FloatingState::Open });
+        assert_eq!(core.undo.len(), history + 1);
+        assert!(core.set_floating_embed_state(copy, FloatingState::Minimized));
+        let removed = core.floating_embeds[1].clone();
+        assert!(core.delete_embed(copy));
+        assert_eq!(core.undo.len(), history + 2);
+        core.undo();
+        assert_eq!(core.floating_embeds[1], removed);
+        core.undo();
+        assert_eq!(core.floating_embeds, [original]);
+        core.redo();
+        assert_eq!(core.floating_embeds[1].id, copy);
+        assert_eq!(core.assets.len(), 1);
+    }
 
     #[test]
     fn inverse_navigation_preserves_crossing_strokes_at_all_checkpoints() {
@@ -4545,10 +5757,10 @@ mod tests {
 mod selection_tests {
     use super::*;
 
-    const W: f64 = 1000.0;
-    const H: f64 = 800.0;
+    pub(super) const W: f64 = 1000.0;
+    pub(super) const H: f64 = 800.0;
 
-    fn gesture(core: &mut Core, points: &[[f64; 2]]) {
+    pub(super) fn gesture(core: &mut Core, points: &[[f64; 2]]) {
         core.pointer_down(9, points[0][0], points[0][1], None, 0);
         for (i, p) in points.iter().enumerate().skip(1) { core.pointer_move(9, p[0], p[1], None, i as u64 * 4_000); }
         core.pointer_up(9, points.len() as u64 * 4_000);
@@ -4562,7 +5774,7 @@ mod selection_tests {
         core
     }
 
-    fn lasso(core: &mut Core, l: f64, t: f64, r: f64, b: f64) {
+    pub(super) fn lasso(core: &mut Core, l: f64, t: f64, r: f64, b: f64) {
         gesture(core, &[[l, t], [r, t], [r, b], [l, b], [l, t + 1.0]]);
     }
 
@@ -4986,6 +6198,7 @@ mod selection_tests {
 
 #[cfg(test)]
 mod pages_paper_tests {
+    use super::selection_tests::{gesture, lasso, H, W};
     use super::*;
 
     fn tiny_png() -> Vec<u8> {
@@ -5408,6 +6621,29 @@ mod pages_paper_tests {
     }
 
     #[test]
+    fn save_snapshots_share_image_bytes_and_reopened_assets_deduplicate() {
+        let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+        let mut core = a4_pages_core(false);
+        let id = core.register_image_asset(png.to_vec(), 64, 48, false).unwrap();
+        let paper = PaperSpecOut {
+            pattern: PaperPattern::CustomImage,
+            image_asset_id: Some(id),
+            ..PaperSpecOut::default()
+        };
+        assert!(core.set_paper(paper, true).is_none());
+        let (_, _, _, snapshot) = core.snapshot_for_save();
+        assert!(std::sync::Arc::ptr_eq(&core.assets[0].bytes, &snapshot.assets[0].bytes));
+
+        let canvas_id = [21; 16];
+        let saved = core.save_document(&canvas_id).unwrap();
+        let mut reopened = Core::default();
+        reopened.open_document(&saved).unwrap();
+        assert_eq!(reopened.register_image_asset(png.to_vec(), 64, 48, false).unwrap(), id);
+        assert_eq!(reopened.assets.len(), 1);
+        assert_eq!(reopened.save_document(&canvas_id).unwrap(), saved);
+    }
+
+    #[test]
     fn a_copy_with_a_new_id_keeps_pages_paper_assets_bookmarks_and_ink_on_three_levels() {
         let mut core = a4_pages_core(false);
         assert_eq!(core.add_page(true), 1);
@@ -5586,5 +6822,685 @@ mod pages_paper_tests {
         let p = f2.infinite_pattern.unwrap();
         assert!((72.0..288.0).contains(&p.coarse_spacing_px));
         assert!((18.0..72.0).contains(&p.fine_spacing_px));
+    }
+
+    fn image_canvas() -> Core {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        add_centered(&mut core, &[clean_item()]);
+        core.set_tool(Tool::Select);
+        core.clear_selection();
+        core
+    }
+
+    fn image_frame(core: &mut Core) -> EmbedFrame {
+        core.frame(W, H, 0).pinned_embeds.remove(0)
+    }
+
+    #[test]
+    fn pen_writes_over_image_and_ink_wins_tap() {
+        let mut core = image_canvas();
+        let before = image_frame(&mut core).rect;
+        core.set_tool(Tool::Draw);
+        gesture(&mut core, &[[480.,400.],[500.,400.],[520.,400.]]);
+        assert!(core.infinite_scene().has_ink());
+        assert!(!image_frame(&mut core).selected);
+        assert_eq!(image_frame(&mut core).rect, before);
+        core.set_tool(Tool::Select);
+        gesture(&mut core, &[[500.,400.]]);
+        assert_eq!(core.selection_count(), 1);
+        assert!(!image_frame(&mut core).selected);
+    }
+
+    #[test]
+    fn only_a_selected_image_moves_and_undo_restores_it() {
+        let mut core = image_canvas();
+        let before = image_frame(&mut core).rect;
+        core.pointer_down(9, 500.,400., None, 0);
+        core.pointer_move(9, 560.,420., None, 4000);
+        assert!(matches!(core.selecting, Some(Selecting::Lasso { .. })));
+        core.pointer_up(9,8000);
+        assert_eq!(image_frame(&mut core).rect, before);
+        gesture(&mut core, &[[500.,400.]]);
+        assert!(image_frame(&mut core).selected);
+        gesture(&mut core, &[[500.,400.],[520.,410.],[560.,420.]]);
+        assert_eq!(image_frame(&mut core).rect,[before[0]+60.,before[1]+20.,before[2],before[3]]);
+        core.undo();
+        assert_eq!(image_frame(&mut core).rect, before);
+    }
+
+    #[test]
+    fn image_corners_scale_around_opposite_corner_in_one_edit() {
+        for (sx,sy) in [(0.,0.),(1.,0.),(1.,1.),(0.,1.)] {
+            for factor in [2.,0.01] {
+                let mut core = image_canvas();
+                gesture(&mut core, &[[500.,400.]]);
+                let before = image_frame(&mut core).rect;
+                let [x,y,w,h] = std::array::from_fn(|i| f64::from(before[i]));
+                let (px,py) = (x+(1.-sx)*w,y+(1.-sy)*h);
+                let point = |f:f64| [px+(2.*sx-1.)*w*f,py+(2.*sy-1.)*h*f];
+                gesture(&mut core, &[point(1.),point(0.8),point(factor)]);
+                let after = image_frame(&mut core).rect;
+                let [l,t,a,b] = std::array::from_fn(|i| f64::from(after[i]));
+                assert!((a-(w*factor).max(4.)).abs()<0.1 && (a/b-w/h).abs()<0.01);
+                assert!((l+(1.-sx)*a-px).abs()<0.1 && (t+(1.-sy)*b-py).abs()<0.1);
+                core.undo();
+                assert_eq!(image_frame(&mut core).rect,before);
+            }
+        }
+    }
+
+    #[test]
+    fn added_images_select_drag_live_and_delete_in_one_step() {
+        for mut core in [image_canvas(), a4_pages_core(false)] {
+            core.set_tool(Tool::Select);
+            if core.space_kind() == SpaceKind::Pages {
+                core.frame(W, H, 0);
+                add_centered(&mut core, &[clean_item()]);
+            }
+            let id = core.frame(W, H, 0).pages.first().map_or_else(
+                || image_frame(&mut core).id, |p| p.pinned_embeds[0].id);
+            core.select_embeds(&[id, 999]);
+            let frame = core.frame(W, H, 0);
+            let selection = frame.selection.unwrap();
+            assert!(selection.has_embed && core.selection_count() == 1);
+            let [x, y, w, h] = frame.pages.first().map_or_else(|| frame.pinned_embeds[0].rect.clone(),
+                |p| p.pinned_embeds[0].rect.clone())[..] else { unreachable!() };
+            for (a, b) in selection.bounds.iter().zip([x, y, x + w, y + h]) { assert!((a - b).abs() < 1e-3); }
+            let center = [f64::from(x + w / 2.0), f64::from(y + h / 2.0)];
+            core.pointer_down(9, center[0], center[1], None, 0);
+            core.pointer_move(9, center[0] + 30.0, center[1], None, 4000);
+            let live = core.frame(W, H, 0);
+            let moved = live.pages.first().map_or_else(|| live.pinned_embeds[0].clone(), |p| p.pinned_embeds[0].clone());
+            assert!(moved.selected && (moved.rect[0] - x - 30.0).abs() < 1e-3);
+            core.cancel_stroke();
+            core.delete_selection();
+            assert_eq!(core.selection_count(), 0);
+            let gone = core.frame(W, H, 0);
+            assert!(gone.pinned_embeds.is_empty() && gone.pages.iter().all(|p| p.pinned_embeds.is_empty()));
+            core.undo();
+            let back = core.frame(W, H, 0);
+            assert_eq!(back.pinned_embeds.len() + back.pages.iter().map(|p| p.pinned_embeds.len()).sum::<usize>(), 1);
+            core.select_embeds(&[id]);
+            assert!(core.delete_embed(id));
+            assert_eq!(core.selection_count(), 0);
+        }
+    }
+
+    fn clean_item() -> IntakeItem {
+        let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+        IntakeItem {
+            bytes: png.as_slice().into(), width_px: 64, height_px: 48,
+            mime: ImageMime::Png, name: "photo.png".into(), sha256: Sha256::digest(png).into(),
+        }
+    }
+
+    fn sized_item(len: usize) -> IntakeItem {
+        let mut bytes = tiny_png();
+        bytes.resize(len, 0);
+        IntakeItem { sha256: Sha256::digest(&bytes).into(), bytes: bytes.into(), ..clean_item() }
+    }
+
+    fn add_centered(core: &mut Core, items: &[IntakeItem]) -> AddOutcome {
+        let ticket = core.begin_add_images(AddAt::Center);
+        core.add_images(&ticket, items)
+    }
+
+    #[test]
+    fn pinned_embed_frames_keep_draw_order_damage_and_page_overflow() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        let ids = add_centered(&mut core, &[clean_item(), clean_item()]).added;
+        core.infinite_scene_mut().embeds[1].damaged = true;
+        let frame = core.frame(W, H, 0);
+        assert_eq!(frame.pinned_embeds.iter().map(|e| e.id).collect::<Vec<_>>(), ids);
+        assert!(!frame.pinned_embeds[0].damaged);
+        assert!(frame.pinned_embeds[1].damaged);
+        assert_eq!(frame.pinned_embeds[0].asset_id, frame.pinned_embeds[1].asset_id);
+        assert!(frame.pinned_embeds[0].rect[0] < frame.pinned_embeds[1].rect[0]);
+
+        let mut pages = a4_pages_core(false);
+        let id = add_centered(&mut pages, &[clean_item()]).added[0];
+        let frame = pages.frame(1000.0, 1200.0, 0);
+        assert!(frame.pinned_embeds.is_empty());
+        let page = &frame.pages[0];
+        assert_eq!(page.pinned_embeds[0].id, id);
+        assert!(!page.has_overflow);
+        pages.embed_list_mut(Some(page.page_id))[0].place = EmbedPlace::Pinned {
+            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0],
+        };
+        let frame = pages.frame(1000.0, 1200.0, 0);
+        let page = &frame.pages[0];
+        assert!(page.has_overflow);
+        assert!(page.pinned_embeds[0].rect[0] < page.rect_screen[0]);
+    }
+
+    #[test]
+    fn closed_five_mib_image_survives_without_pinned_frames() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        add_centered(&mut core, &[sized_item(5 * 1024 * 1024)]);
+        let mut closed = core.infinite_scene_mut().embeds.pop().unwrap();
+        closed.place = EmbedPlace::Floating {
+            rect: [10.0, 15.0, 64.0, 48.0], state: crate::embed::FloatingState::Closed,
+        };
+        core.floating_embeds.push(closed.clone());
+        let bytes = core.save_document(&[7; 16]).unwrap();
+        core.new_canvas();
+        core.open_document(&bytes).unwrap();
+        assert_eq!(core.floating_embeds, [closed]);
+        assert_eq!(core.assets[0].bytes.len(), 5 * 1024 * 1024);
+        assert!(core.frame(W, H, 0).pinned_embeds.is_empty());
+    }
+
+    #[test]
+    fn add_ticket_is_atomic_across_strokes_pan_zoom_and_replacement() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        let ticket = core.begin_add_images(AddAt::Point(100.0, 120.0));
+        let camera = core.camera.clone();
+        let mut invalid = clean_item();
+        invalid.width_px = 0;
+        assert_eq!(core.add_images(&ticket, &[clean_item(), invalid]).status, AddStatus::Failed);
+        assert!(core.assets.is_empty() && core.undo.is_empty());
+        core.pan(40.0, 60.0);
+        core.zoom_at(300.0, 200.0, 5.0);
+        core.pointer_down(1, 300.0, 300.0, None, 0);
+        assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Busy);
+        assert!(core.assets.is_empty() && core.undo.is_empty());
+        core.pointer_move(1, 390.0, 300.0, None, 4000);
+        core.pointer_up(1, 8000);
+        assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Added);
+        let EmbedPlace::Pinned { origin, size } = &core.infinite_scene().embeds[0].place else { panic!() };
+        assert_eq!(camera.canvas_to_screen(origin, W, H), [68.0, 96.0]);
+        assert_eq!(*size, [64.0, 48.0]);
+        core.undo();
+        assert!(core.infinite_scene().embeds.is_empty() && core.infinite_scene().has_ink());
+        let saved = core.save_document(&[2; 16]).unwrap();
+        core.open_document(&saved).unwrap();
+        assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Stale);
+        let ticket = core.begin_add_images(AddAt::Center);
+        core.new_canvas();
+        assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Stale);
+        assert!(core.assets.is_empty() && core.undo.is_empty());
+    }
+
+    #[test]
+    fn pages_keep_pinned_images_by_id_and_leave_closed_images_alone() {
+        let mut core = a4_pages_core(false);
+        let ticket = core.begin_add_images(AddAt::Center);
+        let pid = ticket.target_page_id.unwrap();
+        core.add_page(true);
+        assert!(core.move_page(0, 1));
+        let added = core.add_images(&ticket, &[clean_item(), sized_item(100)]);
+        assert_eq!(added.added.len(), 2);
+        let mut closed = core.embed_list_mut(Some(pid)).pop().unwrap();
+        closed.place = EmbedPlace::Floating {
+            rect: [10.0, 15.0, 64.0, 48.0], state: crate::embed::FloatingState::Closed,
+        };
+        core.floating_embeds.push(closed.clone());
+        let original = core.embed_list_mut(Some(pid))[0].clone();
+        let saved = core.save_document(&[5; 16]).unwrap();
+        core.open_document(&saved).unwrap();
+        assert_eq!(core.assets.len(), 2);
+        assert_eq!(core.floating_embeds, [closed.clone()]);
+        assert!(core.duplicate_page(1));
+        let duplicate = core.snapshot_for_save().3.pages[2].embeds[0].clone();
+        assert_ne!(duplicate.id, original.id);
+        assert_eq!(duplicate.content, original.content);
+        core.undo();
+        assert_eq!(core.list_pages().len(), 2);
+        core.redo();
+        assert!(core.move_page(1, 0));
+        assert_eq!(core.snapshot_for_save().3.pages[0].embeds.as_slice(), std::slice::from_ref(&original));
+        core.undo();
+        assert_eq!(core.snapshot_for_save().3.pages[1].embeds.as_slice(), std::slice::from_ref(&original));
+        core.redo();
+        assert!(core.jump_to_page(0, 0));
+        let pending = core.begin_add_images(AddAt::Center);
+        assert_eq!(pending.target_page_id, Some(pid));
+        assert!(core.delete_page(0).is_none());
+        assert!(core.scene_by_id_mut(pid).is_none());
+        core.undo();
+        assert_eq!(core.embed_list_mut(Some(pid)).as_slice(), &[original]);
+        core.redo();
+        let fallback = core.begin_add_images(AddAt::Center).target_page_id;
+        let added = core.add_images(&pending, &[clean_item()]);
+        assert_eq!(core.embed_list_mut(fallback).last().unwrap().id, added.added[0]);
+        assert_eq!(core.floating_embeds, [closed]);
+    }
+
+    #[test]
+    fn add_rechecks_each_image_and_undo_restores_full_budget() {
+        const MB: usize = 1 << 20;
+        let x = clean_item();
+        let d = sized_item(MB);
+        let items = [sized_item(2 * MB), sized_item(5 * MB), x.clone(), d.clone(), sized_item(MB / 2), d];
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        let ticket = core.begin_add_images(AddAt::Center);
+        let large = sized_item(97 * MB - x.bytes.len());
+        add_centered(&mut core, &[large, x.clone()]);
+        for _ in 0..9 { add_centered(&mut core, &vec![x.clone(); 20]); }
+        add_centered(&mut core, &vec![x.clone(); 8]);
+        let before = core.infinite_scene().embeds.clone();
+        assert_eq!(before.len(), 190);
+        let result = core.add_images(&ticket, &items);
+        assert_eq!(result.skipped, [(SkipReason::ByteLimit, 2)]);
+        assert_eq!(result.added.len(), 4);
+        assert_eq!(core.add_budget().bytes_left, 0);
+        let after = core.infinite_scene().embeds.clone();
+        assert_eq!(after[191].content, before[1].content);
+        assert_eq!(after[192].content, after[193].content);
+        assert_eq!(core.assets.len(), 4);
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds, before);
+        core.redo();
+        assert_eq!(core.infinite_scene().embeds, after);
+        core.undo();
+        add_centered(&mut core, &vec![x; 9]);
+        let result = core.add_images(&ticket, &items);
+        assert_eq!(result.added.len(), 1);
+        assert_eq!(result.skipped, [(SkipReason::EmbedLimit, 5)]);
+        assert_eq!(core.add_budget().bytes_left, MB as u32);
+        let history = core.undo.len();
+        assert!(core.add_images(&ticket, &items).added.is_empty());
+        assert_eq!(core.undo.len(), history);
+    }
+
+    #[test]
+    fn paper_and_embeds_share_storage_but_have_separate_limits() {
+        let mut core = a4_pages_core(false);
+        let item = clean_item();
+        let id = core.register_image_asset(item.bytes.to_vec(), 64, 48, false).unwrap();
+        let paper = PaperSpecOut {
+            pattern: PaperPattern::CustomImage, image_asset_id: Some(id), ..PaperSpecOut::default()
+        };
+        assert!(core.set_paper(paper, true).is_none());
+        add_centered(&mut core, &[item.clone(), sized_item(MAX_TOTAL_ASSET_BYTES)]);
+        assert_eq!(core.assets.len(), 2);
+        assert_eq!(core.snapshot_for_save().3.pages[0].embeds[0].content, EmbedContent::Image { asset_id: id });
+        for len in 20..100 {
+            core.register_image_asset(sized_item(len).bytes.to_vec(), 64, 48, false).unwrap();
+        }
+        assert_eq!(core.snapshot_for_save().3.assets.len(), 2);
+        assert_eq!(core.register_image_asset(item.bytes.to_vec(), 64, 48, false).unwrap(), id);
+    }
+
+    #[test]
+    fn drawing_and_erasing_leave_images_and_delete_history_intact() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        let id = add_centered(&mut core, &[clean_item()]).added[0];
+        let before = core.infinite_scene().embeds.clone();
+        for tool in [Tool::Draw, Tool::ErasePart, Tool::EraseStroke] {
+            core.set_tool(tool);
+            stroke_points(&mut core, 1, &[[450.0, 400.0], [550.0, 400.0]]);
+            assert_eq!(core.infinite_scene().embeds, before);
+        }
+        assert!(core.delete_embed(id));
+        assert!(core.snapshot_for_save().3.assets.is_empty());
+        add_centered(&mut core, &[sized_item(99)]);
+        core.undo();
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds, before);
+        assert_eq!(core.snapshot_for_save().3.assets[0].bytes, clean_item().bytes);
+        core.redo();
+        assert!(core.infinite_scene().embeds.is_empty());
+        core.zoom_at(500.0, 400.0, 1e100);
+        add_centered(&mut core, &[clean_item()]);
+        assert!(core.set_infinite_zoom(false).is_some());
+    }
+
+    #[test]
+    fn missing_image_ids_stay_reserved_across_delete_and_undo() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        let id = add_centered(&mut core, &[clean_item()]).added[0];
+        let (_, camera, _, mut meta) = core.snapshot_for_save();
+        meta.assets.clear();
+        let saved = document::serialize(&[], &camera, &[1; 16], &[], &meta).unwrap();
+        core.open_document(&saved).unwrap();
+        assert!(core.delete_embed(id));
+        let other = core.register_image_asset(tiny_png(), 1, 1, false).unwrap();
+        assert_ne!(other, 1);
+        core.undo();
+        assert!(core.infinite_scene().embeds[0].damaged);
+        assert!(core.snapshot_for_save().3.assets.is_empty());
+    }
+
+    #[test]
+    fn group_fits_width_and_restyles_merge_only_with_ink() {
+        let mut core = Core::default();
+        core.frame(W, H, 0);
+        gesture(&mut core, &[[400.0, 400.0], [600.0, 400.0]]);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        add_centered(&mut core, &vec![clean_item(); 10]);
+        for (i, e) in core.infinite_scene().embeds.iter().enumerate() {
+            let EmbedPlace::Pinned { origin, size } = &e.place else { panic!() };
+            assert_eq!(*size, [60.0, 45.0]);
+            assert_eq!(core.camera.canvas_to_screen(origin, W, H)[0], 200.0 + 60.0 * i as f64);
+        }
+        let depth = core.undo.len();
+        core.restyled = true;
+        core.restyle_selection(false, Some(0x123456), None, true);
+        core.restyle_selection(false, Some(0x654321), None, true);
+        assert_eq!(core.undo.len(), depth + 1);
+        core.undo();
+        assert_eq!(core.infinite_scene().embeds.len(), 10);
+        core.undo();
+        assert!(core.infinite_scene().embeds.is_empty());
+    }
+
+    fn pinned_rect(core: &mut Core, id: u32) -> Option<[f64; 4]> {
+        let frame = core.frame(W, H, 0);
+        frame.pinned_embeds.iter().chain(frame.pages.iter().flat_map(|p| &p.pinned_embeds))
+            .find(|e| e.id == id).map(|e| std::array::from_fn(|i| f64::from(e.rect[i])))
+    }
+
+    fn floating_rect(core: &mut Core, id: u32) -> Option<[f64; 4]> {
+        core.frame(W, H, 0).floating_embeds.iter().find(|e| e.id == id).map(|e| std::array::from_fn(|i| e.rect[i]))
+    }
+
+    fn near(a: [f64; 4], b: [f64; 4], px: f64) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() <= px)
+    }
+
+    fn zoomed_canvas(pages: bool, zoom: f64) -> (Core, u32) {
+        let mut core = if pages { a4_pages_core(true) } else { Core::default() };
+        core.frame(W, H, 0);
+        if zoom != 1.0 { assert!(core.set_zoom_log10(zoom.log10(), false)); }
+        core.frame(W, H, 0);
+        let id = add_centered(&mut core, &[clean_item()]).added[0];
+        (core, id)
+    }
+
+    #[test]
+    fn float_then_pin_keeps_the_screen_rect_and_undoes_one_switch_at_a_time() {
+        for pages in [false, true] {
+            for zoom in [0.1, 1.0, 16.0, 1e6, 1e100] {
+                let (mut core, id) = zoomed_canvas(pages, zoom);
+                let pinned = pinned_rect(&mut core, id).unwrap();
+                let steps = core.undo.len();
+                assert!(core.float_embed(id));
+                assert_eq!(core.undo.len(), steps + 1);
+                let floated = floating_rect(&mut core, id).unwrap();
+                assert!(near(floated, pinned, 1.0), "{pages} {zoom}: {floated:?} {pinned:?}");
+                assert_eq!(pinned_rect(&mut core, id), None);
+                assert!(!core.float_embed(id));
+
+                let shown = [floated[0] + 3.5, floated[1] + 2.25, floated[2], floated[3]];
+                assert!(core.pin_embed(id, shown));
+                assert_eq!(core.undo.len(), steps + 2);
+                assert_eq!(floating_rect(&mut core, id), None);
+                let back = pinned_rect(&mut core, id).unwrap();
+                assert!(near(back, shown, 1.0), "{pages} {zoom}: {back:?} {shown:?}");
+
+                core.undo();
+                assert!(near(floating_rect(&mut core, id).unwrap(), floated, 1e-9));
+                assert_eq!(pinned_rect(&mut core, id), None);
+                core.undo();
+                assert!(near(pinned_rect(&mut core, id).unwrap(), pinned, 1.0));
+                assert!(core.frame(W, H, 0).floating_embeds.is_empty());
+                core.redo();
+                assert!(near(floating_rect(&mut core, id).unwrap(), floated, 1e-9));
+                core.redo();
+                assert!(near(pinned_rect(&mut core, id).unwrap(), shown, 1.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_floating_embed_keeps_its_screen_rect_while_the_view_moves() {
+        let (mut core, id) = zoomed_canvas(true, 1.0);
+        assert!(core.float_embed(id));
+        let floated = floating_rect(&mut core, id).unwrap();
+        core.pan(-400.0, 900.0);
+        core.zoom_at(200.0, 300.0, 1e6);
+        assert_eq!(floating_rect(&mut core, id), Some(floated));
+    }
+
+    #[test]
+    fn pinning_over_the_desk_moves_the_center_onto_the_nearest_page() {
+        let (mut core, id) = zoomed_canvas(true, 0.3);
+        assert!(core.float_embed(id));
+        let page = core.frame(W, H, 0).pages[0].rect_screen.clone();
+        let left = f64::from(page[0]);
+        assert!(left > 120.0);
+        let shown = [left - 110.0, 300.0, 80.0, 60.0];
+        assert!(core.pin_embed(id, shown));
+        let [x, y, w, h] = pinned_rect(&mut core, id).unwrap();
+        assert!((x + w / 2.0 - left).abs() <= 1.0, "{x} {w} {left}");
+        assert!((y - 300.0).abs() <= 1.0 && (w - 80.0).abs() <= 1.0 && (h - 60.0).abs() <= 1.0);
+        assert_eq!(core.list_embeds()[0].page_index, Some(0));
+    }
+
+    #[test]
+    fn a_floating_drag_records_one_step_and_holds_undo_until_it_ends() {
+        let (mut core, id) = zoomed_canvas(false, 1.0);
+        assert!(core.float_embed(id));
+        let start = floating_rect(&mut core, id).unwrap();
+        let steps = core.undo.len();
+        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], false));
+        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], false));
+        assert_eq!(core.undo.len(), steps);
+        assert!(!core.can_undo());
+        core.undo();
+        assert_eq!(floating_rect(&mut core, id), Some([30.0, 40.0, 64.0, 48.0]));
+        assert!(!core.pin_embed(id, [30.0, 40.0, 64.0, 48.0]));
+        core.pointer_down(9, 500.0, 400.0, None, 0);
+        core.pointer_move(9, 540.0, 420.0, None, 4000);
+        core.pointer_up(9, 8000);
+        assert!(core.infinite_scene().has_ink());
+        let steps = core.undo.len();
+        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], true));
+        assert_eq!(core.undo.len(), steps + 1);
+        core.undo();
+        assert_eq!(floating_rect(&mut core, id), Some(start));
+        core.redo();
+        assert_eq!(floating_rect(&mut core, id), Some([50.0, 60.0, 128.0, 96.0]));
+        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], true));
+        assert_eq!(core.undo.len(), steps + 1);
+        for bad in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, -1.0]] {
+            assert!(!core.move_floating_embed(id, bad, true));
+        }
+    }
+
+    fn floating_state(core: &mut Core, id: u32) -> Option<FloatingState> {
+        core.frame(W, H, 0).floating_embeds.iter().find(|e| e.id == id).map(|e| e.state)
+    }
+
+    #[test]
+    fn go_to_embed_frames_selects_and_keeps_the_previous_view() {
+        for pages in [false, true] {
+            let (mut core, id) = zoomed_canvas(pages, 1.0);
+            core.zoom_at(W / 2.0, H / 2.0, 16.0);
+            let previous = core.camera.clone();
+            let undo = core.undo.len();
+            let history = core.view_history.len();
+            assert!(!core.go_to_embed(id, 0.0, H, [0.0; 2]));
+            assert!(!core.go_to_embed(u32::MAX, W, H, [0.0; 2]));
+            assert_eq!(core.view_history.len(), history);
+            assert!(core.go_to_embed(id, W - 320.0, H, [-160.0, 0.0]));
+            assert_eq!(core.view_history.len(), history + 1);
+            assert_eq!(core.selected_embeds, [id]);
+            let [x, y, w, h] = core.selected_embed_rects()[0].1;
+            assert!(x >= 0.0 && y >= 0.0 && x + w <= W - 320.0 && y + h <= H);
+            assert_eq!(core.undo.len(), undo);
+            assert!(core.view_back());
+            assert_eq!(core.camera, previous);
+            assert_eq!(core.view_history.len(), history);
+        }
+    }
+
+    #[test]
+    fn previous_view_restores_a_go_to_outside_page_pan_limits() {
+        let (mut core, id) = zoomed_canvas(true, 1.0);
+        let (scene, index) = core.find_embed(id).unwrap();
+        let EmbedPlace::Pinned { origin, .. } = &mut core.embed_list_mut(scene)[index].place else { panic!("expected pinned image"); };
+        *origin = origin.shifted_from_level([20_000.0, 0.0], 0);
+        assert!(core.go_to_embed(id, W, H, [0.0; 2]));
+        let framed = core.camera.clone();
+        core.home();
+        assert_ne!(core.camera, framed);
+        assert!(core.view_back());
+        assert_eq!(core.camera, framed);
+    }
+
+    #[test]
+    fn floating_clipboard_uses_the_pinned_paste_path_and_cut_can_undo() {
+        let (mut core, id) = zoomed_canvas(false, 1.0);
+        assert!(core.float_embed(id));
+        assert!(!core.go_to_embed(id, W, H, [0.0; 2]));
+        assert!(core.copy_floating_embed(id, false));
+        core.paste(100.0, 200.0);
+        let copy = core.selected_embeds[0];
+        assert_ne!(copy, id);
+        let rect = pinned_rect(&mut core, copy).unwrap();
+        assert!(near(rect, [100.0, 200.0, 64.0, 48.0], 0.01));
+        assert!(core.copy_floating_embed(id, true));
+        assert!(core.find_embed(id).is_none());
+        core.undo();
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Open));
+    }
+
+    #[test]
+    fn floating_states_record_no_undo_and_survive_save_and_reopen() {
+        let mut core = a4_pages_core(false);
+        core.frame(W, H, 0);
+        let ids = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), sized_item(100)]).added;
+        for &id in &ids[..3] { assert!(core.float_embed(id)); }
+        assert!(core.move_floating_embed(ids[0], [12.5, 80.25, 64.0, 48.0], true));
+        core.undo();
+        let (undo, redo) = (core.undo.len(), core.redo.len());
+        assert!(core.set_floating_embed_state(ids[1], FloatingState::Minimized));
+        assert!(core.set_floating_embed_state(ids[2], FloatingState::Closed));
+        assert!(!core.set_floating_embed_state(ids[2], FloatingState::Closed));
+        assert!(!core.set_floating_embed_state(ids[3], FloatingState::Closed));
+        assert_eq!((core.undo.len(), core.redo.len()), (undo, redo));
+        let states = |core: &mut Core| ids[..3].iter().map(|&id| floating_state(core, id)).collect::<Vec<_>>();
+        let expected = [Some(FloatingState::Open), Some(FloatingState::Minimized), Some(FloatingState::Closed)];
+        assert_eq!(states(&mut core), expected);
+
+        let list = core.list_embeds();
+        let saved = core.save_document(&[9; 16]).unwrap();
+        let mut reopened = Core::default();
+        reopened.open_document(&saved).unwrap();
+        assert_eq!(reopened.list_embeds(), list);
+        assert_eq!(reopened.floating_embeds, core.floating_embeds);
+        assert_eq!(states(&mut reopened), expected);
+    }
+
+    #[test]
+    fn undo_and_redo_keep_floating_states_and_reopen_unpinned_ones() {
+        let (mut core, id) = zoomed_canvas(false, 1.0);
+        assert!(core.float_embed(id));
+        let start = floating_rect(&mut core, id).unwrap();
+        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], true));
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        core.undo();
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Minimized));
+        assert_eq!(floating_rect(&mut core, id), Some(start));
+        core.redo();
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Minimized));
+        assert!(core.set_floating_embed_state(id, FloatingState::Open));
+        assert!(core.pin_embed(id, [10.0, 20.0, 64.0, 48.0]));
+        core.undo();
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Open));
+        assert!(core.set_floating_embed_state(id, FloatingState::Closed));
+        core.redo();
+        assert_eq!(floating_state(&mut core, id), None);
+        core.undo();
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Open));
+    }
+
+    #[test]
+    fn leaving_the_screen_ends_a_floating_drag_as_one_move() {
+        let (mut core, id) = zoomed_canvas(false, 1.0);
+        assert!(core.float_embed(id));
+        let start = floating_rect(&mut core, id).unwrap();
+        let steps = core.undo.len();
+        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], false));
+        assert!(!core.can_undo());
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        assert!(core.can_undo());
+        assert_eq!(core.undo.len(), steps + 1);
+        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], false));
+        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], true));
+        assert!(core.can_undo());
+        assert_eq!(floating_rect(&mut core, id), Some([30.0, 40.0, 64.0, 48.0]));
+        core.undo();
+        assert_eq!(floating_rect(&mut core, id), Some(start));
+        assert_eq!(floating_state(&mut core, id), Some(FloatingState::Minimized));
+    }
+
+    fn order(list: &[Embed]) -> Vec<u32> { list.iter().map(|e| e.id).collect() }
+
+    #[test]
+    fn layer_steps_move_one_place_or_to_an_end_within_their_group() {
+        let mut core = a4_pages_core(false);
+        core.frame(W, H, 0);
+        let pinned = add_centered(&mut core, &[clean_item(), clean_item(), clean_item()]).added;
+        let floats = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), clean_item()]).added;
+        for &id in &floats { assert!(core.float_embed(id)); }
+        core.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], state: FloatingState::Minimized };
+        let hidden = floats[1];
+        let open = [floats[0], floats[2], floats[3]];
+        let pid = core.list_embeds()[4].page_index.map(|_| core.frame(W, H, 0).pages[0].page_id).unwrap();
+
+        let pinned_order = |core: &mut Core| order(core.embed_list_mut(Some(pid)));
+        let open_order = |core: &Core| order(&core.floating_embeds).into_iter().filter(|id| *id != hidden).collect::<Vec<_>>();
+        let [a, b, c] = pinned[..] else { unreachable!() };
+        let [x, y, z] = open;
+        let cases = [
+            (b, LayerStep::Up, vec![a, c, b]), (b, LayerStep::Down, vec![b, a, c]),
+            (a, LayerStep::Top, vec![b, c, a]), (c, LayerStep::Bottom, vec![c, a, b]),
+        ];
+        for (id, step, want) in cases {
+            let steps = core.undo.len();
+            assert!(core.reorder_embed(id, step));
+            assert_eq!(pinned_order(&mut core), want);
+            assert_eq!(core.undo.len(), steps + 1);
+            core.undo();
+            assert_eq!(pinned_order(&mut core), vec![a, b, c]);
+            core.redo();
+            assert_eq!(pinned_order(&mut core), want);
+            core.undo();
+        }
+        for (id, step) in [(c, LayerStep::Up), (c, LayerStep::Top), (a, LayerStep::Down), (a, LayerStep::Bottom)] {
+            let steps = core.undo.len();
+            assert!(!core.reorder_embed(id, step));
+            assert_eq!(core.undo.len(), steps);
+        }
+
+        let cases = [
+            (y, LayerStep::Up, vec![x, z, y]), (y, LayerStep::Down, vec![y, x, z]),
+            (x, LayerStep::Top, vec![y, z, x]), (z, LayerStep::Bottom, vec![z, x, y]),
+            (x, LayerStep::Up, vec![y, x, z]),
+        ];
+        for (id, step, want) in cases {
+            assert!(core.reorder_embed(id, step));
+            assert_eq!(open_order(&core), want);
+            core.undo();
+            assert_eq!(open_order(&core), vec![x, y, z]);
+            assert_eq!(order(&core.floating_embeds), vec![x, hidden, y, z]);
+        }
+        for (id, step) in [(z, LayerStep::Up), (x, LayerStep::Bottom), (hidden, LayerStep::Up), (hidden, LayerStep::Bottom)] {
+            assert!(!core.reorder_embed(id, step));
+        }
+
+        assert!(core.reorder_embed(a, LayerStep::Top));
+        assert!(core.reorder_embed(z, LayerStep::Bottom));
+        let list = core.list_embeds();
+        let places: Vec<_> = list.iter().map(|e| (e.id, e.floating, e.layer_index, e.layer_count)).collect();
+        assert_eq!(places, [
+            (y, true, 0, 3), (hidden, true, 0, 1), (x, true, 1, 3), (z, true, 2, 3),
+            (a, false, 0, 3), (c, false, 1, 3), (b, false, 2, 3),
+        ]);
+        let saved = core.save_document(&[21; 16]).unwrap();
+        let mut reopened = Core::default();
+        reopened.open_document(&saved).unwrap();
+        assert_eq!(reopened.list_embeds(), list);
     }
 }

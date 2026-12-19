@@ -6,6 +6,7 @@ use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::document::{
     DocumentStroke, DocumentTile, MAX_CUSTOM_SPACING_MM, MIN_CUSTOM_SPACING_MM,
 };
+use crate::embed::{Embed, EmbedPlace};
 use crate::erase::Eraser;
 use crate::exact::ExactView;
 #[cfg(test)]
@@ -293,6 +294,7 @@ pub(crate) const MAX_MINIMAP_LEVEL_SPAN: i128 = 50;
 
 #[derive(Default)]
 pub struct Scene {
+    pub embeds: Vec<Embed>,
     tiles: Vec<Tile>,
     last_block: Option<(i64, [BigInt; 2])>,
     /// Tiles whose meshes are not built while another source draws them; they stay
@@ -627,14 +629,50 @@ impl Scene {
         }
     }
 
+    fn pinned(&self) -> impl Iterator<Item = (&Embed, &CanvasPos, [f64; 2])> {
+        self.embeds.iter().filter_map(|embed| match &embed.place {
+            EmbedPlace::Pinned { origin, size } => Some((embed, origin, *size)),
+            EmbedPlace::Floating { .. } => None,
+        })
+    }
+
+    /// Exact screen rectangle (left, top, width, height) of every pinned embed, in draw order.
+    pub fn embed_rects<'a>(&'a self, camera: &Camera, [width, height]: [f64; 2]) -> impl Iterator<Item = (&'a Embed, [f64; 4])> + use<'a> {
+        crate::embed::pinned_rects(&self.embeds, camera, [width, height])
+    }
+
+    pub fn visible_embeds(&self, camera: &Camera, viewport: [f64; 2]) -> Vec<(&Embed, [f64; 4])> {
+        let [width, height] = viewport;
+        self.embed_rects(camera, viewport).filter(|(_, [x, y, w, h])| {
+            w.max(*h) >= 1.0 && *x < width && *y < height && x + w > 0.0 && y + h > 0.0
+        }).collect()
+    }
+
+    /// The top-most pinned embed under a screen point that is drawn at least 1 px.
+    pub fn embed_at(&self, camera: &Camera, viewport: [f64; 2], [px, py]: [f64; 2]) -> Option<u32> {
+        let hits: Vec<_> = self.visible_embeds(camera, viewport).into_iter()
+            .filter(|(_, [x, y, w, h])| px >= *x && px <= x + w && py >= *y && py <= y + h)
+            .map(|(embed, _)| embed.id).collect();
+        hits.last().copied()
+    }
+
+    fn content_origins(&self) -> impl Iterator<Item = &CanvasPos> {
+        self.tiles.iter().filter(|t| t.strokes.iter().any(|s| !s.hidden))
+            .map(|t| &t.origin).chain(self.pinned().map(|(_, origin, _)| origin))
+    }
+
     pub(crate) fn has_ink(&self) -> bool {
-        self.tiles.iter().any(|t| t.strokes.iter().any(|s| !s.hidden))
+        self.content_origins().next().is_some()
     }
 
     pub(crate) fn element_zoom_bounds_log10(&self) -> Option<(f64, f64)> {
         let mut range: Option<(f64, f64)> = None;
-        for tile in &self.tiles {
-            let Some((lo, hi)) = tile.zoom_range else { continue; };
+        let embed_range = self.pinned().map(|(_, origin, [w, h])| {
+            let level = origin.level as f64 * crate::coords::LEVEL_SCALE.log10();
+            let zoom = level + 48_f64.log10() - w.max(h).log10();
+            (zoom, zoom)
+        });
+        for (lo, hi) in self.tiles.iter().filter_map(|tile| tile.zoom_range).chain(embed_range) {
             range = Some(match range {
                 Some((cur_lo, cur_hi)) => (cur_lo.min(lo), cur_hi.max(hi)),
                 None => (lo, hi),
@@ -696,6 +734,19 @@ impl Scene {
             None => [-60_000.0, -60_000.0, 60_000.0, 60_000.0],
         };
         let max_world_width = 1000.0 * (0.10 / min_mag.clamp(0.02, 0.10));
+        for (_, origin, [w, h]) in self.pinned() {
+            if !(-1..=0).contains(&origin.level) {
+                return true;
+            }
+            let scale = cell_scale(origin.level, 0, 1.0);
+            let [x, y] = origin.relative_to(&origin_zero, 0, 1.0);
+            if x < reach_box[0] || y < reach_box[1]
+                || x + w * scale > reach_box[2] || y + h * scale > reach_box[3]
+                || w.max(h) * scale * crate::document::NORMAL_MAX_MAG < 4.0
+            {
+                return true;
+            }
+        }
         for tile in &self.tiles {
             if !tile.strokes.iter().any(|s| !s.hidden) {
                 continue;
@@ -736,12 +787,12 @@ impl Scene {
         false
     }
 
-    fn project_tile(tile: &Tile, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<(f64, [f64; 2])> {
-        if (tile.origin.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
+    fn project_origin(origin: &CanvasPos, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<(f64, [f64; 2])> {
+        if (origin.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
             return None;
         }
-        let scale = cell_scale(tile.origin.level, ref_level, ref_zoom);
-        let delta = tile.origin.relative_to(ref_origin, ref_level, ref_zoom);
+        let scale = cell_scale(origin.level, ref_level, ref_zoom);
+        let delta = origin.relative_to(ref_origin, ref_level, ref_zoom);
         if !scale.is_finite()
             || scale <= 0.0
             || scale > 1e250
@@ -755,23 +806,32 @@ impl Scene {
         Some((scale, delta))
     }
 
+    fn embed_bounds<'a>(&'a self, reference: &'a CanvasPos, level: i64, zoom: f64)
+        -> impl Iterator<Item = (u32, [f64; 4])> + 'a {
+        self.pinned().filter_map(move |(embed, origin, [w, h])| {
+            let (scale, [x, y]) = Self::project_origin(origin, reference, level, zoom)?;
+            let bounds = [x, y, x + w * scale, y + h * scale];
+            bounds.iter().all(|v| v.is_finite()).then_some((embed.id, bounds))
+        })
+    }
+
     pub(crate) fn nearest_ink_frame(&self, view_level: i64) -> Option<(CanvasPos, i64)> {
-        let tile = self
-            .tiles
-            .iter()
-            .filter(|t| t.strokes.iter().any(|s| !s.hidden))
-            .min_by_key(|t| t.origin.level.abs_diff(view_level))?;
-        Some((tile.origin.clone(), tile.origin.level))
+        let origin = self.content_origins().min_by_key(|o| o.level.abs_diff(view_level))?;
+        Some((origin.clone(), origin.level))
     }
 
     pub(crate) fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<[f64; 4]> {
         let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut found = false;
+        for (_, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
+            out = [out[0].min(l), out[1].min(t), out[2].max(r), out[3].max(b)];
+            found = true;
+        }
         for tile in &self.tiles {
             if !tile.strokes.iter().any(|s| !s.hidden) {
                 continue;
             }
-            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level, ref_zoom) else {
+            let Some((scale, delta)) = Self::project_origin(&tile.origin, ref_origin, ref_level, ref_zoom) else {
                 continue;
             };
             for stroke in &tile.strokes {
@@ -795,32 +855,13 @@ impl Scene {
     }
 
     pub(crate) fn fit_bounds(&self, camera: &Camera) -> Option<(CanvasPos, i64, [f64; 4])> {
-        let mut min_level: Option<i64> = None;
-        let mut max_level: Option<i64> = None;
-        for tile in &self.tiles {
-            if !tile.strokes.iter().any(|s| !s.hidden) {
-                continue;
-            }
-            min_level = Some(min_level.map_or(tile.origin.level, |m| m.min(tile.origin.level)));
-            max_level = Some(max_level.map_or(tile.origin.level, |m| m.max(tile.origin.level)));
-        }
-        let (min_l, max_l) = (min_level?, max_level?);
-        let target_level = if i128::from(max_l) - i128::from(min_l) <= MAX_MINIMAP_LEVEL_SPAN {
-            min_l
+        let min = self.content_origins().min_by_key(|o| o.level)?;
+        let max = self.content_origins().map(|o| o.level).max()?;
+        let (ref_origin, target_level) = if i128::from(max) - i128::from(min.level) <= MAX_MINIMAP_LEVEL_SPAN {
+            (min.clone(), min.level)
         } else {
-            self.tiles
-                .iter()
-                .filter(|t| t.strokes.iter().any(|s| !s.hidden))
-                .min_by_key(|t| t.origin.level.abs_diff(camera.view_level))?
-                .origin
-                .level
+            self.nearest_ink_frame(camera.view_level)?
         };
-        let ref_origin = self
-            .tiles
-            .iter()
-            .find(|t| t.origin.level == target_level && t.strokes.iter().any(|s| !s.hidden))?
-            .origin
-            .clone();
         self.content_bounds(&ref_origin, target_level, 1.0)
             .map(|bounds| (ref_origin, target_level, bounds))
     }
@@ -838,10 +879,42 @@ impl Scene {
         if max_points == 0 || !ew.is_finite() || !eh.is_finite() || ew <= 0.0 || eh <= 0.0 {
             return Vec::new();
         }
+        let mut outlines = Vec::new();
+        for (group, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
+            if outlines.len() >= max_points / 5 { break; }
+            if r < ex0 || b < ey0 || l > ex1 || t > ey1 { continue; }
+            let [l, r] = [l, r].map(|x| ((x - ex0) / ew) as f32);
+            let [t, b] = [t, b].map(|y| ((y - ey0) / eh) as f32);
+            if ![l, t, r, b].iter().all(|v| v.is_finite()) { continue; }
+            outlines.push(MinimapStroke {
+                points: vec![l, t, r, t, r, b, l, b, l, t],
+                color: 0xff808080,
+                is_highlighter: false,
+                width_norm: 0.005,
+                group,
+            });
+        }
+        let remaining = max_points - outlines.len() * 5;
+        if remaining > 0 {
+            let ink = self.minimap_ink(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining);
+            if outlines.is_empty() { return ink; }
+            outlines.extend(ink);
+        }
+        outlines
+    }
+
+    fn minimap_ink(
+        &self,
+        ref_origin: &CanvasPos,
+        ref_level: i64,
+        ref_zoom: f64,
+        [ex0, ey0, ew, eh]: [f64; 4],
+        max_points: usize,
+    ) -> Vec<MinimapStroke> {
         let total_strokes: usize = self
             .tiles
             .iter()
-            .filter(|tile| Self::project_tile(tile, ref_origin, ref_level, ref_zoom).is_some())
+            .filter(|tile| Self::project_origin(&tile.origin, ref_origin, ref_level, ref_zoom).is_some())
             .map(|tile| tile.strokes.iter().filter(|s| !s.hidden && !s.points.is_empty()).count())
             .sum();
         if total_strokes == 0 {
@@ -857,7 +930,7 @@ impl Scene {
             if !tile.strokes.iter().any(|s| !s.hidden) {
                 continue;
             }
-            let Some((scale, delta)) = Self::project_tile(tile, ref_origin, ref_level, ref_zoom) else {
+            let Some((scale, delta)) = Self::project_origin(&tile.origin, ref_origin, ref_level, ref_zoom) else {
                 continue;
             };
             for stroke in &tile.strokes {
@@ -1491,6 +1564,86 @@ mod tests {
         assert_eq!(scene.pick_at(&camera, VIEW, [550.0, 525.0], 8.0), None);
         let b = scene.screen_bounds(&camera, VIEW, &[(0, 0), (0, 2)]);
         assert_eq!(b, [498.0, 398.0, 602.0, 502.0]);
+    }
+
+    fn pinned_image(id: u32, origin: CanvasPos, size: [f64; 2]) -> Embed {
+        Embed {
+            id,
+            name: crate::embed::image_name("", id),
+            content: crate::embed::EmbedContent::Image { asset_id: id },
+            place: EmbedPlace::Pinned { origin, size },
+            damaged: false,
+        }
+    }
+
+    #[test]
+    fn image_alone_sets_exact_fit_and_zoom_range() {
+        for level in [0, 4, 21] {
+            let origin = CanvasPos {
+                level,
+                cell: [BigInt::from(1) << 350usize, (-10).into()],
+                offset: [0.125, 0.75],
+            };
+            let mut scene = Scene::default();
+            scene.embeds.push(pinned_image(1, origin.clone(), [48.0, 24.0]));
+            assert!(scene.has_ink());
+            assert_eq!(scene.nearest_ink_frame(0), Some((origin.clone(), level)));
+            assert_eq!(scene.content_bounds(&origin, level, 2.0), Some([0.0, 0.0, 96.0, 48.0]));
+            assert_eq!(scene.fit_bounds(&Camera::default()), Some((origin.clone(), level, [0.0, 0.0, 48.0, 24.0])));
+            let (lo, hi) = scene.element_zoom_bounds_log10().unwrap();
+            assert_eq!(lo, hi);
+            assert!((lo - level as f64 * 16.0 * std::f64::consts::LOG10_2).abs() < 1e-10);
+            let camera = Camera { pos: origin.shifted([-0.25, 0.5]), view_level: level, zoom: 2.0 };
+            let visible = scene.visible_embeds(&camera, [100.0; 2]);
+            assert_eq!(visible[0].1, [50.5, 49.0, 96.0, 48.0]);
+        }
+    }
+
+    #[test]
+    fn frame_culls_without_removing_images() {
+        let mut scene = Scene::default();
+        let origin = CanvasPos::default();
+        scene.embeds.push(pinned_image(1, origin.clone(), [0.9, 0.5]));
+        scene.embeds.push(pinned_image(2, origin.shifted([51.0, 0.0]), [10.0; 2]));
+        scene.embeds.push(pinned_image(3, origin.shifted([-51.0, 0.0]), [2.0; 2]));
+        scene.embeds.push(pinned_image(4, origin, [0.1, 1.0]));
+        let ids: Vec<_> = scene.visible_embeds(&Camera::default(), [100.0; 2])
+            .iter().map(|(embed, _)| embed.id).collect();
+        assert_eq!(ids, [3, 4]);
+        assert_eq!(scene.embeds.len(), 4);
+    }
+
+    #[test]
+    fn normal_zoom_checks_image_level_size_and_far_edge() {
+        let mut scene = Scene::default();
+        scene.embeds.push(pinned_image(1, CanvasPos::default(), [0.25, 0.1]));
+        assert!(!scene.has_ink_beyond_normal_zoom(None, 0.1));
+        for (level, x, side) in [(0, 0.0, 0.24), (0, 59999.0, 2.0), (4, 0.0, 100.0)] {
+            let origin = CanvasPos { level, ..CanvasPos::default() }.shifted([x, 0.0]);
+            scene.embeds[0] = pinned_image(1, origin, [side; 2]);
+            assert!(scene.has_ink_beyond_normal_zoom(None, 0.1));
+        }
+    }
+
+    #[test]
+    fn minimap_reserves_complete_image_outlines_before_sampling_ink() {
+        let mut scene = Scene::default();
+        let origin = CanvasPos::default();
+        let extent = [0.0, 0.0, 100.0, 100.0];
+        scene.embeds.push(pinned_image(1, origin.clone(), [50.0, 25.0]));
+        scene.embeds.push(pinned_image(2, origin.shifted([101.0, 0.0]), [10.0; 2]));
+        let outlines = scene.minimap_strokes(&origin, 0, 1.0, extent, 5);
+        assert_eq!(outlines.len(), 1);
+        assert_eq!(outlines[0].color, 0xff808080);
+        assert_eq!(outlines[0].points, [0.0, 0.0, 0.5, 0.0, 0.5, 0.25, 0.0, 0.25, 0.0, 0.0]);
+        scene.embeds.push(pinned_image(3, origin.shifted([90.0, 90.0]), [20.0; 2]));
+        scene.add(line(origin.clone(), 30.0, 2.0).styled(RED));
+        let mixed = scene.minimap_strokes(&origin, 0, 1.0, extent, 12);
+        assert_eq!(mixed.len(), 3);
+        assert_eq!(mixed[0], outlines[0]);
+        assert_eq!(mixed[1].points.len(), 10);
+        assert_eq!(mixed[2].color, RED.color);
+        assert_eq!(scene.minimap_strokes(&origin, 0, 1.0, extent, 10), mixed[..2]);
     }
 
     #[test]

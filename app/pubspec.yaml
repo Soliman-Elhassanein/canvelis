@@ -38,8 +38,11 @@ dependencies:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
   file_selector: ^1.1.0
+  super_clipboard: 0.10.0-dev.2
+  super_drag_and_drop: 0.10.0-dev.2
 
 dev_dependencies:
+  super_native_extensions: 0.10.0-dev.2
   flutter_test:
     sdk: flutter
 

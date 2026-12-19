@@ -117,6 +117,17 @@ class CanvasInput {
         (sample.timeUs - lastUp) < penQuietTime.inMicroseconds;
   }
 
+  /// Whether a press on a floating embed may act. A touch is ignored there exactly when the canvas
+  /// would ignore it for palm rejection; a pen press counts as pen contact, as on the canvas.
+  bool acceptsOffCanvas(InputSample sample) {
+    if (sample.device == InputDevice.pen) {
+      _penDetected = true;
+      return true;
+    }
+    return sample.device != InputDevice.touch ||
+        !_isTouchSuppressed(sample) && !(_penDetected && palmRejection && !fingerToPan);
+  }
+
   String gestureFor(InputSample sample) {
     if (sample.kind == InputKind.wheel) return lockZoom ? 'ignored' : 'zoom';
     if (sample.device == InputDevice.touch && _isTouchSuppressed(sample)) {
