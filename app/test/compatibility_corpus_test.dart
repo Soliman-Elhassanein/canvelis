@@ -1,3 +1,4 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -18,6 +19,22 @@ const _dir = 'test/fixtures/corpus';
 const _viewport = (1280.0, 800.0);
 final _canvasId = Uint8List.fromList(List.generate(16, (i) => 0xC0 + i));
 const _images = 'test/fixtures/embeds/clean';
+
+// glibc 2.43 changed atan2f rounding in stroke joins. Select the pre-refactor
+// baseline by the host math result before inspecting any exported bytes.
+bool _legacyAtan2f() {
+  if (!Platform.isLinux) return false;
+  final atan2f = ffi.DynamicLibrary.process()
+      .lookupFunction<ffi.Float Function(ffi.Float, ffi.Float), double Function(double, double)>('atan2f');
+  return atan2f(4, -1) == 1.815774917602539;
+}
+
+File _reference(String filename) {
+  if ((filename == 'infinite_seeded_strokes.svg' || filename == 'pages_paper_cover.pdf') && _legacyAtan2f()) {
+    return File('$_dir/glibc-legacy/$filename');
+  }
+  return File('$_dir/$filename');
+}
 
 var _pointer = 0;
 var _time = 0;
@@ -193,14 +210,14 @@ void main() {
   setUpAll(() => RustLib.init());
 
   test('write the corpus', () async {
-    Directory(_dir).createSync(recursive: true);
+    Directory('$_dir/glibc-legacy').createSync(recursive: true);
     for (final MapEntry(key: name, value: build) in _canvases.entries) {
       await build();
       final saved = await core.saveDocument(canvasId: _canvasId);
       File('$_dir/$name.cnvl').writeAsBytesSync(saved);
       await core.openDocument(bytes: saved);
       for (final MapEntry(key: extension, value: bytes) in (await _exports()).entries) {
-        File('$_dir/$name.$extension').writeAsBytesSync(bytes);
+        _reference('$name.$extension').writeAsBytesSync(bytes);
       }
     }
   }, skip: !_write);
@@ -215,7 +232,7 @@ void main() {
           reason: '$name re-saved to different bytes');
       final exports = await _exports();
       for (final extension in ['svg', 'pdf']) {
-        expect(listEquals(exports[extension], File('$_dir/$name.$extension').readAsBytesSync()), isTrue,
+        expect(listEquals(exports[extension], _reference('$name.$extension').readAsBytesSync()), isTrue,
             reason: '$name.$extension changed');
       }
       final (width, height, pixels) = await _pixels(exports['png']!);
