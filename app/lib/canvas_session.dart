@@ -184,68 +184,45 @@ class CanvasSession {
   }
 
   Future<void> _writeCurrent(Uint8List id) async {
-    final bytes = await core.saveDocument(canvasId: id);
+    final core.SaveTarget target;
     if (!platform.isLinuxCanvasFileSupported) {
-      final target = _path;
-      if (target == null) {
+      final path = _path;
+      if (path == null) {
         throw UnsupportedError('local canvas files are not supported on this platform');
       }
-      await platform.writeFile(target, bytes);
-      _lastOutcome = core.SaveStatus.saved;
-      onSaveOutcome?.call(core.SaveStatus.saved);
-      return;
-    }
-
-    final journalDir = _journalDirectory;
-    if (journalDir == null) {
-      _recordFailure(core.SaveStatus.failed, 'missing journal directory');
-    }
-
-    final handle = _handle;
-    if (handle == null) {
-      final createPath = _pendingCreatePath;
-      if (createPath == null) {
-        _recordFailure(core.SaveStatus.failed, 'no target path');
+      target = core.pathTarget(path: path);
+    } else {
+      final journalDir = _journalDirectory;
+      if (journalDir == null) {
+        _recordFailure(core.SaveStatus.failed, 'missing journal directory');
       }
-      if (_createParentDirectory) {
-        await platform.ensureParentDirectory(createPath);
-      }
-      final created = await core.canvasFileCreate(
-        path: createPath,
-        bytes: bytes,
-        journalDir: journalDir,
-      );
-      switch (created.status) {
-        case core.CreateStatus.ok:
-          _handle = created.handle!;
-          _path = created.handle!.path;
-          _pendingCreatePath = null;
-          _createParentDirectory = false;
-          _lastOutcome = core.SaveStatus.saved;
-          onSaveOutcome?.call(core.SaveStatus.saved);
-          return;
-        case core.CreateStatus.exists:
-          _recordFailure(core.SaveStatus.replaced, created.message);
-        case core.CreateStatus.unsupported:
-          _recordFailure(core.SaveStatus.unsupported, created.message);
-        case core.CreateStatus.failed:
-          _recordFailure(core.SaveStatus.failed, created.message);
+      final handle = _handle;
+      if (handle != null) {
+        target = core.saveTarget(handle: handle, journalDir: journalDir);
+      } else {
+        final path = _pendingCreatePath;
+        if (path == null) {
+          _recordFailure(core.SaveStatus.failed, 'no target path');
+        }
+        if (_createParentDirectory) {
+          await platform.ensureParentDirectory(path);
+        }
+        target = core.createTarget(path: path, journalDir: journalDir);
       }
     }
 
-    final saved = await core.canvasFileSave(
-      handle: handle,
-      bytes: bytes,
-      journalDir: journalDir,
-    );
-    if (saved.status == core.SaveStatus.saved) {
+    final saved = await core.saveCanvas(target: target, canvasId: id);
+    if (saved.status != core.SaveStatus.saved) {
+      _recordFailure(saved.status, saved.message);
+    }
+    if (platform.isLinuxCanvasFileSupported) {
       _handle = saved.handle!;
       _path = saved.handle!.path;
-      _lastOutcome = core.SaveStatus.saved;
-      onSaveOutcome?.call(core.SaveStatus.saved);
-      return;
     }
-    _recordFailure(saved.status, saved.message);
+    _pendingCreatePath = null;
+    _createParentDirectory = false;
+    _lastOutcome = saved.status;
+    onSaveOutcome?.call(saved.status);
   }
 
   Never _recordFailure(core.SaveStatus status, String? message) {

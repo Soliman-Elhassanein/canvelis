@@ -437,6 +437,7 @@ void main() {
     await tester.tap(moreBtn);
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+    expect(find.bySemanticsLabel('Add image'), findsOneWidget);
     final sw = find.byKey(const ValueKey('floating-palette-switch'));
     expect(sw, findsOneWidget);
     expect(tester.widget<SwitchListTile>(sw).value, isTrue);

@@ -1199,15 +1199,120 @@ mod fallback {
 #[cfg(not(target_os = "linux"))]
 pub use fallback::{create, move_noreplace_path, open, recover, rename, rename_path, save};
 
+pub(crate) fn save_path(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::Write;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(&tmp) {
+        Err(err)
+            if err.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&tmp)?.is_file() =>
+        {
+            tmp.push(format!(".{}", std::process::id()));
+            options.open(&tmp)?
+        }
+        result => result?,
+    };
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::linux::{create_inner, recover_inner, save_inner, Caps, SavePoint};
     use super::*;
     use std::collections::BTreeMap;
     use std::fs;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::api::{save_canvas, SaveStatus, SaveTarget};
+
+    #[test]
+    fn path_save_creates_parents_and_replaces_only_after_writing_the_temp() {
+        let sb = Sandbox::new("path");
+        let file = sb.folder.join("missing/nested/work.cnvl");
+        let tmp = file.with_extension("cnvl.tmp");
+        let target = || SaveTarget::Path { path: file.display().to_string() };
+        let first = save_canvas(target(), vec![1; 16]);
+        assert_eq!(first.status, SaveStatus::Saved);
+        assert!(first.handle.is_none());
+        let original = fs::read(&file).unwrap();
+        assert_eq!(crate::document::parse(&original).unwrap().canvas_id, vec![1; 16]);
+        assert!(!tmp.exists());
+
+        symlink(&file, &tmp).unwrap();
+        assert_eq!(save_canvas(target(), vec![2; 16]).status, SaveStatus::Failed);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        fs::remove_file(&tmp).unwrap();
+        let old = fs::File::open(&file).unwrap();
+        assert_eq!(save_canvas(target(), vec![2; 16]).status, SaveStatus::Saved);
+        assert_ne!(old.metadata().unwrap().ino(), file.metadata().unwrap().ino());
+        assert_eq!(crate::document::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![2; 16]);
+        assert!(!tmp.exists());
+
+        fs::write(&tmp, b"interrupted").unwrap();
+        assert_eq!(save_canvas(target(), vec![3; 16]).status, SaveStatus::Saved);
+        assert_eq!(crate::document::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![3; 16]);
+        assert_eq!(fs::read(&tmp).unwrap(), b"interrupted");
+        assert_eq!(snapshot(file.parent().unwrap()).len(), 2);
+
+        let directory = sb.folder.join("missing");
+        let invalid = SaveTarget::Path { path: directory.display().to_string() };
+        assert_eq!(save_canvas(invalid, vec![4; 16]).status, SaveStatus::Failed);
+        assert!(directory.is_dir());
+        assert!(!sb.folder.join("missing.tmp").exists());
+    }
+
+    #[test]
+    fn canvas_create_and_save_require_the_journal_and_reject_stale_handles() {
+        let sb = Sandbox::new("save-canvas");
+        let file = sb.folder.join("work.cnvl");
+        let journal_dir = sb.journal.display().to_string();
+        let create = || SaveTarget::Create {
+            path: file.display().to_string(),
+            journal_dir: journal_dir.clone(),
+        };
+        let first = save_canvas(create(), vec![1; 16]);
+        assert_eq!(first.status, SaveStatus::Saved);
+        let handle = first.handle.unwrap();
+        let target = || SaveTarget::Save { handle: handle.clone(), journal_dir: journal_dir.clone() };
+        let original = fs::read(&file).unwrap();
+        assert_eq!(save_canvas(create(), vec![2; 16]).status, SaveStatus::Replaced);
+        fs::remove_dir(&sb.journal).unwrap();
+        fs::write(&sb.journal, b"blocked").unwrap();
+        assert_eq!(save_canvas(target(), vec![2; 16]).status, SaveStatus::Failed);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        fs::remove_file(&sb.journal).unwrap();
+
+        let second = save_canvas(target(), vec![2; 16]);
+        assert_eq!(second.status, SaveStatus::Saved);
+        assert_ne!(second.handle.unwrap(), handle);
+        assert_eq!(save_canvas(target(), vec![3; 16]).status, SaveStatus::Replaced);
+        assert_eq!(crate::document::parse(&fs::read(file).unwrap()).unwrap().canvas_id, vec![2; 16]);
+        assert!(snapshot(&sb.journal).is_empty());
+    }
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
 

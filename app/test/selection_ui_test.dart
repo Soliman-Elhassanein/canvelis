@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
@@ -70,6 +72,28 @@ void main() {
 
   const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
   const desktop = Size(1440, 900);
+
+  testWidgets('a selected image has no rotate target and Pen switches tools to write on it',
+      (tester) => onLinux(() async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, desktop, settings);
+    final png = await tester.runAsync(() => File('test/fixtures/embeds/clean/opaque.png').readAsBytes());
+    final ticket = core.beginAddImages();
+    final intake = await tester.runAsync(() => core.intakeBytes(bytes: png!, budgetLeft: core.addBudget(ticket: ticket)));
+    final outcome = core.addImages(ticket: ticket, items: [intake!.item!]);
+    await tester.tap(find.byTooltip('Select'));
+    core.selectEmbeds(ids: outcome.added);
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    expect(find.bySemanticsLabel('Rotate selection'), findsNothing);
+    expect(find.bySemanticsLabel('Move selection'), findsOneWidget);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.byType(DrawingStylePopover), findsNothing);
+    expect(core.selectionCount(), 0);
+    expect(bar, findsNothing);
+    semantics.dispose();
+  }));
 
   testWidgets('Select button chooses lasso or rectangle and remembers it', (tester) => onLinux(() async {
     final semantics = tester.ensureSemantics();

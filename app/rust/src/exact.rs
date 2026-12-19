@@ -60,6 +60,12 @@ impl ExactView {
         }
     }
 
+    pub(crate) fn screen_origin(&self) -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            scaled_integer(&self.base[axis], self.px_exponent) * self.zoom + self.center[axis]
+        })
+    }
+
     fn point(&self, x: f32, y: f32) -> Pos {
         [&self.base[0] + exact_f32(x, self.local_shift), &self.base[1] + exact_f32(y, self.local_shift)]
     }

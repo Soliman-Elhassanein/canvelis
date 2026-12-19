@@ -2,8 +2,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use num_bigint::BigInt;
+use sha2::{Digest, Sha256};
 
 use crate::api::{CoverSpecOut, PaperPattern, PaperSpecOut, SpaceKind};
+use crate::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
 use crate::coords::{Camera, CanvasPos, LEVEL_SCALE};
 use crate::stroke::{BrushKind, Point, StrokeStyle};
 
@@ -32,7 +34,7 @@ const MAGIC: [u8; 4] = *b"CNVL";
 /// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets;
 /// version 5 stores each stroke's drawn zoom.
 /// Version 1 strokes open as the default pen, each in its own group.
-pub(crate) const FORMAT_VERSION: u16 = 5;
+pub(crate) const FORMAT_VERSION: u16 = 6;
 pub(crate) const NORMAL_MIN_MAG: f64 = 0.10;
 pub(crate) const NORMAL_MAX_MAG: f64 = 16.0;
 pub(crate) const PX_PER_MM: f64 = 96.0 / 25.4;
@@ -71,7 +73,16 @@ pub(crate) struct ImageAsset {
     pub(crate) mime: ImageMime,
     pub(crate) width_px: u32,
     pub(crate) height_px: u32,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) sha256: [u8; 32],
+}
+
+pub(crate) fn match_asset<'a>(
+    assets: &'a [ImageAsset],
+    bytes: &[u8],
+) -> ([u8; 32], Option<&'a ImageAsset>) {
+    let sha256 = Sha256::digest(bytes).into();
+    (sha256, assets.iter().find(|asset| asset.sha256 == sha256))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +158,7 @@ impl CoverKind {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DocumentPage {
+    pub(crate) embeds: Vec<Embed>,
     pub(crate) id: u64,
     pub(crate) width_mm: f64,
     pub(crate) height_mm: f64,
@@ -156,6 +168,8 @@ pub(crate) struct DocumentPage {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DocumentMeta {
+    pub(crate) embeds: Vec<Embed>,
+    pub(crate) floating_embeds: Vec<Embed>,
     pub(crate) space_kind: SpaceKind,
     pub(crate) infinite_zoom: bool,
     pub(crate) default_paper: PaperSpecOut,
@@ -167,8 +181,67 @@ pub(crate) struct DocumentMeta {
 }
 
 impl DocumentMeta {
+    pub(crate) fn all_embeds(&self) -> impl Iterator<Item = &Embed> {
+        self.embeds.iter().chain(self.pages.iter().flat_map(|p| &p.embeds)).chain(&self.floating_embeds)
+    }
+
+    fn validate_embeds(&self) -> Result<(), String> {
+        if (self.space_kind == SpaceKind::Pages && !self.embeds.is_empty())
+            || (self.space_kind == SpaceKind::Infinite && !self.pages.is_empty())
+        {
+            return Err("Invalid embed scene".into());
+        }
+        let mut paper = HashSet::new();
+        paper.extend(self.default_paper.image_asset_id);
+        paper.extend(self.pages.iter().filter_map(|p| p.paper.image_asset_id));
+        if let CoverKind::Image { asset_id } = self.cover {
+            paper.insert(asset_id);
+        }
+        let mut ids = HashSet::new();
+        let mut images = HashSet::new();
+        for (floating, list) in std::iter::once((false, &self.embeds))
+            .chain(self.pages.iter().map(|p| (false, &p.embeds)))
+            .chain(std::iter::once((true, &self.floating_embeds)))
+        {
+            for e in list {
+                let EmbedContent::Image { asset_id } = e.content;
+                let valid = match &e.place {
+                    EmbedPlace::Pinned { origin, size } => !floating && valid_size(*size)
+                        && (-MAX_LEVEL..=MAX_LEVEL).contains(&origin.level)
+                        && origin.offset.iter().all(|x| x.is_finite()),
+                    EmbedPlace::Floating { rect, .. } => floating && rect[0].is_finite()
+                        && rect[1].is_finite() && valid_size([rect[2], rect[3]]),
+                };
+                if !valid || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
+                    || asset_id == 0 || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
+                {
+                    return Err("Invalid embed".into());
+                }
+                images.insert(asset_id);
+            }
+        }
+        let mut count = 0;
+        let mut paper_left = MAX_TOTAL_ASSET_BYTES;
+        let mut embed_left = MAX_EMBED_BYTES;
+        for a in &self.assets {
+            let len = a.bytes.len();
+            if images.contains(&a.id) {
+                embed_left = embed_left.checked_sub(len).ok_or("Embed images exceed limit")?;
+            }
+            if !images.contains(&a.id) || paper.contains(&a.id) {
+                count += 1;
+                if count > MAX_IMAGE_ASSETS || len > MAX_IMAGE_ASSET_BYTES {
+                    return Err("Paper image limit exceeded".into());
+                }
+                paper_left = paper_left.checked_sub(len).ok_or("Paper images exceed limit")?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn infinite_default() -> Self {
         Self {
+            embeds: vec![], floating_embeds: vec![],
             space_kind: SpaceKind::Infinite,
             infinite_zoom: true,
             default_paper: PaperSpecOut::default(),
@@ -247,8 +320,8 @@ pub(crate) fn validate_image_params(
     height_px: u32,
     mime: ImageMime,
 ) -> Result<(), String> {
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_ASSET_BYTES {
-        return Err(format!("Images must be under {} MiB", MAX_IMAGE_ASSET_BYTES / (1024 * 1024)));
+    if bytes.is_empty() || bytes.len() > MAX_EMBED_BYTES {
+        return Err(format!("Images must be at most {} MiB", MAX_EMBED_BYTES / (1024 * 1024)));
     }
     if width_px == 0 || height_px == 0 || width_px > MAX_IMAGE_DIM_PX || height_px > MAX_IMAGE_DIM_PX {
         return Err("Image dimensions are out of range".to_string());
@@ -355,6 +428,33 @@ struct Writer {
 }
 
 impl Writer {
+    fn embeds(&mut self, list: &[Embed]) {
+        self.u32(list.len() as u32);
+        for e in list {
+            self.u32(e.id);
+            let EmbedContent::Image { asset_id } = e.content;
+            self.u8(0);
+            self.u16(e.name.len() as u16);
+            self.bytes.extend_from_slice(e.name.as_bytes());
+            self.u32(asset_id);
+            match &e.place {
+                EmbedPlace::Pinned { origin, size } => {
+                    self.pos(origin);
+                    self.f64(size[0]);
+                    self.f64(size[1]);
+                }
+                EmbedPlace::Floating { rect, state } => {
+                    for v in rect { self.f64(*v); }
+                    self.u8(match state {
+                        FloatingState::Open => 0,
+                        FloatingState::Minimized => 1,
+                        FloatingState::Closed => 2,
+                    });
+                }
+            }
+        }
+    }
+
     fn u8(&mut self, value: u8) {
         self.bytes.push(value);
     }
@@ -473,6 +573,36 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    fn embeds(&mut self, floating: bool, left: &mut usize, assets: &HashSet<u32>) -> Result<Vec<Embed>, String> {
+        let count = self.u32()? as usize;
+        *left = left.checked_sub(count).ok_or("Too many embeds")?;
+        let mut list = Vec::with_capacity(count);
+        for _ in 0..count {
+            let id = self.u32()?;
+            if self.u8()? != 0 { return Err("Unknown embed type".into()); }
+            let len = self.u16()? as usize;
+            if len > MAX_NAME_BYTES { return Err("Embed name too long".into()); }
+            let name = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid embed name")?.to_owned();
+            let asset_id = self.u32()?;
+            let place = if floating {
+                let rect = [self.f64()?, self.f64()?, self.f64()?, self.f64()?];
+                let state = match self.u8()? {
+                    0 => FloatingState::Open,
+                    1 => FloatingState::Minimized,
+                    2 => FloatingState::Closed,
+                    _ => return Err("Unknown floating state".into()),
+                };
+                EmbedPlace::Floating { rect, state }
+            } else {
+                EmbedPlace::Pinned { origin: self.pos()?, size: [self.f64()?, self.f64()?] }
+            };
+            list.push(Embed {
+                id, name, place, content: EmbedContent::Image { asset_id }, damaged: !assets.contains(&asset_id),
+            });
+        }
+        Ok(list)
+    }
+
     fn take(&mut self, count: usize) -> Result<&[u8], String> {
         let rest = self.bytes.get(..count).ok_or_else(|| "the file ends early".to_string())?;
         self.bytes = &self.bytes[count..];
@@ -654,7 +784,8 @@ pub(crate) fn serialize(
     if bookmarks.len() > MAX_BOOKMARKS {
         return Err(format!("too many bookmarks ({})", bookmarks.len()));
     }
-    if meta.assets.len() > MAX_IMAGE_ASSETS {
+    meta.validate_embeds()?;
+    if meta.assets.len() > MAX_IMAGE_ASSETS + MAX_EMBEDS {
         return Err(format!("too many images ({})", meta.assets.len()));
     }
     validate_page_dims(meta.page_width_mm, meta.page_height_mm)?;
@@ -667,7 +798,7 @@ pub(crate) fn serialize(
         validate_image_params(&asset.bytes, asset.width_px, asset.height_px, asset.mime)?;
         total_asset_bytes = total_asset_bytes
             .checked_add(asset.bytes.len())
-            .filter(|t| *t <= MAX_TOTAL_ASSET_BYTES)
+            .filter(|t| *t <= MAX_TOTAL_ASSET_BYTES + MAX_EMBED_BYTES)
             .ok_or_else(|| "total embedded image size is too large".to_string())?;
     }
     validate_paper(&meta.default_paper, meta.space_kind, &asset_ids)?;
@@ -689,7 +820,10 @@ pub(crate) fn serialize(
         }
     }
 
-    let mut writer = Writer { bytes: Vec::new() };
+    let strokes = tiles.iter().chain(meta.pages.iter().flat_map(|p| &p.tiles))
+        .map(|tile| tile.strokes.len()).sum::<usize>();
+    let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
+    let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(FORMAT_VERSION);
     writer.bytes.extend_from_slice(canvas_id);
@@ -742,6 +876,11 @@ pub(crate) fn serialize(
             writer.tiles(&page.tiles, FORMAT_VERSION)?;
         }
     }
+    writer.embeds(&meta.embeds);
+    for page in &meta.pages {
+        writer.embeds(&page.embeds);
+    }
+    writer.embeds(&meta.floating_embeds);
     Ok(writer.bytes)
 }
 
@@ -799,7 +938,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         }
     }
 
-    let meta = if version >= 4 {
+    let mut meta = if version >= 4 {
         let space_kind = match reader.u8()? {
             0 => SpaceKind::Infinite,
             1 => SpaceKind::Pages,
@@ -831,7 +970,12 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         };
 
         let asset_count = reader.u32()? as usize;
-        if asset_count > MAX_IMAGE_ASSETS {
+        let (count_limit, size_limit, total_limit) = if version >= 6 {
+            (MAX_IMAGE_ASSETS + MAX_EMBEDS, MAX_EMBED_BYTES, MAX_TOTAL_ASSET_BYTES + MAX_EMBED_BYTES)
+        } else {
+            (MAX_IMAGE_ASSETS, MAX_IMAGE_ASSET_BYTES, MAX_TOTAL_ASSET_BYTES)
+        };
+        if asset_count > count_limit {
             return Err(format!("too many images ({asset_count})"));
         }
         let mut assets = Vec::with_capacity(asset_count);
@@ -850,16 +994,18 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             let width_px = reader.u32()?;
             let height_px = reader.u32()?;
             let byte_len = reader.u32()? as usize;
-            if byte_len == 0 || byte_len > MAX_IMAGE_ASSET_BYTES {
+            if byte_len == 0 || byte_len > size_limit {
                 return Err("image asset size is out of range".to_string());
             }
             total_asset_bytes = total_asset_bytes
                 .checked_add(byte_len)
-                .filter(|t| *t <= MAX_TOTAL_ASSET_BYTES)
+                .filter(|t| *t <= total_limit)
                 .ok_or_else(|| "total embedded image size is too large".to_string())?;
-            let bytes = reader.take(byte_len)?.to_vec();
-            validate_image_params(&bytes, width_px, height_px, mime)?;
-            assets.push(ImageAsset { id, mime, width_px, height_px, bytes });
+            let data = reader.take(byte_len)?;
+            validate_image_params(data, width_px, height_px, mime)?;
+            let (sha256, existing) = match_asset(&assets, data);
+            let bytes = existing.map_or_else(|| Arc::from(data), |asset| Arc::clone(&asset.bytes));
+            assets.push(ImageAsset { id, mime, width_px, height_px, bytes, sha256 });
         }
         validate_paper(&default_paper, space_kind, &asset_ids)?;
 
@@ -884,9 +1030,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
                 validate_page_dims(width_mm, height_mm)?;
                 let paper = reader.paper(SpaceKind::Pages, &asset_ids)?;
                 let page_tiles = reader.tiles(version, &mut next_group)?;
-                pages.push(DocumentPage { id, width_mm, height_mm, paper, tiles: page_tiles });
+                pages.push(DocumentPage { embeds: vec![], id, width_mm, height_mm, paper, tiles: page_tiles });
             }
             DocumentMeta {
+                embeds: vec![], floating_embeds: vec![],
                 space_kind,
                 infinite_zoom,
                 default_paper,
@@ -898,6 +1045,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             }
         } else {
             DocumentMeta {
+                embeds: vec![], floating_embeds: vec![],
                 space_kind,
                 infinite_zoom,
                 default_paper,
@@ -912,6 +1060,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         DocumentMeta::infinite_default()
     };
 
+    if version >= 6 {
+        let mut left = MAX_EMBEDS;
+        let assets = meta.assets.iter().map(|a| a.id).collect();
+        meta.embeds = reader.embeds(false, &mut left, &assets)?;
+        for page in &mut meta.pages {
+            page.embeds = reader.embeds(false, &mut left, &assets)?;
+        }
+        meta.floating_embeds = reader.embeds(true, &mut left, &assets)?;
+        meta.validate_embeds()?;
+    }
     if !reader.bytes.is_empty() {
         return Err(format!("{} unexpected bytes at the end", reader.bytes.len()));
     }
@@ -946,6 +1104,11 @@ mod tests {
         (tiles, Camera::default())
     }
 
+    fn sample_asset(id: u32, mime: ImageMime, width_px: u32, height_px: u32, bytes: Vec<u8>) -> ImageAsset {
+        let sha256 = Sha256::digest(&bytes).into();
+        ImageAsset { id, mime, width_px, height_px, bytes: bytes.into(), sha256 }
+    }
+
     fn tiny_png() -> Vec<u8> {
         vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]
     }
@@ -957,8 +1120,8 @@ mod tests {
     fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {
         let (tiles, camera) = sample();
         let assets = vec![
-            ImageAsset { id: 1, mime: ImageMime::Png, width_px: 120, height_px: 160, bytes: tiny_png() },
-            ImageAsset { id: 2, mime: ImageMime::Jpeg, width_px: 200, height_px: 150, bytes: tiny_jpeg() },
+            sample_asset(1, ImageMime::Png, 120, 160, tiny_png()),
+            sample_asset(2, ImageMime::Jpeg, 200, 150, tiny_jpeg()),
         ];
         let custom_pattern = PaperSpecOut {
             pattern: PaperPattern::CustomPattern,
@@ -977,6 +1140,7 @@ mod tests {
             ..PaperSpecOut::default()
         };
         let meta = DocumentMeta {
+            embeds: vec![], floating_embeds: vec![],
             space_kind: SpaceKind::Pages,
             infinite_zoom: false,
             default_paper: custom_pattern.clone(),
@@ -986,6 +1150,7 @@ mod tests {
             assets,
             pages: vec![
                 DocumentPage {
+                    embeds: vec![],
                     id: 10,
                     width_mm: 210.0,
                     height_mm: 297.0,
@@ -993,6 +1158,7 @@ mod tests {
                     tiles: tiles.clone(),
                 },
                 DocumentPage {
+                    embeds: vec![],
                     id: 25,
                     width_mm: 210.0,
                     height_mm: 297.0,
@@ -1477,30 +1643,42 @@ mod tests {
     }
 
     #[test]
+    fn parsing_equal_images_shares_bytes_and_preserves_both_ids() {
+        let (camera, bookmarks, mut meta) = v4_pages_sample();
+        meta.assets[1] = ImageAsset { id: 2, ..meta.assets[0].clone() };
+        let saved = serialize(&[], &camera, &[8; ID_BYTES], &bookmarks, &meta).unwrap();
+        let assets = parse(&saved).unwrap().meta.assets;
+        assert_eq!(assets, meta.assets);
+        assert!(Arc::ptr_eq(&assets[0].bytes, &assets[1].bytes));
+    }
+
+    #[test]
     fn v4_rejects_malicious_assets_dimensions_and_dangling_references() {
         let (camera, bookmarks, base_meta) = v4_pages_sample();
         let id = [8_u8; 16];
 
         let mut bad_png = base_meta.clone();
-        bad_png.assets[0].bytes = b"not-a-png".to_vec();
+        bad_png.assets[0].bytes = Arc::from(&b"not-a-png"[..]);
         assert!(serialize(&[], &camera, &id, &bookmarks, &bad_png).is_err());
 
         let mut oversized = base_meta.clone();
-        oversized.assets[0].bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        oversized.assets[0].bytes.resize(MAX_IMAGE_ASSET_BYTES + 1, 0);
+        let mut bytes = tiny_png();
+        bytes.resize(MAX_IMAGE_ASSET_BYTES + 1, 0);
+        oversized.assets[0].bytes = bytes.into();
         assert!(serialize(&[], &camera, &id, &bookmarks, &oversized).is_err());
 
         let mut too_many_assets = base_meta.clone();
         too_many_assets.assets = (1..=(MAX_IMAGE_ASSETS as u32 + 1))
-            .map(|aid| ImageAsset { id: aid, mime: ImageMime::Png, width_px: 10, height_px: 10, bytes: tiny_png() })
+            .map(|aid| sample_asset(aid, ImageMime::Png, 10, 10, tiny_png()))
             .collect();
         assert!(serialize(&[], &camera, &id, &bookmarks, &too_many_assets).is_err());
 
         let mut total_overflow = base_meta.clone();
         let mut four_mb = tiny_png();
         four_mb.resize(MAX_IMAGE_ASSET_BYTES, 0);
+        let large = sample_asset(1, ImageMime::Png, 100, 100, four_mb);
         total_overflow.assets = (1..=9_u32)
-            .map(|aid| ImageAsset { id: aid, mime: ImageMime::Png, width_px: 100, height_px: 100, bytes: four_mb.clone() })
+            .map(|id| ImageAsset { id, ..large.clone() })
             .collect();
         assert!(serialize(&[], &camera, &id, &bookmarks, &total_overflow).is_err());
 
@@ -1511,7 +1689,7 @@ mod tests {
         let mut img_on_infinite = DocumentMeta::infinite_default();
         img_on_infinite.default_paper.pattern = PaperPattern::CustomImage;
         img_on_infinite.default_paper.image_asset_id = Some(1);
-        img_on_infinite.assets = vec![ImageAsset { id: 1, mime: ImageMime::Png, width_px: 10, height_px: 10, bytes: tiny_png() }];
+        img_on_infinite.assets = vec![sample_asset(1, ImageMime::Png, 10, 10, tiny_png())];
         assert!(serialize(&[], &camera, &id, &[], &img_on_infinite).is_err());
 
         for bad_w in [49.9, 2000.1, f64::NAN, f64::INFINITY] {
@@ -1559,5 +1737,165 @@ mod tests {
         v4_writer.u32(0);
         let parsed_v4 = parse(&v4_writer.bytes).unwrap();
         assert_eq!(parsed_v4.tiles[0].strokes[0].drawn_zoom, 0.0);
+    }
+
+    fn pinned(id: u32, asset_id: u32, level: i64) -> Embed {
+        let origin = CanvasPos { level, ..CanvasPos::default() }.shifted([-23.5, 17.25]);
+        Embed {
+            id, name: format!("Image {id}"), content: EmbedContent::Image { asset_id },
+            place: EmbedPlace::Pinned { origin, size: [3.125, 9.5] }, damaged: false,
+        }
+    }
+
+    fn encoded(meta: &DocumentMeta) -> Result<Vec<u8>, String> {
+        serialize(&[], &Camera::default(), &[4; ID_BYTES], &[], meta)
+    }
+
+    #[test]
+    fn format_six_preserves_places_order_and_missing_images() {
+        for mut meta in [DocumentMeta::infinite_default(), v4_pages_sample().2] {
+            meta.assets.push(sample_asset(3, ImageMime::Png, 10, 10, tiny_png()));
+            meta.assets.push(sample_asset(4, ImageMime::Jpeg, 10, 10, tiny_jpeg()));
+            let list = if meta.pages.is_empty() { &mut meta.embeds } else { &mut meta.pages[1].embeds };
+            list.extend([pinned(1, 3, 0), pinned(2, 3, 4), pinned(3, 3, 21), pinned(4, 99, 0)]);
+            list[3].damaged = true;
+            for (id, state) in [(5, FloatingState::Open), (6, FloatingState::Minimized), (7, FloatingState::Closed)] {
+                let mut e = pinned(id, if id == 7 { 4 } else { 3 }, 0);
+                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], state };
+                meta.floating_embeds.push(e);
+            }
+            let bytes = encoded(&meta).unwrap();
+            assert_eq!(bytes[4], 6);
+            assert!(matches!(crate::api::inspect_canvas_bytes(bytes.clone()), crate::api::FileClass::Readable));
+            let copy = replace_canvas_id(&bytes, &[7; ID_BYTES]).unwrap();
+            assert_eq!(&copy[22..], &bytes[22..]);
+            let loaded = parse(&copy).unwrap().meta;
+            assert!(loaded.all_embeds().eq(meta.all_embeds()));
+            assert_eq!(loaded.assets, meta.assets);
+            assert_eq!(encoded(&loaded).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn old_formats_have_no_embeds_and_keep_old_asset_limits() {
+        let camera = Camera::default();
+        let id = [0; ID_BYTES];
+        let mut legacy = encoded(&DocumentMeta::infinite_default()).unwrap();
+        legacy.truncate(legacy.len() - 8);
+        legacy[4] = 4;
+        let mut five = legacy.clone();
+        five[4] = 5;
+        for bytes in [version_one(&[], &camera, &id), version_two(&[], &camera, &id),
+            version_three(&[], &camera, &id, &[]), legacy, five.clone()]
+        {
+            assert_eq!(parse(&bytes).unwrap().meta.all_embeds().count(), 0);
+        }
+        let offset = five.len() - 4;
+        five[offset..].copy_from_slice(&65_u32.to_le_bytes());
+        assert!(parse(&five).unwrap_err().contains("too many images"));
+        five[4] = 7;
+        assert_eq!(classify(&five), DocumentClass::NewerVersion);
+    }
+
+    #[test]
+    fn format_six_checks_counts_and_lengths_before_reading_payloads() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut bytes = encoded(&meta).unwrap();
+        let count = bytes.len() - 12;
+        bytes[count..count + 4].copy_from_slice(&265_u32.to_le_bytes());
+        assert!(parse(&bytes).unwrap_err().contains("too many images"));
+        bytes[count..count + 4].fill(0);
+        bytes[count + 4..count + 8].copy_from_slice(&201_u32.to_le_bytes());
+        assert!(parse(&bytes).unwrap_err().contains("Too many embeds"));
+        meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
+        let mut bytes = encoded(&meta).unwrap();
+        let length = count + 4 + 13;
+        for n in [1024, MAX_EMBED_BYTES as u32 + 1, u32::MAX] {
+            bytes[length..length + 4].copy_from_slice(&n.to_le_bytes());
+            assert!(parse(&bytes).is_err());
+        }
+        meta.embeds = (1..=201).map(|id| pinned(id, 1, 0)).collect();
+        assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
+    fn format_six_allows_both_asset_classes_at_capacity() {
+        let mut meta = DocumentMeta::infinite_default();
+        for id in 1..=264 {
+            let mut png = tiny_png();
+            png.extend_from_slice(&u32::to_le_bytes(id));
+            meta.assets.push(sample_asset(id, ImageMime::Png, 1, 1, png));
+            if id > 64 { meta.embeds.push(pinned(id, id, 0)); }
+        }
+        let mut bytes = encoded(&meta).unwrap();
+        assert_eq!(parse(&bytes).unwrap().meta.assets.len(), 264);
+        let mut section = Writer { bytes: vec![] };
+        section.embeds(&meta.embeds);
+        let start = bytes.len() - section.bytes.len() - 4;
+        bytes.truncate(start);
+        bytes.extend_from_slice(&[0; 8]);
+        assert!(parse(&bytes).is_err());
+        meta.embeds.pop();
+        assert!(encoded(&meta).is_err());
+    }
+
+    fn padded_image(id: u32, len: usize) -> ImageAsset {
+        let mut bytes = tiny_png();
+        bytes.resize(len, 0);
+        sample_asset(id, ImageMime::Png, 1, 1, bytes)
+    }
+
+    #[test]
+    fn shared_images_must_fit_both_classes() {
+        let mut meta = v4_pages_sample().2;
+        meta.assets.push(padded_image(3, MAX_IMAGE_ASSET_BYTES + 1));
+        meta.pages[0].embeds.push(pinned(1, 3, 0));
+        let mut bytes = encoded(&meta).unwrap();
+        assert!(parse(&bytes).is_ok());
+        meta.cover = CoverKind::Image { asset_id: 3 };
+        assert!(encoded(&meta).is_err());
+        let mut suffix = Writer { bytes: vec![] };
+        suffix.cover(CoverKind::Image { asset_id: 1 });
+        suffix.u32(2);
+        suffix.u64(meta.pages[0].id);
+        let offset = bytes.windows(suffix.bytes.len()).rposition(|w| w == suffix.bytes).unwrap();
+        bytes[offset + 1..offset + 5].copy_from_slice(&3_u32.to_le_bytes());
+        assert!(parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn format_six_checks_inclusive_byte_totals_on_save_and_open() {
+        let mut meta = DocumentMeta::infinite_default();
+        let full = padded_image(1, MAX_IMAGE_ASSET_BYTES);
+        meta.assets = (1..=33).map(|id| ImageAsset { id, ..full.clone() }).collect();
+        meta.embeds = (9..=33).map(|id| pinned(id, id, 0)).collect();
+        let mut bytes = encoded(&meta).unwrap();
+        assert!(parse(&bytes).is_ok());
+        let count = encoded(&DocumentMeta::infinite_default()).unwrap().len() - 12;
+        let last_len = count + 4 + 32 * (17 + MAX_IMAGE_ASSET_BYTES) + 13;
+        bytes[last_len..last_len + 4].copy_from_slice(&(MAX_IMAGE_ASSET_BYTES as u32 + 1).to_le_bytes());
+        assert!(parse(&bytes).unwrap_err().contains("total embedded image size"));
+        let first_len = count + 4 + 13;
+        bytes[first_len..first_len + 4].copy_from_slice(&(MAX_IMAGE_ASSET_BYTES as u32 - 1).to_le_bytes());
+        bytes.remove(first_len + 3 + MAX_IMAGE_ASSET_BYTES);
+        bytes.insert(last_len + 3 + MAX_IMAGE_ASSET_BYTES, 0);
+        assert!(parse(&bytes).unwrap_err().contains("Embed images exceed limit"));
+        drop(bytes);
+        meta.assets[32] = padded_image(33, MAX_IMAGE_ASSET_BYTES + 1);
+        meta.assets[0] = padded_image(1, MAX_IMAGE_ASSET_BYTES - 1);
+        assert!(encoded(&meta).is_err());
+        meta.assets[0] = full;
+        meta.assets.truncate(8);
+        meta.embeds.clear();
+        meta.assets[7] = padded_image(8, MAX_IMAGE_ASSET_BYTES - tiny_png().len() + 1);
+        meta.assets.push(sample_asset(9, ImageMime::Png, 1, 1, tiny_png()));
+        assert!(encoded(&meta).is_err());
+        meta.embeds.push(pinned(1, 9, 0));
+        let mut bytes = encoded(&meta).unwrap();
+        let mut section = Writer { bytes: vec![] };
+        section.embeds(&meta.embeds);
+        bytes.truncate(bytes.len() - section.bytes.len() - 4);
+        bytes.extend_from_slice(&[0; 8]);
+        assert!(parse(&bytes).unwrap_err().contains("Paper images exceed limit"));
     }
 }

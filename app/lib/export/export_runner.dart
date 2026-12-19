@@ -9,6 +9,7 @@ import 'package:flutter/material.dart' show Colors;
 
 import '../canvas.dart';
 import '../local_store.dart';
+import '../screens/image_import.dart';
 import '../screens/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
@@ -141,7 +142,7 @@ class CanvasExport {
   final HighlighterOverlap overlap;
 
   /// The screen image of an infinite canvas, painted from the frame on screen.
-  final Future<Uint8List> Function() screenPng;
+  final Future<Uint8List> Function()? screenPng;
   final int pixelCap;
 
   Future<ExportSummary> summary(ExportChoice choice) async {
@@ -156,13 +157,15 @@ class CanvasExport {
     return ExportSummary(
       hasInk: survey.hasInk,
       deepInk: survey.deepInkCount,
+      hasDeepEmbed: survey.hasDeepEmbed,
+      floatingLeftOut: survey.floatingLeftOut,
       pngSize: (survey.pngWidth, survey.pngHeight),
       pngLimited: survey.pngLimited,
     );
   }
 
   Future<Uint8List> bytes(ExportChoice choice) => switch (choice.format) {
-    ExportFormat.png when !pages && choice.range == ExportRange.screen => screenPng(),
+    ExportFormat.png when !pages && choice.range == ExportRange.screen && screenPng != null => screenPng!(),
     ExportFormat.png => _png(choice),
     ExportFormat.pdf => _pdf(choice),
     ExportFormat.svg => _svg(choice),
@@ -230,7 +233,8 @@ Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
         components: jpegComponents(image.bytes)!);
       continue;
     }
-    final decoded = await _decode(image.bytes);
+    final decoded = await decodeUiImage(image.bytes);
+    if (decoded == null) continue;
     try {
       final data = await decoded.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
       if (data == null) continue;
@@ -243,15 +247,6 @@ Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
   return out;
 }
 
-Future<ui.Image> _decode(Uint8List bytes) async {
-  final codec = await ui.instantiateImageCodec(bytes);
-  try {
-    return (await codec.getNextFrame()).image;
-  } finally {
-    codec.dispose();
-  }
-}
-
 /// [geometry] painted offscreen as one PNG of [size] pixels: every page where it sits on one
 /// image, on white, with no controls.
 Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, HighlighterOverlap overlap) async {
@@ -261,7 +256,8 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
   final recorder = ui.PictureRecorder();
   try {
     for (final image in geometry.images) {
-      images[image.assetId] = await _decode(image.bytes);
+      final decoded = await decodeUiImage(image.bytes);
+      if (decoded != null) images[image.assetId] = decoded;
     }
     final canvas = ui.Canvas(recorder)..scale(width / geometry.stackWidth);
     canvas.drawRect(ui.Rect.fromLTWH(0, 0, geometry.stackWidth, geometry.stackHeight),
@@ -329,6 +325,21 @@ void paintExportPage(
     if (runs.isNotEmpty) drawMesh(canvas, page.mesh, styles: runs, overlap: overlap, darkPaper: darkPaper);
   }
 
+  void embeds(int? sheet, {bool overflow = false}) {
+    final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+    for (final embed in page.embeds) {
+      if (embed.sheet != sheet || (overflow && !embed.overflow)) continue;
+      final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+      final image = embed.damaged ? null : images[embed.assetId];
+      if (image == null) {
+        canvas.drawRect(rect, paint..color = Colors.grey.shade400);
+      } else {
+        canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+          rect, paint);
+      }
+    }
+  }
+
   if (page.desk case final color?) canvas.drawRect(pageRect, ui.Paint()..color = ui.Color(color));
   if (page.infinitePaper case final paper?) {
     canvas
@@ -338,8 +349,12 @@ void paintExportPage(
     canvas.restore();
   }
   for (var i = 0; i < page.sheets.length; i++) {
-    if (!page.strokes.any((run) => run.overflow && run.sheet == i)) continue;
+    if (!page.strokes.any((run) => run.overflow && run.sheet == i) &&
+        !page.embeds.any((embed) => embed.overflow && embed.sheet == i)) {
+      continue;
+    }
     canvas.saveLayer(pageRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
+    embeds(i, overflow: true);
     ink((run) => run.overflow && run.sheet == i, darkPaper: dark(i));
     canvas.restore();
   }
@@ -363,6 +378,7 @@ void paintExportPage(
       cullRect: px(pageRect),
     );
     canvas.restore();
+    embeds(i);
     ink((run) => run.sheet == i, darkPaper: dark(i));
     canvas.restore();
     if (sheet.edge) {
@@ -375,6 +391,7 @@ void paintExportPage(
       );
     }
   }
+  embeds(null);
   ink((run) => run.sheet == null, darkPaper: dark(null));
 }
 

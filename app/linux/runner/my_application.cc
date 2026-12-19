@@ -17,6 +17,8 @@ struct _MyApplication {
   char** dart_entrypoint_arguments;
   FlView* view;
   FlMethodChannel* cursor_channel;
+  FlMethodChannel* clipboard_channel;
+  FlMethodChannel* accessibility_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -146,6 +148,72 @@ static void cursor_method_call_cb(FlMethodChannel* channel,
   fl_method_call_respond_not_implemented(method_call, nullptr);
 }
 
+static void clipboard_targets_cb(GtkClipboard*, GdkAtom* atoms, gint count,
+                                 gpointer user_data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(user_data);
+  g_autoptr(FlValue) formats = fl_value_new_list();
+  for (gint i = 0; atoms != nullptr && i < count; ++i) {
+    g_autofree gchar* name = gdk_atom_name(atoms[i]);
+    if (name != nullptr) {
+      fl_value_append_take(formats, fl_value_new_string(name));
+    }
+  }
+  fl_method_call_respond_success(call, formats, nullptr);
+}
+
+static void accessibility_method_call_cb(FlMethodChannel*, FlMethodCall* call,
+                                         gpointer user_data) {
+  if (std::strcmp(fl_method_call_get_name(call), "announce") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+
+  MyApplication* self = MY_APPLICATION(user_data);
+  FlValue* message = fl_method_call_get_args(call);
+  bool emitted = false;
+  if (self->view != nullptr && message != nullptr &&
+      fl_value_get_type(message) == FL_VALUE_TYPE_STRING) {
+    AtkObject* accessible = gtk_widget_get_accessible(GTK_WIDGET(self->view));
+    if (g_signal_lookup("announcement", G_OBJECT_TYPE(accessible)) != 0) {
+      g_signal_emit_by_name(accessible, "announcement", fl_value_get_string(message));
+      emitted = true;
+    }
+  }
+  g_autoptr(FlValue) result = fl_value_new_bool(emitted);
+  fl_method_call_respond_success(call, result, nullptr);
+}
+
+static void clipboard_method_call_cb(FlMethodChannel*, FlMethodCall* call,
+                                     gpointer user_data) {
+  const gchar* method = fl_method_call_get_name(call);
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (std::strcmp(method, "isAvailable") == 0) {
+    g_autoptr(FlValue) available = fl_value_new_bool(self->view != nullptr);
+    fl_method_call_respond_success(call, available, nullptr);
+    return;
+  }
+  if (std::strcmp(method, "availableFormats") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+
+  GdkDisplay* display = self->view == nullptr
+                            ? nullptr
+                            : gtk_widget_get_display(GTK_WIDGET(self->view));
+  GtkClipboard* clipboard = display == nullptr
+                                ? nullptr
+                                : gtk_clipboard_get_for_display(
+                                      display, GDK_SELECTION_CLIPBOARD);
+  if (clipboard == nullptr) {
+    g_autoptr(FlValue) formats = fl_value_new_list();
+    fl_method_call_respond_success(call, formats, nullptr);
+    return;
+  }
+
+  gtk_clipboard_request_targets(clipboard, clipboard_targets_cb,
+                                g_object_ref(call));
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -222,6 +290,20 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->cursor_channel, cursor_method_call_cb, self, nullptr);
 
+  g_clear_object(&self->clipboard_channel);
+  self->clipboard_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "canvelis/clipboard", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->clipboard_channel, clipboard_method_call_cb, self, nullptr);
+
+  g_clear_object(&self->accessibility_channel);
+  self->accessibility_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "canvelis/accessibility", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->accessibility_channel, accessibility_method_call_cb, self, nullptr);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -284,6 +366,16 @@ static void my_application_dispose(GObject* object) {
                                               nullptr, nullptr);
     g_clear_object(&self->cursor_channel);
   }
+  if (self->clipboard_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->clipboard_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->clipboard_channel);
+  }
+  if (self->accessibility_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->accessibility_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->accessibility_channel);
+  }
   self->view = nullptr;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
@@ -301,6 +393,7 @@ static void my_application_class_init(MyApplicationClass* klass) {
 static void my_application_init(MyApplication* self) {
   self->view = nullptr;
   self->cursor_channel = nullptr;
+  self->clipboard_channel = nullptr;
 }
 
 MyApplication* my_application_new() {

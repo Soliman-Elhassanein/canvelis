@@ -55,6 +55,7 @@ ExportPage _page({
   int? desk,
   ExportInfinitePaper? infinite,
   List<ExportSheet> sheets = const [],
+  List<ExportEmbed> embeds = const [],
   Mesh? mesh,
   List<ExportStroke> strokes = const [],
 }) => ExportPage(
@@ -65,6 +66,7 @@ ExportPage _page({
   desk: desk,
   infinitePaper: infinite,
   sheets: sheets,
+  embeds: embeds,
   mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
   strokes: strokes,
 );
@@ -251,6 +253,36 @@ void main() {
     expect(content, contains('1 J\n'), reason: 'dots are round-capped points');
     expect(RegExp(r'(\S+) (\S+) m\n\1 \2 l\n').allMatches(content).length, greaterThan(500));
     expect(_triangles(content), hasLength(2));
+  });
+
+  test('pinned PDF images are clipped to the sheet and painted before ink', () {
+    final page = _page(
+      width: 100,
+      height: 100,
+      sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
+      embeds: const [
+        ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, sheet: 0,
+          overflow: true, damaged: false),
+        ExportEmbed(assetId: 2, left: 10, top: 20, right: 30, bottom: 35, sheet: 0,
+          overflow: false, damaged: false),
+      ],
+      mesh: _square(13, 21, 10),
+      strokes: [_run(0xFF000000, 0, 6, sheet: 0)],
+    );
+    final jpeg = File('test/fixtures/embeds/clean/baseline.jpg').readAsBytesSync();
+    final pdf = _Pdf(writePdf(_geometry([page]), overlap: HighlighterOverlap.blend, images: {
+      1: PdfImage.jpeg(jpeg, 64, 48, components: 3),
+      2: PdfImage.rgba(Uint8List.fromList([23, 65, 108, 128]), 1, 1),
+    }));
+    final stream = pdf.content(pdf.pages.single);
+    expect(stream, contains('10 20 15 15 re\nW n\n20 0 0 -15 5 35 cm /Im1 Do Q'));
+    expect(stream.indexOf('/Im1 Do'), lessThan(stream.indexOf('/Im2 Do')));
+    expect(stream.indexOf('/Im2 Do'), lessThan(stream.indexOf('13 21 m')));
+    final jpegId = pdf.objects.entries.singleWhere((e) => e.value.contains('/DCTDecode')).key;
+    expect(pdf.streams[jpegId], jpeg);
+    final rgb = pdf.objects.values.singleWhere((o) => o.contains('/SMask'));
+    final maskId = int.parse(RegExp(r'/SMask (\d+) 0 R').firstMatch(rgb)!.group(1)!);
+    expect(pdf.streams[maskId], [128]);
   });
 
   test('background images go in as JPEG or as RGB with an alpha mask', () {

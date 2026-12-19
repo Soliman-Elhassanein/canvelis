@@ -1471,10 +1471,14 @@ class EraserModePopover extends StatelessWidget {
 class DockMoreOptionsPopover extends StatelessWidget {
   const DockMoreOptionsPopover({
     super.key,
+    this.onAddImage,
+    this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
   });
 
+  final VoidCallback? onAddImage;
+  final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
 
@@ -1495,6 +1499,46 @@ class DockMoreOptionsPopover extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (onAddImage case final addImage?) ...[
+                Semantics(
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('dock-add-image'),
+                    onTap: addImage,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(children: [
+                          Icon(Icons.add_photo_alternate, size: 24, color: t.ink),
+                          const SizedBox(width: 12),
+                          Text('Add image', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+                          const Spacer(),
+                          ExcludeSemantics(child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: t.penTip),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text('NEW', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
+                              letterSpacing: 0.3, color: t.penTip)),
+                          )),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+                Divider(height: 9, thickness: 1, color: t.line),
+              ],
+              if (onEmbeds case final embeds?) ...[
+                ListTile(
+                  minTileHeight: 48,
+                  leading: Icon(Icons.image_outlined, color: t.ink),
+                  title: const Text('Embeds'),
+                  onTap: embeds,
+                ),
+                Divider(height: 9, thickness: 1, color: t.line),
+              ],
               SwitchListTile(
                 key: const ValueKey('floating-palette-switch'),
                 dense: true,
@@ -1566,25 +1610,44 @@ class _ModePopover<T> extends StatelessWidget {
   }
 }
 
-/// Clone, Cut, Copy and Delete for the current selection.
+/// Clone, Cut, Copy and Delete for the current selection; with one image alone, Float on screen and
+/// Layer first, in two rows of three when one row does not fit.
 class SelectionActionBar extends StatelessWidget {
   const SelectionActionBar({
     super.key,
     required this.count,
+    this.twoRows = false,
+    this.hasEmbed = false,
     required this.onClone,
     required this.onCut,
     required this.onCopy,
     required this.onDelete,
+    this.onFloat,
+    this.onLayer,
   });
 
-  /// Bar size, for placing it: 4 buttons of 48 px, a divider and padding.
-  static const size = Size(4 * 48 + 9 + 8, 56);
+  /// Bar size, for placing it: 48 px buttons, dividers and padding.
+  static Size sizeFor({required bool image, bool twoRows = false}) => !image
+      ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
+      : twoRows
+          ? const Size(3 * 48 + 8, 2 * 48 + 8)
+          : const Size(6 * 48 + 18 + 8, 56);
+
+  /// Where the Layer button sits in a bar with one image, in either layout.
+  static const layerButton = Rect.fromLTWH(4 + 48, 4, 48, 48);
 
   final int count;
+
+  final bool twoRows;
+  final bool hasEmbed;
   final VoidCallback onClone;
   final VoidCallback onCut;
   final VoidCallback onCopy;
   final VoidCallback onDelete;
+
+  /// Both set when the selection is one image.
+  final VoidCallback? onFloat;
+  final VoidCallback? onLayer;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
     style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
@@ -1594,26 +1657,141 @@ class SelectionActionBar extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: BrandTokens.of(context).surface,
-    surfaceTintColor: Colors.transparent,
-    elevation: 6,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: BorderSide(color: BrandTokens.of(context).line),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(4),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone),
-        _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut),
-        _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy),
-        SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line)),
-        _button(context, Icons.delete, 'Delete (Del)', 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
-          color: BrandTokens.of(context).danger),
-      ]),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
+    final image = onFloat != null && onLayer != null;
+    final float = image ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!) : null;
+    final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
+    final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
+    final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
+    final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
+    final delete = _button(context, Icons.delete, 'Delete (Del)',
+      image ? 'Delete 1 image' : hasEmbed ? 'Delete $count items' : 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
+      color: BrandTokens.of(context).danger);
+    return Material(
+      color: BrandTokens.of(context).surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: BrandTokens.of(context).line),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: twoRows
+            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, clone] : [clone, cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
+              ])
+            : Row(mainAxisSize: MainAxisSize.min, children: [
+                if (image) ...[float!, layer!, divider],
+                clone,
+                cut,
+                copy,
+                divider,
+                delete,
+              ]),
+      ),
+    );
+  }
+}
+
+/// An embed's place in its layer group, counted from the top.
+String layerPlace(int index, int count) => index == 0
+    ? 'on top'
+    : index == count - 1
+        ? 'at the bottom'
+        : '${index + 1} of $count from the top';
+
+/// Move to top, up, down and to bottom for one embed, disabled at the ends. With nothing to order it
+/// against, it says why instead.
+class LayerMenu extends StatelessWidget {
+  const LayerMenu({
+    super.key,
+    required this.name,
+    required this.index,
+    required this.count,
+    required this.keys,
+    required this.onStep,
+    this.note,
+  });
+
+  final String name;
+
+  /// From the top of its group.
+  final int index;
+  final int count;
+
+  /// The shortcut of each step, as shown.
+  final Map<core.LayerStep, String> keys;
+  final ValueChanged<core.LayerStep> onStep;
+
+  /// Why the order cannot change; shown alone.
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final sub = TextStyle(fontSize: 12, color: t.graphite);
+    final note = this.note;
+    Widget row(core.LayerStep step, IconData icon, String label, bool enabled) => Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: InkWell(
+          key: ValueKey('layer-${step.name}'),
+          autofocus: enabled && (step == core.LayerStep.top || (index == 0 && step == core.LayerStep.down)),
+          onTap: enabled ? () => onStep(step) : null,
+          child: ExcludeSemantics(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(children: [
+                  Icon(icon, size: 24, color: enabled ? t.ink : t.graphite.withValues(alpha: 0.55)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14,
+                    fontWeight: FontWeight.w500, color: enabled ? t.ink : t.graphite.withValues(alpha: 0.55)))),
+                  const SizedBox(width: 8),
+                  Text(keys[step] ?? '', style: sub),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Material(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: note != null
+              ? Semantics(liveRegion: true, child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Text(note, style: sub),
+                ))
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    child: Text('$name · ${layerPlace(index, count)}', style: sub),
+                  ),
+                  row(core.LayerStep.top, Icons.vertical_align_top, 'Move to top', index > 0),
+                  row(core.LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
+                  row(core.LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
+                  row(core.LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', index < count - 1),
+                ]),
+        ),
+      ),
+    );
+  }
 }
 
 /// A one-time hint chip with a dismiss button.

@@ -111,6 +111,25 @@ abstract final class AppShortcuts {
     SingleActivator(_left, shift: true), SingleActivator(_right, shift: true),
     SingleActivator(_up, shift: true), SingleActivator(_down, shift: true),
   ]);
+  static const resize = KeyboardShortcut('resize', 'Resize', [
+    SingleActivator(LogicalKeyboardKey.bracketLeft), SingleActivator(LogicalKeyboardKey.bracketRight),
+  ]);
+  static const resizeFar = KeyboardShortcut('resizeFar', 'Resize 10× further', [
+    SingleActivator(LogicalKeyboardKey.bracketLeft, shift: true),
+    SingleActivator(LogicalKeyboardKey.bracketRight, shift: true),
+  ]);
+  static const layerUp = KeyboardShortcut('layerUp', 'Layer: move up', [
+    SingleActivator(LogicalKeyboardKey.bracketRight, control: true),
+  ]);
+  static const layerDown = KeyboardShortcut('layerDown', 'Layer: move down', [
+    SingleActivator(LogicalKeyboardKey.bracketLeft, control: true),
+  ]);
+  static const layerTop = KeyboardShortcut('layerTop', 'Layer: move to top', [
+    SingleActivator(LogicalKeyboardKey.bracketRight, control: true, shift: true),
+  ]);
+  static const layerBottom = KeyboardShortcut('layerBottom', 'Layer: move to bottom', [
+    SingleActivator(LogicalKeyboardKey.bracketLeft, control: true, shift: true),
+  ]);
 
   /// How far one press moves the selection: the key slots' directions, in the order left, right,
   /// up then down, before Shift's ×10.
@@ -141,7 +160,7 @@ abstract final class AppShortcuts {
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
     ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage, undo, redo, pen, eraser, select]),
-    ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar]),
+    ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 
   static final _arrows = {_left, _right, _up, _down};

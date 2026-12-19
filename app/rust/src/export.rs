@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::api::{
@@ -6,6 +7,7 @@ use crate::api::{
 };
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::document::{DocumentMeta, DocumentStroke, DocumentTile, ImageMime, PAGE_GAP_PX};
+use crate::embed::{pinned_rects, Embed, EmbedContent};
 use crate::exact::ExactView;
 use crate::scene::{compute_infinite_pattern, InfinitePatternFrame, Scene};
 use crate::stroke::{BrushKind, Mesh};
@@ -84,8 +86,10 @@ impl ExportSnapshotHandle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSurvey {
     pub has_ink: bool,
-    /// Strokes in the range too thin for other apps, left out of PDF and SVG files.
+    /// Items in the range too small for other apps to draw.
     pub deep_ink_count: u32,
+    pub has_deep_embed: bool,
+    pub floating_left_out: u32,
     pub png_width: u32,
     pub png_height: u32,
     /// The image is smaller than it would be because of this device's pixel cap.
@@ -142,9 +146,22 @@ pub struct ExportPage {
     pub desk: Option<u32>,
     pub infinite_paper: Option<ExportInfinitePaper>,
     pub sheets: Vec<ExportSheet>,
+    pub embeds: Vec<ExportEmbed>,
     /// Triangles in export units from the page's top left.
     pub mesh: Mesh,
     pub strokes: Vec<ExportStroke>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportEmbed {
+    pub asset_id: u32,
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub sheet: Option<u32>,
+    pub overflow: bool,
+    pub damaged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +187,7 @@ pub struct ExportGeometry {
 
 struct Source<'a> {
     tiles: &'a [DocumentTile],
+    embeds: &'a [Embed],
     camera: Camera,
     sheet: Option<usize>,
 }
@@ -221,9 +239,10 @@ fn inside(a: [f64; 4], b: [f64; 4]) -> bool {
 
 fn sheet_rect(sheet: &ExportSheet) -> [f64; 4] { [sheet.left, sheet.top, sheet.right, sheet.bottom] }
 
-fn scene_of(tiles: &[DocumentTile]) -> Scene {
+fn scene_of(tiles: &[DocumentTile], embeds: &[Embed]) -> Scene {
     let mut scene = Scene::default();
     scene.load_document(tiles.to_vec());
+    scene.embeds = embeds.to_vec();
     scene
 }
 
@@ -270,7 +289,7 @@ fn layout<'a>(
             let (camera_px, size_px) = match range {
                 ExportRange::Screen => (snapshot.camera.clone(), snapshot.viewport),
                 ExportRange::AllPages | ExportRange::PageRange | ExportRange::WholeCanvas => {
-                    match scene_of(&snapshot.tiles).fit_bounds(&snapshot.camera) {
+                    match scene_of(&snapshot.tiles, &snapshot.meta.embeds).fit_bounds(&snapshot.camera) {
                         Some((origin, level, bounds)) => whole_frame(snapshot, &origin, level, bounds),
                         None => (snapshot.camera.clone(), snapshot.viewport),
                     }
@@ -283,7 +302,7 @@ fn layout<'a>(
                 desk: None,
                 infinite_paper: Some(infinite_paper(&snapshot.meta.default_paper, &camera_px, size_px)),
                 sheets: Vec::new(),
-                sources: vec![Source { tiles: &snapshot.tiles, camera, sheet: None }],
+                sources: vec![Source { tiles: &snapshot.tiles, embeds: &snapshot.meta.embeds, camera, sheet: None }],
             })
         }
         SpaceKind::Pages => {
@@ -321,6 +340,7 @@ fn layout<'a>(
                         }],
                         sources: vec![Source {
                             tiles: &page.tiles,
+                            embeds: &page.embeds,
                             camera: Camera { pos: center, view_level: 0, zoom: u },
                             sheet: Some(0),
                         }],
@@ -336,7 +356,7 @@ fn layout<'a>(
                     let origin = CanvasPos::default();
                     let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
                     for (page, rect) in pages.iter().zip(&rects) {
-                        let ink = scene_of(&page.tiles).content_bounds(&origin, 0, 1.0)
+                        let ink = scene_of(&page.tiles, &page.embeds).content_bounds(&origin, 0, 1.0)
                             .map(|b| [b[0] + rect[0], b[1] + rect[1], b[2] + rect[0], b[3] + rect[1]]);
                         for b in std::iter::once(*rect).chain(ink) {
                             bounds = [bounds[0].min(b[0]), bounds[1].min(b[1]), bounds[2].max(b[2]), bounds[3].max(b[3])];
@@ -372,7 +392,7 @@ fn layout<'a>(
                     });
                     sheets.len() - 1
                 });
-                sources.push(Source { tiles: &page.tiles, camera: page_camera, sheet });
+                sources.push(Source { tiles: &page.tiles, embeds: &page.embeds, camera: page_camera, sheet });
             }
             one(Plan {
                 size,
@@ -419,6 +439,30 @@ fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
     }
 }
 
+fn placed_embeds<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (ExportEmbed, bool)> + 'a {
+    let frame = [0.0, 0.0, plan.size[0], plan.size[1]];
+    plan.sources.iter().flat_map(move |source| {
+        let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
+        pinned_rects(source.embeds, &source.camera, plan.size).filter_map(move |(embed, [x, y, w, h])| {
+            let rect = [x, y, x + w, y + h];
+            if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
+                return None;
+            }
+            let EmbedContent::Image { asset_id } = embed.content;
+            Some((ExportEmbed {
+                asset_id,
+                left: rect[0],
+                top: rect[1],
+                right: rect[2],
+                bottom: rect[3],
+                sheet: source.sheet.map(|i| i as u32),
+                overflow: clip.is_some_and(|sheet| !inside(rect, sheet)),
+                damaged: embed.damaged,
+            }, w.max(h) < DEEP_INK_UNITS))
+        })
+    })
+}
+
 fn png_size(size_px: [f64; 2], cap_pixels: u32) -> (u32, u32, bool) {
     let [w, h] = size_px;
     if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) { return (0, 0, false); }
@@ -444,13 +488,20 @@ pub(crate) fn survey(
     png_cap_px: u32,
 ) -> ExportSurvey {
     if format == ExportFormat::Canvelis {
-        let has_ink = scene_of(&snapshot.tiles).has_ink()
-            || snapshot.meta.pages.iter().any(|p| scene_of(&p.tiles).has_ink());
-        return ExportSurvey { has_ink, deep_ink_count: 0, png_width: 0, png_height: 0, png_limited: false };
+        let has_ink = scene_of(&snapshot.tiles, &snapshot.meta.embeds).has_ink()
+            || snapshot.meta.pages.iter().any(|p| scene_of(&p.tiles, &p.embeds).has_ink());
+        return ExportSurvey { has_ink: has_ink || !snapshot.meta.floating_embeds.is_empty(), deep_ink_count: 0,
+            has_deep_embed: false, floating_left_out: 0, png_width: 0, png_height: 0, png_limited: false };
     }
     let layout = layout(snapshot, range, page_from, page_to, format.unit());
     let (mut has_ink, mut deep_ink_count) = (false, 0u32);
+    let mut has_deep_embed = false;
     for plan in &layout.pages {
+        for (_, deep) in placed_embeds(plan) {
+            has_ink = true;
+            has_deep_embed |= deep;
+            deep_ink_count += u32::from(deep);
+        }
         each_stroke(plan, |placed| {
             has_ink = true;
             if placed.deep { deep_ink_count += 1; }
@@ -458,7 +509,8 @@ pub(crate) fn survey(
     }
     let stack_px = layout.stack.map(|v| v / layout.unit_per_px);
     let (png_width, png_height, png_limited) = png_size(stack_px, png_cap_px);
-    ExportSurvey { has_ink, deep_ink_count, png_width, png_height, png_limited }
+    ExportSurvey { has_ink, deep_ink_count, has_deep_embed,
+        floating_left_out: snapshot.meta.floating_embeds.len() as u32, png_width, png_height, png_limited }
 }
 
 fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group: &mut Option<u32>,
@@ -540,6 +592,7 @@ pub(crate) fn geometry(
             }
             add_run(&mut strokes, &mesh, &placed, &mut group, mark);
         });
+        let embeds = placed_embeds(plan).map(|(embed, _)| embed).collect();
         pages.push(ExportPage {
             width: plan.size[0],
             height: plan.size[1],
@@ -548,21 +601,23 @@ pub(crate) fn geometry(
             desk: plan.desk,
             infinite_paper: plan.infinite_paper.clone(),
             sheets: plan.sheets.clone(),
+            embeds,
             mesh,
             strokes,
         });
     }
-    let used: Vec<u32> = pages.iter()
+    let used: HashSet<u32> = pages.iter()
         .flat_map(|p| p.sheets.iter().map(|s| &s.paper).chain(p.infinite_paper.iter().map(|i| &i.paper)))
         .filter(|paper| paper.pattern == PaperPattern::CustomImage)
         .filter_map(|paper| paper.image_asset_id)
+        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged).map(|embed| embed.asset_id))
         .collect();
     let images = snapshot.meta.assets.iter().filter(|a| used.contains(&a.id)).map(|a| ExportImage {
         asset_id: a.id,
         jpeg: a.mime == ImageMime::Jpeg,
         width_px: a.width_px,
         height_px: a.height_px,
-        bytes: a.bytes.clone(),
+        bytes: a.bytes.to_vec(),
     }).collect();
     ExportGeometry {
         pages,
@@ -680,6 +735,70 @@ mod tests {
         colors
     }
 
+    fn pinned_image(id: u32, at: [f64; 2], size: [f64; 2]) -> Embed {
+        Embed {
+            id,
+            name: format!("Image {id}"),
+            content: EmbedContent::Image { asset_id: id },
+            place: crate::embed::EmbedPlace::Pinned {
+                origin: CanvasPos::default().shifted(at),
+                size,
+            },
+            damaged: false,
+        }
+    }
+
+    #[test]
+    fn page_export_keeps_pinned_order_and_sheet_clip_and_counts_all_floating_states() {
+        use crate::embed::{EmbedPlace, FloatingState};
+        let (tiles, camera, _, mut meta) = pages_core(2).snapshot_for_save();
+        meta.pages[0].embeds = vec![
+            pinned_image(2, [-16.0, 20.0], [64.0, 48.0]),
+            pinned_image(1, [10.0, 30.0], [64.0, 48.0]),
+            pinned_image(3, [20.0, 40.0], [0.001, 0.001]),
+        ];
+        for (id, state) in (4..).zip([FloatingState::Open, FloatingState::Minimized, FloatingState::Closed]) {
+            let mut embed = pinned_image(id, [0.0; 2], [1.0; 2]);
+            embed.place = EmbedPlace::Floating { rect: [10.0, 10.0, 1.0, 1.0], state };
+            meta.floating_embeds.push(embed);
+        }
+        let snapshot = Snapshot { tiles, camera, viewport: VIEW, meta };
+        let out = geometry(&snapshot, ExportRange::AllPages, None, None, ExportUnit::Px);
+        let embeds = &out.pages[0].embeds;
+        assert_eq!(embeds.iter().map(|e| e.asset_id).collect::<Vec<_>>(), [2, 1, 3]);
+        assert_eq!(embeds[0].sheet, Some(0));
+        assert!(embeds[0].overflow && !embeds[1].overflow);
+        for (actual, expected) in [embeds[0].left, embeds[0].top, embeds[0].right, embeds[0].bottom]
+            .into_iter().zip([-16.0, 20.0, 48.0, 68.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        assert!(out.pages[1].embeds.is_empty());
+        assert_eq!(out.dropped_deep_ink, 0);
+        let first = survey(&snapshot, ExportRange::PageRange, Some(1), Some(1), ExportFormat::Pdf, u32::MAX);
+        assert!(first.has_ink && first.has_deep_embed);
+        assert_eq!((first.deep_ink_count, first.floating_left_out), (1, 3));
+        let second = survey(&snapshot, ExportRange::PageRange, Some(2), Some(2), ExportFormat::Svg, u32::MAX);
+        assert!(!second.has_ink && !second.has_deep_embed);
+        assert_eq!((second.deep_ink_count, second.floating_left_out), (0, 3));
+        let copy = survey(&snapshot, ExportRange::WholeCanvas, None, None, ExportFormat::Canvelis, u32::MAX);
+        assert!(copy.has_ink);
+        assert_eq!(copy.floating_left_out, 0);
+    }
+
+    #[test]
+    fn whole_infinite_canvas_frames_a_pinned_image_outside_the_saved_view() {
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds.push(pinned_image(1, [5000.0, 5000.0], [64.0, 48.0]));
+        let snapshot = Snapshot { tiles: vec![], camera: Camera::default(), viewport: VIEW, meta };
+        let screen = geometry(&snapshot, ExportRange::Screen, None, None, ExportUnit::Px);
+        assert!(screen.pages[0].embeds.is_empty());
+        let whole = geometry(&snapshot, ExportRange::WholeCanvas, None, None, ExportUnit::Px);
+        let page = &whole.pages[0];
+        let [image] = page.embeds.as_slice() else { panic!("expected one exported image"); };
+        assert!(image.left > 0.0 && image.top > 0.0 && image.right < page.width && image.bottom < page.height);
+        assert!(((image.right - image.left) / (image.bottom - image.top) - 4.0 / 3.0).abs() < 1e-8);
+    }
+
     #[test]
     fn strokes_two_levels_apart_land_where_the_screen_shows_them() {
         let mut core = Core::default();
@@ -784,7 +903,8 @@ mod tests {
     fn an_empty_canvas_has_no_ink_and_the_screen_image_is_twice_the_view() {
         let core = Core::default();
         let survey = export_survey_of(&snapshot(&core), ExportRange::Screen, None, None, ExportFormat::Png, u32::MAX);
-        assert_eq!(survey, ExportSurvey { has_ink: false, deep_ink_count: 0, png_width: 2000, png_height: 1600,
+        assert_eq!(survey, ExportSurvey { has_ink: false, deep_ink_count: 0, has_deep_embed: false,
+            floating_left_out: 0, png_width: 2000, png_height: 1600,
             png_limited: false });
         let canvelis = export_survey_of(&snapshot(&core), ExportRange::Screen, None, None, ExportFormat::Canvelis, u32::MAX);
         assert!(!canvelis.has_ink);

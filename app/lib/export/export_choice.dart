@@ -91,10 +91,19 @@ class ExportChoice {
 /// What the sheet shows for one choice: whether the range has ink, how much ink is too deep for
 /// other apps, and the image size, which [pngLimited] marks as cut down by this device's cap.
 class ExportSummary {
-  const ExportSummary({required this.hasInk, this.deepInk = 0, this.pngSize = (0, 0), this.pngLimited = false});
+  const ExportSummary({
+    required this.hasInk,
+    this.deepInk = 0,
+    this.hasDeepEmbed = false,
+    this.floatingLeftOut = 0,
+    this.pngSize = (0, 0),
+    this.pngLimited = false,
+  });
 
   final bool hasInk;
   final int deepInk;
+  final bool hasDeepEmbed;
+  final int floatingLeftOut;
   final (int, int) pngSize;
   final bool pngLimited;
 }

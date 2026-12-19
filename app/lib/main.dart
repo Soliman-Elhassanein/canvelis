@@ -9,11 +9,18 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart';
 
 import 'canvas.dart';
 import 'canvas_folder.dart';
 import 'canvas_session.dart';
+import 'embeds/add_images.dart';
+import 'embeds/embed_clipboard.dart';
+import 'embeds/embed_drop.dart';
+import 'embeds/embeds_list.dart';
+import 'embeds/floating_layer.dart';
+import 'embeds/minimized_button.dart';
 import 'export/export_choice.dart';
 import 'export/export_runner.dart';
 import 'export/export_sheet.dart';
@@ -833,11 +840,31 @@ class _CanvasScreenState extends State<CanvasScreen>
   Offset? _pressAt;
   final _stackKey = GlobalKey();
   final _screenFocus = FocusNode(debugLabel: 'canvas');
+  final _floatingLayerKey = GlobalKey<FloatingLayerState>();
+  final _layerMenuFocus = FocusScopeNode(debugLabel: 'Embed layer menu');
+  FocusNode? _layerMenuAnchorFocus;
+  String _embedAnnouncement = '';
+  int _embedAnnouncementRevision = 0;
   final _heldPointers = <int>{};
   ({int pointer, Offset origin})? _middleClick;
   int? _middlePanPointer;
-  ({int id, String message, String? actionLabel, VoidCallback? onAction})? _toast;
+  ({int id, String message, String? actionLabel, VoidCallback? onAction, bool progress, Duration? duration})?
+      _toast;
   int _nextToastId = 0;
+  AddImages? _adding;
+
+  /// The floating embed whose actions show, the one last pressed, and the open Layer menu.
+  int? _floatActions;
+  int? _floatFocus;
+  Rect _areaWithoutInspector = Rect.zero;
+  ({int id, Rect anchor})? _layerMenu;
+
+  /// From the last build: the one pinned embed selected alone, and where floating embeds may lie.
+  int? _selectedEmbed;
+  Rect? _selectedEmbedRect;
+  Rect _floatingArea = Rect.zero;
+  List<core.FloatingEmbedOut> _lastFloating = const [];
+  bool _phone = false;
   int? _quickSelectPointer;
   core.Tool? _quickSelectTool;
 
@@ -862,8 +889,14 @@ class _CanvasScreenState extends State<CanvasScreen>
   bool _backHidden = false;
   bool _settingsHidden = false;
   Offset? _lastPointer;
+  bool _externalImageTransfer = false;
   final ValueNotifier<Offset?> _cursorPosition = ValueNotifier<Offset?>(null);
   ui.Rect? _selectionBox;
+
+  /// An image is selected: Pen and Highlighter switch tools instead of restyling, as they would
+  /// change no ink.
+  bool _selectionHasEmbed = false;
+  bool _selectionHasInk = false;
   Timer? _brushSaveTimer;
   Future<void> _settingsSaves = Future.value();
   final _toolbar = GlobalKey();
@@ -909,6 +942,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void initState() {
     super.initState();
+    unawaited(EmbedClipboard.systemAvailable().then((available) {
+      if (mounted && available) setState(() => _externalImageTransfer = true);
+    }));
     _claimKeyboardFocusAfterFirstFrame();
     core.invalidateTiles();
     final spaceInfo = core.canvasSpaceInfo();
@@ -935,6 +971,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     );
     core.setTool(tool: _tool);
     core.setSelectMode(mode: _settings.selectMode);
+    _pictures.embeds.onChanged = () {
+      if (mounted) setState(() {});
+    };
     _pictures.overlap = _settings.highlighterOverlap;
     _applyBrushes();
     _applyStrokeFeel();
@@ -1383,7 +1422,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   void _closeInspector() {
-    if (_inspector != null) setState(() => _inspector = null);
+    if (_inspector == null) return;
+    setState(() {
+      _inspector = null;
+      _layerMenu = null;
+    });
   }
 
   Widget _inspectorBody(InspectorSection section, ToolPosition toolPosition) {
@@ -1443,6 +1486,29 @@ class _CanvasScreenState extends State<CanvasScreen>
             }
           },
         );
+      case InspectorSection.embeds:
+        return EmbedsList(
+          items: core.listEmbeds(),
+          images: _pictures.embeds,
+          onGoTo: _goToEmbed,
+          onState: _setFloatingState,
+          onSwitch: (item) {
+            if (item.floating) {
+              final shown = frameFloatingRect(item.id);
+              if (shown != null) _pinEmbed(item.id, shown);
+            } else {
+              _floatEmbed(item.id);
+            }
+          },
+          onLayer: (id, anchor) {
+            final box = anchor.findRenderObject()! as RenderBox;
+            final canvas = _stackKey.currentContext!.findRenderObject()! as RenderBox;
+            _toggleLayerMenu(id, box.localToGlobal(Offset.zero, ancestor: canvas) & box.size);
+          },
+          onDelete: (id) {
+            _deleteEmbed(id);
+          },
+        );
       case InspectorSection.bookmarks:
         return bookmarksSection(
           loadBookmarks: core.bookmarks,
@@ -1483,7 +1549,9 @@ class _CanvasScreenState extends State<CanvasScreen>
       snapshot: core.exportSnapshot(viewportW: viewport.width, viewportH: viewport.height),
       pages: pages,
       overlap: _settings.highlighterOverlap,
-      screenPng: () => screenPng(_pictures, _lastFrame!, _viewport!),
+      screenPng: !pages && !core.listEmbeds().any((embed) => !embed.floating)
+          ? () => screenPng(_pictures, frame, viewport)
+          : null,
     );
     unawaited(showExportSheet(
       context: context,
@@ -1505,7 +1573,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     ));
   }
 
-  void _showCanvasToast(String message, {String? actionLabel, VoidCallback? onAction}) {
+  void _showCanvasToast(String message, {String? actionLabel, VoidCallback? onAction, bool progress = false,
+      Duration? duration}) {
     if (!mounted) return;
     setState(() {
       _toast = (
@@ -1513,8 +1582,339 @@ class _CanvasScreenState extends State<CanvasScreen>
         message: message,
         actionLabel: actionLabel,
         onAction: onAction,
+        progress: progress,
+        duration: duration,
       );
     });
+  }
+
+  /// Add image: picks PNG and JPEG files and adds them pinned at the center of the canvas area.
+  Future<void> _addImages() async {
+    if (_adding != null) return;
+    setState(_clearPopoversState);
+    const group = XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg']);
+    try {
+      final files = await openFiles(acceptedTypeGroups: [group]);
+      if (files.isEmpty) return;
+      await _runImageAdd((add) => add.run([for (final file in files) file.path]));
+    } on PlatformException {
+      const error = "Canvelis couldn't open the image picker.";
+      _showCanvasToast(error);
+      if (defaultTargetPlatform == TargetPlatform.linux) _announce(error);
+    }
+  }
+
+  Future<void> _runImageAdd(
+    Future<void> Function(AddImages) run, {
+    Offset? at,
+  }) async {
+    if (!mounted || _adding != null) return;
+    late final AddImages add;
+    add = AddImages(
+      at: at == null ? null : (at.dx, at.dy),
+      onMessage: (message) {
+        _showCanvasToast(message, duration: const Duration(seconds: 9));
+        if (defaultTargetPlatform == TargetPlatform.linux) _announce(message);
+      },
+      onProgress: (text) {
+        if (!identical(_adding, add)) return;
+        if (text != null) {
+          _showCanvasToast(text, actionLabel: 'Cancel', onAction: add.cancel, progress: true);
+        } else if (mounted && (_toast?.progress ?? false)) {
+          setState(() => _toast = null);
+        }
+      },
+      onAnnounce: (text) {
+        if (identical(_adding, add)) _announce(text);
+      },
+      onAdded: (ids) {
+        if (!mounted) return;
+        _activateTool(core.Tool.select);
+        core.selectEmbeds(ids: ids);
+        _onSpaceMutated();
+      },
+    );
+    _adding = add;
+    try {
+      await run(add);
+    } finally {
+      _adding = null;
+    }
+  }
+
+  void _announce(String text) {
+    if (!mounted) return;
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      unawaited(_announceOnLinux(text));
+    } else {
+      _announceThroughFlutter(text);
+    }
+  }
+
+  Future<void> _announceOnLinux(String text) async {
+    if (!await _sendLinuxAnnouncement(text) && mounted) _announceThroughFlutter(text);
+  }
+
+  Future<bool> _sendLinuxAnnouncement(String text) async {
+    try {
+      const channel = MethodChannel('canvelis/accessibility');
+      return await channel.invokeMethod<bool>('announce', text) == true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  void _announceThroughFlutter(String text) {
+    if (defaultTargetPlatform != TargetPlatform.android && MediaQuery.supportsAnnounceOf(context)) {
+      unawaited(SemanticsService.sendAnnouncement(View.of(context), text, Directionality.of(context)));
+    } else if (_embedAnnouncement != text) {
+      _embedAnnouncementRevision++;
+      setState(() => _embedAnnouncement = text);
+    } else {
+      final revision = ++_embedAnnouncementRevision;
+      setState(() => _embedAnnouncement = '');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _embedAnnouncementRevision == revision) {
+          setState(() => _embedAnnouncement = text);
+        }
+      });
+    }
+  }
+
+  core.EmbedListItem? _embedItem(int id) => core.listEmbeds().where((e) => e.id == id).firstOrNull;
+
+  int? get _keyboardFloatingEmbed {
+    final id = _floatFocus;
+    if (_floatingLayerKey.currentState?.hasKeyboardFocus == true ||
+        (_layerMenuFocus.hasFocus && _layerMenu?.id == id)) {
+      return id;
+    }
+    return null;
+  }
+
+  /// The focused floating embed while it is open, else the one pinned embed selected alone.
+  int? get _layerTarget {
+    final focus = _floatFocus;
+    if (focus != null && _embedItem(focus)?.state == core.FloatingState.open) return focus;
+    return _selectedEmbed;
+  }
+
+  void _goToEmbed(core.EmbedListItem item) {
+    if (item.floating) {
+      if (item.state != core.FloatingState.open) {
+        _setFloatingState(item.id, core.FloatingState.open);
+      } else {
+        setState(() => _floatFocus = item.id);
+        _focusFloatingPicture(item.id);
+        _announce('Showing ${item.name}.');
+      }
+      if (_viewport case final viewport? when viewport.width < 720) _closeInspector();
+      return;
+    }
+    final viewport = _viewport;
+    if (viewport == null) return;
+    final wide = viewport.width >= 720;
+    final area = wide ? _floatingArea : _areaWithoutInspector;
+    _runNavigation(() {
+      _activateTool(core.Tool.select);
+      final shift = area.center - viewport.center(Offset.zero);
+      if (!core.goToEmbed(id: item.id, width: area.width, height: area.height, offset: (shift.dx, shift.dy))) {
+        final error = "Canvelis couldn't go to ${item.name}.";
+        _showCanvasToast(error);
+        if (defaultTargetPlatform == TargetPlatform.linux) _announce(error);
+        return false;
+      }
+      _floatFocus = null;
+      _floatActions = null;
+      _layerMenu = null;
+      _screenFocus.requestFocus();
+      if (!wide) _closeInspector();
+      _showCanvasToast('Showing ${item.name}.', actionLabel: 'Previous view',
+        onAction: () => _runNavigation(core.viewBack));
+      return true;
+    });
+  }
+
+  void _focusFloatingPicture(int id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _floatFocus == id) _floatingLayerKey.currentState?.focusPicture(id);
+    });
+  }
+
+  void _minimizeOtherPictures(int keep, Iterable<int> open) {
+    for (final id in open) {
+      if (id != keep) core.setFloatingEmbedState(id: id, state: core.FloatingState.minimized);
+    }
+  }
+
+  void _setFloatingState(int id, core.FloatingState state) {
+    final item = _embedItem(id);
+    if (item == null || !core.setFloatingEmbedState(id: id, state: state)) return;
+    final opening = state == core.FloatingState.open;
+    if (opening && _phone) {
+      _minimizeOtherPictures(id, _lastFloating.where((embed) => embed.state == core.FloatingState.open).map((embed) => embed.id));
+    }
+    setState(() {
+      if (opening) {
+        _floatFocus = id;
+      } else if (_floatFocus == id) {
+        _floatFocus = null;
+      }
+      _floatActions = null;
+      _layerMenu = null;
+    });
+    _autosave?.edited();
+    if (opening) _focusFloatingPicture(id);
+    if (state == core.FloatingState.closed) {
+      _showCanvasToast("Closed ${item.name}. It's still in Embeds.", actionLabel: 'Open',
+        onAction: () => _setFloatingState(id, core.FloatingState.open));
+    }
+    final change = switch (state) {
+      core.FloatingState.open => item.state == core.FloatingState.minimized ? 'restored' : 'opened',
+      core.FloatingState.minimized => 'minimized',
+      core.FloatingState.closed => 'closed',
+    };
+    _announce('${item.name} $change.');
+  }
+
+  void _floatEmbed(int id) {
+    final item = _embedItem(id);
+    if (item == null || !core.floatEmbed(id: id)) return;
+    setState(() {
+      _floatFocus = id;
+      _floatActions = null;
+      _layerMenu = null;
+    });
+    _closeStyle();
+    _autosave?.edited();
+    _focusFloatingPicture(id);
+    final shown = _selectedEmbedRect;
+    final fitted = shown != null && _selectedEmbed == id ? fitFloating(shown, _floatingArea, phone: _phone).rect : shown;
+    final moved = shown != null && fitted != null &&
+        [fitted.left - shown.left, fitted.top - shown.top, fitted.width - shown.width].any((d) => d.abs() > 0.5);
+    _announce('${item.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
+  }
+
+  void _pinEmbed(int id, Rect shown) {
+    final item = _embedItem(id);
+    if (item == null || !core.pinEmbed(id: id, shown: [shown.left, shown.top, shown.width, shown.height])) return;
+    if (_tool == core.Tool.select) core.selectEmbeds(ids: [id]);
+    setState(() {
+      if (_floatFocus == id) _floatFocus = null;
+      _floatActions = null;
+      _layerMenu = null;
+    });
+    _autosave?.edited();
+    final page = _embedItem(id)?.pageIndex;
+    _announce('${item.name} is pinned to the canvas${page == null ? '' : ', page ${page + 1}'}.');
+  }
+
+  void _cloneFloating(int id) {
+    final copy = core.cloneEmbed(id: id);
+    if (copy == null) return;
+    setState(() {
+      _floatFocus = copy;
+      _floatActions = null;
+      _layerMenu = null;
+    });
+    _autosave?.edited();
+    _focusFloatingPicture(copy);
+    final item = _embedItem(copy);
+    if (item != null) _announce('Cloned ${item.name}. The copy is floating.');
+  }
+
+  void _deleteEmbed(int id) {
+    final item = _embedItem(id);
+    if (item == null || !core.deleteEmbed(id: id)) return;
+    setState(() {
+      if (_floatFocus == id) _floatFocus = null;
+      if (_floatActions == id) _floatActions = null;
+      if (_layerMenu?.id == id) _layerMenu = null;
+    });
+    _autosave?.edited();
+    _announce('${item.name} deleted.');
+  }
+
+  void _deleteSelection() {
+    final name = _selectedEmbed == null ? null : _embedItem(_selectedEmbed!)?.name;
+    final before = core.selectionCount();
+    _selectionAction(core.deleteSelection);
+    if (_selectionHasEmbed && core.selectionCount() < before) {
+      _announce(name == null ? 'Selection deleted.' : '$name deleted.');
+    }
+  }
+
+  void _copyFloating(int id, {required bool cut}) {
+    final item = _embedItem(id);
+    if (item == null || !core.copyFloatingEmbed(id: id, cut: cut)) return;
+    if (_externalImageTransfer) unawaited(EmbedClipboard.system.copied());
+    if (cut) {
+      setState(() {
+        _floatFocus = null;
+        _floatActions = null;
+        _layerMenu = null;
+      });
+      _screenFocus.requestFocus();
+      _autosave?.edited();
+    }
+    _announce('${item.name} ${cut ? 'cut' : 'copied'}.');
+  }
+
+  void _moveFloating(int id, Rect rect, bool commit) {
+    core.moveFloatingEmbed(id: id, rect: [rect.left, rect.top, rect.width, rect.height], commit: commit);
+    setState(() {});
+    if (commit) _autosave?.edited();
+  }
+
+  void _reorderEmbed(int id, core.LayerStep step) {
+    if (!core.reorderEmbed(id: id, step: step)) return;
+    setState(() {});
+    _autosave?.edited();
+    final item = _embedItem(id);
+    if (item == null) return;
+    final moved = switch (step) {
+      core.LayerStep.up => 'moved up',
+      core.LayerStep.down => 'moved down',
+      core.LayerStep.top => 'moved to top',
+      core.LayerStep.bottom => 'moved to bottom',
+    };
+    _announce('${item.name} $moved: ${layerPlace(item.layerIndex, item.layerCount)}.');
+  }
+
+  /// Why an embed has nothing to order against, or null when it has.
+  String? _layerNote(core.EmbedListItem item) {
+    if (!item.floating) {
+      if (item.layerCount > 1) return null;
+      return 'Add or clone another image on this ${_spaceKind == core.SpaceKind.pages ? 'page' : 'canvas'} '
+          'to change the order.';
+    }
+    if (_phone) return 'Only one floating image can be open on a phone.';
+    if (item.state != core.FloatingState.open) return 'Open this image to change its layer.';
+    return item.layerCount > 1 ? null : 'Float or clone another image to change the order.';
+  }
+
+  String _keyText(KeyboardShortcut shortcut) {
+    final keys = AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
+    return keys.isEmpty ? '' : AppShortcuts.capNames(keys.first).join('+');
+  }
+
+  void _toggleLayerMenu(int id, Rect anchor) {
+    if (_layerMenu?.id == id) {
+      _dismissLayerMenu();
+      return;
+    }
+    _layerMenuAnchorFocus = FocusManager.instance.primaryFocus;
+    setState(() => _layerMenu = (id: id, anchor: anchor));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _layerMenu?.id == id) _layerMenuFocus.requestFocus();
+    });
+  }
+
+  void _dismissLayerMenu() {
+    setState(() => _layerMenu = null);
+    final anchor = _layerMenuAnchorFocus;
+    _layerMenuAnchorFocus = null;
+    if (_layerMenuFocus.hasFocus && anchor?.context != null) anchor!.requestFocus();
   }
 
   void _saveExportDirectory(String directory) {
@@ -1547,6 +1947,43 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
+  /// Float on screen for the one selected image, Pin to canvas for the focused floating one, and the
+  /// layer steps that can move the image the Layer keys act on.
+  List<CommandItem> _embedCommands() {
+    final selected = _selectedEmbed;
+    final focus = _floatFocus;
+    final floating = focus == null ? null : _embedItem(focus);
+    final target = _layerTarget;
+    final item = target == null ? null : _embedItem(target);
+    final shown = floating == null || floating.state != core.FloatingState.open
+        ? null
+        : frameFloatingRect(floating.id);
+    return [
+      if (selected != null)
+        CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',
+          keywords: const ['image', 'picture', 'embed'], run: () => _floatEmbed(selected)),
+      if (floating != null && shown != null)
+        CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floating.name,
+          keywords: const ['image', 'picture', 'embed'], run: () => _pinEmbed(floating.id, shown)),
+      if (item != null && _layerNote(item) == null)
+        for (final (step, label, shortcut, enabled) in [
+          (core.LayerStep.top, 'Move to top', AppShortcuts.layerTop, item.layerIndex > 0),
+          (core.LayerStep.up, 'Move up', AppShortcuts.layerUp, item.layerIndex > 0),
+          (core.LayerStep.down, 'Move down', AppShortcuts.layerDown, item.layerIndex < item.layerCount - 1),
+          (core.LayerStep.bottom, 'Move to bottom', AppShortcuts.layerBottom, item.layerIndex < item.layerCount - 1),
+        ])
+          if (enabled)
+            CommandItem(kind: CommandKind.command, label: label, detail: '${item.name} · ${_keyText(shortcut)}',
+              keywords: const ['layer', 'order', 'image'], run: () => _reorderEmbed(item.id, step)),
+    ];
+  }
+
+  /// The rectangle a floating embed shows now, fitted to the area of the last build.
+  Rect? frameFloatingRect(int id) {
+    final embed = _lastFloating.where((e) => e.id == id).firstOrNull;
+    return embed == null ? null : fitFloating(floatingRectOf(embed), _floatingArea, phone: _phone).rect;
+  }
+
   void _openCommandBar() {
     _closeStyle();
     final pages = _spaceKind == core.SpaceKind.pages;
@@ -1567,6 +2004,11 @@ class _CanvasScreenState extends State<CanvasScreen>
         ])
           CommandItem(kind: CommandKind.command, label: 'Paper: $label', keywords: [label, 'paper', 'style'],
             run: () => _setPaperPattern(pattern)),
+        CommandItem(kind: CommandKind.command, label: 'Embeds', keywords: const ['images', 'pictures'],
+          run: () => _openInspector(InspectorSection.embeds)),
+        CommandItem(kind: CommandKind.command, label: 'Add image', keywords: const ['picture', 'photo', 'embed'],
+          run: () => unawaited(_addImages())),
+        ..._embedCommands(),
         CommandItem(kind: CommandKind.command, label: 'Fit everything', keywords: const ['fit', 'all'], run: _handleFitAll),
         if (pages) ...[
           CommandItem(kind: CommandKind.command, label: 'Fit page', keywords: const ['fit'], run: _handleFitPage),
@@ -1750,7 +2192,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// A tap on the drawing tool already in use opens or closes its color and size controls.
   void _selectTool(core.Tool tool) {
     final brush = tool == core.Tool.draw || tool == core.Tool.highlight;
-    if (brush && core.selectionCount() > 0) {
+    if (brush && _selectionHasInk && core.selectionCount() > 0) {
       setState(() {
         _restyleTool = _restyleTool == tool ? null : tool;
         _restyleMerge = false;
@@ -1780,7 +2222,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _openToolMenu(core.Tool tool) {
     if (tool != core.Tool.draw && tool != core.Tool.highlight) return;
-    if (core.selectionCount() > 0) {
+    if (_selectionHasInk && core.selectionCount() > 0) {
       setState(() {
         _restyleTool = tool;
         _restyleMerge = false;
@@ -1920,33 +2362,102 @@ class _CanvasScreenState extends State<CanvasScreen>
     _autosave?.edited();
   }
 
-  void _paste([Offset? at]) {
-    final point = at ?? _lastPointer ?? (_viewport ?? Size.zero).center(Offset.zero);
+  void _cloneSelection() {
+    final before = _selectionHasEmbed ? core.listEmbeds().length : null;
+    _selectionAction(core.cloneSelection);
+    if (before != null && core.listEmbeds().length > before) _announce('Selection cloned.');
+  }
+
+  void _copySelection() {
+    if (core.selectionCount() == 0) return;
+    if (!core.copySelection()) return;
+    if (_externalImageTransfer) unawaited(EmbedClipboard.system.copied());
+    if (_selectionHasEmbed) _announce('Selection copied.');
+  }
+
+  void _cutSelection() {
+    final selected = core.selectionCount();
+    _selectionAction(core.cutSelection);
+    if (core.selectionCount() < selected) {
+      if (_externalImageTransfer) unawaited(EmbedClipboard.system.copied());
+      if (_selectionHasEmbed) _announce('Selection cut.');
+    }
+  }
+
+  Future<void> _paste([Offset? at]) async {
+    final pointer = _lastPointer;
+    final point = at ?? (pointer != null && _floatingArea.contains(pointer) ? pointer : null)
+        ?? (_viewport ?? Size.zero).center(Offset.zero);
+    if (!_externalImageTransfer) {
+      _pasteInternal(point);
+      return;
+    }
+    await _runImageAdd((add) => add.runTransfer(() async {
+      final images = await EmbedClipboard.system.readPaste(internal: core.canPaste());
+      if (images == null && mounted && !add.cancelled) _pasteInternal(point);
+      return images ?? [];
+    }), at: point);
+  }
+
+  Future<void> _dropImages(Offset point, Future<List<ImageInput>> Function() read) async {
+    Future<List<ImageInput>>? reading;
+    unawaited(_runImageAdd((add) => add.runTransfer(() => reading = read()), at: point));
+    await reading;
+  }
+
+  void _pasteInternal(Offset point) {
+    if (!core.canPaste()) return;
     if (_handSelected || _tool != core.Tool.select) _selectTool(core.Tool.select);
-    setState(() => core.paste(x: point.dx, y: point.dy));
+    final before = core.listEmbeds().length;
+    setState(() {
+      _floatFocus = null;
+      _floatActions = null;
+      _layerMenu = null;
+      core.paste(x: point.dx, y: point.dy);
+    });
+    final pasted = core.listEmbeds().length - before;
+    if (pasted > 0) _announce('Pasted $pasted ${pasted == 1 ? 'image' : 'images'}.');
+    _screenFocus.requestFocus();
     _closeStyle();
     _autosave?.edited();
   }
 
   void _startLongPress(PointerDownEvent event) {
     _longPress?.cancel();
+    _pressAt = null;
     final at = event.localPosition;
     final box = _selectionBox;
     final onSelection = box != null && (box.inflate(24).contains(at) || Rect.fromCenter(
       center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48).contains(at));
-    if (_handSelected || _tool != core.Tool.select || !core.canPaste() || onSelection || event.buttons & kMiddleMouseButton != 0) return;
+    if (_handSelected || _tool != core.Tool.select || onSelection ||
+        event.buttons & kMiddleMouseButton != 0 ||
+        (!_externalImageTransfer && !core.canPaste())) {
+      return;
+    }
     if (event.kind == PointerDeviceKind.touch && _input.gestureFor(InputSample(
       id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
       x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
       return;
     }
     _pressAt = at;
-    _longPress = Timer(const Duration(milliseconds: 500), () async {
-      if (!mounted) return;
+    late final Timer press;
+    press = Timer(const Duration(milliseconds: 500), () async {
+      final internal = core.canPaste();
+      if (!internal && (!_externalImageTransfer ||
+          !await EmbedClipboard.system.canPaste(internal: internal))) {
+        return;
+      }
+      if (!mounted || _longPress != press || _pressAt == null ||
+          _handSelected || _tool != core.Tool.select || ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
       _cancelInput();
+      final box = _stackKey.currentContext!.findRenderObject()! as RenderBox;
+      final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+      final anchor = box.localToGlobal(at, ancestor: overlay);
       final paste = await showMenu<bool>(
         context: context,
-        position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+        position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
         popUpAnimationStyle: AnimationStyle.noAnimation,
         items: const [
           PopupMenuItem(value: true, height: 48, child: Row(children: [
@@ -1954,8 +2465,9 @@ class _CanvasScreenState extends State<CanvasScreen>
           ])),
         ],
       );
-      if (paste == true && mounted) _paste(at);
+      if (paste == true && mounted) await _paste(at);
     });
+    _longPress = press;
   }
 
   void _trackLongPress(PointerEvent event) {
@@ -1993,10 +2505,27 @@ class _CanvasScreenState extends State<CanvasScreen>
     Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) =>
       AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
     return {
-      for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
+      for (final key in keysOf(AppShortcuts.delete)) key: () {
+        if (_keyboardFloatingEmbed case final id?) {
+          _deleteEmbed(id);
+        } else {
+          _deleteSelection();
+        }
+      },
       for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
-        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
+        if (_layerMenu != null) {
+          _dismissLayerMenu();
+        } else if (_floatActions case final id?) {
+          setState(() => _floatActions = null);
+          if (_keyboardFloatingEmbed == id) _floatingLayerKey.currentState?.focusPicture(id);
+          _announce('Actions hidden.');
+        } else if (_keyboardFloatingEmbed != null) {
+          setState(() => _floatFocus = null);
+          _screenFocus.requestFocus();
+        } else if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
           _closeStyle();
+        } else if (_selectionHasEmbed && core.selectionCount() > 0) {
+          setState(core.clearSelection);
         } else if (_inspector != null) {
           _closeInspector();
         } else if (_minimapExpanded) {
@@ -2015,17 +2544,57 @@ class _CanvasScreenState extends State<CanvasScreen>
       for (final key in keysOf(AppShortcuts.eraser)) key: () => _shortcutTool(_settings.eraserMode.tool),
       for (final key in keysOf(AppShortcuts.select)) key: () => _shortcutTool(core.Tool.select),
       for (final key in keysOf(AppShortcuts.commandBar)) key: _openCommandBar,
-      for (final key in keysOf(AppShortcuts.copy)) key: core.copySelection,
-      for (final key in keysOf(AppShortcuts.cut)) key: () => _selectionAction(core.cutSelection),
-      for (final key in keysOf(AppShortcuts.duplicate)) key: () => _selectionAction(core.cloneSelection),
-      for (final key in keysOf(AppShortcuts.paste)) key: () {
-        if (core.canPaste()) _paste();
+      for (final key in keysOf(AppShortcuts.copy)) key: () {
+        if (_keyboardFloatingEmbed case final id?) {
+          _copyFloating(id, cut: false);
+        } else {
+          _copySelection();
+        }
       },
+      for (final key in keysOf(AppShortcuts.cut)) key: () {
+        if (_keyboardFloatingEmbed case final id?) {
+          _copyFloating(id, cut: true);
+        } else {
+          _cutSelection();
+        }
+      },
+      for (final key in keysOf(AppShortcuts.duplicate)) key: () {
+        if (_keyboardFloatingEmbed case final id?) {
+          _cloneFloating(id);
+        } else {
+          _selectionAction(core.cloneSelection);
+        }
+      },
+      for (final key in keysOf(AppShortcuts.paste)) key: () => unawaited(_paste()),
+      for (final (shortcut, step) in [
+        (AppShortcuts.layerUp, core.LayerStep.up),
+        (AppShortcuts.layerDown, core.LayerStep.down),
+        (AppShortcuts.layerTop, core.LayerStep.top),
+        (AppShortcuts.layerBottom, core.LayerStep.bottom),
+      ])
+        for (final key in keysOf(shortcut))
+          key: () {
+            if ((_keyboardFloatingEmbed ?? _selectedEmbed) case final id?) _reorderEmbed(id, step);
+          },
       for (final (shortcut, scale) in [(AppShortcuts.nudge, 1.0), (AppShortcuts.nudgeFar, 10.0)])
         for (final (i, key) in keysOf(shortcut).indexed)
           key: () {
             final step = AppShortcuts.stepFor(i) * scale;
-            _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
+            if (_keyboardFloatingEmbed case final id?) {
+              _floatingLayerKey.currentState?.step(id, move: step);
+            } else {
+              _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
+            }
+          },
+      for (final (shortcut, scale) in [(AppShortcuts.resize, 1.0), (AppShortcuts.resizeFar, 10.0)])
+        for (final (i, key) in keysOf(shortcut).indexed)
+          key: () {
+            final step = i.isEven ? -scale : scale;
+            if (_keyboardFloatingEmbed case final id?) {
+              _floatingLayerKey.currentState?.step(id, resize: step);
+            } else {
+              _selectionAction(() => core.resizeSelectionStep(px: step));
+            }
           },
     };
   }
@@ -2169,11 +2738,13 @@ class _CanvasScreenState extends State<CanvasScreen>
     return ui.AppExitResponse.exit;
   }
 
-  Widget _quietLayer(Widget child) => ValueListenableBuilder<bool>(
+  Widget _quietLayer(Widget child, {double opacity = 0}) => ValueListenableBuilder<bool>(
     valueListenable: _quiet,
     builder: (context, quiet, child) => AnimatedOpacity(
-      opacity: quiet ? 0 : 1,
-      duration: Duration(milliseconds: quiet ? 120 : 200),
+      opacity: quiet ? opacity : 1,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : Duration(milliseconds: quiet ? 120 : 200),
       child: IgnorePointer(ignoring: quiet, child: child),
     ),
     child: child,
@@ -2267,10 +2838,14 @@ class _CanvasScreenState extends State<CanvasScreen>
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
     _longPress?.cancel();
+    final adding = _adding;
+    _adding = null;
+    adding?.cancel();
     _quietTimer?.cancel();
     _quiet.dispose();
     _cursorPosition.dispose();
     _screenFocus.dispose();
+    _layerMenuFocus.dispose();
     _bookmarkNameFocus.dispose();
     if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
     WidgetsBinding.instance.removeObserver(this);
@@ -2332,8 +2907,21 @@ class _CanvasScreenState extends State<CanvasScreen>
         _trackQuiet(samples, gestures);
         _finishPinchExit(samples);
         coreWatch.start();
-        final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
+        var frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
           frameIntervalUs: BigInt.from(intervalUs));
+        _phone = viewport.width < 600;
+        if (_phone) {
+          final open = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
+          if (open.length > 1) {
+            final previouslyOpen = {for (final embed in _lastFloating)
+              if (embed.state == core.FloatingState.open) embed.id};
+            final keep = open.lastWhere((embed) => !previouslyOpen.contains(embed.id), orElse: () => open.last);
+            _minimizeOtherPictures(keep.id, open.map((embed) => embed.id));
+            _autosave?.edited();
+            frame = core.frame(width: viewport.width, height: viewport.height, frameIntervalUs: BigInt.zero);
+          }
+        }
+        final minimized = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
         coreWatch.stop();
         if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
@@ -2357,6 +2945,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         }
         _ensureAssetsDecoded(frame);
         drawWatch.start();
+        _pictures.pixelRatio = MediaQuery.devicePixelRatioOf(context);
         _pictures.viewport = viewport;
         _pictures.assets = _assetImages;
         _pictures.deskColor = BrandTokens.of(context).desk;
@@ -2456,7 +3045,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
           minimapTop,
           rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-          minimapBottom,
+          minimapBottom + (minimized.isNotEmpty && !minimapOnLeft ? MinimizedButton.height + 8 : 0),
         );
         final mapSharesGaugeEdge = _settings.minimapVisible && minimapOnLeft == gaugeOnLeft;
         final gaugeTopLimit = minimapTop + (mapSharesGaugeEdge && minimapOnTop
@@ -2564,15 +3153,83 @@ class _CanvasScreenState extends State<CanvasScreen>
                 const ValueKey('pen-menu-hint'));
         final box = frame.selection?.bounds;
         _selectionBox = box != null && box.length == 4 ? ui.Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
+        _selectionHasEmbed = frame.selection?.hasEmbed ?? false;
+        _selectionHasInk = frame.selection?.hasInk ?? false;
         final selectionBox = _selectionBox;
         final dragging = frame.selection?.pivot.isNotEmpty ?? false;
+        final selectedEmbeds = [
+          for (final e in [...frame.pinnedEmbeds, for (final p in frame.pages) ...p.pinnedEmbeds])
+            if (e.selected) e,
+        ];
+        final oneImage = selected == 1 && selectedEmbeds.length == 1 ? selectedEmbeds.first : null;
+        _selectedEmbed = oneImage?.id;
+        _selectedEmbedRect = oneImage == null
+            ? null
+            : Rect.fromLTWH(oneImage.rect[0], oneImage.rect[1], oneImage.rect[2], oneImage.rect[3]);
+        var floatingArea = Rect.fromLTRB(
+          leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
+          topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0),
+          viewport.width - rightSafe - (toolPosition == ToolPosition.right ? dockReach : 0),
+          viewport.height - bottomSafe - (toolPosition == ToolPosition.bottom ? dockReach : 0),
+        );
+        // The gauge and its zoom labels, which reach in from it.
+        final gaugeReach = gaugeVisible ? gaugeInset + DepthGauge.width + 6 + 48 : 0.0;
+        if (gaugeVisible) {
+          floatingArea = gaugeOnLeft
+              ? Rect.fromLTRB(math.max(floatingArea.left, gaugeReach), floatingArea.top, floatingArea.right,
+                  floatingArea.bottom)
+              : Rect.fromLTRB(floatingArea.left, floatingArea.top,
+                  math.min(floatingArea.right, viewport.width - gaugeReach), floatingArea.bottom);
+        }
+        _areaWithoutInspector = floatingArea;
+        if (minimized.isNotEmpty && floatingArea.height >= MinimizedButton.height + 8) {
+          _areaWithoutInspector = Rect.fromLTRB(floatingArea.left, floatingArea.top, floatingArea.right,
+            floatingArea.bottom - MinimizedButton.height - 8);
+        }
+        if (_inspector != null) {
+          floatingArea = viewport.width < 720
+              ? Rect.fromLTRB(floatingArea.left, floatingArea.top, floatingArea.right,
+                  math.min(floatingArea.bottom, viewport.height * 0.4 - 8))
+              : rtl
+                  ? Rect.fromLTRB(math.max(floatingArea.left, Inspector.width + 8), floatingArea.top,
+                      floatingArea.right, floatingArea.bottom)
+                  : Rect.fromLTRB(floatingArea.left, floatingArea.top,
+                      math.min(floatingArea.right, viewport.width - Inspector.width - 8), floatingArea.bottom);
+        }
+        final minimizedBottom = floatingArea.bottom;
+        final showMinimized = minimized.isNotEmpty && floatingArea.height >= MinimizedButton.height + 8;
+        if (showMinimized) {
+          floatingArea = Rect.fromLTRB(floatingArea.left, floatingArea.top, floatingArea.right,
+            floatingArea.bottom - MinimizedButton.height - 8);
+        }
+        _floatingArea = floatingArea;
+        _lastFloating = frame.floatingEmbeds;
+        // Undo, redo or a pin can take a picture off the screen; its actions and focus go with it.
+        final openFloating = {for (final e in frame.floatingEmbeds) if (e.state == core.FloatingState.open) e.id};
+        if (!openFloating.contains(_floatActions)) _floatActions = null;
+        if (!openFloating.contains(_floatFocus)) _floatFocus = null;
+        final layerItem = _layerMenu == null ? null : _embedItem(_layerMenu!.id);
+        if (layerItem == null) _layerMenu = null;
+        final layerMenu = _layerMenu;
         Offset? barAt;
+        var barTwoRows = false;
         if (selectionBox != null && !dragging && !popoverOpen) {
-          const bar = SelectionActionBar.size;
-          final minX = leftSafe + 8 + (toolPosition == ToolPosition.left ? dockReach : 0);
-          final maxX = viewport.width - rightSafe - 8 - bar.width - (toolPosition == ToolPosition.right ? dockReach : 0);
+          var minX = leftSafe + 8 + (toolPosition == ToolPosition.left ? dockReach : 0);
+          var right = viewport.width - rightSafe - 8 - (toolPosition == ToolPosition.right ? dockReach : 0);
+          if (_selectionHasEmbed) {
+            // The image bar also keeps clear of the zoom gauge, in two rows when one does not fit.
+            minX = math.max(minX, gaugeOnLeft ? gaugeReach + 8 : 0.0);
+            right = math.min(right, gaugeOnLeft ? right : viewport.width - gaugeReach - 8);
+            barTwoRows = right - minX < SelectionActionBar.sizeFor(image: oneImage != null).width;
+          }
+          final bar = SelectionActionBar.sizeFor(image: oneImage != null, twoRows: barTwoRows);
+          var maxX = right - bar.width;
+          // Too narrow to keep clear of a side dock: stay on screen.
+          if (maxX < minX) (minX, maxX) = (leftSafe + 8, viewport.width - rightSafe - 8 - bar.width);
           final minY = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
-          final maxY = viewport.height - bottomSafe - bar.height - (toolPosition == ToolPosition.bottom ? dockReach : 0);
+          final bottom = _selectionHasEmbed && showMinimized ? floatingArea.bottom
+              : viewport.height - bottomSafe - (toolPosition == ToolPosition.bottom ? dockReach : 0);
+          final maxY = bottom - bar.height;
           final above = selectionBox.top - selectionRotateHandle - 16 - 8 - bar.height;
           final y = above >= minY ? above : selectionBox.bottom + 16;
           barAt = Offset((selectionBox.center.dx - bar.width / 2).clamp(minX, math.max(minX, maxX)),
@@ -2585,6 +3242,10 @@ class _CanvasScreenState extends State<CanvasScreen>
             onPointerDown: (event) {
               _cursorPosition.value =
                   event.kind == PointerDeviceKind.touch ? null : event.localPosition;
+              if (_floatFocus != null) {
+                setState(() => _floatFocus = null);
+                _screenFocus.requestFocus();
+              }
               final settingsOpen = switch (_inspector) {
                 InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
                 _ => false,
@@ -2621,7 +3282,6 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.down, arrival);
-              _lastPointer = event.localPosition;
               if (!quick) {
                 _startLongPress(event);
               }
@@ -2633,7 +3293,6 @@ class _CanvasScreenState extends State<CanvasScreen>
               if (middleClick != null && middleClick.pointer == event.pointer) {
                 if (event.buttons == kMiddleMouseButton &&
                     (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop) {
-                  _lastPointer = event.localPosition;
                   return;
                 }
                 _middleClick = null;
@@ -2651,10 +3310,8 @@ class _CanvasScreenState extends State<CanvasScreen>
               if (!_handSelected && !quick && _isSecondaryButton(event) && _tool != core.Tool.select) return;
               final arrival = _records.nowUs();
               _enqueue(event, InputKind.move, arrival);
-              _lastPointer = event.localPosition;
               _trackLongPress(event);
             },
-            onPointerHover: (event) => _lastPointer = event.localPosition,
             onPointerUp: (event) {
               final held = _heldPointers.remove(event.pointer);
               final middleClick = _middleClick;
@@ -2716,17 +3373,37 @@ class _CanvasScreenState extends State<CanvasScreen>
             child: MouseRegion(
               cursor: canvasCursor,
               onEnter: (event) {
-                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
+                if (event.kind != PointerDeviceKind.touch) {
+                  _cursorPosition.value = _lastPointer = event.localPosition;
+                }
               },
               onHover: (event) {
-                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
+                if (event.kind != PointerDeviceKind.touch) {
+                  _cursorPosition.value = _lastPointer = event.localPosition;
+                }
               },
-              onExit: (_) => _cursorPosition.value = null,
+              onExit: (_) {
+                _lastPointer = null;
+                _cursorPosition.value = null;
+              },
               child: RepaintBoundary(
-                child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
+                child: CustomPaint(painter: CanvasPainter(
+                  frame, _pictures, recording: _recording,
+                  onGoToEmbed: _goToEmbed, textDirection: Directionality.of(context),
+                )),
               ),
             ),
           )),
+          if (_externalImageTransfer)
+            Positioned.fill(
+              child: CanvasImageDropRegion(
+                area: popoverOpen || _adding != null ? Rect.zero : floatingArea,
+                paletteBounds: () => _brushTool && _settings.floatingPaletteVisible
+                    ? _rectInStack(_paletteSurface)
+                    : null,
+                onDrop: _dropImages,
+              ),
+            ),
           if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0 && pullBottomY != null && pullBottomY.isFinite)
             Positioned(
               left: pullCenterX - pullHalfSlot,
@@ -2762,6 +3439,58 @@ class _CanvasScreenState extends State<CanvasScreen>
               visible: customCursorKind != null,
             ),
           ),
+          Positioned.fill(
+            child: FloatingLayer(
+              key: _floatingLayerKey,
+              embeds: frame.floatingEmbeds,
+              area: floatingArea,
+              phone: _phone,
+              images: _pictures.embeds,
+              pixelRatio: _pictures.pixelRatio,
+              actionsFor: _floatActions,
+              focused: _floatFocus,
+              accepts: (event) => _input.acceptsOffCanvas(InputSample(
+                id: 0,
+                kind: InputKind.down,
+                pointer: event.pointer,
+                device: switch (event.kind) {
+                  PointerDeviceKind.touch => InputDevice.touch,
+                  PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => InputDevice.pen,
+                  _ => InputDevice.mouse,
+                },
+                timeUs: event.timeStamp.inMicroseconds,
+              )),
+              onMove: _moveFloating,
+              onActions: (id) => setState(() {
+                _floatActions = id;
+                if (id == null || _layerMenu?.id != id) _layerMenu = null;
+                if (id != null) _floatFocus = id;
+              }),
+              onFocus: (id) {
+                if (_floatFocus != id) setState(() => _floatFocus = id);
+              },
+              onPin: _pinEmbed,
+              onClone: _cloneFloating,
+              onMinimize: (id) => _setFloatingState(id, core.FloatingState.minimized),
+              onClose: (id) => _setFloatingState(id, core.FloatingState.closed),
+              controls: (child, opacity) => _quietLayer(child, opacity: opacity),
+              paletteBounds: _brushTool && _settings.floatingPaletteVisible && _floatActions != null
+                  ? _rectInStack(_paletteSurface)
+                  : null,
+              onLayer: _toggleLayerMenu,
+            ),
+          ),
+          if (showMinimized)
+            Positioned(
+              right: viewport.width - floatingArea.right,
+              bottom: viewport.height - minimizedBottom,
+              child: _quietLayer(MinimizedButton(
+                items: minimized,
+                images: _pictures.embeds,
+                onRestore: (id) => _setFloatingState(id, core.FloatingState.open),
+                onAllEmbeds: () => _openInspector(InspectorSection.embeds),
+              )),
+            ),
           Positioned(
             top: topSafe,
             left: leftSafe,
@@ -2812,8 +3541,11 @@ class _CanvasScreenState extends State<CanvasScreen>
               (selectionBox.topRight, 'Resize from top right corner'),
               (selectionBox.bottomRight, 'Resize from bottom right corner'),
               (selectionBox.bottomLeft, 'Resize from bottom left corner'),
-              (selectionBox.center, 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
-              (selectionBox.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
+              (selectionBox.center, _selectionHasEmbed
+                  ? 'Move selection'
+                  : 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
+              if (!_selectionHasEmbed)
+                (selectionBox.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
             ])
               Positioned(
                 left: at.dx - 24,
@@ -2829,10 +3561,16 @@ class _CanvasScreenState extends State<CanvasScreen>
               top: at.dy,
               child: SelectionActionBar(
                 count: selected,
-                onClone: () => _selectionAction(core.cloneSelection),
-                onCut: () => _selectionAction(core.cutSelection),
-                onCopy: core.copySelection,
-                onDelete: () => _selectionAction(core.deleteSelection),
+                twoRows: barTwoRows,
+                onClone: _cloneSelection,
+                onCut: _cutSelection,
+                onCopy: _copySelection,
+                onDelete: _deleteSelection,
+                hasEmbed: _selectionHasEmbed,
+                onFloat: oneImage == null ? null : () => _floatEmbed(oneImage.id),
+                onLayer: oneImage == null
+                    ? null
+                    : () => _toggleLayerMenu(oneImage.id, SelectionActionBar.layerButton.shift(at)),
               ),
             ),
           Positioned(
@@ -2967,6 +3705,8 @@ class _CanvasScreenState extends State<CanvasScreen>
                   textDirection: Directionality.of(context),
                 ),
                 child: _styleRegion(DockMoreOptionsPopover(
+                  onAddImage: () => unawaited(_addImages()),
+                  onEmbeds: () => _openInspector(InspectorSection.embeds),
                   floatingPaletteVisible: _settings.floatingPaletteVisible,
                   onFloatingPaletteChanged: (visible) => unawaited(_setFloatingPaletteVisible(visible)),
                 )),
@@ -3019,6 +3759,44 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
+          if (layerMenu != null && layerItem != null)
+            Positioned.fill(
+              child: CustomSingleChildLayout(
+                delegate: _AnchoredMenuLayout(layerMenu.anchor),
+                child: TapRegion(
+                  groupId: floatingActionsGroup,
+                  onTapOutside: (_) => _dismissLayerMenu(),
+                  child: FocusScope(
+                    node: _layerMenuFocus,
+                    child: LayerMenu(
+                      key: const ValueKey('layer-menu'),
+                      name: layerItem.name,
+                      index: layerItem.layerIndex,
+                      count: layerItem.layerCount,
+                      note: _layerNote(layerItem),
+                      keys: {
+                        core.LayerStep.top: _keyText(AppShortcuts.layerTop),
+                        core.LayerStep.up: _keyText(AppShortcuts.layerUp),
+                        core.LayerStep.down: _keyText(AppShortcuts.layerDown),
+                        core.LayerStep.bottom: _keyText(AppShortcuts.layerBottom),
+                      },
+                      onStep: (step) => _reorderEmbed(layerItem.id, step),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_embedAnnouncement.isNotEmpty)
+            Positioned(
+              top: 0,
+              left: 0,
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                label: _embedAnnouncement,
+                child: const SizedBox(width: 1, height: 1),
+              ),
+            ),
           if (_toast case final toast?)
             PositionedDirectional(
               top: toolPosition == ToolPosition.top
@@ -3038,6 +3816,8 @@ class _CanvasScreenState extends State<CanvasScreen>
                   message: toast.message,
                   actionLabel: toast.actionLabel,
                   onAction: toast.onAction,
+                  progress: toast.progress,
+                  duration: toast.duration,
                   onDismiss: () => setState(() => _toast = null),
                 ),
               ),
@@ -3167,3 +3947,26 @@ class _DockMoreMenuLayout extends SingleChildLayoutDelegate {
 }
 
 List<double>? _xy(core.ScreenPoint? point) => point == null ? null : [point.x, point.y];
+
+/// Places a menu below [anchor], or above it when there is no room, kept 8 px inside the screen.
+class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
+  const _AnchoredMenuLayout(this.anchor);
+
+  final Rect anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    var y = anchor.bottom + 6;
+    if (y + childSize.height > size.height - 8) y = anchor.top - childSize.height - 6;
+    return Offset(
+      (anchor.center.dx - childSize.width / 2).clamp(8, math.max(8, size.width - childSize.width - 8)),
+      y.clamp(8, math.max(8, size.height - childSize.height - 8)),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_AnchoredMenuLayout old) => old.anchor != anchor;
+}

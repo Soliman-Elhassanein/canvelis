@@ -194,6 +194,55 @@ void main() {
     expect(_snapshot(), lastSnapshotB);
   });
 
+  test('first save creates missing parents on request and later saves refresh the handle', () async {
+    final path = '${folder.path}/missing/nested/work.cnvl';
+    final outcomes = <core.SaveStatus>[];
+    final session = CanvasSession(journalDirectory: journal.path, onSaveOutcome: outcomes.add);
+    await session.createAt(path, createParentDirectory: true);
+    expect(File(path).parent.existsSync(), isFalse);
+    session.autosave!.edited();
+    await session.flush();
+    expect(session.handle, isNotNull);
+    final first = session.handle!;
+    expect(first.path, path);
+    expect(await core.openDocument(bytes: await File(path).readAsBytes()), session.canvasId);
+
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(1, 200);
+    final edited = _snapshot();
+    session.autosave!.edited();
+    await session.flush();
+    expect(outcomes, [core.SaveStatus.saved, core.SaveStatus.saved]);
+    expect(session.handle!.stamp.ino, isNot(first.stamp.ino));
+    expect(journal.listSync(), isEmpty);
+    expect(await core.openDocument(bytes: await File(path).readAsBytes()), session.canvasId);
+    expect(_snapshot(), edited);
+  });
+
+  testWidgets('failed journal save keeps the warning and retry action', (tester) async {
+    final path = '${folder.path}/work.cnvl';
+    late CanvasSession session;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.runAsync(() async {
+        await makeCanvasFile(path, 200);
+        session = await openCanvasAtPath(path, journalDirectory: journal.path);
+      });
+      await tester.pump();
+      File(path).renameSync('${elsewhere.path}/moved.cnvl');
+      session.autosave!.edited();
+      await tester.runAsync(session.flush);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.hasUnsavedChanges, isTrue);
+      expect(find.text("Couldn't save your ink. We'll try again on your next edit."), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   test('createAt never overwrites an existing file', () async {
     final targetPath = '${folder.path}/existing.cnvl';
     final originalBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
