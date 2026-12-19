@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -45,6 +47,23 @@ class InkLayer {
     await channel.invokeMethod<void>('setPaletteBounds', bounds == null ? null : [
       bounds.center.dx, bounds.center.dy, bounds.width / 2, bounds.height / 2,
     ]);
+  }
+
+  double? _canvasTop;
+  Rect? _paletteBounds;
+
+  /// Sends the canvas top when it moved since the last time.
+  void followCanvasTop(double top) {
+    if (top == _canvasTop) return;
+    _canvasTop = top;
+    unawaited(setCanvasTop(top));
+  }
+
+  /// Sends the floating palette's bounds, in which the pen draws nothing, when they changed.
+  void followPalette(Rect? bounds) {
+    if (bounds == _paletteBounds) return;
+    _paletteBounds = bounds;
+    unawaited(setPaletteBounds(bounds));
   }
 
   Future<void> clear() async {

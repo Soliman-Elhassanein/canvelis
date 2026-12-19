@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show FloatingEmbedOut;
 import '../theme/brand.dart';
-import 'embed_images.dart';
+import '../canvas/render/embed_images.dart';
 import 'embeds_list.dart';
 
 class MinimizedButton extends StatelessWidget {
@@ -16,7 +16,7 @@ class MinimizedButton extends StatelessWidget {
 
   static const height = 56.0;
 
-  final List<core.FloatingEmbedOut> items;
+  final List<FloatingEmbedOut> items;
   final EmbedImages images;
   final ValueChanged<int> onRestore;
   final VoidCallback onAllEmbeds;

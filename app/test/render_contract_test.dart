@@ -1,0 +1,963 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/frame_presenter.dart';
+import 'package:canvelis/export/export_runner.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/src/rust/scene.dart';
+import 'package:canvelis/src/rust/stroke.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/analytic_presenter.dart';
+
+// One suite for every FramePresenter, by obligation F1 to F7. Each scenario paints
+// frames and asks which layer is on top at a point; the Flutter presenter answers from pixels,
+// the analytic presenter from shapes. Layers are told apart in pixels by their colors, so every
+// tile, image, live stroke and floating selection in a scenario has a color of its own.
+
+const _inks = [0xFF4E342E, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFF0277BD];
+const _liveColor = 0xFF00897B;
+const _floatingColor = 0xFFAD1457;
+const _imageColors = [0xFF1B5E20, 0xFFFFB300];
+const _canvasPixels = 64;
+
+int _inkColor(BigInt tile) => _inks[(tile % BigInt.from(_inks.length)).toInt()];
+
+final _assetColors = <int, int>{};
+late final List<int> _assets;
+
+Layer ink(Object tile) => Layer.ink(tile is BigInt ? tile : BigInt.from(tile as int));
+Layer image(int embed) => Layer.image(embed);
+
+/// What one paint shows.
+abstract interface class View {
+  Layer? topAt(ui.Offset point);
+  bool shows(Layer layer, ui.Rect area);
+}
+
+/// A presenter under test with a way to look at what it paints.
+abstract class Probe {
+  FramePresenter get presenter;
+
+  set viewport(ui.Size size) => presenter.viewport = size;
+  set overlap(HighlighterOverlap overlap) => presenter.overlap = overlap;
+  void update(FrameOut frame) => presenter.update(frame);
+
+  bool _disposed = false;
+
+  /// Disposes the presenter once; the test teardown calls this too.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    presenter.dispose();
+  }
+
+  /// The color at [point] in a paint of [frame], for presenters that paint pixels.
+  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio}) async => null;
+
+  /// Waits until [assets] can be drawn.
+  Future<void> decoded(List<int> assets);
+
+  /// Paints [frame] onto a canvas scaled by [scale] (default [pixelRatio], else 1). [pixelRatio]
+  /// marks a screen paint; without it the paint is for vectors only. Chrome is left out unless
+  /// [chrome] is set, so handles do not hide the layers under them.
+  Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false});
+
+  /// The screen export of [frame] at [viewport] through [screenPng], in logical pixels; points
+  /// outside the exported image show nothing.
+  Future<View> exported(FrameOut frame, ui.Size viewport);
+}
+
+/// The decoded pixels of [png], checked to be [screenPngSize] of [viewport].
+Future<ui.Image> _decodeScreenPng(Uint8List png, ui.Size viewport) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final image = (await codec.getNextFrame()).image;
+  codec.dispose();
+  expect((image.width, image.height), screenPngSize(viewport), reason: 'the export is the viewport at twice its size');
+  return image;
+}
+
+class _FlutterProbe extends Probe {
+  @override
+  final TilePictures presenter = TilePictures();
+
+  final _palette = <int, Layer>{};
+
+  void _name(int color, Layer layer) {
+    final rgb = color & 0xFFFFFF;
+    final known = _palette.putIfAbsent(rgb, () => layer);
+    if (known != layer) throw StateError('$layer and $known share the color ${rgb.toRadixString(16)}');
+  }
+
+  void _learn(FrameOut frame) {
+    _name(0xFFFFFFFF, Layer.paper);
+    _name(presenter.deskColor.toARGB32(), Layer.desk);
+    _name(_liveColor, Layer.live);
+    _name(_floatingColor, Layer.floating);
+    _name(selectionColor.toARGB32(), Layer.chrome);
+    final selection = frame.selection;
+    for (final tile in [
+      ...frame.tiles,
+      for (final page in frame.pages) ...page.tiles,
+      ...?selection?.lifted,
+    ]) {
+      _name(_inkColor(tile.id), ink(tile.id));
+      _name(highlighterInk(_inkColor(tile.id)).toARGB32(), ink(tile.id));
+    }
+    for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
+      _name(_assetColors[embed.assetId]!, image(embed.id));
+    }
+  }
+
+  @override
+  void update(FrameOut frame) {
+    _learn(frame);
+    super.update(frame);
+  }
+
+  @override
+  Future<void> decoded(List<int> assets) async {
+    for (final asset in assets) {
+      while (presenter.embeds.lookup(asset, 12, 1) == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+    }
+  }
+
+  @override
+  Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false}) async {
+    _learn(frame);
+    final zoom = scale ?? pixelRatio ?? 1;
+    final recorder = ui.PictureRecorder();
+    presenter.paint(ui.Canvas(recorder)..scale(zoom), frame, selectionChrome: chrome, pixelRatio: pixelRatio);
+    final picture = recorder.endRecording();
+    final shot = await picture.toImage(_canvasPixels, _canvasPixels);
+    final data = (await shot.toByteData())!;
+    shot.dispose();
+    picture.dispose();
+    return _PixelView(data, zoom, _palette);
+  }
+
+  @override
+  Future<View> exported(FrameOut frame, ui.Size viewport) async {
+    _learn(frame);
+    final image = await _decodeScreenPng(await screenPng(presenter, frame, viewport), viewport);
+    final data = (await image.toByteData())!;
+    final view = _PixelView(data, 2, _palette, width: image.width, height: image.height);
+    image.dispose();
+    final edge = [
+      if (viewport.width * 2 < view.width) for (var y = 0; y < view.height; y++) (view.width - 1, y),
+      if (viewport.height * 2 < view.height) for (var x = 0; x < view.width; x++) (x, view.height - 1),
+    ];
+    for (final (x, y) in edge) {
+      expect(data.getUint8((y * view.width + x) * 4 + 3), lessThan(255),
+          reason: 'the clip cuts pixel ($x, $y), half past the viewport');
+    }
+    return view;
+  }
+
+  @override
+  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio}) async =>
+      (await look(frame, pixelRatio: pixelRatio) as _PixelView).rgbAt(point);
+}
+
+class _PixelView implements View {
+  _PixelView(this.data, this.scale, this.palette, {this.width = _canvasPixels, this.height = _canvasPixels});
+
+  final ByteData data;
+  final double scale;
+  final Map<int, Layer> palette;
+  final int width;
+  final int height;
+
+  int rgbAt(ui.Offset point) {
+    final i = (((point.dy * scale).floor()) * width + (point.dx * scale).floor()) * 4;
+    return data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+  }
+
+  Layer? _at(int x, int y) {
+    if (x < 0 || y < 0 || x >= width || y >= height) return null;
+    final i = (y * width + x) * 4;
+    final alpha = data.getUint8(i + 3);
+    if (alpha == 0) return null;
+    final rgb = data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+    final layer = alpha == 255 ? palette[rgb] : null;
+    if (layer == null) {
+      throw TestFailure('pixel ($x, $y) is ${rgb.toRadixString(16)} at alpha $alpha, which is no single layer');
+    }
+    return layer;
+  }
+
+  @override
+  Layer? topAt(ui.Offset point) => _at((point.dx * scale).floor(), (point.dy * scale).floor());
+
+  @override
+  bool shows(Layer layer, ui.Rect area) {
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (!area.contains(ui.Offset((x + 0.5) / scale, (y + 0.5) / scale))) continue;
+        final i = (y * width + x) * 4;
+        final rgb = data.getUint8(i) << 16 | data.getUint8(i + 1) << 8 | data.getUint8(i + 2);
+        if (data.getUint8(i + 3) == 255 && palette[rgb] == layer) return true;
+      }
+    }
+    return false;
+  }
+}
+
+class _AnalyticProbe extends Probe {
+  @override
+  final AnalyticPresenter presenter = AnalyticPresenter();
+
+  @override
+  Future<void> decoded(List<int> assets) async {}
+
+  @override
+  Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false}) async {
+    final recorder = ui.PictureRecorder();
+    presenter.paint(ui.Canvas(recorder), frame, selectionChrome: chrome, pixelRatio: pixelRatio);
+    recorder.endRecording().dispose();
+    return _ShapeView(presenter, scale ?? pixelRatio ?? 1);
+  }
+
+  /// Shapes from the paint [screenPng] made, within the image it encoded.
+  @override
+  Future<View> exported(FrameOut frame, ui.Size viewport) async {
+    final image = await _decodeScreenPng(await screenPng(presenter, frame, viewport), viewport);
+    final extent = ui.Rect.fromLTWH(0, 0, image.width / 2, image.height / 2);
+    image.dispose();
+    expect(presenter.paintedClip, extent, reason: 'the export paints clipped to the viewport');
+    return _ShapeView(presenter, 2, extent: extent);
+  }
+}
+
+/// Asks the analytic presenter at the centers of the pixels the Flutter probe reads.
+class _ShapeView implements View {
+  _ShapeView(this.presenter, this.scale, {this.extent});
+
+  final AnalyticPresenter presenter;
+  final double scale;
+
+  /// The area an exported image covers; null for a paint without bounds.
+  final ui.Rect? extent;
+
+  @override
+  Layer? topAt(ui.Offset point) {
+    final center = ui.Offset(((point.dx * scale).floor() + 0.5) / scale, ((point.dy * scale).floor() + 0.5) / scale);
+    return extent == null || extent!.contains(center) ? presenter.topAt(center) : null;
+  }
+
+  @override
+  bool shows(Layer layer, ui.Rect area) {
+    final within = extent?.intersect(area) ?? area;
+    return !within.isEmpty && presenter.shows(layer, within);
+  }
+}
+
+void expectTop(View view, Map<(num, num), Layer?> expected, [String step = '']) {
+  for (final MapEntry(key: (x, y), value: layer) in expected.entries) {
+    expect(view.topAt(ui.Offset(x.toDouble(), y.toDouble())), layer, reason: '$step: top layer at ($x, $y)');
+  }
+}
+
+Float32List f32(List<double> values) => Float32List.fromList(values);
+
+Mesh triangles(List<double> positions) => Mesh(
+  vertices: f32(positions),
+  indices: Uint32List.fromList(List.generate(positions.length ~/ 2, (i) => i)),
+  outlinePoints: Float32List(0),
+  outlineCounts: Uint32List(0),
+);
+
+Mesh box(double l, double t, double r, double b) => triangles([l, t, r, t, l, b, r, t, r, b, l, b]);
+
+/// [copies] stacked outlines of one square; 256 or more make the Flutter presenter's zoom preview apply.
+Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
+  vertices: Float32List(0),
+  indices: Uint32List(0),
+  outlinePoints: f32([for (var i = 0; i < copies; i++) ...[l, t, r, t, r, b, l, b]]),
+  outlineCounts: Uint32List.fromList(List.filled(copies, 4)),
+);
+
+StyleRun styled(Mesh mesh, int color, {bool highlighter = false}) => StyleRun(
+  color: color,
+  isHighlighter: highlighter,
+  indexStart: 0,
+  indexCount: mesh.outlineCounts.isEmpty ? mesh.indices.length : 0,
+  outlineStart: 0,
+  outlineCount: mesh.outlineCounts.length,
+  outlinePointStart: 0,
+  bounds: f32([-100, -100, 200, 200]),
+);
+
+VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scale = 1, bool highlighter = false}) {
+  final key = id is BigInt ? id : BigInt.from(id as int);
+  return VisibleTile(
+    id: key,
+    transform: Transform(scale: scale, translateX: x, translateY: y),
+    changedMesh: mesh,
+    changedStyles: mesh == null ? null : [styled(mesh, _inkColor(key), highlighter: highlighter)],
+    bounds: Float32List(4),
+  );
+}
+
+EmbedFrame pinned(int id, int asset, List<double> ltwh) =>
+    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), damaged: false, selected: false);
+
+SelectionOut selected({
+  Mesh? mesh,
+  List<VisibleTile>? lifted,
+  required List<double> bounds,
+  required List<double> pivot,
+  double dx = 0,
+  double dy = 0,
+  double angle = 0,
+}) => SelectionOut(
+  hasEmbed: false,
+  hasInk: true,
+  outline: Float32List(0),
+  bounds: f32(bounds),
+  mesh: mesh,
+  styles: mesh == null ? null : [styled(mesh, _floatingColor)],
+  lifted: lifted,
+  pivot: f32(pivot),
+  scale: 1,
+  angle: angle,
+  moved: f32([dx, dy]),
+);
+
+const white = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xFFFFFFFF,
+  basePattern: PaperPattern.blank, spacingMm: 8, marginEnabled: false, marginMm: 25,
+  lineColor: 0xFFD6DCE6, imageCoverFit: true);
+const _still = Transform(scale: 1, translateX: 0, translateY: 0);
+
+FrameOut infinite(
+  List<VisibleTile> tiles, {
+  List<EmbedFrame> images = const [],
+  SelectionOut? selection,
+  Mesh? live,
+  PaperSpecOut? paper = white,
+  InfinitePatternFrame? pattern,
+}) => FrameOut(
+  floatingEmbeds: const [],
+  pinnedEmbeds: images,
+  tiles: tiles,
+  activeMesh: live ?? triangles([]),
+  activeStyle: live == null ? null : styled(live, _liveColor),
+  activeTransform: live == null ? null : _still,
+  selection: selection,
+  infinitePaper: paper,
+  infinitePattern: pattern,
+  spaceKind: SpaceKind.infinite,
+  pages: const [],
+  activePageIndex: 0,
+  pageCount: 0,
+);
+
+PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles, {List<EmbedFrame> images = const [], Mesh? live}) =>
+    PageFrameOut(
+      pinnedEmbeds: images,
+      pageId: BigInt.from(id),
+      pageNumber: id,
+      rectScreen: f32(ltrb),
+      paper: white,
+      tiles: tiles,
+      activeMesh: live ?? triangles([]),
+      activeStyle: live == null ? null : styled(live, _liveColor),
+      activeTransform: live == null ? null : _still,
+      hasOverflow: false,
+    );
+
+FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection}) => FrameOut(
+  floatingEmbeds: const [],
+  pinnedEmbeds: const [],
+  tiles: const [],
+  activeMesh: triangles([]),
+  selection: selection,
+  spaceKind: SpaceKind.pages,
+  pages: pages,
+  activePageIndex: 0,
+  pageCount: pages.length,
+);
+
+/// A tile id on a page canvas: the page in the high half, the tile in the low half.
+BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);
+
+/// Updates with [frame], then checks [at] on two screen paints and one vector paint.
+Future<void> settle(Probe p, FrameOut frame, Map<(num, num), Layer?> at, String step, {double ratio = 1}) async {
+  p.update(frame);
+  expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, first screen paint');
+  expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, second screen paint');
+  expectTop(await p.look(frame, scale: ratio), at, '$step, vector paint');
+}
+
+final _ink = triangles([2, 2, 12, 2, 2, 12, 40, 40, 60, 40, 40, 60]);
+Mesh _added(double y) => triangles([20, y, 30, y, 20, y + 10, 44, y, 60, y, 44, y + 16]);
+
+final scenarios = <String, Future<void> Function(Probe)>{
+  'F1: an infinite canvas stacks paper, images in list order, ink in tile order, live, floating, chrome':
+      (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final frame = infinite(
+      [tile(1, mesh: box(10, 14, 40, 30)), tile(2, mesh: box(30, 20, 50, 36))],
+      images: [pinned(1, _assets[0], [4, 4, 20, 20]), pinned(2, _assets[1], [14, 4, 20, 20])],
+      live: box(40, 30, 56, 44),
+      selection: selected(mesh: box(-2, -6, 14, 10), bounds: [4.5, 4.5, 60.5, 60.5], pivot: [48, 48]),
+    );
+    p.update(frame);
+    await p.decoded(_assets);
+    for (final ratio in [null, 1.0]) {
+      final view = await p.look(frame, pixelRatio: ratio);
+      expectTop(view, {
+        (62, 2): Layer.paper,
+        (6, 6): image(1),
+        (16, 6): image(2),
+        (30, 6): image(2),
+        (12, 16): ink(1),
+        (20, 16): ink(1),
+        (35, 25): ink(2),
+        (45, 33): Layer.live,
+        (50, 43): Layer.floating,
+        (60, 53): Layer.floating,
+      }, 'pixel ratio $ratio');
+      expect(view.shows(Layer.chrome, const ui.Rect.fromLTWH(0, 0, 64, 64)), isFalse);
+      final chrome = await p.look(frame, pixelRatio: ratio, chrome: true);
+      expectTop(chrome, {(60, 53): Layer.chrome}, 'the corner handle is above the floating ink');
+      expect(chrome.shows(Layer.chrome, const ui.Rect.fromLTWH(58, 51, 5, 4)), isTrue);
+    }
+  },
+
+  'F1: a page canvas stacks desk, sheet, page images, ink, live, and the selection above every sheet':
+      (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final frame = paged([
+      page(1, [8, 8, 56, 56], [
+        tile(pageTile(1, 1), mesh: box(16, 10, 40, 26)),
+        tile(pageTile(1, 2), mesh: box(30, 20, 46, 36)),
+      ], images: [pinned(1, _assets[0], [10, 10, 12, 12])], live: box(40, 30, 52, 44)),
+    ], selection: selected(mesh: box(16, 16, 28, 28), bounds: [48, 48, 60, 60], pivot: [32, 32]));
+    p.update(frame);
+    await p.decoded([_assets[0]]);
+    for (final ratio in [null, 1.0]) {
+      expectTop(await p.look(frame, pixelRatio: ratio), {
+        (2, 2): Layer.desk,
+        (60, 20): Layer.desk,
+        (20, 40): Layer.paper,
+        (12, 12): image(1),
+        (18, 12): ink(pageTile(1, 1)),
+        (30, 12): ink(pageTile(1, 1)),
+        (35, 25): ink(pageTile(1, 2)),
+        (45, 33): Layer.live,
+        (50, 50): Layer.floating,
+        (58, 50): Layer.floating,
+      }, 'pixel ratio $ratio');
+    }
+  },
+
+  'F2: a tile the frame leaves out is not drawn and new content replaces the old': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    await settle(p, infinite([tile(1, mesh: box(2, 2, 20, 20)), tile(2, mesh: box(40, 40, 60, 60))]),
+        {(5, 5): ink(1), (50, 50): ink(2)}, 'both tiles');
+    await settle(p, infinite([tile(1)]), {(5, 5): ink(1), (50, 50): Layer.paper}, 'the second tile left out');
+    await settle(p, infinite([tile(1), tile(2)]), {(5, 5): ink(1), (50, 50): Layer.paper},
+        'the second tile listed again without content shows nothing from before it left');
+    await settle(p, infinite([tile(1, mesh: box(30, 2, 50, 20))]), {(5, 5): Layer.paper, (40, 10): ink(1)},
+        'new content for the first tile');
+    await settle(p, infinite([tile(1, x: 10)]), {(32, 10): Layer.paper, (45, 10): ink(1), (55, 10): ink(1)},
+        'the kept content placed by the frame');
+  },
+
+  'F2: a page that left the screen comes back with a new mesh under the same composite id': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final (a, b) = (pageTile(1, 7), pageTile(2, 7));
+    await settle(p, paged([
+      page(1, [4, 4, 30, 60], [tile(a, mesh: box(6, 6, 20, 20))]),
+      page(2, [34, 4, 60, 60], [tile(b, mesh: box(40, 6, 54, 20))]),
+    ]), {(2, 2): Layer.desk, (10, 10): ink(a), (45, 10): ink(b), (20, 40): Layer.paper}, 'both pages');
+    await settle(p, paged([page(2, [34, 4, 60, 60], [tile(b)])]),
+        {(10, 10): Layer.desk, (45, 10): ink(b)}, 'the first page off screen');
+    await settle(p, paged([
+      page(1, [4, 4, 30, 60], [tile(a, mesh: box(6, 30, 20, 44))]),
+      page(2, [34, 4, 60, 60], [tile(b)]),
+    ]), {(10, 10): Layer.paper, (10, 35): ink(a), (45, 10): ink(b)}, 'the first page back with new content');
+  },
+
+  'F3: decode, moves, order and removal show at once over the kept pen image': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    FrameOut over(List<EmbedFrame> images, {Mesh? mesh}) => infinite([tile(1, mesh: mesh)], images: images);
+    Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
+      expectTop(await p.look(frame), at, '$step, vector paint');
+    }
+    final pen = square(4, 4, 10, 10);
+    await check(over([], mesh: pen), {(7, 7): ink(1), (20, 20): Layer.paper}, 'pen ink alone');
+    await check(over([]), {(7, 7): ink(1), (20, 20): Layer.paper}, 'pen ink kept');
+    final frame = over([pinned(1, _assets[0], [2, 2, 12, 12])]);
+    p.update(frame);
+    await p.look(frame, pixelRatio: 1);
+    await p.decoded([_assets[0]]);
+    await check(frame, {(3, 3): image(1), (7, 7): ink(1)}, 'the decoded image under the pen ink');
+    await check(over([pinned(1, _assets[0], [16, 14, 12, 12])]),
+        {(3, 3): Layer.paper, (20, 18): image(1), (7, 7): ink(1)}, 'a moved image');
+    await p.decoded([_assets[1]]);
+    await check(over([pinned(1, _assets[0], [16, 14, 12, 12]), pinned(2, _assets[1], [20, 18, 12, 12])]),
+        {(17, 15): image(1), (24, 22): image(2)}, 'two images');
+    await check(over([pinned(2, _assets[1], [20, 18, 12, 12]), pinned(1, _assets[0], [16, 14, 12, 12])]),
+        {(24, 22): image(1), (30, 28): image(2)}, 'two images reordered');
+    await check(over([]), {(24, 22): Layer.paper, (7, 7): ink(1)}, 'every image deleted');
+  },
+
+  'F3: a zoom drawn from the pen image keeps images at their live place': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final dense = square(4, 4, 10, 10, copies: 257);
+    Future<void> paint(double scale, {bool record = false, bool append = false, double drift = 0, bool omitLast = false}) async {
+      final frame = infinite([
+        for (var i = 0; i < (omitLast ? 1 : 2); i++)
+          tile(i, mesh: record || (append && i == 1) ? dense : null, scale: scale, x: i * (12 * scale + drift)),
+      ], images: [pinned(1, _assets[0], [30 * scale, 30 * scale, 6 * scale, 6 * scale])]);
+      if (record) await p.decoded([_assets[0]]);
+      p.update(frame);
+      final at = {
+        (33 * scale, 33 * scale): image(1),
+        (7 * scale, 7 * scale): ink(0),
+        if (!omitLast) (19 * scale + drift, 7 * scale): ink(1),
+      };
+      expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x');
+      expectTop(await p.look(frame), at, 'vector paint at ${scale}x');
+    }
+    await paint(1, record: true, omitLast: true);
+    await paint(1, omitLast: true);
+    await paint(1, append: true);
+    await paint(1.5, drift: 2);
+    await paint(1.75);
+    await paint(1.75);
+    await paint(1);
+    await paint(1);
+  },
+
+  'F4: settled ink matches the vectors, and paints without a pixel ratio draw past the viewport': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    Future<void> check(FrameOut frame, Map<(num, num), Layer?> screen, Map<(num, num), Layer?> beyond, String step) async {
+      for (var i = 0; i < 2; i++) {
+        expectTop(await p.look(frame, pixelRatio: 1), screen, '$step, screen paint $i');
+      }
+      expectTop(await p.look(frame), {...screen, ...beyond}, '$step, vector paint');
+    }
+    var frame = infinite([tile(1, mesh: _ink)]);
+    p.update(frame);
+    await check(frame, {(4, 4): ink(1), (20, 20): Layer.paper}, {(45, 45): ink(1)}, 'settled ink');
+    frame = infinite([tile(1, x: 1)]);
+    p.update(frame);
+    await check(frame, {(5, 4): ink(1), (1, 4): Layer.paper}, {(46, 45): ink(1)}, 'moved ink');
+    frame = infinite([tile(1, mesh: triangles([14, 14, 28, 14, 14, 28, 40, 40, 60, 40, 40, 60]), x: 1)]);
+    p.update(frame);
+    await check(frame, {(17, 17): ink(1), (4, 4): Layer.paper}, {(46, 45): ink(1)}, 'rebuilt ink');
+    p.overlap = HighlighterOverlap.darken;
+    await check(frame, {(17, 17): ink(1), (4, 4): Layer.paper}, {(46, 45): ink(1)}, 'a new highlighter overlap');
+    p.viewport = const ui.Size(32, 33);
+    await check(frame, {(17, 17): ink(1), (4, 4): Layer.paper}, {(46, 45): ink(1)}, 'a resized viewport');
+  },
+
+  'F2: a rebuilt tile recentered under a still camera shows in place': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    FrameOut two({Mesh? first, double firstX = 0, double secondX = 0, bool second = false}) => infinite([
+      tile(1, mesh: first, x: firstX),
+      tile(2, mesh: second ? triangles([40, 40, 60, 40, 40, 60]) : null, x: secondX),
+    ]);
+    var frame = two(first: triangles([2, 2, 12, 2, 2, 12]), second: true);
+    p.update(frame);
+    await p.look(frame, pixelRatio: 1);
+    expectTop(await p.look(frame, pixelRatio: 1), {(4, 4): ink(1), (20, 20): Layer.paper}, 'settled');
+    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'settled, vector paint');
+    frame = two(first: triangles([-3, -3, 7, -3, -3, 7]), firstX: 5);
+    p.update(frame);
+    expectTop(await p.look(frame, pixelRatio: 1), {(4, 4): ink(1), (20, 20): Layer.paper}, 'recentered');
+    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'recentered, vector paint');
+    frame = two(first: triangles([-3, -3, 7, -3, -3, 7]), firstX: 7, secondX: 2);
+    p.update(frame);
+    expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (2, 4): Layer.paper}, 'moved');
+    expectTop(await p.look(frame), {(47, 45): ink(2), (5, 4): ink(1)}, 'moved, vector paint');
+  },
+
+  'F2: at two device pixels per logical pixel ink shows where the frame puts it': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    final frame = infinite([tile(1, mesh: triangles([2.25, 3.5, 29.75, 6.1, 5.3, 30.9]))]);
+    p.update(frame);
+    for (var i = 0; i < 3; i++) {
+      expectTop(await p.look(frame, pixelRatio: 2), {(12, 13): ink(1), (28, 28): Layer.paper}, 'screen paint $i');
+    }
+    expectTop(await p.look(frame, scale: 2), {(12, 13): ink(1), (28, 28): Layer.paper}, 'vector paint');
+  },
+
+  'F5: a moved selection lands where the drag puts it, turned or not': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    FrameOut dragged(double dx, {Mesh? mesh, double angle = 0}) => infinite([], paper: null,
+        selection: selected(mesh: mesh, bounds: [4, 4, 40, 40], pivot: [32, 32], dx: dx, angle: angle));
+    Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
+      expectTop(await p.look(frame), at, '$step, vector paint');
+    }
+    final bar = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
+    await check(dragged(0, mesh: bar), {(10, 30): Layer.floating, (16, 30): null}, 'picked up');
+    await check(dragged(5.4), {(10, 30): null, (16, 30): Layer.floating}, 'moved');
+    await check(dragged(5.4, angle: 0.3), {(17, 25): Layer.floating, (10, 30): null}, 'turned');
+  },
+
+  'F5: a moved selection follows pixel ratio, viewport and pivot changes mid-drag': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    FrameOut dragged({Mesh? mesh, double pivotX = 16}) => infinite([], paper: null,
+        selection: selected(mesh: mesh, bounds: [3, 3, 20, 20], pivot: [pivotX, 16], dx: 2, dy: 1));
+    Future<void> check(FrameOut frame, double ratio, Map<(num, num), Layer?> at, String step) async {
+      expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, screen paint');
+      expectTop(await p.look(frame, scale: ratio), at, '$step, vector paint');
+    }
+    var frame = dragged(mesh: triangles([-12.25, -12.5, 1.75, -9.5, -10.5, 2.25]));
+    p.update(frame);
+    await check(frame, 1, {(11, 10): Layer.floating, (25, 25): null}, 'one device pixel');
+    frame = dragged();
+    p.update(frame);
+    await check(frame, 2, {(11, 10): Layer.floating, (25, 25): null}, 'two device pixels');
+    p.viewport = const ui.Size(30, 32);
+    await check(frame, 2, {(11, 10): Layer.floating, (25, 25): null}, 'a resized viewport');
+    frame = dragged(pivotX: 18);
+    p.update(frame);
+    await check(frame, 2, {(13, 10): Layer.floating, (25, 25): null}, 'a new pivot');
+  },
+
+  'F5: lifted tiles move with the drag and come back where the frame puts them': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    SelectionOut lifting({List<VisibleTile>? lifted, double dx = 0, double angle = 0}) =>
+        selected(lifted: lifted, bounds: [4, 4, 26, 26], pivot: [16, 16], dx: dx, angle: angle);
+    Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
+      expectTop(await p.look(frame), at, '$step, vector paint');
+    }
+    final kept = {(4, 4): ink(1), (22, 4): ink(2)};
+    await check(infinite([tile(1, mesh: _ink)]), {(4, 4): ink(1)}, 'base ink');
+    expectTop(await p.look(infinite([tile(1)]), pixelRatio: 1), {(4, 4): ink(1)}, 'base ink kept');
+    await check(infinite([tile(1), tile(2, mesh: _added(2))]), kept, 'ink added');
+    await check(infinite([tile(1), tile(2), tile(3, mesh: _added(14)), tile(4, mesh: _added(20))]),
+        {...kept, (22, 16): ink(3), (21, 21): ink(4)}, 'more ink on top');
+    await check(infinite([tile(1), tile(2)], selection: lifting(lifted: [tile(3), tile(4)])),
+        {...kept, (22, 16): ink(3), (21, 21): ink(4)}, 'lifted in place');
+    await check(infinite([tile(1), tile(2)], selection: lifting(dx: 3)),
+        {...kept, (22, 16): Layer.paper, (25, 16): ink(3), (24, 21): ink(4)}, 'dragged by 3');
+    await check(infinite([tile(1), tile(2)], selection: lifting(dx: 3, angle: 0.4)),
+        {...kept, (25, 20): ink(3)}, 'dragged and turned');
+    final dropped = {...kept, (22, 16): Layer.paper, (25, 16): ink(3), (24, 21): ink(4)};
+    await check(infinite([tile(1), tile(2), tile(3, mesh: _added(14), x: 3), tile(4, mesh: _added(20), x: 3)]),
+        dropped, 'dropped with new content');
+    await check(infinite([tile(1), tile(2), tile(3, x: 3), tile(4, x: 3)]), dropped, 'dropped and kept');
+    await check(infinite([tile(1), tile(2), tile(3, x: 3)], selection: lifting(lifted: [tile(4, x: 3)])),
+        dropped, 'part of the ink lifted');
+    await check(infinite([tile(1), tile(2), tile(3, x: 3), tile(4, x: 3)]), {...dropped, (24, 21): ink(3)},
+        'dropped again without content for the lifted tile, so only the kept tile shows');
+    await check(infinite([tile(1), tile(2)], selection: lifting(lifted: [tile(3, x: 4), tile(4, x: 4)])),
+        {...kept, (23, 16): Layer.paper, (26, 16): ink(3)}, 'lifted where they were not drawn');
+  },
+
+  'F6: images move under a highlighter and never stay in a combined image': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    FrameOut over(List<EmbedFrame> images, {bool record = false}) => infinite(
+        [tile(1, mesh: record ? triangles([4, 4, 28, 4, 4, 28]) : null, highlighter: true)], images: images);
+    p.update(over([pinned(1, _assets[0], [2, 2, 12, 12])], record: true));
+    await p.decoded([_assets[0]]);
+    final settled = over([pinned(1, _assets[0], [2, 2, 12, 12])]);
+    p.update(settled);
+    for (var i = 0; i < 3; i++) {
+      expectTop(await p.look(settled, pixelRatio: 1), {(3, 3): image(1), (20, 5): ink(1), (26, 26): Layer.paper},
+          'screen paint $i');
+    }
+    const overlap = ui.Offset(6, 6);
+    final blended = await p.colorAt(settled, overlap, pixelRatio: 1);
+    if (blended != null) {
+      expect(blended, await p.colorAt(settled, overlap),
+          reason: 'where the highlighter covers the image, the reused screen paint matches vectors');
+    }
+    final moved = over([pinned(1, _assets[0], [16, 14, 12, 12])]);
+    p.update(moved);
+    for (final ratio in [1.0, null]) {
+      expectTop(await p.look(moved, pixelRatio: ratio), {(3, 3): Layer.paper, (6, 6): ink(1), (26, 24): image(1)},
+          'the image moved, pixel ratio $ratio');
+    }
+    final plain = await p.colorAt(moved, overlap, pixelRatio: 1);
+    if (plain != null) {
+      expect(plain, await p.colorAt(moved, overlap), reason: 'after the move the screen paint matches vectors');
+      expect(plain, isNot(blended), reason: 'the image left the highlighter, so the pixel changed');
+      expect(plain, highlighterInk(_inkColor(BigInt.one)).toARGB32() & 0xFFFFFF);
+    }
+    final bare = over([]);
+    p.update(bare);
+    for (final ratio in [1.0, 1.0, null]) {
+      expectTop(await p.look(bare, pixelRatio: ratio), {(6, 6): ink(1), (26, 26): Layer.paper},
+          'no images, pixel ratio $ratio');
+    }
+  },
+
+  'F6: pen ink added above kept ink, then a highlighter, all show in tile order': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
+      expectTop(await p.look(frame), at, '$step, vector paint');
+    }
+    var frame = infinite([tile(1, mesh: _ink)]);
+    p.update(frame);
+    await p.look(frame, pixelRatio: 1);
+    await check(frame, {(4, 4): ink(1)}, 'base ink');
+    await check(infinite([tile(1), tile(2, mesh: _added(2))]), {(4, 4): ink(1), (22, 4): ink(2)}, 'ink added');
+    await check(infinite([tile(1), tile(2), tile(3, mesh: _added(14))]),
+        {(4, 4): ink(1), (22, 4): ink(2), (22, 16): ink(3)}, 'more ink');
+    await check(infinite([tile(1), tile(2), tile(3),
+      tile(4, mesh: triangles([4, 20, 28, 20, 4, 30]), highlighter: true)]),
+        {(4, 4): ink(1), (22, 4): ink(2), (22, 16): ink(3), (6, 25): ink(4)}, 'a highlighter on top');
+  },
+
+  'F2: new ink over bare paper shows while the camera moves and after it stops': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    var frame = infinite([]);
+    await settle(p, frame, {(5, 4): Layer.paper}, 'bare paper');
+    for (final x in [0.0, 1.0, 2.0]) {
+      frame = infinite([tile(1, mesh: x == 0 ? _ink : null, x: x)]);
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (20, 20): Layer.paper}, 'moving at $x');
+    }
+    expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (20, 20): Layer.paper}, 'stopped');
+    expectTop(await p.look(frame), {(5, 4): ink(1), (47, 45): ink(1)}, 'stopped, vector paint');
+  },
+
+  'F2: fully captured ink pans by fractions of a pixel and lands where the frame puts it': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    final pen = square(4, 4, 10, 10);
+    Future<void> check(List<VisibleTile> tiles) async {
+      final frame = infinite(tiles);
+      p.update(frame);
+      final at = <(num, num), Layer?>{
+        for (final t in tiles) (7 * t.transform.scale + t.transform.translateX, 7 * t.transform.scale): ink(t.id),
+        (2, 20): Layer.paper,
+      };
+      final where = tiles.map((t) => '${t.id}@${t.transform.translateX}x${t.transform.scale}').join(' ');
+      expectTop(await p.look(frame, pixelRatio: 2), at, '$where, screen paint');
+      expectTop(await p.look(frame, scale: 2), at, '$where, vector paint');
+    }
+    await check([tile(1, mesh: pen)]);
+    await check([tile(1)]);
+    await check([tile(1), tile(2, mesh: pen, x: 12)]);
+    for (final x in [0.5, 1.5, 1.5, -6.0, 0.0]) {
+      await check([tile(1, x: x), tile(2, x: x + 12)]);
+    }
+    await check([tile(1, x: 0.25), tile(2, x: 12.25)]);
+    await check([tile(1, x: 0.25), tile(2, x: 12.25)]);
+    await check([tile(1, x: 1.25), tile(2, x: 13.25)]);
+    await check([tile(1, x: 1.25), tile(2, x: 13.25), tile(3, mesh: pen, x: 20)]);
+    await check([tile(1, x: 1.25, scale: 2), tile(2, x: 13.25), tile(3, x: 20)]);
+    await check([tile(1, x: -7)]);
+    await check([tile(1, x: -7)]);
+    await check([tile(1)]);
+  },
+
+  'F2: a zoom and its reversal show the ink at every scale': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    Future<void> zoom(double scale, Map<(num, num), Layer?> at, {Mesh? mesh}) async {
+      final frame = infinite([tile(1, mesh: mesh, scale: scale)]);
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x');
+      expectTop(await p.look(frame), at, 'vector paint at ${scale}x');
+    }
+    final pen = square(4, 4, 10, 10);
+    Map<(num, num), Layer?> at(double s) => {(7 * s, 7 * s): ink(1), (2, 25): Layer.paper};
+    await zoom(1, at(1), mesh: pen);
+    await zoom(1, at(1));
+    for (final scale in [1.5, 2.0, 1.5, 1.0, 1.0, 2.0, 2.0]) {
+      await zoom(scale, at(scale));
+    }
+    await zoom(1, {(14, 14): ink(1), (7, 7): Layer.paper}, mesh: triangles([12, 12, 20, 12, 12, 20]));
+  },
+
+  'F2: dense ink follows a zoom over patterned paper and settles in place': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    const grid = PaperSpecOut(pattern: PaperPattern.grid, paperColor: 0xFFFFFFFF,
+      basePattern: PaperPattern.grid, spacingMm: 8, marginEnabled: false, marginMm: 25,
+      lineColor: 0xFFD6DCE6, imageCoverFit: true);
+    final dense = square(4, 4, 10, 10, copies: 257);
+    Future<void> paint(double scale, {bool record = false, bool append = false, double drift = 0, bool omitLast = false}) async {
+      final frame = infinite([
+        for (var i = 0; i < (omitLast ? 1 : 2); i++)
+          tile(i, mesh: record || (append && i == 1) ? dense : null, scale: scale, x: i * (12 * scale + drift)),
+      ], paper: grid, pattern: InfinitePatternFrame(coarseSpacingPx: 24 * scale, fineSpacingPx: 6 * scale,
+          fineAlpha: 0.35, phaseXPx: 3 * scale, phaseYPx: 2 * scale));
+      p.update(frame);
+      final at = {
+        (7 * scale, 7 * scale): ink(0),
+        if (!omitLast && 19 * scale + drift < 62) (19 * scale + drift, 7 * scale): ink(1),
+      };
+      expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x, drift $drift');
+      expectTop(await p.look(frame), at, 'vector paint at ${scale}x, drift $drift');
+    }
+    await paint(1, record: true, omitLast: true);
+    await paint(1, omitLast: true);
+    await paint(1, append: true);
+    await paint(1.5, drift: 2);
+    await paint(2);
+    await paint(2);
+    await paint(4.5, omitLast: true);
+    await paint(1, omitLast: true);
+    await paint(1, record: true, drift: 46);
+    await paint(1, drift: 46);
+    await paint(0.75, drift: 34.5);
+    await paint(1.5, record: true);
+  },
+
+  'F2: a pan after ink was added on top shows every tile while moving and after': (p) async {
+    p.viewport = const ui.Size(32, 32);
+    var frame = infinite([tile(1, mesh: _ink)]);
+    p.update(frame);
+    await p.look(frame, pixelRatio: 1);
+    await p.look(frame, pixelRatio: 1);
+    frame = infinite([tile(1), tile(2, mesh: _added(2))]);
+    p.update(frame);
+    expectTop(await p.look(frame, pixelRatio: 1), {(4, 4): ink(1), (22, 4): ink(2)}, 'ink added');
+    for (final x in [1.0, 2.0, 3.0]) {
+      frame = infinite([tile(1, x: x), tile(2, x: x)]);
+      p.update(frame);
+      expectTop(await p.look(frame, pixelRatio: 1), {(4 + x, 4): ink(1), (22 + x, 4): ink(2), (16, 20): Layer.paper},
+          'panning at $x');
+    }
+    expectTop(await p.look(frame, pixelRatio: 1), {(7, 4): ink(1), (25, 4): ink(2)}, 'stopped');
+    expectTop(await p.look(frame), {(48, 45): ink(1), (49, 6): ink(2)}, 'stopped, vector paint');
+  },
+
+  'F4: windows too large for one offscreen image still show ink and selection': (p) async {
+    p.viewport = const ui.Size(5000, 3000);
+    final frame = infinite([tile(1, mesh: triangles([2, 2, 12, 2, 2, 12]))],
+        selection: selected(mesh: triangles([-8, -8, 8, -8, -8, 8]), bounds: [20, 20, 40, 40], pivot: [30, 30], dx: 3));
+    p.update(frame);
+    final at = {(4, 4): ink(1), (27, 24): Layer.floating, (20, 30): Layer.paper};
+    for (final ratio in [2.0, 3.0]) {
+      expectTop(await p.look(frame, pixelRatio: ratio, scale: 1), at, 'screen paint at $ratio');
+      expectTop(await p.look(frame, pixelRatio: ratio, scale: 1), at, 'second screen paint at $ratio');
+    }
+    p.viewport = const ui.Size(1920, 1080);
+    for (var i = 0; i < 3; i++) {
+      expectTop(await p.look(frame, pixelRatio: 2, scale: 1), at, 'a 4K screen, paint $i');
+    }
+  },
+
+  'F4: the screen export is the viewport at twice its size with selected ink and without chrome': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final frame = infinite(
+      [tile(1, mesh: box(10, 14, 40, 30)), tile(2, mesh: box(30, 4, 62, 36))],
+      images: [pinned(1, _assets[0], [2, 2, 6, 6])],
+      selection: selected(mesh: box(-4, -4, 4, 4), bounds: [12.5, 18.5, 24.5, 28.5], pivot: [18, 23]),
+    );
+    p.update(frame);
+    await p.decoded([_assets[0]]);
+    const viewport = ui.Size(50.5, 31.25);
+    final export = await p.exported(frame, viewport);
+    expectTop(export, {
+      (1, 1): Layer.paper,
+      (4, 4): image(1),
+      (9.75, 28): Layer.paper,
+      (10.25, 28): ink(1),
+      (18, 23): Layer.floating,
+      (24.5, 28.5): ink(1),
+      (35, 25): ink(2),
+      (50.25, 10): ink(2),
+      (50.75, 10): null,
+      (55, 25): null,
+      (35, 31.75): null,
+    }, 'two pixels per logical pixel, clipped to the viewport');
+    expect(export.shows(Layer.chrome, ui.Offset.zero & viewport), isFalse, reason: 'no selection box or handles');
+    final screen = await p.look(frame, chrome: true);
+    expect(screen.shows(Layer.chrome, const ui.Rect.fromLTWH(22, 26, 5, 5)), isTrue,
+        reason: 'the screen shows the handle the export leaves out');
+  },
+
+  'F7: dispose releases every picture and image the presenter made': (p) async {
+    final held = <Object>{};
+    ui.Picture.onCreate = held.add;
+    ui.Picture.onDispose = held.remove;
+    ui.Image.onCreate = held.add;
+    ui.Image.onDispose = held.remove;
+    addTearDown(() {
+      ui.Picture.onCreate = null;
+      ui.Picture.onDispose = null;
+      ui.Image.onCreate = null;
+      ui.Image.onDispose = null;
+    });
+    p.viewport = const ui.Size(32, 32);
+    var frame = infinite([tile(1, mesh: square(4, 4, 10, 10))], images: [pinned(1, _assets[0], [16, 16, 8, 8])]);
+    p.update(frame);
+    await p.decoded([_assets[0]]);
+    for (var i = 0; i < 2; i++) {
+      expectTop(await p.look(frame, pixelRatio: 1), {(7, 7): ink(1), (20, 20): image(1)}, 'kept screen paint $i');
+    }
+    frame = infinite([tile(1), tile(2, mesh: _added(2))]);
+    p.update(frame);
+    await p.look(frame, pixelRatio: 1);
+    frame = infinite([tile(1), tile(2)], selection: selected(mesh: box(-3, -3, 3, 3), bounds: [2, 20, 10, 28], pivot: [6, 24], dx: 1));
+    p.update(frame);
+    expectTop(await p.look(frame, pixelRatio: 1), {(7, 24): Layer.floating}, 'a floating selection');
+    frame = infinite([tile(1)], selection: selected(lifted: [tile(2)], bounds: [20, 2, 30, 12], pivot: [24, 6], dx: 2));
+    p.update(frame);
+    expectTop(await p.look(frame, pixelRatio: 1), {(24, 4): ink(2), (7, 24): Layer.paper}, 'a lifted tile');
+    p.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(held, isEmpty, reason: 'pictures and images still held after dispose');
+    final recorder = ui.PictureRecorder();
+    expect(() => p.presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1), throwsStateError,
+        reason: 'painting after dispose is not allowed');
+    expect(() => p.presenter.update(frame), throwsStateError, reason: 'a frame after dispose is not allowed');
+    recorder.endRecording().dispose();
+  },
+};
+
+Future<Uint8List> _solidPng(int color) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawRect(const ui.Rect.fromLTWH(0, 0, 4, 4), ui.Paint()..color = ui.Color(color));
+  final picture = recorder.endRecording();
+  final shot = await picture.toImage(4, 4);
+  final png = (await shot.toByteData(format: ui.ImageByteFormat.png))!;
+  shot.dispose();
+  picture.dispose();
+  return png.buffer.asUint8List();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await RustLib.init();
+    newCanvas();
+    _assets = [
+      for (final color in _imageColors)
+        registerImageAsset(bytes: await _solidPng(color), widthPx: 4, heightPx: 4, mimeIsJpeg: false),
+    ];
+    for (var i = 0; i < _assets.length; i++) {
+      _assetColors[_assets[i]] = _imageColors[i];
+    }
+  });
+
+  test('the suite has at least 12 scenarios', () => expect(scenarios.length, greaterThanOrEqualTo(12)));
+
+  for (final (name, make) in <(String, Probe Function())>[
+    ('FlutterPresenter', _FlutterProbe.new),
+    ('AnalyticPresenter', _AnalyticProbe.new),
+  ]) {
+    group(name, () {
+      for (final MapEntry(key: name, value: run) in scenarios.entries) {
+        test(name, () async {
+          final probe = make();
+          addTearDown(probe.dispose);
+          await run(probe);
+        });
+      }
+    });
+  }
+}

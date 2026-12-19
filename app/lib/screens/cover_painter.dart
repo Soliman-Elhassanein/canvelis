@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show CoverSpecOut;
 
 /// Metadata for one of the seven built-in procedural notebook covers.
 class BuiltInCoverMeta {
@@ -85,7 +85,7 @@ BuiltInCoverMeta coverMetaForId(int? id) {
 void paintCover(
   ui.Canvas canvas,
   ui.Rect rect,
-  core.CoverSpecOut cover, {
+  CoverSpecOut cover, {
   String? title,
   ui.Image? coverImage,
 }) {
@@ -223,7 +223,7 @@ class CoverPreviewCard extends StatelessWidget {
     this.coverImage,
   });
 
-  final core.CoverSpecOut cover;
+  final CoverSpecOut cover;
   final String? title;
   final ui.Image? coverImage;
 
@@ -243,7 +243,7 @@ class _CoverPreviewPainter extends CustomPainter {
     required this.coverImage,
   });
 
-  final core.CoverSpecOut cover;
+  final CoverSpecOut cover;
   final String? title;
   final ui.Image? coverImage;
 

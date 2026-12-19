@@ -2,14 +2,14 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/input.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
-import 'package:canvelis/screens/paper_painter.dart';
+import 'package:canvelis/canvas/render/paper_painter.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';

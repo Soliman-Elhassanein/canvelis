@@ -1,0 +1,7 @@
+[package]
+name = "canvas_editor"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+canvas_model = { path = "../canvas_model" }

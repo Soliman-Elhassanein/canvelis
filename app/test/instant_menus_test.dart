@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/export/export_sheet.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
+import 'package:canvelis/canvas/adapters/rust_engine.dart';
+import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
@@ -129,6 +131,8 @@ void main() {
       theme: CanvelisTheme.light(),
       home: Scaffold(
         body: pagesSection(
+          controller: CanvasController(const RustEngine()),
+          engine: const RustEngine(),
           canvasTitle: 'Notes',
           assetImages: const {},
           onMutated: () => mutated++,

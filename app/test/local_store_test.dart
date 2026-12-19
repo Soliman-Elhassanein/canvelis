@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
+import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -76,8 +77,8 @@ class ControlledStore extends LocalStore {
   Completer<void>? gate;
 
   @override
-  Future<void> save(Uint8List id) async {
-    await super.save(id);
+  Future<void> save() async {
+    await super.save();
     writes.add((await read())!);
     final pending = gate;
     if (pending != null) {
@@ -228,8 +229,8 @@ void main() {
 
     await chmod(root.path, '500');
     Object? failure;
-    final autosave = Autosave(LocalStore(directory: root.path),
-      canvasId: id, onFailure: (error) => failure = error);
+    final autosave = Autosave(LocalStore(directory: root.path, canvasId: id),
+      onFailure: (error) => failure = error);
     autosave.edited();
     await autosave.flush();
     await chmod(root.path, '700');
@@ -258,7 +259,7 @@ void main() {
     final store = ControlledStore(root.path);
     final firstWriteGate = Completer<void>();
     store.gate = firstWriteGate;
-    final autosave = Autosave(store, canvasId: LocalStore.newCanvasId());
+    final autosave = Autosave(store..canvasId = LocalStore.newCanvasId());
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
     pen.stroke([[300.0, 400.0], [400.0, 400.0]]);
     autosave.edited();

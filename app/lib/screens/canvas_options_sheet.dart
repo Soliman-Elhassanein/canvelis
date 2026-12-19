@@ -2,14 +2,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../canvas/adapters/rust_engine.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show CanvasSpaceInfo, CoverSpecOut, PaperPattern, PaperSpecOut, SpaceKind;
 import 'image_import.dart';
 import 'paper_cover_controls.dart';
 import '../theme/brand.dart';
 
 /// The Paper or Cover section of the inspector: the same controls as Canvas options, without a header.
 Widget canvasOptionsSection({
+  required RustEngine engine,
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
@@ -18,6 +20,7 @@ Widget canvasOptionsSection({
   Future<String?> Function()? pickImagePath,
 }) => _CanvasOptionsBody(
   key: ValueKey(cover ? 'cover-section' : 'paper-section'),
+  engine: engine,
   canvasTitle: canvasTitle,
   assetImages: assetImages,
   onMutated: onMutated,
@@ -27,9 +30,20 @@ Widget canvasOptionsSection({
   showCover: cover,
 );
 
+/// Gives the paper in use [pattern]: the active page's on a canvas of [pages], else the canvas's.
+/// Null when it was set, else why it was not.
+String? setPaperPattern(RustEngine engine, PaperPattern pattern, {required bool pages}) {
+  final info = engine.canvasSpaceInfo();
+  final current = pages && info.pageCount > 0
+      ? engine.listPages()[info.activePageIndex.clamp(0, info.pageCount - 1)].paper
+      : info.defaultPaper;
+  return engine.setPaper(paperWithPattern(current, pattern), allPages: !pages);
+}
+
 class _CanvasOptionsBody extends StatefulWidget {
   const _CanvasOptionsBody({
     super.key,
+    required this.engine,
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
@@ -39,8 +53,12 @@ class _CanvasOptionsBody extends StatefulWidget {
     this.showCover = true,
   });
 
+  /// Reads and sets the paper and cover.
+  final RustEngine engine;
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
+
+  /// The paper or cover changed.
   final VoidCallback onMutated;
 
   /// Changes when the paper or cover may have changed outside this section.
@@ -54,8 +72,8 @@ class _CanvasOptionsBody extends StatefulWidget {
 }
 
 class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
-  late core.CanvasSpaceInfo _info;
-  late core.PaperSpecOut _paper;
+  late CanvasSpaceInfo _info;
+  late PaperSpecOut _paper;
   bool _applyAllPages = false;
   String? _paperImageError;
   bool _pickingPaperImage = false;
@@ -83,9 +101,9 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   }
 
   void _syncFromCore() {
-    _info = core.canvasSpaceInfo();
-    final pages = core.listPages();
-    if (_info.spaceKind == core.SpaceKind.pages && pages.isNotEmpty) {
+    _info = widget.engine.canvasSpaceInfo();
+    final pages = widget.engine.listPages();
+    if (_info.spaceKind == SpaceKind.pages && pages.isNotEmpty) {
       final idx = _info.activePageIndex.clamp(0, pages.length - 1);
       _paper = pages[idx].paper;
     } else {
@@ -93,8 +111,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     }
   }
 
-  void _updatePaper(core.PaperSpecOut next) {
-    final err = core.setPaper(spec: next, allPages: _applyAllPages);
+  void _updatePaper(PaperSpecOut next) {
+    final err = widget.engine.setPaper(next, allPages: _applyAllPages);
     setState(() {
       _paperImageError = err;
       _syncFromCore();
@@ -104,15 +122,15 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     }
   }
 
-  void _updateCover(core.CoverSpecOut next) {
-    final err = core.setCover(cover: next);
+  void _updateCover(CoverSpecOut next) {
+    final err = widget.engine.setCover(next);
     setState(() {
       _coverImageError = err;
       if (next.imageAssetId == null) {
         _localCoverPreview?.dispose();
         _localCoverPreview = null;
       }
-      _info = core.canvasSpaceInfo();
+      _info = widget.engine.canvasSpaceInfo();
     });
     if (err == null) {
       widget.onMutated();
@@ -138,14 +156,14 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
       return;
     }
     try {
-      final assetId = core.registerImageAsset(
-        bytes: res.asset!.bytes,
+      final assetId = widget.engine.registerImageAsset(
+        res.asset!.bytes,
         widthPx: res.asset!.widthPx,
         heightPx: res.asset!.heightPx,
         mimeIsJpeg: res.asset!.mimeIsJpeg,
       );
-      final next = core.PaperSpecOut(
-        pattern: core.PaperPattern.customImage,
+      final next = PaperSpecOut(
+        pattern: PaperPattern.customImage,
         paperColor: _paper.paperColor,
         basePattern: _paper.basePattern,
         spacingMm: _paper.spacingMm,
@@ -155,7 +173,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
         imageAssetId: assetId,
         imageCoverFit: _paper.imageCoverFit,
       );
-      final err = core.setPaper(spec: next, allPages: _applyAllPages);
+      final err = widget.engine.setPaper(next, allPages: _applyAllPages);
       if (!mounted) return;
       setState(() {
         _pickingPaperImage = false;
@@ -194,19 +212,19 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
     }
     try {
       final decoded = await decodeUiImage(res.asset!.bytes);
-      final assetId = core.registerImageAsset(
-        bytes: res.asset!.bytes,
+      final assetId = widget.engine.registerImageAsset(
+        res.asset!.bytes,
         widthPx: res.asset!.widthPx,
         heightPx: res.asset!.heightPx,
         mimeIsJpeg: res.asset!.mimeIsJpeg,
       );
-      final next = core.CoverSpecOut(
+      final next = CoverSpecOut(
         hasCover: true,
         builtInDesign: null,
         showTitle: _info.cover.showTitle,
         imageAssetId: assetId,
       );
-      final err = core.setCover(cover: next);
+      final err = widget.engine.setCover(next);
       if (!mounted) {
         decoded?.dispose();
         return;
@@ -216,7 +234,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
         _localCoverPreview?.dispose();
         _localCoverPreview = decoded;
         _coverImageError = err;
-        _info = core.canvasSpaceInfo();
+        _info = widget.engine.canvasSpaceInfo();
       });
       if (err == null) widget.onMutated();
     } catch (error) {
@@ -231,7 +249,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
 
   @override
   Widget build(BuildContext context) {
-    final isPages = _info.spaceKind == core.SpaceKind.pages;
+    final isPages = _info.spaceKind == SpaceKind.pages;
     final coverAssetId = _info.cover.imageAssetId;
     final coverPreview = _localCoverPreview ??
         (coverAssetId != null ? widget.assetImages[coverAssetId] : null);

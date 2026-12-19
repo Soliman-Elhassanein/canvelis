@@ -4,16 +4,17 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' show Colors;
 
-import 'canvas.dart' show highlighterInk;
+import 'canvas/render/flutter_presenter.dart' show highlighterInk;
+import 'canvas/adapters/file_store.dart';
 import 'canvas_folder.dart';
-import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'screens/cover_painter.dart';
 import 'screens/image_import.dart';
-import 'screens/paper_painter.dart';
+import 'canvas/render/paper_painter.dart';
 import 'settings.dart';
-import 'src/rust/api.dart' as core;
-import 'src/rust/preview.dart' as preview_api;
-import 'src/rust/scene.dart' as scene_api;
+import 'src/rust/api.dart' show PaperPattern, SpaceKind;
+import 'src/rust/preview.dart' show PreviewOut, PreviewStroke;
+import 'src/rust/scene.dart' show InfinitePatternFrame;
 
 enum PreviewStatus { ready, blank, corrupt, cantAccess, newerVersion }
 
@@ -21,7 +22,7 @@ class PreviewResult {
   const PreviewResult({
     required this.status,
     this.pngBytes,
-    this.spaceKind = core.SpaceKind.infinite,
+    this.spaceKind = SpaceKind.infinite,
     this.pageCount = 0,
     this.hasCover = false,
     this.aspect = PreviewCache.infiniteAspect,
@@ -32,7 +33,7 @@ class PreviewResult {
   /// Width over height of the preview image: the page's shape, or the saved view's on Infinite.
   final double aspect;
   final Uint8List? pngBytes;
-  final core.SpaceKind spaceKind;
+  final SpaceKind spaceKind;
   final int pageCount;
   final bool hasCover;
 }
@@ -100,7 +101,7 @@ class PreviewCache {
       try {
         final parts = (await metaFile.readAsString()).trim().split(':');
         if (parts.length == 4) {
-          final kind = core.SpaceKind.values.asNameMap()[parts[0]];
+          final kind = SpaceKind.values.asNameMap()[parts[0]];
           final pageCount = int.tryParse(parts[1]);
           final hasCover = parts[2] == '1';
           final aspect = double.tryParse(parts[3]);
@@ -125,7 +126,7 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final preview = await core.previewStrokes(bytes: bytes, maxPoints: maxPoints);
+    final preview = await FileStore.preview(bytes, maxPoints: maxPoints);
     if (preview.newerVersion) {
       return const PreviewResult(status: PreviewStatus.newerVersion);
     }
@@ -133,13 +134,13 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.corrupt);
     }
 
-    final aspect = preview.spaceKind == core.SpaceKind.pages && preview.pageWidthMm > 0 && preview.pageHeightMm > 0
+    final aspect = preview.spaceKind == SpaceKind.pages && preview.pageWidthMm > 0 && preview.pageHeightMm > 0
         ? preview.pageWidthMm / preview.pageHeightMm
         : infiniteAspect;
-    final isPlainBlankInfinite = preview.spaceKind == core.SpaceKind.infinite &&
+    final isPlainBlankInfinite = preview.spaceKind == SpaceKind.infinite &&
         preview.strokes.isEmpty &&
         preview.embeds.isEmpty &&
-        preview.paper.pattern == core.PaperPattern.blank &&
+        preview.paper.pattern == PaperPattern.blank &&
         preview.paper.paperColor == 0xFFFFFFFF;
     if (isPlainBlankInfinite) {
       return PreviewResult(
@@ -177,7 +178,7 @@ class PreviewCache {
   }
 
   Future<Uint8List> _renderPng(
-    preview_api.PreviewOut preview,
+    PreviewOut preview,
     HighlighterOverlap overlap,
     String title,
     double aspect,
@@ -187,7 +188,7 @@ class PreviewCache {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder, rect)..clipRect(rect);
 
-    if (preview.spaceKind == core.SpaceKind.pages && preview.cover.hasCover) {
+    if (preview.spaceKind == SpaceKind.pages && preview.cover.hasCover) {
       ui.Image? coverImg;
       if (preview.coverImageBytes case final raw?) {
         coverImg = await decodeUiImage(raw);
@@ -199,11 +200,11 @@ class PreviewCache {
       }
     } else {
       ui.Image? paperImg;
-      if (preview.spaceKind == core.SpaceKind.pages && preview.paperImageBytes != null) {
+      if (preview.spaceKind == SpaceKind.pages && preview.paperImageBytes != null) {
         paperImg = await decodeUiImage(preview.paperImageBytes!);
       }
       try {
-        if (preview.spaceKind == core.SpaceKind.pages) {
+        if (preview.spaceKind == SpaceKind.pages) {
           paintPagePaper(
             canvas,
             rect,
@@ -217,7 +218,7 @@ class PreviewCache {
             canvas,
             rect.size,
             preview.paper,
-            scene_api.InfinitePatternFrame(
+            InfinitePatternFrame(
               coarseSpacingPx: 24 * widthPx / 96,
               fineSpacingPx: 6 * widthPx / 96,
               fineAlpha: 0.35,
@@ -267,7 +268,7 @@ class PreviewCache {
 
   void _paintPreviewStrokes(
     ui.Canvas canvas,
-    List<preview_api.PreviewStroke> strokes, {
+    List<PreviewStroke> strokes, {
     required int widthPx,
     required int heightPx,
     required HighlighterOverlap overlap,

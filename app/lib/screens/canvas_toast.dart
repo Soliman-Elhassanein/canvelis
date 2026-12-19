@@ -197,3 +197,58 @@ class _ProgressBar extends StatelessWidget {
     );
   }
 }
+
+/// The one toast a canvas shows; each new one replaces it. Listeners rebuild when it changes.
+/// Once disposed, as when the canvas closed during an image add, new toasts are dropped.
+class CanvasToasts extends ChangeNotifier {
+  int _nextId = 0;
+  bool _disposed = false;
+  ({int id, String message, String? actionLabel, VoidCallback? onAction, bool progress, Duration? duration})?
+      _current;
+
+  void show(String message, {String? actionLabel, VoidCallback? onAction, bool progress = false,
+      Duration? duration}) {
+    if (_disposed) return;
+    _current = (
+      id: _nextId++,
+      message: message,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      progress: progress,
+      duration: duration,
+    );
+    notifyListeners();
+  }
+
+  void hide() {
+    if (_disposed || _current == null) return;
+    _current = null;
+    notifyListeners();
+  }
+
+  /// Takes down the toast when it shows progress.
+  void hideProgress() {
+    if (_current?.progress ?? false) hide();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// The toast showing now, or null.
+  Widget? get shown => switch (_current) {
+    final toast? => CanvasToast(
+        key: const ValueKey('canvas-toast'),
+        token: toast.id,
+        message: toast.message,
+        actionLabel: toast.actionLabel,
+        onAction: toast.onAction,
+        progress: toast.progress,
+        duration: toast.duration,
+        onDismiss: hide,
+      ),
+    null => null,
+  };
+}

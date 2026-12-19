@@ -1,0 +1,288 @@
+import 'dart:typed_data';
+
+import '../../src/rust/api.dart' as core;
+import '../../src/rust/export.dart' show ExportSnapshotHandle;
+import '../app/ports.dart';
+import '../app/values.dart';
+
+/// The Rust canvas engine behind [CanvasEngine]: each method is one bridge call.
+///
+/// The methods after the port's read what the screen shows (frames, readouts, lists) or edit with
+/// bridge values (paper, cover), so widgets reach the bridge only through this adapter.
+class RustEngine implements CanvasEngine {
+  const RustEngine();
+
+  @override
+  void pointerDown(PointerSample sample) => core.pointerDown(id: BigInt.from(sample.pointer), x: sample.x,
+      y: sample.y, pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
+
+  @override
+  void pointerMove(PointerSample sample) => core.pointerMove(id: BigInt.from(sample.pointer), x: sample.x,
+      y: sample.y, pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
+
+  @override
+  void pointerUp(int pointer, int timeUs) => core.pointerUp(id: BigInt.from(pointer), tUs: BigInt.from(timeUs));
+
+  @override
+  void finishStroke() => core.finishStroke();
+
+  @override
+  void cancelStroke() => core.cancelStroke();
+
+  @override
+  void pan(double dx, double dy) => core.pan(dx: dx, dy: dy);
+
+  @override
+  void zoomAt(double x, double y, double factor) => core.zoomAt(x: x, y: y, factor: factor);
+
+  @override
+  BigInt navigationRevision() => core.navigationRevision();
+
+  @override
+  void setTool(CanvasTool tool) => core.setTool(tool: tool.bridge);
+
+  @override
+  void setSelectMode(CanvasSelectMode mode) => core.setSelectMode(mode: mode.bridge);
+
+  @override
+  void setSmoothing(double strength) => core.setSmoothing(strength: strength);
+
+  @override
+  void setPrediction(bool on) => core.setPrediction(on_: on);
+
+  @override
+  void setPenStyle(BrushStyle style) => core.setPenStyle(color: style.color, widthPx: style.widthPx);
+
+  @override
+  void setHighlighterStyle(BrushStyle style) =>
+      core.setHighlighterStyle(color: style.color, widthPx: style.widthPx);
+
+  @override
+  int selectionCount() => core.selectionCount();
+
+  @override
+  void clearSelection() => core.clearSelection();
+
+  @override
+  bool copySelection() => core.copySelection();
+
+  @override
+  void cutSelection() => core.cutSelection();
+
+  @override
+  void cloneSelection() => core.cloneSelection();
+
+  @override
+  void deleteSelection() => core.deleteSelection();
+
+  @override
+  void nudgeSelection(double dx, double dy) => core.nudgeSelection(dx: dx, dy: dy);
+
+  @override
+  void resizeSelectionStep(double px) => core.resizeSelectionStep(px: px);
+
+  @override
+  void restyleSelection({required bool highlighter, int? color, double? widthPx, required bool merge}) =>
+      core.restyleSelection(highlighter: highlighter, color: color, widthPx: widthPx, merge: merge);
+
+  @override
+  bool canPaste() => core.canPaste();
+
+  @override
+  void paste(double x, double y) => core.paste(x: x, y: y);
+
+  @override
+  bool canUndo() => core.canUndo();
+
+  @override
+  bool canRedo() => core.canRedo();
+
+  @override
+  void undo() => core.undo();
+
+  @override
+  void redo() => core.redo();
+
+  @override
+  void home() => core.home();
+
+  @override
+  void fitAll() => core.fitAll();
+
+  @override
+  bool jumpToPage(int index, int fitMode) => core.jumpToPage(index: index, fitMode: fitMode);
+
+  @override
+  bool zoomStep(double factor) => core.zoomStep(factor: factor);
+
+  @override
+  bool setZoomLog10(double targetLog10, {required bool keepHistory}) =>
+      core.setZoomLog10(targetLog10: targetLog10, keepHistory: keepHistory);
+
+  @override
+  bool jumpToBookmark(int index) => core.jumpToBookmark(index: index);
+
+  @override
+  bool viewBack() => core.viewBack();
+
+  @override
+  bool canViewBack() => core.canViewBack();
+
+  @override
+  void minimapBeginNavigation(double aspect) => core.minimapBeginNavigation(aspect: aspect);
+
+  @override
+  void minimapJumpNormalized(double nx, double ny) => core.minimapJumpNormalized(nx: nx, ny: ny);
+
+  @override
+  void minimapEndNavigation() => core.minimapEndNavigation();
+
+  /// Replaces the canvas with an empty endless one.
+  void loadBlank() => core.loadScene(seed: BigInt.zero, strokes: 0);
+
+  @override
+  void selectEmbeds(List<int> ids) => core.selectEmbeds(ids: ids);
+
+  @override
+  bool goToEmbed(int id, double width, double height, double dx, double dy) =>
+      core.goToEmbed(id: id, width: width, height: height, offset: (dx, dy));
+
+  @override
+  bool setFloatingEmbedState(int id, FloatingImageState state) => core.setFloatingEmbedState(id: id, state: state.bridge);
+
+  @override
+  bool floatEmbed(int id) => core.floatEmbed(id: id);
+
+  @override
+  bool pinEmbed(int id, List<double> shown) => core.pinEmbed(id: id, shown: shown);
+
+  @override
+  int? cloneEmbed(int id) => core.cloneEmbed(id: id);
+
+  @override
+  bool deleteEmbed(int id) => core.deleteEmbed(id: id);
+
+  @override
+  bool copyFloatingEmbed(int id, {required bool cut}) => core.copyFloatingEmbed(id: id, cut: cut);
+
+  @override
+  bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
+      core.moveFloatingEmbed(id: id, rect: rect, commit: commit);
+
+  @override
+  bool reorderEmbed(int id, ImageLayerStep step) => core.reorderEmbed(id: id, step: step.bridge);
+
+  @override
+  int addPage({required bool afterActive}) => core.addPage(afterActive: afterActive);
+
+  @override
+  bool duplicatePage(int index) => core.duplicatePage(index: index);
+
+  @override
+  bool movePage(int from, int to) => core.movePage(fromIndex: from, toIndex: to);
+
+  @override
+  String? deletePage(int index) => core.deletePage(index: index);
+
+  @override
+  int pageCount() => core.listPages().length;
+
+  @override
+  String? saveBookmark(String name) => core.saveBookmark(name: name);
+
+  @override
+  String? renameBookmark(int index, String name) => core.renameBookmark(index: index, newName: name);
+
+  @override
+  bool deleteBookmark(int index) => core.deleteBookmark(index: index);
+
+  core.FrameOut frame(double width, double height, int frameIntervalUs) =>
+      core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs));
+  void invalidateTiles() => core.invalidateTiles();
+  core.MinimapSnapshot minimapSnapshot(double aspect) => core.minimapSnapshot(aspect: aspect);
+  core.ZoomGaugeOut zoomGauge() => core.zoomGauge();
+  String zoomReadout() => core.zoomReadout();
+  ExportSnapshotHandle exportSnapshot(double viewportW, double viewportH) =>
+      core.exportSnapshot(viewportW: viewportW, viewportH: viewportH);
+
+  // Pages, paper, cover and bookmarks. Paper and cover specs are bridge values, so their edits
+  // come here rather than through the port; the caller marks them as edits on the controller.
+  core.CanvasSpaceInfo canvasSpaceInfo() => core.canvasSpaceInfo();
+  List<core.PageSummaryOut> listPages() => core.listPages();
+  String? setPaper(core.PaperSpecOut spec, {required bool allPages}) => core.setPaper(spec: spec, allPages: allPages);
+  String? setCover(core.CoverSpecOut cover) => core.setCover(cover: cover);
+  int registerImageAsset(List<int> bytes, {required int widthPx, required int heightPx, required bool mimeIsJpeg}) =>
+      core.registerImageAsset(bytes: bytes, widthPx: widthPx, heightPx: heightPx, mimeIsJpeg: mimeIsJpeg);
+  List<core.BookmarkOut> bookmarks() => core.bookmarks();
+
+  Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
+  List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+}
+
+extension BridgeTool on CanvasTool {
+  core.Tool get bridge => switch (this) {
+    CanvasTool.draw => core.Tool.draw,
+    CanvasTool.highlight => core.Tool.highlight,
+    CanvasTool.erasePart => core.Tool.erasePart,
+    CanvasTool.eraseStroke => core.Tool.eraseStroke,
+    CanvasTool.select => core.Tool.select,
+  };
+}
+
+extension AppTool on core.Tool {
+  CanvasTool get app => switch (this) {
+    core.Tool.draw => CanvasTool.draw,
+    core.Tool.highlight => CanvasTool.highlight,
+    core.Tool.erasePart => CanvasTool.erasePart,
+    core.Tool.eraseStroke => CanvasTool.eraseStroke,
+    core.Tool.select => CanvasTool.select,
+  };
+}
+
+extension BridgeFloatingState on FloatingImageState {
+  core.FloatingState get bridge => switch (this) {
+    FloatingImageState.open => core.FloatingState.open,
+    FloatingImageState.minimized => core.FloatingState.minimized,
+    FloatingImageState.closed => core.FloatingState.closed,
+  };
+}
+
+extension AppFloatingState on core.FloatingState {
+  FloatingImageState get app => switch (this) {
+    core.FloatingState.open => FloatingImageState.open,
+    core.FloatingState.minimized => FloatingImageState.minimized,
+    core.FloatingState.closed => FloatingImageState.closed,
+  };
+}
+
+extension BridgeLayerStep on ImageLayerStep {
+  core.LayerStep get bridge => switch (this) {
+    ImageLayerStep.up => core.LayerStep.up,
+    ImageLayerStep.down => core.LayerStep.down,
+    ImageLayerStep.top => core.LayerStep.top,
+    ImageLayerStep.bottom => core.LayerStep.bottom,
+  };
+}
+
+extension AppLayerStep on core.LayerStep {
+  ImageLayerStep get app => switch (this) {
+    core.LayerStep.up => ImageLayerStep.up,
+    core.LayerStep.down => ImageLayerStep.down,
+    core.LayerStep.top => ImageLayerStep.top,
+    core.LayerStep.bottom => ImageLayerStep.bottom,
+  };
+}
+
+extension BridgeSelectMode on CanvasSelectMode {
+  core.SelectMode get bridge => switch (this) {
+    CanvasSelectMode.lasso => core.SelectMode.lasso,
+    CanvasSelectMode.rectangle => core.SelectMode.rectangle,
+  };
+}
+
+extension AppSelectMode on core.SelectMode {
+  CanvasSelectMode get app => switch (this) {
+    core.SelectMode.lasso => CanvasSelectMode.lasso,
+    core.SelectMode.rectangle => CanvasSelectMode.rectangle,
+  };
+}

@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:canvelis/canvas_session.dart';
+import 'package:canvelis/canvas/adapters/file_store.dart';
 import 'package:canvelis/export/save_target.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,7 +127,7 @@ void main() {
   group('the open canvas', () {
     late Directory folder;
     late Directory journal;
-    late CanvasSession session;
+    late FileStore session;
     late String canvasPath;
     late Uint8List original;
 
@@ -139,7 +139,7 @@ void main() {
       core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
       _drawStroke(1, 200);
       File(canvasPath).writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()));
-      session = CanvasSession(journalDirectory: journal.path);
+      session = FileStore(journalDirectory: journal.path);
       expect(await session.openPath(canvasPath), CanvasOpenResult.opened);
       original = File(canvasPath).readAsBytesSync();
     });

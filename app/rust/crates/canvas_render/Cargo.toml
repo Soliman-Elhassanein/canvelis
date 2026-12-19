@@ -1,0 +1,11 @@
+[package]
+name = "canvas_render"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+canvas_model = { path = "../canvas_model" }
+
+[dev-dependencies]
+canvas_editor = { path = "../canvas_editor" }
+canvas_mesh = { path = "../canvas_mesh" }

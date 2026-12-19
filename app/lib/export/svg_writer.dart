@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas.dart' show highlighterInk;
-import '../screens/paper_painter.dart';
+import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';

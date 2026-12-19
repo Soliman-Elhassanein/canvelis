@@ -8,7 +8,7 @@ import '../canvas_folder.dart';
 import '../previews.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show RenameFileOut, RenameStatus, SpaceKind;
 import '../trash_store.dart';
 import '../updates/app_updates.dart';
 import '../updates/update_platform.dart';
@@ -1688,7 +1688,7 @@ class CanvasPreviewTile extends StatelessWidget {
               bottom: 2,
               child: Container(
                 key: ValueKey(
-                  preview!.spaceKind == core.SpaceKind.pages
+                  preview!.spaceKind == SpaceKind.pages
                       ? 'tile-page-badge'
                       : 'tile-infinite-badge',
                 ),
@@ -1698,7 +1698,7 @@ class CanvasPreviewTile extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: BrandTokens.of(context).line, width: 0.75),
                 ),
-                child: preview!.spaceKind == core.SpaceKind.pages
+                child: preview!.spaceKind == SpaceKind.pages
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1858,7 +1858,7 @@ class _SplitCreateFab extends StatelessWidget {
 Future<String?> showRenameCanvasDialog({
   required BuildContext context,
   required String initialName,
-  required Future<core.RenameFileOut> Function(String name) onRename,
+  required Future<RenameFileOut> Function(String name) onRename,
 }) {
   return showDialog<String>(
     context: context,
@@ -1871,9 +1871,9 @@ Future<String?> showRenameCanvasDialog({
         if (value == initialName) return null;
         final result = await onRename(value);
         return switch (result.status) {
-          core.RenameStatus.ok => null,
-          core.RenameStatus.taken => 'A canvas named "$value" already exists here.',
-          core.RenameStatus.invalid => r'Use a valid name without / or \.',
+          RenameStatus.ok => null,
+          RenameStatus.taken => 'A canvas named "$value" already exists here.',
+          RenameStatus.invalid => r'Use a valid name without / or \.',
           _ => (result.message?.isNotEmpty ?? false)
               ? result.message!
               : 'Could not rename that canvas.',
@@ -2161,7 +2161,7 @@ class _SpaceBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final pages = preview.spaceKind == core.SpaceKind.pages;
+    final pages = preview.spaceKind == SpaceKind.pages;
     return Container(
       key: ValueKey(pages ? 'tile-page-badge' : 'tile-infinite-badge'),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

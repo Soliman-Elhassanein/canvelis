@@ -3706,6 +3706,162 @@ fn wire__crate__api__zoom_step_impl(
     )
 }
 
+// Section: static_checks
+
+#[allow(clippy::unnecessary_literal_unwrap)]
+const _: fn() = || {
+    {
+        let AddBudget = None::<crate::api::AddBudget>.unwrap();
+        let _: u32 = AddBudget.embeds_left;
+        let _: u32 = AddBudget.bytes_left;
+        let _: Vec<Vec<u8>> = AddBudget.hashes;
+    }
+    {
+        let AddOutcome = None::<crate::api::AddOutcome>.unwrap();
+        let _: crate::api::AddStatus = AddOutcome.status;
+        let _: Vec<u32> = AddOutcome.added;
+        let _: Vec<(crate::api::SkipReason, u32)> = AddOutcome.skipped;
+    }
+    {
+        let BookmarkOut = None::<crate::api::BookmarkOut>.unwrap();
+        let _: u32 = BookmarkOut.index;
+        let _: String = BookmarkOut.name;
+        let _: String = BookmarkOut.zoom_label;
+    }
+    {
+        let DecodeImage = None::<crate::api::DecodeImage>.unwrap();
+        let _: Vec<u8> = DecodeImage.bytes;
+        let _: u32 = DecodeImage.width;
+        let _: u32 = DecodeImage.height;
+        let _: u32 = DecodeImage.offset_x;
+        let _: u32 = DecodeImage.offset_y;
+        let _: u8 = DecodeImage.orientation;
+        let _: bool = DecodeImage.jpeg;
+        let _: String = DecodeImage.name;
+    }
+    {
+        let EmbedListItem = None::<crate::api::EmbedListItem>.unwrap();
+        let _: u32 = EmbedListItem.id;
+        let _: String = EmbedListItem.name;
+        let _: bool = EmbedListItem.floating;
+        let _: Option<u32> = EmbedListItem.page_index;
+        let _: Option<crate::api::FloatingState> = EmbedListItem.state;
+        let _: u32 = EmbedListItem.asset_id;
+        let _: bool = EmbedListItem.damaged;
+        let _: u32 = EmbedListItem.layer_index;
+        let _: u32 = EmbedListItem.layer_count;
+    }
+    {
+        let ExportEmbed = None::<crate::export::ExportEmbed>.unwrap();
+        let _: u32 = ExportEmbed.asset_id;
+        let _: f64 = ExportEmbed.left;
+        let _: f64 = ExportEmbed.top;
+        let _: f64 = ExportEmbed.right;
+        let _: f64 = ExportEmbed.bottom;
+        let _: Option<u32> = ExportEmbed.sheet;
+        let _: bool = ExportEmbed.overflow;
+        let _: bool = ExportEmbed.damaged;
+    }
+    {
+        let ExportStroke = None::<crate::export::ExportStroke>.unwrap();
+        let _: u32 = ExportStroke.color;
+        let _: bool = ExportStroke.highlighter;
+        let _: Option<u32> = ExportStroke.sheet;
+        let _: bool = ExportStroke.overflow;
+        let _: u32 = ExportStroke.index_start;
+        let _: u32 = ExportStroke.index_count;
+        let _: u32 = ExportStroke.outline_start;
+        let _: u32 = ExportStroke.outline_count;
+        let _: u32 = ExportStroke.outline_point_start;
+        let _: Vec<f32> = ExportStroke.bounds;
+    }
+    {
+        let ExportSurvey = None::<crate::export::ExportSurvey>.unwrap();
+        let _: bool = ExportSurvey.has_ink;
+        let _: u32 = ExportSurvey.deep_ink_count;
+        let _: bool = ExportSurvey.has_deep_embed;
+        let _: u32 = ExportSurvey.floating_left_out;
+        let _: u32 = ExportSurvey.png_width;
+        let _: u32 = ExportSurvey.png_height;
+        let _: bool = ExportSurvey.png_limited;
+    }
+    {
+        let ImageAssetIn = None::<crate::api::ImageAssetIn>.unwrap();
+        let _: u32 = ImageAssetIn.id;
+        let _: bool = ImageAssetIn.mime_is_jpeg;
+        let _: u32 = ImageAssetIn.width_px;
+        let _: u32 = ImageAssetIn.height_px;
+        let _: Vec<u8> = ImageAssetIn.bytes;
+    }
+    {
+        let Mesh = None::<crate::stroke::Mesh>.unwrap();
+        let _: Vec<f32> = Mesh.vertices;
+        let _: Vec<u32> = Mesh.indices;
+        let _: Vec<f32> = Mesh.outline_points;
+        let _: Vec<u32> = Mesh.outline_counts;
+    }
+    {
+        let MinimapPageRect = None::<crate::api::MinimapPageRect>.unwrap();
+        let _: f32 = MinimapPageRect.left;
+        let _: f32 = MinimapPageRect.top;
+        let _: f32 = MinimapPageRect.right;
+        let _: f32 = MinimapPageRect.bottom;
+        let _: u32 = MinimapPageRect.paper_color;
+    }
+    {
+        let MinimapPin = None::<crate::api::MinimapPin>.unwrap();
+        let _: u32 = MinimapPin.bookmark_index;
+        let _: String = MinimapPin.name;
+        let _: f32 = MinimapPin.nx;
+        let _: f32 = MinimapPin.ny;
+    }
+    {
+        let MinimapSnapshot = None::<crate::api::MinimapSnapshot>.unwrap();
+        let _: u64 = MinimapSnapshot.rev;
+        let _: Vec<crate::scene::MinimapStroke> = MinimapSnapshot.strokes;
+        let _: Vec<crate::api::MinimapPin> = MinimapSnapshot.pins;
+        let _: f32 = MinimapSnapshot.vp_left;
+        let _: f32 = MinimapSnapshot.vp_top;
+        let _: f32 = MinimapSnapshot.vp_right;
+        let _: f32 = MinimapSnapshot.vp_bottom;
+        let _: bool = MinimapSnapshot.has_ink;
+        let _: bool = MinimapSnapshot.can_view_back;
+        let _: Vec<crate::api::MinimapPageRect> = MinimapSnapshot.page_rects;
+    }
+    {
+        let MinimapStroke = None::<crate::scene::MinimapStroke>.unwrap();
+        let _: Vec<f32> = MinimapStroke.points;
+        let _: u32 = MinimapStroke.color;
+        let _: bool = MinimapStroke.is_highlighter;
+        let _: f32 = MinimapStroke.width_norm;
+        let _: u32 = MinimapStroke.group;
+    }
+    {
+        let PreviewEmbed = None::<crate::preview::PreviewEmbed>.unwrap();
+        let _: f64 = PreviewEmbed.left;
+        let _: f64 = PreviewEmbed.top;
+        let _: f64 = PreviewEmbed.right;
+        let _: f64 = PreviewEmbed.bottom;
+        let _: Option<u32> = PreviewEmbed.image;
+    }
+    {
+        let PreviewStroke = None::<crate::preview::PreviewStroke>.unwrap();
+        let _: Vec<f32> = PreviewStroke.points;
+        let _: u32 = PreviewStroke.color;
+        let _: bool = PreviewStroke.is_highlighter;
+        let _: f32 = PreviewStroke.width_norm;
+        let _: u32 = PreviewStroke.group;
+    }
+    {
+        let ZoomGaugeOut = None::<crate::api::ZoomGaugeOut>.unwrap();
+        let _: f64 = ZoomGaugeOut.current_log10;
+        let _: Option<f64> = ZoomGaugeOut.min_log10;
+        let _: Option<f64> = ZoomGaugeOut.max_log10;
+        let _: bool = ZoomGaugeOut.at_min;
+        let _: Vec<f64> = ZoomGaugeOut.bookmark_log10;
+    }
+};
+
 // Section: related_funcs
 
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
@@ -5206,6 +5362,17 @@ impl SseDecode for Option<Vec<crate::scene::StyleRun>> {
     }
 }
 
+impl SseDecode for Option<Vec<crate::scene::VisibleTile>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::scene::VisibleTile>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::PageFrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5477,6 +5644,7 @@ impl SseDecode for crate::api::SelectionOut {
         let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
         let mut var_mesh = <Option<crate::stroke::Mesh>>::sse_decode(deserializer);
         let mut var_styles = <Option<Vec<crate::scene::StyleRun>>>::sse_decode(deserializer);
+        let mut var_lifted = <Option<Vec<crate::scene::VisibleTile>>>::sse_decode(deserializer);
         let mut var_pivot = <Vec<f32>>::sse_decode(deserializer);
         let mut var_scale = <f32>::sse_decode(deserializer);
         let mut var_angle = <f32>::sse_decode(deserializer);
@@ -5488,6 +5656,7 @@ impl SseDecode for crate::api::SelectionOut {
             bounds: var_bounds,
             mesh: var_mesh,
             styles: var_styles,
+            lifted: var_lifted,
             pivot: var_pivot,
             scale: var_scale,
             angle: var_angle,
@@ -5851,72 +6020,92 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<SaveTarget>> for SaveTarget {
 }
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::AddBudget {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::AddBudget> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.embeds_left.into_into_dart().into_dart(),
-            self.bytes_left.into_into_dart().into_dart(),
-            self.hashes.into_into_dart().into_dart(),
+            self.0.embeds_left.into_into_dart().into_dart(),
+            self.0.bytes_left.into_into_dart().into_dart(),
+            self.0.hashes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AddBudget {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::AddBudget> for crate::api::AddBudget {
-    fn into_into_dart(self) -> crate::api::AddBudget {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::AddBudget>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::AddBudget>>
+    for crate::api::AddBudget
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::AddBudget> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::AddOutcome {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::AddOutcome> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.status.into_into_dart().into_dart(),
-            self.added.into_into_dart().into_dart(),
-            self.skipped.into_into_dart().into_dart(),
+            self.0.status.into_into_dart().into_dart(),
+            self.0.added.into_into_dart().into_dart(),
+            self.0.skipped.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AddOutcome {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::AddOutcome> for crate::api::AddOutcome {
-    fn into_into_dart(self) -> crate::api::AddOutcome {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::AddOutcome>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::AddOutcome>>
+    for crate::api::AddOutcome
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::AddOutcome> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::AddStatus {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::AddStatus> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Added => 0.into_dart(),
-            Self::Stale => 1.into_dart(),
-            Self::Busy => 2.into_dart(),
-            Self::Failed => 3.into_dart(),
+        match self.0 {
+            crate::api::AddStatus::Added => 0.into_dart(),
+            crate::api::AddStatus::Stale => 1.into_dart(),
+            crate::api::AddStatus::Busy => 2.into_dart(),
+            crate::api::AddStatus::Failed => 3.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AddStatus {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::AddStatus> for crate::api::AddStatus {
-    fn into_into_dart(self) -> crate::api::AddStatus {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::AddStatus>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::AddStatus>>
+    for crate::api::AddStatus
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::AddStatus> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::BookmarkOut {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::BookmarkOut> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.index.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-            self.zoom_label.into_into_dart().into_dart(),
+            self.0.index.into_into_dart().into_dart(),
+            self.0.name.into_into_dart().into_dart(),
+            self.0.zoom_label.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::BookmarkOut {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::BookmarkOut> for crate::api::BookmarkOut {
-    fn into_into_dart(self) -> crate::api::BookmarkOut {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::BookmarkOut>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::BookmarkOut>>
+    for crate::api::BookmarkOut
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::BookmarkOut> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6037,25 +6226,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CreateStatus> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::DecodeImage {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::DecodeImage> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.bytes.into_into_dart().into_dart(),
-            self.width.into_into_dart().into_dart(),
-            self.height.into_into_dart().into_dart(),
-            self.offset_x.into_into_dart().into_dart(),
-            self.offset_y.into_into_dart().into_dart(),
-            self.orientation.into_into_dart().into_dart(),
-            self.jpeg.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
+            self.0.bytes.into_into_dart().into_dart(),
+            self.0.width.into_into_dart().into_dart(),
+            self.0.height.into_into_dart().into_dart(),
+            self.0.offset_x.into_into_dart().into_dart(),
+            self.0.offset_y.into_into_dart().into_dart(),
+            self.0.orientation.into_into_dart().into_dart(),
+            self.0.jpeg.into_into_dart().into_dart(),
+            self.0.name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DecodeImage {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::DecodeImage> for crate::api::DecodeImage {
-    fn into_into_dart(self) -> crate::api::DecodeImage {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::DecodeImage>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::DecodeImage>>
+    for crate::api::DecodeImage
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::DecodeImage> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6078,68 +6272,81 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::EmbedFrame> for crate::api::E
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::EmbedListItem {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::EmbedListItem> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.id.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-            self.floating.into_into_dart().into_dart(),
-            self.page_index.into_into_dart().into_dart(),
-            self.state.into_into_dart().into_dart(),
-            self.asset_id.into_into_dart().into_dart(),
-            self.damaged.into_into_dart().into_dart(),
-            self.layer_index.into_into_dart().into_dart(),
-            self.layer_count.into_into_dart().into_dart(),
+            self.0.id.into_into_dart().into_dart(),
+            self.0.name.into_into_dart().into_dart(),
+            self.0.floating.into_into_dart().into_dart(),
+            self.0.page_index.into_into_dart().into_dart(),
+            self.0.state.into_into_dart().into_dart(),
+            self.0.asset_id.into_into_dart().into_dart(),
+            self.0.damaged.into_into_dart().into_dart(),
+            self.0.layer_index.into_into_dart().into_dart(),
+            self.0.layer_count.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::EmbedListItem {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::EmbedListItem> for crate::api::EmbedListItem {
-    fn into_into_dart(self) -> crate::api::EmbedListItem {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::EmbedListItem>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::EmbedListItem>>
+    for crate::api::EmbedListItem
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::EmbedListItem> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportEmbed {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportEmbed> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.asset_id.into_into_dart().into_dart(),
-            self.left.into_into_dart().into_dart(),
-            self.top.into_into_dart().into_dart(),
-            self.right.into_into_dart().into_dart(),
-            self.bottom.into_into_dart().into_dart(),
-            self.sheet.into_into_dart().into_dart(),
-            self.overflow.into_into_dart().into_dart(),
-            self.damaged.into_into_dart().into_dart(),
+            self.0.asset_id.into_into_dart().into_dart(),
+            self.0.left.into_into_dart().into_dart(),
+            self.0.top.into_into_dart().into_dart(),
+            self.0.right.into_into_dart().into_dart(),
+            self.0.bottom.into_into_dart().into_dart(),
+            self.0.sheet.into_into_dart().into_dart(),
+            self.0.overflow.into_into_dart().into_dart(),
+            self.0.damaged.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportEmbed {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportEmbed> for crate::export::ExportEmbed {
-    fn into_into_dart(self) -> crate::export::ExportEmbed {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportEmbed>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportEmbed>>
+    for crate::export::ExportEmbed
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportEmbed> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportFormat {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportFormat> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Png => 0.into_dart(),
-            Self::Pdf => 1.into_dart(),
-            Self::Svg => 2.into_dart(),
-            Self::Canvelis => 3.into_dart(),
+        match self.0 {
+            crate::export::ExportFormat::Png => 0.into_dart(),
+            crate::export::ExportFormat::Pdf => 1.into_dart(),
+            crate::export::ExportFormat::Svg => 2.into_dart(),
+            crate::export::ExportFormat::Canvelis => 3.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportFormat {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportFormat>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportFormat>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportFormat>>
     for crate::export::ExportFormat
 {
-    fn into_into_dart(self) -> crate::export::ExportFormat {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportFormat> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6229,21 +6436,26 @@ impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportPage> for crate::exp
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportRange {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportRange> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Screen => 0.into_dart(),
-            Self::AllPages => 1.into_dart(),
-            Self::PageRange => 2.into_dart(),
-            Self::WholeCanvas => 3.into_dart(),
+        match self.0 {
+            crate::export::ExportRange::Screen => 0.into_dart(),
+            crate::export::ExportRange::AllPages => 1.into_dart(),
+            crate::export::ExportRange::PageRange => 2.into_dart(),
+            crate::export::ExportRange::WholeCanvas => 3.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportRange {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportRange> for crate::export::ExportRange {
-    fn into_into_dart(self) -> crate::export::ExportRange {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportRange>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportRange>>
+    for crate::export::ExportRange
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportRange> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6269,68 +6481,79 @@ impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportSheet> for crate::ex
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportStroke {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportStroke> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.color.into_into_dart().into_dart(),
-            self.highlighter.into_into_dart().into_dart(),
-            self.sheet.into_into_dart().into_dart(),
-            self.overflow.into_into_dart().into_dart(),
-            self.index_start.into_into_dart().into_dart(),
-            self.index_count.into_into_dart().into_dart(),
-            self.outline_start.into_into_dart().into_dart(),
-            self.outline_count.into_into_dart().into_dart(),
-            self.outline_point_start.into_into_dart().into_dart(),
-            self.bounds.into_into_dart().into_dart(),
+            self.0.color.into_into_dart().into_dart(),
+            self.0.highlighter.into_into_dart().into_dart(),
+            self.0.sheet.into_into_dart().into_dart(),
+            self.0.overflow.into_into_dart().into_dart(),
+            self.0.index_start.into_into_dart().into_dart(),
+            self.0.index_count.into_into_dart().into_dart(),
+            self.0.outline_start.into_into_dart().into_dart(),
+            self.0.outline_count.into_into_dart().into_dart(),
+            self.0.outline_point_start.into_into_dart().into_dart(),
+            self.0.bounds.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportStroke {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportStroke>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportStroke>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportStroke>>
     for crate::export::ExportStroke
 {
-    fn into_into_dart(self) -> crate::export::ExportStroke {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportStroke> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportSurvey {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportSurvey> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.has_ink.into_into_dart().into_dart(),
-            self.deep_ink_count.into_into_dart().into_dart(),
-            self.has_deep_embed.into_into_dart().into_dart(),
-            self.floating_left_out.into_into_dart().into_dart(),
-            self.png_width.into_into_dart().into_dart(),
-            self.png_height.into_into_dart().into_dart(),
-            self.png_limited.into_into_dart().into_dart(),
+            self.0.has_ink.into_into_dart().into_dart(),
+            self.0.deep_ink_count.into_into_dart().into_dart(),
+            self.0.has_deep_embed.into_into_dart().into_dart(),
+            self.0.floating_left_out.into_into_dart().into_dart(),
+            self.0.png_width.into_into_dart().into_dart(),
+            self.0.png_height.into_into_dart().into_dart(),
+            self.0.png_limited.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportSurvey {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportSurvey>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportSurvey>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportSurvey>>
     for crate::export::ExportSurvey
 {
-    fn into_into_dart(self) -> crate::export::ExportSurvey {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportSurvey> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::export::ExportUnit {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportUnit> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Pt => 0.into_dart(),
-            Self::Px => 1.into_dart(),
+        match self.0 {
+            crate::export::ExportUnit::Pt => 0.into_dart(),
+            crate::export::ExportUnit::Px => 1.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::export::ExportUnit {}
-impl flutter_rust_bridge::IntoIntoDart<crate::export::ExportUnit> for crate::export::ExportUnit {
-    fn into_into_dart(self) -> crate::export::ExportUnit {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::export::ExportUnit>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::ExportUnit>>
+    for crate::export::ExportUnit
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::export::ExportUnit> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6446,22 +6669,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::FrameOut> for crate::api::Fra
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::ImageAssetIn {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::ImageAssetIn> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.id.into_into_dart().into_dart(),
-            self.mime_is_jpeg.into_into_dart().into_dart(),
-            self.width_px.into_into_dart().into_dart(),
-            self.height_px.into_into_dart().into_dart(),
-            self.bytes.into_into_dart().into_dart(),
+            self.0.id.into_into_dart().into_dart(),
+            self.0.mime_is_jpeg.into_into_dart().into_dart(),
+            self.0.width_px.into_into_dart().into_dart(),
+            self.0.height_px.into_into_dart().into_dart(),
+            self.0.bytes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ImageAssetIn {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::ImageAssetIn> for crate::api::ImageAssetIn {
-    fn into_into_dart(self) -> crate::api::ImageAssetIn {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::ImageAssetIn>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::ImageAssetIn>>
+    for crate::api::ImageAssetIn
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::ImageAssetIn> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6508,125 +6736,147 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::IntakeResult> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::LayerStep {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::LayerStep> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Up => 0.into_dart(),
-            Self::Down => 1.into_dart(),
-            Self::Top => 2.into_dart(),
-            Self::Bottom => 3.into_dart(),
+        match self.0 {
+            crate::api::LayerStep::Up => 0.into_dart(),
+            crate::api::LayerStep::Down => 1.into_dart(),
+            crate::api::LayerStep::Top => 2.into_dart(),
+            crate::api::LayerStep::Bottom => 3.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LayerStep {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::LayerStep> for crate::api::LayerStep {
-    fn into_into_dart(self) -> crate::api::LayerStep {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::LayerStep>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::LayerStep>>
+    for crate::api::LayerStep
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::LayerStep> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::stroke::Mesh {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::stroke::Mesh> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.vertices.into_into_dart().into_dart(),
-            self.indices.into_into_dart().into_dart(),
-            self.outline_points.into_into_dart().into_dart(),
-            self.outline_counts.into_into_dart().into_dart(),
+            self.0.vertices.into_into_dart().into_dart(),
+            self.0.indices.into_into_dart().into_dart(),
+            self.0.outline_points.into_into_dart().into_dart(),
+            self.0.outline_counts.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::stroke::Mesh {}
-impl flutter_rust_bridge::IntoIntoDart<crate::stroke::Mesh> for crate::stroke::Mesh {
-    fn into_into_dart(self) -> crate::stroke::Mesh {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::stroke::Mesh>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::stroke::Mesh>> for crate::stroke::Mesh {
+    fn into_into_dart(self) -> FrbWrapper<crate::stroke::Mesh> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::MinimapPageRect {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::MinimapPageRect> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.left.into_into_dart().into_dart(),
-            self.top.into_into_dart().into_dart(),
-            self.right.into_into_dart().into_dart(),
-            self.bottom.into_into_dart().into_dart(),
-            self.paper_color.into_into_dart().into_dart(),
+            self.0.left.into_into_dart().into_dart(),
+            self.0.top.into_into_dart().into_dart(),
+            self.0.right.into_into_dart().into_dart(),
+            self.0.bottom.into_into_dart().into_dart(),
+            self.0.paper_color.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MinimapPageRect {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::MinimapPageRect>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::MinimapPageRect>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::MinimapPageRect>>
     for crate::api::MinimapPageRect
 {
-    fn into_into_dart(self) -> crate::api::MinimapPageRect {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::api::MinimapPageRect> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::MinimapPin {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::MinimapPin> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.bookmark_index.into_into_dart().into_dart(),
-            self.name.into_into_dart().into_dart(),
-            self.nx.into_into_dart().into_dart(),
-            self.ny.into_into_dart().into_dart(),
+            self.0.bookmark_index.into_into_dart().into_dart(),
+            self.0.name.into_into_dart().into_dart(),
+            self.0.nx.into_into_dart().into_dart(),
+            self.0.ny.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MinimapPin {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::MinimapPin> for crate::api::MinimapPin {
-    fn into_into_dart(self) -> crate::api::MinimapPin {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::MinimapPin>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::MinimapPin>>
+    for crate::api::MinimapPin
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::MinimapPin> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::MinimapSnapshot {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::MinimapSnapshot> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.rev.into_into_dart().into_dart(),
-            self.strokes.into_into_dart().into_dart(),
-            self.pins.into_into_dart().into_dart(),
-            self.vp_left.into_into_dart().into_dart(),
-            self.vp_top.into_into_dart().into_dart(),
-            self.vp_right.into_into_dart().into_dart(),
-            self.vp_bottom.into_into_dart().into_dart(),
-            self.has_ink.into_into_dart().into_dart(),
-            self.can_view_back.into_into_dart().into_dart(),
-            self.page_rects.into_into_dart().into_dart(),
+            self.0.rev.into_into_dart().into_dart(),
+            self.0.strokes.into_into_dart().into_dart(),
+            self.0.pins.into_into_dart().into_dart(),
+            self.0.vp_left.into_into_dart().into_dart(),
+            self.0.vp_top.into_into_dart().into_dart(),
+            self.0.vp_right.into_into_dart().into_dart(),
+            self.0.vp_bottom.into_into_dart().into_dart(),
+            self.0.has_ink.into_into_dart().into_dart(),
+            self.0.can_view_back.into_into_dart().into_dart(),
+            self.0.page_rects.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MinimapSnapshot {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::MinimapSnapshot>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::MinimapSnapshot>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::MinimapSnapshot>>
     for crate::api::MinimapSnapshot
 {
-    fn into_into_dart(self) -> crate::api::MinimapSnapshot {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::api::MinimapSnapshot> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::scene::MinimapStroke {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::scene::MinimapStroke> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.points.into_into_dart().into_dart(),
-            self.color.into_into_dart().into_dart(),
-            self.is_highlighter.into_into_dart().into_dart(),
-            self.width_norm.into_into_dart().into_dart(),
-            self.group.into_into_dart().into_dart(),
+            self.0.points.into_into_dart().into_dart(),
+            self.0.color.into_into_dart().into_dart(),
+            self.0.is_highlighter.into_into_dart().into_dart(),
+            self.0.width_norm.into_into_dart().into_dart(),
+            self.0.group.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::scene::MinimapStroke {}
-impl flutter_rust_bridge::IntoIntoDart<crate::scene::MinimapStroke>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::scene::MinimapStroke>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::scene::MinimapStroke>>
     for crate::scene::MinimapStroke
 {
-    fn into_into_dart(self) -> crate::scene::MinimapStroke {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::scene::MinimapStroke> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6768,25 +7018,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PageSummaryOut> for crate::ap
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::PaperPattern {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::PaperPattern> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Blank => 0.into_dart(),
-            Self::Lined => 1.into_dart(),
-            Self::Grid => 2.into_dart(),
-            Self::Dotted => 3.into_dart(),
-            Self::Cornell => 4.into_dart(),
-            Self::Music => 5.into_dart(),
-            Self::CustomPattern => 6.into_dart(),
-            Self::CustomImage => 7.into_dart(),
+        match self.0 {
+            crate::api::PaperPattern::Blank => 0.into_dart(),
+            crate::api::PaperPattern::Lined => 1.into_dart(),
+            crate::api::PaperPattern::Grid => 2.into_dart(),
+            crate::api::PaperPattern::Dotted => 3.into_dart(),
+            crate::api::PaperPattern::Cornell => 4.into_dart(),
+            crate::api::PaperPattern::Music => 5.into_dart(),
+            crate::api::PaperPattern::CustomPattern => 6.into_dart(),
+            crate::api::PaperPattern::CustomImage => 7.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PaperPattern {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::PaperPattern> for crate::api::PaperPattern {
-    fn into_into_dart(self) -> crate::api::PaperPattern {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::PaperPattern>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::PaperPattern>>
+    for crate::api::PaperPattern
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::PaperPattern> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6813,24 +7068,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PaperSpecOut> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::preview::PreviewEmbed {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::preview::PreviewEmbed> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.left.into_into_dart().into_dart(),
-            self.top.into_into_dart().into_dart(),
-            self.right.into_into_dart().into_dart(),
-            self.bottom.into_into_dart().into_dart(),
-            self.image.into_into_dart().into_dart(),
+            self.0.left.into_into_dart().into_dart(),
+            self.0.top.into_into_dart().into_dart(),
+            self.0.right.into_into_dart().into_dart(),
+            self.0.bottom.into_into_dart().into_dart(),
+            self.0.image.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::preview::PreviewEmbed {}
-impl flutter_rust_bridge::IntoIntoDart<crate::preview::PreviewEmbed>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::preview::PreviewEmbed>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::preview::PreviewEmbed>>
     for crate::preview::PreviewEmbed
 {
-    fn into_into_dart(self) -> crate::preview::PreviewEmbed {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::preview::PreviewEmbed> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6862,24 +7120,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::preview::PreviewOut> for crate::pr
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::preview::PreviewStroke {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::preview::PreviewStroke> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.points.into_into_dart().into_dart(),
-            self.color.into_into_dart().into_dart(),
-            self.is_highlighter.into_into_dart().into_dart(),
-            self.width_norm.into_into_dart().into_dart(),
-            self.group.into_into_dart().into_dart(),
+            self.0.points.into_into_dart().into_dart(),
+            self.0.color.into_into_dart().into_dart(),
+            self.0.is_highlighter.into_into_dart().into_dart(),
+            self.0.width_norm.into_into_dart().into_dart(),
+            self.0.group.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::preview::PreviewStroke {}
-impl flutter_rust_bridge::IntoIntoDart<crate::preview::PreviewStroke>
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::preview::PreviewStroke>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::preview::PreviewStroke>>
     for crate::preview::PreviewStroke
 {
-    fn into_into_dart(self) -> crate::preview::PreviewStroke {
-        self
+    fn into_into_dart(self) -> FrbWrapper<crate::preview::PreviewStroke> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6974,19 +7235,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ScreenPoint> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::SelectMode {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::SelectMode> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Lasso => 0.into_dart(),
-            Self::Rectangle => 1.into_dart(),
+        match self.0 {
+            crate::api::SelectMode::Lasso => 0.into_dart(),
+            crate::api::SelectMode::Rectangle => 1.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::SelectMode {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::SelectMode> for crate::api::SelectMode {
-    fn into_into_dart(self) -> crate::api::SelectMode {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::SelectMode>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::SelectMode>>
+    for crate::api::SelectMode
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::SelectMode> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -6997,6 +7263,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SelectionOut {
             self.bounds.into_into_dart().into_dart(),
             self.mesh.into_into_dart().into_dart(),
             self.styles.into_into_dart().into_dart(),
+            self.lifted.into_into_dart().into_dart(),
             self.pivot.into_into_dart().into_dart(),
             self.scale.into_into_dart().into_dart(),
             self.angle.into_into_dart().into_dart(),
@@ -7014,40 +7281,50 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::SelectionOut> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::SkipReason {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::SkipReason> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::NotImage => 0.into_dart(),
-            Self::Damaged => 1.into_dart(),
-            Self::TooLarge => 2.into_dart(),
-            Self::Unreadable => 3.into_dart(),
-            Self::OverTwenty => 4.into_dart(),
-            Self::EmbedLimit => 5.into_dart(),
-            Self::ByteLimit => 6.into_dart(),
+        match self.0 {
+            crate::api::SkipReason::NotImage => 0.into_dart(),
+            crate::api::SkipReason::Damaged => 1.into_dart(),
+            crate::api::SkipReason::TooLarge => 2.into_dart(),
+            crate::api::SkipReason::Unreadable => 3.into_dart(),
+            crate::api::SkipReason::OverTwenty => 4.into_dart(),
+            crate::api::SkipReason::EmbedLimit => 5.into_dart(),
+            crate::api::SkipReason::ByteLimit => 6.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::SkipReason {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::SkipReason> for crate::api::SkipReason {
-    fn into_into_dart(self) -> crate::api::SkipReason {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::SkipReason>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::SkipReason>>
+    for crate::api::SkipReason
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::SkipReason> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::SpaceKind {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::SpaceKind> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Infinite => 0.into_dart(),
-            Self::Pages => 1.into_dart(),
+        match self.0 {
+            crate::api::SpaceKind::Infinite => 0.into_dart(),
+            crate::api::SpaceKind::Pages => 1.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::SpaceKind {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::SpaceKind> for crate::api::SpaceKind {
-    fn into_into_dart(self) -> crate::api::SpaceKind {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::SpaceKind>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::SpaceKind>>
+    for crate::api::SpaceKind
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::SpaceKind> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -7073,22 +7350,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::scene::StyleRun> for crate::scene:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::Tool {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::Tool> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Draw => 0.into_dart(),
-            Self::Highlight => 1.into_dart(),
-            Self::ErasePart => 2.into_dart(),
-            Self::EraseStroke => 3.into_dart(),
-            Self::Select => 4.into_dart(),
+        match self.0 {
+            crate::api::Tool::Draw => 0.into_dart(),
+            crate::api::Tool::Highlight => 1.into_dart(),
+            crate::api::Tool::ErasePart => 2.into_dart(),
+            crate::api::Tool::EraseStroke => 3.into_dart(),
+            crate::api::Tool::Select => 4.into_dart(),
             _ => unreachable!(),
         }
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Tool {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::Tool> for crate::api::Tool {
-    fn into_into_dart(self) -> crate::api::Tool {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<crate::api::Tool> {}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::Tool>> for crate::api::Tool {
+    fn into_into_dart(self) -> FrbWrapper<crate::api::Tool> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -7128,22 +7405,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::scene::VisibleTile> for crate::sce
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::ZoomGaugeOut {
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::ZoomGaugeOut> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.current_log10.into_into_dart().into_dart(),
-            self.min_log10.into_into_dart().into_dart(),
-            self.max_log10.into_into_dart().into_dart(),
-            self.at_min.into_into_dart().into_dart(),
-            self.bookmark_log10.into_into_dart().into_dart(),
+            self.0.current_log10.into_into_dart().into_dart(),
+            self.0.min_log10.into_into_dart().into_dart(),
+            self.0.max_log10.into_into_dart().into_dart(),
+            self.0.at_min.into_into_dart().into_dart(),
+            self.0.bookmark_log10.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
 }
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ZoomGaugeOut {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::ZoomGaugeOut> for crate::api::ZoomGaugeOut {
-    fn into_into_dart(self) -> crate::api::ZoomGaugeOut {
-        self
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::ZoomGaugeOut>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::ZoomGaugeOut>>
+    for crate::api::ZoomGaugeOut
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::ZoomGaugeOut> {
+        self.into()
     }
 }
 
@@ -8323,6 +8605,16 @@ impl SseEncode for Option<Vec<crate::scene::StyleRun>> {
     }
 }
 
+impl SseEncode for Option<Vec<crate::scene::VisibleTile>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::scene::VisibleTile>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::PageFrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8536,6 +8828,7 @@ impl SseEncode for crate::api::SelectionOut {
         <Vec<f32>>::sse_encode(self.bounds, serializer);
         <Option<crate::stroke::Mesh>>::sse_encode(self.mesh, serializer);
         <Option<Vec<crate::scene::StyleRun>>>::sse_encode(self.styles, serializer);
+        <Option<Vec<crate::scene::VisibleTile>>>::sse_encode(self.lifted, serializer);
         <Vec<f32>>::sse_encode(self.pivot, serializer);
         <f32>::sse_encode(self.scale, serializer);
         <f32>::sse_encode(self.angle, serializer);

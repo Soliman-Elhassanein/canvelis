@@ -56,6 +56,49 @@ class ExpectedMotion {
   }
 }
 
+/// The pan the canvas shows for scripted logical steps. The canvas moves by whole device
+/// pixels: the requested total so far, rounded half up, so each frame moves by the change in that
+/// rounded total and the total never drifts more than half a device pixel from the request.
+class DevicePixelPanScript {
+  DevicePixelPanScript(this.pixelRatio);
+
+  final double pixelRatio;
+  var _requested = Offset.zero;
+
+  /// The total the canvas has applied so far, in logical pixels.
+  var applied = Offset.zero;
+
+  /// The logical translation the frame after a [delta] step must show.
+  Offset step(Offset delta) {
+    _requested += delta;
+    double whole(double v) => (v * pixelRatio + 0.5).floorToDouble() / pixelRatio;
+    final next = Offset(whole(_requested.dx), whole(_requested.dy));
+    final move = next - applied;
+    applied = next;
+    return move;
+  }
+}
+
+/// Where scripted strokes start: the clip inset by 12% of its short side, cut back past [chrome]
+/// (a control drawn over the canvas, in canvas coordinates) on the side it sits, so a stroke never
+/// starts on a control that takes the pointer instead of the canvas.
+Rect replayBounds(Rect clip, Rect? chrome) {
+  final bounds = clip.deflate(clip.shortestSide * 0.12);
+  if (chrome == null || !chrome.overlaps(bounds)) return bounds;
+  return chrome.center.dx < clip.center.dx
+    ? Rect.fromLTRB(math.max(bounds.left, chrome.right), bounds.top, bounds.right, bounds.bottom)
+    : Rect.fromLTRB(bounds.left, bounds.top, math.min(bounds.right, chrome.left), bounds.bottom);
+}
+
+/// Throws unless the frames one scripted sample produced are exactly one frame holding it.
+void requireOneSampleFrame(List<Map<String, Object?>> stepFrames) {
+  if (stepFrames.length != 1 || stepFrames.single['samples'] != 1) {
+    throw StateError('Each scripted sample must reach exactly one frame '
+      '(got ${stepFrames.length} frames with samples '
+      '${stepFrames.map((frame) => frame['samples']).toList()})');
+  }
+}
+
 typedef Replacements = List<(BigInt, Mesh)>;
 
 Replacements replacementMeshes(core.FrameOut frame) => [

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:canvelis/embeds/embed_images.dart';
+import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

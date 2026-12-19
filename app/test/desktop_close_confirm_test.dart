@@ -2,7 +2,7 @@ import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/settings.dart';

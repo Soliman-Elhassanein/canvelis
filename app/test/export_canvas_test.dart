@@ -4,11 +4,11 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/settings.dart';

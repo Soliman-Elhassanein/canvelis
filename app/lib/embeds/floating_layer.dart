@@ -4,9 +4,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState;
 import '../theme/brand.dart';
-import 'embed_images.dart';
+import '../canvas/render/embed_images.dart';
 
 /// The grip's tab sits this far above the picture, joined to its top edge.
 const floatingGripHeight = 24.0;
@@ -50,7 +50,7 @@ enum FloatingBarPlace { above, below, over }
   return (rect: rect, bar: bar);
 }
 
-Rect floatingRectOf(core.FloatingEmbedOut embed) =>
+Rect floatingRectOf(FloatingEmbedOut embed) =>
     Rect.fromLTWH(embed.rect[0], embed.rect[1], embed.rect[2], embed.rect[3]);
 
 /// Open floating embeds above the canvas, in their stored order, and the actions of one of them in
@@ -81,7 +81,7 @@ class FloatingLayer extends StatefulWidget {
   });
 
   /// Every floating embed in draw order; only open ones show.
-  final List<core.FloatingEmbedOut> embeds;
+  final List<FloatingEmbedOut> embeds;
 
   /// Where floating embeds may lie: the canvas area less the top controls, the dock and the
   /// inspector.
@@ -138,7 +138,7 @@ class FloatingLayerState extends State<FloatingLayer> {
 
   void step(int id, {Offset move = Offset.zero, double resize = 0}) {
     if (_drag != null || widget.area.isEmpty) return;
-    final embed = widget.embeds.where((e) => e.id == id && e.state == core.FloatingState.open).firstOrNull;
+    final embed = widget.embeds.where((e) => e.id == id && e.state == FloatingState.open).firstOrNull;
     if (embed == null) return;
     final shown = _fit(floatingRectOf(embed)).rect;
     final scale = math.max(floatingMinSide, shown.longestSide + resize) / shown.longestSide;
@@ -203,7 +203,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   @override
   void didUpdateWidget(FloatingLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final open = {for (final e in widget.embeds) if (e.state == core.FloatingState.open) e.id};
+    final open = {for (final e in widget.embeds) if (e.state == FloatingState.open) e.id};
     for (final id in _pictureFocus.keys.where((id) => !open.contains(id)).toList()) {
       _pictureFocus.remove(id)!.dispose();
     }
@@ -213,7 +213,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     }
   }
 
-  void _down(core.FloatingEmbedOut embed, PointerDownEvent event, {required bool resize}) {
+  void _down(FloatingEmbedOut embed, PointerDownEvent event, {required bool resize}) {
     if (_drag != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     widget.onFocus(embed.id);
@@ -266,7 +266,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag.moved) widget.onMove(drag.id, drag.chosen, true);
   }
 
-  Widget _input(core.FloatingEmbedOut embed, Widget child, {bool resize = false, MouseCursor cursor = SystemMouseCursors.grab}) =>
+  Widget _input(FloatingEmbedOut embed, Widget child, {bool resize = false, MouseCursor cursor = SystemMouseCursors.grab}) =>
       Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (event) => _down(embed, event, resize: resize),
@@ -278,7 +278,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: MouseRegion(cursor: cursor, child: child),
       );
 
-  Widget _picture(core.FloatingEmbedOut embed, Rect rect, BrandTokens t) {
+  Widget _picture(FloatingEmbedOut embed, Rect rect, BrandTokens t) {
     final focused = widget.focused == embed.id;
     final name = embed.name;
     return Positioned(
@@ -390,7 +390,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     );
   }
 
-  Widget _bar(core.FloatingEmbedOut embed, ({Rect rect, FloatingBarPlace bar}) fit, BrandTokens t) {
+  Widget _bar(FloatingEmbedOut embed, ({Rect rect, FloatingBarPlace bar}) fit, BrandTokens t) {
     final columns = widget.area.width >= 5 * _barHeight ? 5 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
     final width = columns * _barHeight;
     final height = (5 / columns).ceil() * _barHeight;
@@ -466,7 +466,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final open = [for (final e in widget.embeds) if (e.state == core.FloatingState.open) e];
+    final open = [for (final e in widget.embeds) if (e.state == FloatingState.open) e];
     final drag = _drag;
     final pictures = <Widget>[];
     Widget? bar;

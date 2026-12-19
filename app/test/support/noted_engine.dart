@@ -1,0 +1,205 @@
+import 'package:canvelis/canvas/app/ports.dart';
+import 'package:canvelis/canvas/app/values.dart';
+
+/// A [CanvasEngine] that spells each call as one line, such as `jumpToPage(2, 1)`, and leaves its
+/// answer to [answer]. Recorded and replayed sequences share this spelling, so they compare as text.
+abstract class NotedEngine implements CanvasEngine {
+  /// Answers [call]. [run] makes the call on a real engine; [query] marks calls that only read.
+  T answer<T>(String call, T Function(CanvasEngine engine) run, {bool query = false});
+
+  /// How a pointer id is spelled; a recorder numbers pointers in the order they appear.
+  int pointerLabel(int pointer) => pointer;
+
+  String _sample(PointerSample s) => '${pointerLabel(s.pointer)}, ${s.x}, ${s.y}, ${s.pressure}, ${s.timeUs}';
+
+  @override
+  void pointerDown(PointerSample sample) => answer('pointerDown(${_sample(sample)})', (e) => e.pointerDown(sample));
+
+  @override
+  void pointerMove(PointerSample sample) => answer('pointerMove(${_sample(sample)})', (e) => e.pointerMove(sample));
+
+  @override
+  void pointerUp(int pointer, int timeUs) =>
+      answer('pointerUp(${pointerLabel(pointer)}, $timeUs)', (e) => e.pointerUp(pointer, timeUs));
+
+  @override
+  void finishStroke() => answer('finishStroke()', (e) => e.finishStroke());
+
+  @override
+  void cancelStroke() => answer('cancelStroke()', (e) => e.cancelStroke());
+
+  @override
+  void pan(double dx, double dy) => answer('pan($dx, $dy)', (e) => e.pan(dx, dy));
+
+  @override
+  void zoomAt(double x, double y, double factor) => answer('zoomAt($x, $y, $factor)', (e) => e.zoomAt(x, y, factor));
+
+  @override
+  BigInt navigationRevision() => answer('navigationRevision()', (e) => e.navigationRevision(), query: true);
+
+  @override
+  void setTool(CanvasTool tool) => answer('setTool(${tool.name})', (e) => e.setTool(tool));
+
+  @override
+  void setSelectMode(CanvasSelectMode mode) => answer('setSelectMode(${mode.name})', (e) => e.setSelectMode(mode));
+
+  @override
+  void setSmoothing(double strength) => answer('setSmoothing($strength)', (e) => e.setSmoothing(strength));
+
+  @override
+  void setPrediction(bool on) => answer('setPrediction($on)', (e) => e.setPrediction(on));
+
+  @override
+  void setPenStyle(BrushStyle style) =>
+      answer('setPenStyle(${style.color}, ${style.widthPx})', (e) => e.setPenStyle(style));
+
+  @override
+  void setHighlighterStyle(BrushStyle style) =>
+      answer('setHighlighterStyle(${style.color}, ${style.widthPx})', (e) => e.setHighlighterStyle(style));
+
+  @override
+  int selectionCount() => answer('selectionCount()', (e) => e.selectionCount(), query: true);
+
+  @override
+  void clearSelection() => answer('clearSelection()', (e) => e.clearSelection());
+
+  @override
+  bool copySelection() => answer('copySelection()', (e) => e.copySelection());
+
+  @override
+  void cutSelection() => answer('cutSelection()', (e) => e.cutSelection());
+
+  @override
+  void cloneSelection() => answer('cloneSelection()', (e) => e.cloneSelection());
+
+  @override
+  void deleteSelection() => answer('deleteSelection()', (e) => e.deleteSelection());
+
+  @override
+  void nudgeSelection(double dx, double dy) => answer('nudgeSelection($dx, $dy)', (e) => e.nudgeSelection(dx, dy));
+
+  @override
+  void resizeSelectionStep(double px) => answer('resizeSelectionStep($px)', (e) => e.resizeSelectionStep(px));
+
+  @override
+  void restyleSelection({required bool highlighter, int? color, double? widthPx, required bool merge}) =>
+      answer('restyleSelection($highlighter, $color, $widthPx, $merge)',
+          (e) => e.restyleSelection(highlighter: highlighter, color: color, widthPx: widthPx, merge: merge));
+
+  @override
+  bool canPaste() => answer('canPaste()', (e) => e.canPaste(), query: true);
+
+  @override
+  void paste(double x, double y) => answer('paste($x, $y)', (e) => e.paste(x, y));
+
+  @override
+  bool canUndo() => answer('canUndo()', (e) => e.canUndo(), query: true);
+
+  @override
+  bool canRedo() => answer('canRedo()', (e) => e.canRedo(), query: true);
+
+  @override
+  void undo() => answer('undo()', (e) => e.undo());
+
+  @override
+  void redo() => answer('redo()', (e) => e.redo());
+
+  @override
+  void home() => answer('home()', (e) => e.home());
+
+  @override
+  void fitAll() => answer('fitAll()', (e) => e.fitAll());
+
+  @override
+  bool jumpToPage(int index, int fitMode) =>
+      answer('jumpToPage($index, $fitMode)', (e) => e.jumpToPage(index, fitMode));
+
+  @override
+  bool zoomStep(double factor) => answer('zoomStep($factor)', (e) => e.zoomStep(factor));
+
+  @override
+  bool setZoomLog10(double targetLog10, {required bool keepHistory}) =>
+      answer('setZoomLog10($targetLog10, $keepHistory)', (e) => e.setZoomLog10(targetLog10, keepHistory: keepHistory));
+
+  @override
+  bool jumpToBookmark(int index) => answer('jumpToBookmark($index)', (e) => e.jumpToBookmark(index));
+
+  @override
+  bool viewBack() => answer('viewBack()', (e) => e.viewBack());
+
+  @override
+  bool canViewBack() => answer('canViewBack()', (e) => e.canViewBack(), query: true);
+
+  @override
+  void minimapBeginNavigation(double aspect) =>
+      answer('minimapBeginNavigation($aspect)', (e) => e.minimapBeginNavigation(aspect));
+
+  @override
+  void minimapJumpNormalized(double nx, double ny) =>
+      answer('minimapJumpNormalized($nx, $ny)', (e) => e.minimapJumpNormalized(nx, ny));
+
+  @override
+  void minimapEndNavigation() => answer('minimapEndNavigation()', (e) => e.minimapEndNavigation());
+
+  @override
+  void selectEmbeds(List<int> ids) => answer('selectEmbeds($ids)', (e) => e.selectEmbeds(ids));
+
+  @override
+  bool goToEmbed(int id, double width, double height, double dx, double dy) =>
+      answer('goToEmbed($id, $width, $height, $dx, $dy)', (e) => e.goToEmbed(id, width, height, dx, dy));
+
+  @override
+  bool setFloatingEmbedState(int id, FloatingImageState state) =>
+      answer('setFloatingEmbedState($id, ${state.name})', (e) => e.setFloatingEmbedState(id, state));
+
+  @override
+  bool floatEmbed(int id) => answer('floatEmbed($id)', (e) => e.floatEmbed(id));
+
+  @override
+  bool pinEmbed(int id, List<double> shown) => answer('pinEmbed($id, $shown)', (e) => e.pinEmbed(id, shown));
+
+  @override
+  int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));
+
+  @override
+  bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));
+
+  @override
+  bool copyFloatingEmbed(int id, {required bool cut}) =>
+      answer('copyFloatingEmbed($id, $cut)', (e) => e.copyFloatingEmbed(id, cut: cut));
+
+  @override
+  bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
+      answer('moveFloatingEmbed($id, $rect, $commit)', (e) => e.moveFloatingEmbed(id, rect, commit: commit));
+
+  @override
+  bool reorderEmbed(int id, ImageLayerStep step) => answer('reorderEmbed($id, ${step.name})', (e) => e.reorderEmbed(id, step));
+
+  @override
+  int addPage({required bool afterActive}) => answer('addPage($afterActive)', (e) => e.addPage(afterActive: afterActive));
+
+  @override
+  bool duplicatePage(int index) => answer('duplicatePage($index)', (e) => e.duplicatePage(index));
+
+  @override
+  bool movePage(int from, int to) => answer('movePage($from, $to)', (e) => e.movePage(from, to));
+
+  @override
+  String? deletePage(int index) => answer('deletePage($index)', (e) => e.deletePage(index));
+
+  @override
+  int pageCount() => answer('pageCount()', (e) => e.pageCount(), query: true);
+
+  @override
+  String? saveBookmark(String name) => answer('saveBookmark($name)', (e) => e.saveBookmark(name));
+
+  @override
+  String? renameBookmark(int index, String name) =>
+      answer('renameBookmark($index, $name)', (e) => e.renameBookmark(index, name));
+
+  @override
+  bool deleteBookmark(int index) => answer('deleteBookmark($index)', (e) => e.deleteBookmark(index));
+}
+
+/// One recorded call: the spelled call, then ` -> ` and the answer when the call returns one.
+String spellAnswer(String call, Object? result) => result == null ? call : '$call -> $result';

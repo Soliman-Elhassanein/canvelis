@@ -1,0 +1,168 @@
+{
+  "provenance": "Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1",
+  "steps": [
+    {
+      "action": "open",
+      "args": {
+        "selectMode": "lasso",
+        "pen": [
+          4280295456,
+          3.0
+        ],
+        "highlighter": [
+          4294296856,
+          20.0
+        ],
+        "smoothing": 0.5,
+        "prediction": false
+      },
+      "calls": [
+        "setTool(draw)",
+        "setSelectMode(lasso)",
+        "setPenStyle(4280295456, 3.0)",
+        "setHighlighterStyle(4294296856, 20.0)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            600.0,
+            400.0
+          ],
+          [
+            700.0,
+            400.0
+          ],
+          [
+            800.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "autosave.edited",
+        "pointerDown(1, 600.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "pointerUp(1, 0)"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "zoomStep",
+      "args": {
+        "factor": 1.5
+      },
+      "calls": [
+        "finishStroke()",
+        "zoomStep(1.5) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "zoomStep",
+      "args": {
+        "factor": 0.6666666666666666
+      },
+      "calls": [
+        "finishStroke()",
+        "zoomStep(0.6666666666666666) -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "home",
+      "calls": [
+        "finishStroke()",
+        "home()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "fitAll",
+      "calls": [
+        "finishStroke()",
+        "fitAll()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "openViewMenu",
+      "calls": []
+    },
+    {
+      "action": "viewBack",
+      "calls": [
+        "finishStroke()",
+        "viewBack() -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "fitAll",
+      "calls": [
+        "finishStroke()",
+        "fitAll()",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "viewBack",
+      "calls": [
+        "finishStroke()",
+        "viewBack() -> true",
+        "autosave.edited"
+      ]
+    },
+    {
+      "action": "stepPage",
+      "args": {
+        "delta": 1
+      },
+      "calls": [
+        "finishStroke()"
+      ]
+    },
+    {
+      "action": "minimap",
+      "calls": [
+        "finishStroke()",
+        "minimapBeginNavigation(1.4)",
+        "minimapJumpNormalized(0.49404761904761907, 0.49166666666666664)",
+        "autosave.edited",
+        "minimapEndNavigation()"
+      ]
+    },
+    {
+      "action": "close",
+      "calls": [
+        "finishStroke()",
+        "autosave.flush",
+        "autosave.save"
+      ]
+    }
+  ]
+}

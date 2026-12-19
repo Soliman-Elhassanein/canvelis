@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show BookmarkOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
 Widget bookmarksSection({
-  required List<core.BookmarkOut> Function() loadBookmarks,
+  required List<BookmarkOut> Function() loadBookmarks,
   required String? Function(String name) onSaveBookmark,
   required String? Function(int index, String newName) onRenameBookmark,
   required void Function(int index) onDeleteBookmark,
@@ -30,7 +30,7 @@ class _BookmarksBody extends StatefulWidget {
     this.nameFocus,
   });
 
-  final List<core.BookmarkOut> Function() loadBookmarks;
+  final List<BookmarkOut> Function() loadBookmarks;
   final String? Function(String name) onSaveBookmark;
   final String? Function(int index, String newName) onRenameBookmark;
   final void Function(int index) onDeleteBookmark;
@@ -45,7 +45,7 @@ class _BookmarksBody extends StatefulWidget {
 
 class _BookmarksBodyState extends State<_BookmarksBody> {
   final _controller = TextEditingController();
-  late List<core.BookmarkOut> _items = widget.loadBookmarks();
+  late List<BookmarkOut> _items = widget.loadBookmarks();
   String? _error;
 
   @override
@@ -67,7 +67,7 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
     });
   }
 
-  Future<void> _handleRename(core.BookmarkOut item) async {
+  Future<void> _handleRename(BookmarkOut item) async {
     final nameController = TextEditingController(text: item.name);
     String? dialogError;
     final renamed = await showDialog<bool>(

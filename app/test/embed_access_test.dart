@@ -1,4 +1,4 @@
-import 'package:canvelis/embeds/embed_images.dart';
+import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/embeds/embeds_list.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';

@@ -3,7 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'export/export_choice.dart';
-import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/canvas_file.dart';

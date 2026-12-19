@@ -2,7 +2,7 @@ import 'package:canvelis/theme/zoom_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Every readout shape from the table test in app/rust/src/readout.rs.
+// Every readout shape from the table test in app/rust/crates/canvas_editor/src/readout.rs.
 const _readouts = [
   '1×', '1.1×', '1/1.1×', '2×', '1/2×', '12.3×', '1/12.3×', '999×', '1/999.9×', '1000×',
   '1×10³', '1×10⁻³', '2.5×10³', '4×10⁻⁴', '1×10⁴', '1×10⁻⁴', '1×10¹⁰⁰', '1×10⁻¹⁰⁰',

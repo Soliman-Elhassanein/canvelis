@@ -11,7 +11,7 @@ const _allowed = {
   'lib/theme/brand.dart',
   'lib/settings.dart',
   'lib/screens/cover_painter.dart',
-  'lib/screens/paper_painter.dart',
+  'lib/canvas/render/paper_painter.dart',
 };
 
 double _luminance(Color c) {

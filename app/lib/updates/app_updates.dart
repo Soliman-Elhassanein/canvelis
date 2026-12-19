@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../local_store_web.dart' if (dart.library.io) '../local_store_io.dart' as platform;
+import '../canvas/adapters/local_store_web.dart' if (dart.library.io) '../canvas/adapters/local_store_io.dart' as platform;
 import 'install_kind.dart';
 import 'update_installer.dart';
 import 'update_platform.dart';

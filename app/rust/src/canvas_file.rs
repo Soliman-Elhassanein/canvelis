@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(first.status, SaveStatus::Saved);
         assert!(first.handle.is_none());
         let original = fs::read(&file).unwrap();
-        assert_eq!(crate::document::parse(&original).unwrap().canvas_id, vec![1; 16]);
+        assert_eq!(canvas_format::parse(&original).unwrap().canvas_id, vec![1; 16]);
         assert!(!tmp.exists());
 
         symlink(&file, &tmp).unwrap();
@@ -1269,12 +1269,12 @@ mod tests {
         let old = fs::File::open(&file).unwrap();
         assert_eq!(save_canvas(target(), vec![2; 16]).status, SaveStatus::Saved);
         assert_ne!(old.metadata().unwrap().ino(), file.metadata().unwrap().ino());
-        assert_eq!(crate::document::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![2; 16]);
+        assert_eq!(canvas_format::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![2; 16]);
         assert!(!tmp.exists());
 
         fs::write(&tmp, b"interrupted").unwrap();
         assert_eq!(save_canvas(target(), vec![3; 16]).status, SaveStatus::Saved);
-        assert_eq!(crate::document::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![3; 16]);
+        assert_eq!(canvas_format::parse(&fs::read(&file).unwrap()).unwrap().canvas_id, vec![3; 16]);
         assert_eq!(fs::read(&tmp).unwrap(), b"interrupted");
         assert_eq!(snapshot(file.parent().unwrap()).len(), 2);
 
@@ -1310,7 +1310,7 @@ mod tests {
         assert_eq!(second.status, SaveStatus::Saved);
         assert_ne!(second.handle.unwrap(), handle);
         assert_eq!(save_canvas(target(), vec![3; 16]).status, SaveStatus::Replaced);
-        assert_eq!(crate::document::parse(&fs::read(file).unwrap()).unwrap().canvas_id, vec![2; 16]);
+        assert_eq!(canvas_format::parse(&fs::read(file).unwrap()).unwrap().canvas_id, vec![2; 16]);
         assert!(snapshot(&sb.journal).is_empty());
     }
 

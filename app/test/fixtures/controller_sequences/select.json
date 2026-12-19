@@ -1,0 +1,225 @@
+{
+  "provenance": "Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1",
+  "steps": [
+    {
+      "action": "open",
+      "args": {
+        "selectMode": "lasso",
+        "pen": [
+          4280295456,
+          3.0
+        ],
+        "highlighter": [
+          4294296856,
+          20.0
+        ],
+        "smoothing": 0.5,
+        "prediction": false
+      },
+      "calls": [
+        "setTool(draw)",
+        "setSelectMode(lasso)",
+        "setPenStyle(4280295456, 3.0)",
+        "setHighlighterStyle(4294296856, 20.0)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            600.0,
+            400.0
+          ],
+          [
+            700.0,
+            400.0
+          ],
+          [
+            800.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "autosave.edited",
+        "pointerDown(1, 600.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(1, 800.0, 400.0, null, 0)",
+        "pointerUp(1, 0)"
+      ]
+    },
+    {
+      "action": "switchTool",
+      "args": {
+        "tool": "select"
+      },
+      "calls": [
+        "finishStroke()",
+        "setTool(select)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            700.0,
+            400.0
+          ]
+        ]
+      },
+      "calls": [
+        "canPaste() -> true",
+        "autosave.edited",
+        "pointerDown(2, 700.0, 400.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(2, 700.0, 400.0, null, 0)",
+        "pointerUp(2, 0)"
+      ]
+    },
+    {
+      "action": "escape",
+      "calls": [
+        "clearSelection()"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            560.0,
+            360.0
+          ],
+          [
+            840.0,
+            360.0
+          ],
+          [
+            840.0,
+            440.0
+          ],
+          [
+            560.0,
+            440.0
+          ],
+          [
+            560.0,
+            361.0
+          ]
+        ]
+      },
+      "calls": [
+        "canPaste() -> true",
+        "autosave.edited",
+        "pointerDown(3, 560.0, 360.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(3, 840.0, 360.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(3, 840.0, 440.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(3, 560.0, 440.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(3, 560.0, 361.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(3, 560.0, 361.0, null, 0)",
+        "pointerUp(3, 0)"
+      ]
+    },
+    {
+      "action": "hand",
+      "calls": [
+        "finishStroke()",
+        "clearSelection()",
+        "setSmoothing(0.5)",
+        "setPrediction(false)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "shortcutTool",
+      "args": {
+        "tool": "select"
+      },
+      "calls": [
+        "finishStroke()",
+        "setTool(select)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "toggleToolControls",
+      "args": {
+        "tool": "select"
+      },
+      "calls": []
+    },
+    {
+      "action": "setSelectMode",
+      "args": {
+        "mode": "rectangle"
+      },
+      "calls": [
+        "setSelectMode(rectangle)"
+      ]
+    },
+    {
+      "action": "stroke",
+      "args": {
+        "points": [
+          [
+            560.0,
+            360.0
+          ],
+          [
+            840.0,
+            440.0
+          ]
+        ]
+      },
+      "calls": [
+        "canPaste() -> true",
+        "autosave.edited",
+        "pointerDown(4, 560.0, 360.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(4, 840.0, 440.0, null, 0)",
+        "autosave.edited",
+        "pointerMove(4, 840.0, 440.0, null, 0)",
+        "pointerUp(4, 0)"
+      ]
+    },
+    {
+      "action": "shortcutTool",
+      "args": {
+        "tool": "erasePart"
+      },
+      "calls": [
+        "finishStroke()",
+        "setTool(erasePart)",
+        "setSmoothing(0.5)",
+        "setPrediction(false)",
+        "setPrediction(false)"
+      ]
+    },
+    {
+      "action": "close",
+      "calls": [
+        "finishStroke()",
+        "autosave.flush",
+        "autosave.save"
+      ]
+    }
+  ]
+}
