@@ -7,10 +7,47 @@ import 'api.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+class PreviewEmbed {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final int? image;
+
+  const PreviewEmbed({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    this.image,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      image.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PreviewEmbed &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          image == other.image;
+}
+
 class PreviewOut {
   final bool ok;
   final bool newerVersion;
   final List<PreviewStroke> strokes;
+  final List<PreviewEmbed> embeds;
+  final List<Uint8List> embedImages;
   final String? message;
   final SpaceKind spaceKind;
   final int pageCount;
@@ -25,6 +62,8 @@ class PreviewOut {
     required this.ok,
     required this.newerVersion,
     required this.strokes,
+    required this.embeds,
+    required this.embedImages,
     this.message,
     required this.spaceKind,
     required this.pageCount,
@@ -41,6 +80,8 @@ class PreviewOut {
       ok.hashCode ^
       newerVersion.hashCode ^
       strokes.hashCode ^
+      embeds.hashCode ^
+      embedImages.hashCode ^
       message.hashCode ^
       spaceKind.hashCode ^
       pageCount.hashCode ^
@@ -59,6 +100,8 @@ class PreviewOut {
           ok == other.ok &&
           newerVersion == other.newerVersion &&
           strokes == other.strokes &&
+          embeds == other.embeds &&
+          embedImages == other.embedImages &&
           message == other.message &&
           spaceKind == other.spaceKind &&
           pageCount == other.pageCount &&

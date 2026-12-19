@@ -1,15 +1,16 @@
 pub mod api;
 pub mod canvas_file;
-pub mod coords;
-mod document;
-mod erase;
-mod exact;
 pub mod export;
-mod predictor;
+mod frames;
+#[cfg(test)]
+mod export_tests;
+mod intake;
+#[cfg(feature = "lock-hooks")]
+pub mod lock_hooks;
 pub mod preview;
-pub mod readout;
+#[cfg(test)]
+mod preview_tests;
 mod frb_generated;
 pub mod scene;
-mod select;
 pub mod stroke;
 pub mod update;

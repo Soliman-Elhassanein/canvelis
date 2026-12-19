@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show SelectMode;
 import 'canvas_dock.dart';
 
 /// Screen-pixel diameter matching the core's `ERASER_RADIUS_PX` (8.0 px).
@@ -67,8 +67,8 @@ class CanvasImageCursor extends MouseCursor {
         diameter = _quantizeDiameter(diameter),
         scale = scale.clamp(1, 4);
 
-  CanvasImageCursor.select(core.SelectMode mode, {int scale = 1})
-      : kind = mode == core.SelectMode.lasso
+  CanvasImageCursor.select(SelectMode mode, {int scale = 1})
+      : kind = mode == SelectMode.lasso
             ? CanvasCursorKind.selectLasso
             : CanvasCursorKind.selectRectangle,
         diameter = 0.0,
@@ -578,4 +578,30 @@ class _BrushCursorPainter extends CustomPainter {
       oldDelegate.position != position ||
       oldDelegate.kind != kind ||
       oldDelegate.diameter != diameter;
+}
+
+/// The canvas's mouse cursor, and the cursor drawn over the canvas for it when there is one: none
+/// while an overlay is open, a closed hand while panning, an open hand for the hand tool, then the
+/// select cursor while [selecting] and the brush cursor of [brushDiameter] for a [brush] tool.
+({CanvasCursorKind? kind, MouseCursor cursor}) canvasCursorFor({
+  required bool overlayOpen,
+  required bool grabbing,
+  required bool hand,
+  required bool selecting,
+  required SelectMode selectMode,
+  required bool brush,
+  required double brushDiameter,
+  required int scale,
+}) {
+  if (overlayOpen) return (kind: null, cursor: MouseCursor.defer);
+  if (grabbing) return (kind: null, cursor: SystemMouseCursors.grabbing);
+  if (hand) return (kind: null, cursor: SystemMouseCursors.grab);
+  if (selecting) {
+    return (
+      kind: selectMode == SelectMode.lasso ? CanvasCursorKind.selectLasso : CanvasCursorKind.selectRectangle,
+      cursor: CanvasImageCursor.select(selectMode, scale: scale),
+    );
+  }
+  if (brush) return (kind: CanvasCursorKind.brush, cursor: CanvasImageCursor.brush(diameter: brushDiameter, scale: scale));
+  return (kind: null, cursor: MouseCursor.defer);
 }

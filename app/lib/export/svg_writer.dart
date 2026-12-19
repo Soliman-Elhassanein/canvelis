@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas.dart' show highlighterInk;
-import '../screens/paper_painter.dart';
+import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
@@ -58,6 +58,7 @@ class _SvgWriter {
   final HighlighterOverlap overlap;
   final Map<int, ExportImage> images;
   final defs = StringBuffer();
+  final _embedImages = <int>{};
   final body = StringBuffer();
   int _nextClip = 0;
 
@@ -97,6 +98,7 @@ class _SvgWriter {
     for (var i = 0; i < page.sheets.length; i++) {
       _writeSheet(page, i, pageRect);
     }
+    _writeEmbeds(page, null, pageRect);
     for (final run in page.strokes) {
       if (run.sheet == null) {
         _writeStroke(page, run, darkPaper: _darkPaper(page, null));
@@ -112,8 +114,13 @@ class _SvgWriter {
 
   void _writeOverflow(ExportPage page) {
     final runs = page.strokes.where((run) => run.overflow && run.sheet != null).toList();
-    if (runs.isEmpty) return;
+    final embeds = page.embeds.where((embed) => embed.overflow);
+    if (runs.isEmpty && embeds.isEmpty) return;
     body.writeln('<g opacity="0.32">');
+    final visible = ui.Rect.fromLTWH(0, 0, page.width, page.height);
+    for (final embed in embeds) {
+      _writeEmbed(embed, visible);
+    }
     for (final run in runs) {
       _writeStroke(page, run, darkPaper: _darkPaper(page, run.sheet));
     }
@@ -151,6 +158,7 @@ class _SvgWriter {
       ..finish();
 
     _writeImage(sheet.paper, rect, visible);
+    _writeEmbeds(page, index, visible);
     for (final run in page.strokes) {
       if (run.sheet == index) {
         _writeStroke(page, run, darkPaper: dark);
@@ -190,6 +198,37 @@ class _SvgWriter {
       size.width * k,
       size.height * k,
     );
+    _drawImage(image, whole, clipped);
+  }
+
+  void _writeEmbeds(ExportPage page, int? sheet, ui.Rect visible) {
+    for (final embed in page.embeds) {
+      if (embed.sheet != sheet) continue;
+      _writeEmbed(embed, visible);
+    }
+  }
+
+  void _writeEmbed(ExportEmbed embed, ui.Rect visible) {
+    final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+    final clip = rect.intersect(visible);
+    if (clip.isEmpty) return;
+    final image = images[embed.assetId];
+    if (embed.damaged || image == null || image.bytes.isEmpty) {
+      body.writeln('<rect x="${_n(clip.left)}" y="${_n(clip.top)}" '
+          'width="${_n(clip.width)}" height="${_n(clip.height)}" fill="#bdbdbd"/>');
+    } else {
+      final id = 'embed-${image.assetId}';
+      if (_embedImages.add(image.assetId)) {
+        defs.writeln('<image id="$id" width="1" height="1" preserveAspectRatio="none" '
+            'href="data:${_imageMime(image)};base64,${base64Encode(image.bytes)}"/>');
+      }
+      final clipId = addClip(clip);
+      body.writeln('<g clip-path="url(#$clipId)"><use href="#$id" '
+          'transform="matrix(${_n(rect.width)} 0 0 ${_n(rect.height)} ${_n(rect.left)} ${_n(rect.top)})"/></g>');
+    }
+  }
+
+  void _drawImage(ExportImage image, ui.Rect whole, ui.Rect clipped) {
     final clipId = addClip(clipped);
     final mime = _imageMime(image);
     final encoded = base64Encode(image.bytes);

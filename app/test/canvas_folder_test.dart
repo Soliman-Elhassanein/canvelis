@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:canvelis/canvas_folder.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';

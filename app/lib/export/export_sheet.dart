@@ -360,11 +360,17 @@ class _ExportSheetState extends State<ExportSheet> {
   bool get _vectorLosesInk =>
       !_empty && (_summary?.deepInk ?? 0) > 0 && (_choice.format == ExportFormat.pdf || _choice.format == ExportFormat.svg);
 
-  /// The one note the sheet shows for the current choice, if any.
   String? get _note {
     final summary = _summary;
     if (summary == null) return null;
     if (_empty) return 'Nothing to export here yet';
+    if (summary.hasDeepEmbed && (_vectorLosesInk || _choice.format == ExportFormat.png)) {
+      const warning = 'Some ink or images are too small to see in other apps. The Canvelis file keeps every detail.';
+      if (_choice.format == ExportFormat.png && summary.pngLimited) {
+        return '$warning\nThe image is limited to ${_size(summary.pngSize)} on this device.';
+      }
+      return warning;
+    }
     if (_vectorLosesInk) return 'Some ink is too small to see in other apps. The Canvelis file keeps every detail.';
     final deep = summary.deepInk > 0;
     return switch (_choice.format) {
@@ -374,6 +380,14 @@ class _ExportSheetState extends State<ExportSheet> {
         'Small, deep ink may not show in an image. PDF, SVG or the Canvelis file keep more detail.',
       _ => null,
     };
+  }
+
+  String? get _floatingNotice {
+    final count = _summary?.floatingLeftOut ?? 0;
+    if (_choice.format == ExportFormat.canvelis || count == 0) return null;
+    return count == 1
+        ? "1 floating embed won't be in this file. Pin it to include it."
+        : "$count floating embeds won't be in this file. Pin them to include them.";
   }
 
   Future<void> _export() async {
@@ -585,7 +599,7 @@ class _ExportSheetState extends State<ExportSheet> {
             ],
             const SizedBox(height: 10),
             Semantics(liveRegion: true, child: Text(_fileLine, style: small)),
-            if (_note case final note?) ...[
+            if (_note != null || _floatingNotice != null) ...[
               const SizedBox(height: 10),
               Semantics(
                 liveRegion: true,
@@ -594,7 +608,10 @@ class _ExportSheetState extends State<ExportSheet> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(color: t.desk, borderRadius: BorderRadius.circular(9)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(note, style: TextStyle(fontSize: 13, height: 1.45, color: t.ink)),
+                    if (_note case final note?)
+                      Text(note, style: TextStyle(fontSize: 13, height: 1.45, color: t.ink)),
+                    if (_floatingNotice case final notice?)
+                      Text(notice, style: TextStyle(fontSize: 13, height: 1.45, color: t.ink)),
                     if (_vectorLosesInk)
                       Align(
                         alignment: Alignment.centerRight,

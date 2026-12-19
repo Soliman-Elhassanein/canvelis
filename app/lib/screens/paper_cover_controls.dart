@@ -3,15 +3,15 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show CoverSpecOut, PaperPattern, PaperSpecOut;
 import 'cover_painter.dart';
-import 'paper_painter.dart';
+import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
 /// Reusable paper color, ruling, custom-pattern, and image background picker controls.
 /// [spec] switched to [pattern]. Only image paper keeps its image; the core rejects an image on
 /// any other paper.
-core.PaperSpecOut paperWithPattern(core.PaperSpecOut spec, core.PaperPattern pattern) => core.PaperSpecOut(
+PaperSpecOut paperWithPattern(PaperSpecOut spec, PaperPattern pattern) => PaperSpecOut(
   pattern: pattern,
   paperColor: spec.paperColor,
   basePattern: spec.basePattern,
@@ -19,7 +19,7 @@ core.PaperSpecOut paperWithPattern(core.PaperSpecOut spec, core.PaperPattern pat
   marginEnabled: spec.marginEnabled,
   marginMm: spec.marginMm,
   lineColor: spec.lineColor,
-  imageAssetId: pattern == core.PaperPattern.customImage ? spec.imageAssetId : null,
+  imageAssetId: pattern == PaperPattern.customImage ? spec.imageAssetId : null,
   imageCoverFit: spec.imageCoverFit,
 );
 
@@ -36,34 +36,34 @@ class PaperPickerControls extends StatelessWidget {
     this.importedFileName,
   });
 
-  final core.PaperSpecOut spec;
+  final PaperSpecOut spec;
   final bool allowImageBackground;
   final bool allowMargin;
-  final ValueChanged<core.PaperSpecOut> onChanged;
+  final ValueChanged<PaperSpecOut> onChanged;
   final Future<void> Function()? onPickImage;
   final String? imageError;
   final bool pickingImage;
   final String? importedFileName;
 
-  static const List<core.PaperPattern> _builtInPatterns = [
-    core.PaperPattern.blank,
-    core.PaperPattern.lined,
-    core.PaperPattern.grid,
-    core.PaperPattern.dotted,
-    core.PaperPattern.cornell,
-    core.PaperPattern.music,
-    core.PaperPattern.customPattern,
+  static const List<PaperPattern> _builtInPatterns = [
+    PaperPattern.blank,
+    PaperPattern.lined,
+    PaperPattern.grid,
+    PaperPattern.dotted,
+    PaperPattern.cornell,
+    PaperPattern.music,
+    PaperPattern.customPattern,
   ];
 
-  core.PaperSpecOut _with({
+  PaperSpecOut _with({
     int? paperColor,
-    core.PaperPattern? basePattern,
+    PaperPattern? basePattern,
     double? spacingMm,
     bool? marginEnabled,
     double? marginMm,
     int? lineColor,
     bool? imageCoverFit,
-  }) => core.PaperSpecOut(
+  }) => PaperSpecOut(
     pattern: spec.pattern,
     paperColor: paperColor ?? spec.paperColor,
     basePattern: basePattern ?? spec.basePattern,
@@ -79,7 +79,7 @@ class PaperPickerControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final patterns = [
       ..._builtInPatterns,
-      if (allowImageBackground) core.PaperPattern.customImage,
+      if (allowImageBackground) PaperPattern.customImage,
     ];
 
     return Column(
@@ -121,7 +121,7 @@ class PaperPickerControls extends StatelessWidget {
                 spec: paperWithPattern(spec, pattern),
                 selected: spec.pattern == pattern,
                 onTap: () {
-                  if (pattern == core.PaperPattern.customImage &&
+                  if (pattern == PaperPattern.customImage &&
                       spec.imageAssetId == null &&
                       onPickImage != null) {
                     onPickImage!();
@@ -132,7 +132,7 @@ class PaperPickerControls extends StatelessWidget {
               ),
           ],
         ),
-        if (spec.pattern == core.PaperPattern.customPattern) ...[
+        if (spec.pattern == PaperPattern.customPattern) ...[
           const SizedBox(height: 14),
           Text(
             'Custom pattern',
@@ -144,9 +144,9 @@ class PaperPickerControls extends StatelessWidget {
             runSpacing: 8,
             children: [
               for (final (base, label) in const [
-                (core.PaperPattern.lined, 'Lines'),
-                (core.PaperPattern.grid, 'Grid'),
-                (core.PaperPattern.dotted, 'Dots'),
+                (PaperPattern.lined, 'Lines'),
+                (PaperPattern.grid, 'Grid'),
+                (PaperPattern.dotted, 'Dots'),
               ])
                 _ChoicePill(
                   label: label,
@@ -241,7 +241,7 @@ class PaperPickerControls extends StatelessWidget {
             ],
           ),
         ],
-        if (allowImageBackground && spec.pattern == core.PaperPattern.customImage) ...[
+        if (allowImageBackground && spec.pattern == PaperPattern.customImage) ...[
           const SizedBox(height: 12),
           OutlinedButton.icon(
             key: const ValueKey('paper-import-image-button'),
@@ -302,10 +302,10 @@ class CoverPickerControls extends StatelessWidget {
     this.pickingImage = false,
   });
 
-  final core.CoverSpecOut cover;
+  final CoverSpecOut cover;
   final String? title;
   final ui.Image? coverImage;
-  final ValueChanged<core.CoverSpecOut> onChanged;
+  final ValueChanged<CoverSpecOut> onChanged;
   final Future<void> Function()? onPickImage;
   final String? imageError;
   final bool pickingImage;
@@ -348,14 +348,14 @@ class CoverPickerControls extends StatelessWidget {
                     cover.imageAssetId == null &&
                     cover.builtInDesign == meta.id,
                 onTap: () => onChanged(
-                  core.CoverSpecOut(
+                  CoverSpecOut(
                     hasCover: true,
                     builtInDesign: meta.id,
                     showTitle: cover.showTitle,
                   ),
                 ),
                 child: CoverPreviewCard(
-                  cover: core.CoverSpecOut(
+                  cover: CoverSpecOut(
                     hasCover: true,
                     builtInDesign: meta.id,
                     showTitle: false,
@@ -405,7 +405,7 @@ class CoverPickerControls extends StatelessWidget {
             activeThumbColor: BrandTokens.of(context).ink,
             value: cover.showTitle,
             onChanged: (value) => onChanged(
-              core.CoverSpecOut(
+              CoverSpecOut(
                 hasCover: cover.hasCover,
                 builtInDesign: cover.builtInDesign,
                 showTitle: value,
@@ -541,7 +541,7 @@ class _PaperCard extends StatelessWidget {
   });
 
   final String label;
-  final core.PaperSpecOut spec;
+  final PaperSpecOut spec;
   final bool selected;
   final VoidCallback onTap;
 
@@ -549,8 +549,8 @@ class _PaperCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final icon = switch (spec.pattern) {
-      core.PaperPattern.customImage => Icons.image_outlined,
-      core.PaperPattern.customPattern => Icons.tune,
+      PaperPattern.customImage => Icons.image_outlined,
+      PaperPattern.customPattern => Icons.tune,
       _ => null,
     };
     return Semantics(

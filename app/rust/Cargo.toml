@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
 [package]
 name = "canvelis_core"
 version = "0.1.0"
@@ -7,6 +11,12 @@ edition = "2021"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+canvas_format = { path = "crates/canvas_format" }
+canvas_editor = { path = "crates/canvas_editor" }
+canvas_export = { path = "crates/canvas_export" }
+canvas_mesh = { path = "crates/canvas_mesh" }
+canvas_model = { path = "crates/canvas_model" }
+canvas_render = { path = "crates/canvas_render" }
 flutter_rust_bridge = "=2.13.0"
 minisign-verify = "=0.3.0"
 num-bigint = "0.4"
@@ -19,5 +29,9 @@ libc = "0.2.150"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
+[dev-dependencies]
+canvelis_core = { path = ".", features = ["lock-hooks"] }
+
 [features]
 update-test = []
+lock-hooks = []

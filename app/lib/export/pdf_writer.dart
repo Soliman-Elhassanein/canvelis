@@ -6,8 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas.dart' show highlighterInk;
-import '../screens/paper_painter.dart';
+import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
@@ -163,10 +163,11 @@ class _PageWriter {
     final ops = _Ops()..raw('1 0 0 -1 0 ${_n(page.height)} cm\n');
     if (page.desk case final color?) _desk(ops, color);
     if (page.infinitePaper case final paper?) _infinitePaper(ops, paper);
-    _overflow(ops);
+    _fadedOverflow(ops);
     for (var i = 0; i < page.sheets.length; i++) {
       _sheet(ops, i);
     }
+    _embeds(ops, null, ui.Rect.fromLTWH(0, 0, page.width, page.height));
     for (final run in page.strokes) {
       if (run.sheet == null) _stroke(ops, run, darkPaper: _darkPaper(null));
     }
@@ -211,11 +212,15 @@ class _PageWriter {
     canvas.restore();
   }
 
-  /// Ink that runs off its page, faint as on screen, under every sheet.
-  void _overflow(_Ops ops) {
+  void _fadedOverflow(_Ops ops) {
     final runs = page.strokes.where((run) => run.overflow && run.sheet != null).toList();
-    if (runs.isEmpty) return;
+    final embeds = page.embeds.where((embed) => embed.overflow);
+    if (runs.isEmpty && embeds.isEmpty) return;
     final form = _Ops();
+    final visible = ui.Rect.fromLTWH(0, 0, page.width, page.height);
+    for (final embed in embeds) {
+      _embed(form, embed, visible);
+    }
     for (final run in runs) {
       _stroke(form, run, darkPaper: _darkPaper(run.sheet), clip: false);
     }
@@ -257,6 +262,7 @@ class _PageWriter {
     );
     canvas.restore();
     _image(ops, sheet.paper, rect, visible);
+    _embeds(ops, index, visible);
     for (final run in page.strokes) {
       if (run.sheet == index) _stroke(ops, run, darkPaper: dark, clip: false);
     }
@@ -274,8 +280,7 @@ class _PageWriter {
     final id = paper.imageAssetId;
     if (paper.pattern != PaperPattern.customImage || id == null) return;
     final image = images[id];
-    final ref = imageRefs[id];
-    if (image == null || ref == null) return;
+    if (image == null) return;
     final size = ui.Size(image.width.toDouble(), image.height.toDouble());
     final fitted = applyBoxFit(paper.imageCoverFit ? BoxFit.cover : BoxFit.contain, size, rect.size);
     final source = Alignment.center.inscribe(fitted.source, ui.Offset.zero & size);
@@ -284,11 +289,38 @@ class _PageWriter {
     final k = target.width / source.width;
     final whole = ui.Rect.fromLTWH(target.left - source.left * k, target.top - source.top * k,
         size.width * k, size.height * k);
+    _drawImage(ops, id, whole, target.intersect(visible));
+  }
+
+  void _embeds(_Ops ops, int? sheet, ui.Rect visible) {
+    for (final embed in page.embeds) {
+      if (embed.sheet != sheet) continue;
+      _embed(ops, embed, visible);
+    }
+  }
+
+  void _embed(_Ops ops, ExportEmbed embed, ui.Rect visible) {
+    final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+    final clip = rect.intersect(visible);
+    if (clip.isEmpty) return;
+    if (embed.damaged || !imageRefs.containsKey(embed.assetId)) {
+      ops
+        ..fill(0xFFBDBDBD)
+        ..rect(clip)
+        ..raw('f\n');
+    } else {
+      _drawImage(ops, embed.assetId, rect, clip);
+    }
+  }
+
+  void _drawImage(_Ops ops, int id, ui.Rect whole, ui.Rect clip) {
+    final ref = imageRefs[id];
+    if (ref == null || clip.isEmpty) return;
     final name = 'Im$id';
     _xobjects[name] = ref;
     ops
       ..raw('q\n')
-      ..rect(target.intersect(visible))
+      ..rect(clip)
       ..raw('W n\n${_n(whole.width)} 0 0 ${_n(-whole.height)} ${_n(whole.left)} ${_n(whole.bottom)} cm /$name Do Q\n');
   }
 

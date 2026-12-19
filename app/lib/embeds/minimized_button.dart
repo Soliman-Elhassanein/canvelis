@@ -1,0 +1,132 @@
+import 'package:flutter/material.dart';
+
+import '../src/rust/api.dart' show FloatingEmbedOut;
+import '../theme/brand.dart';
+import '../canvas/render/embed_images.dart';
+import 'embeds_list.dart';
+
+class MinimizedButton extends StatelessWidget {
+  const MinimizedButton({
+    super.key,
+    required this.items,
+    required this.images,
+    required this.onRestore,
+    required this.onAllEmbeds,
+  });
+
+  static const height = 56.0;
+
+  final List<FloatingEmbedOut> items;
+  final EmbedImages images;
+  final ValueChanged<int> onRestore;
+  final VoidCallback onAllEmbeds;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final label = items.length == 1
+        ? 'Restore ${items.single.name}'
+        : '${items.length} minimized pictures';
+    final icon = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.image_outlined, size: 20),
+        const SizedBox(width: 6),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: t.ink,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(
+              '${items.length}',
+              style: TextStyle(color: t.onInk, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    );
+    final style = OutlinedButton.styleFrom(
+      minimumSize: const Size(height, height),
+      visualDensity: VisualDensity.standard,
+      backgroundColor: t.surface,
+      foregroundColor: t.ink,
+      side: BorderSide(color: t.line),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+    );
+    Widget button(VoidCallback press) => Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: OutlinedButton(
+        style: style,
+        onPressed: press,
+        child: Semantics(
+          label: items.length == 1
+              ? 'Image, ${items.single.name}, floating, minimized. $label'
+              : label,
+          excludeSemantics: true,
+          child: icon,
+        ),
+      ),
+    );
+    if (items.length == 1) return button(() => onRestore(items.single.id));
+
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, -8),
+      style: const MenuStyle(
+        alignment: Alignment.topRight,
+        maximumSize: WidgetStatePropertyAll(Size(296, 310)),
+      ),
+      builder: (context, controller, _) => button(() {
+        if (controller.isOpen) {
+          controller.close();
+        } else {
+          controller.open();
+        }
+      }),
+      menuChildren: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(14, 6, 14, 6),
+          child: Text('Minimized pictures'),
+        ),
+        for (final item in items)
+          Tooltip(
+            message: 'Restore ${item.name}',
+            excludeFromSemantics: true,
+            child: MenuItemButton(
+              semanticsLabel:
+                  'Image, ${item.name}, floating, minimized. Restore',
+              style: MenuItemButton.styleFrom(
+                minimumSize: const Size(200, height),
+              ),
+              leadingIcon: EmbedThumbnail(
+                images: images,
+                id: item.assetId,
+                damaged: item.damaged,
+              ),
+              onPressed: () => onRestore(item.id),
+              child: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        const Divider(height: 1),
+        Tooltip(
+          message: 'All embeds',
+          excludeFromSemantics: true,
+          child: MenuItemButton(
+            style: MenuItemButton.styleFrom(
+              minimumSize: const Size(200, height),
+            ),
+            leadingIcon: const Icon(Icons.image_outlined),
+            onPressed: onAllEmbeds,
+            child: const Text('All embeds'),
+          ),
+        ),
+      ],
+    );
+  }
+}

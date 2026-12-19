@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/input.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -188,7 +188,7 @@ void main() {
     Finder mapSurface(String key) => find.descendant(
       of: find.byKey(ValueKey(key)),
       matching: find.byType(CustomPaint),
-    );
+    ).first;
 
     for (final (size, paper, outline) in [
       (const Size(375, 740), 0xFFFDF6E3, Colors.black87),

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' as frb;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/scene.dart';
@@ -36,7 +36,7 @@ const previewMinScale = 0.5, previewMaxScale = 2.0;
 /// A declared edit keeps its regions' images, cuts the edited rectangle out of
 /// them and draws it from exact vectors until the region is baked again.
 class RasterRegions extends TilePictures {
-  RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false});
+  RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false, super.embeds});
 
   final bool exactPanOnly;
   /// Opt-in: when every pending edit only appended ink at the end of the draw
@@ -127,7 +127,8 @@ class RasterRegions extends TilePictures {
       if (!_sameTiles(frame, scaleOnly: true)) {
         _drop();
       } else {
-        _committed = core.FrameOut(
+        _committed = core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: frame.pinnedEmbeds,
       tiles: frame.tiles,
       activeMesh: _empty,
       spaceKind: core.SpaceKind.infinite,
@@ -181,7 +182,8 @@ class RasterRegions extends TilePictures {
       tiles[index] = id;
     }
     core.deferMeshes(tiles: tiles);
-    super.update(core.FrameOut(
+    super.update(core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: core.visibleTiles(),
       activeMesh: _empty,
       spaceKind: core.SpaceKind.infinite,
@@ -232,7 +234,8 @@ class RasterRegions extends TilePictures {
       final region = _regionAt(origin);
       if (region.overlaps(rect)) (patches[origin] ??= []).add(rect.intersect(region));
     }
-    _committed = core.FrameOut(
+    _committed = core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: frame.pinnedEmbeds,
       tiles: frame.tiles,
       activeMesh: _empty,
       spaceKind: core.SpaceKind.infinite,
@@ -373,7 +376,8 @@ class RasterRegions extends TilePictures {
           (y + regionSize).clamp(y, area.bottom)));
       }
     }
-    _committed = core.FrameOut(
+    _committed = core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: frame.pinnedEmbeds,
       tiles: frame.tiles,
       activeMesh: _empty,
       spaceKind: core.SpaceKind.infinite,
@@ -499,7 +503,7 @@ class RasterRegions extends TilePictures {
   }
 
   @override
-  void paint(ui.Canvas canvas, core.FrameOut frame, {bool selectionChrome = true}) {
+  void paint(ui.Canvas canvas, core.FrameOut frame, {bool selectionChrome = true, double? pixelRatio}) {
     final offset = shift(frame);
     if (offset == null) {
       if (preview(frame) case (final scale, final origin)) {
@@ -513,7 +517,7 @@ class RasterRegions extends TilePictures {
         return canvas.restore();
       }
       if (deferred.isNotEmpty) throw StateError('Deferred tiles have no source without the cache');
-      return super.paint(canvas, frame, selectionChrome: selectionChrome);
+      return super.paint(canvas, frame, selectionChrome: selectionChrome, pixelRatio: pixelRatio);
     }
     _paintPatched(canvas, frame, offset);
     if (pending.isNotEmpty) {
@@ -523,7 +527,8 @@ class RasterRegions extends TilePictures {
       }
       canvas.save();
       canvas.clipPath(unbaked, doAntiAlias: false);
-      super.paint(canvas, core.FrameOut(
+      super.paint(canvas, core.FrameOut(floatingEmbeds: const [],
+        pinnedEmbeds: const [],
         tiles: frame.tiles,
         activeMesh: _empty,
         spaceKind: core.SpaceKind.infinite,
@@ -533,7 +538,8 @@ class RasterRegions extends TilePictures {
       ));
       canvas.restore();
     }
-    super.paint(canvas, core.FrameOut(
+    super.paint(canvas, core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       tiles: const [],
       activeMesh: frame.activeMesh,
       activeTransform: frame.activeTransform,
@@ -565,7 +571,8 @@ class RasterRegions extends TilePictures {
     if (_patchTiles.any(deferred.contains)) throw StateError('Patched tiles have no source');
     canvas.save();
     canvas.clipPath(_cut(cut, offset), doAntiAlias: false);
-    super.paint(canvas, core.FrameOut(
+    super.paint(canvas, core.FrameOut(floatingEmbeds: const [],
+      pinnedEmbeds: const [],
       activeMesh: _empty,
       tiles: [for (final tile in frame.tiles) if (_patchTiles.contains(tile.id)) tile],
       spaceKind: core.SpaceKind.infinite,

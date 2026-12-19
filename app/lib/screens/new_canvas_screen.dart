@@ -5,12 +5,12 @@ import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' as core;
+import '../src/rust/api.dart' show CoverSpecOut, ImageAssetIn, NewCanvasConfig, PaperPattern, PaperSpecOut, SpaceKind;
 import 'cover_painter.dart';
 import 'image_import.dart';
 import 'instant_dropdown.dart';
 import 'paper_cover_controls.dart';
-import 'paper_painter.dart';
+import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
 /// Result returned when the user finishes configuring a new canvas.
@@ -22,7 +22,7 @@ class NewCanvasResult {
   });
 
   final String? title;
-  final core.NewCanvasConfig config;
+  final NewCanvasConfig config;
   final CanvasSetupDefaults updatedDefaults;
 }
 
@@ -111,13 +111,13 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     text: widget.initialDefaults.customHeightMm.round().toString(),
   );
 
-  late core.SpaceKind _spaceKind = widget.initialDefaults.spaceKind;
+  late SpaceKind _spaceKind = widget.initialDefaults.spaceKind;
   late PageSizePreset _preset = widget.initialDefaults.pagePreset;
   late bool _landscape = widget.initialDefaults.landscape;
   late bool _infiniteZoom = widget.initialDefaults.infiniteZoom;
-  late core.PaperSpecOut _paper = widget.initialDefaults.toPaperSpec();
-  late core.CoverSpecOut _cover = widget.initialDefaults.coverDesignId != null
-      ? core.CoverSpecOut(
+  late PaperSpecOut _paper = widget.initialDefaults.toPaperSpec();
+  late CoverSpecOut _cover = widget.initialDefaults.coverDesignId != null
+      ? CoverSpecOut(
           hasCover: true,
           builtInDesign: widget.initialDefaults.coverDesignId,
           showTitle: widget.initialDefaults.coverShowTitle,
@@ -165,7 +165,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   }
 
   String? get _customError {
-    if (_spaceKind != core.SpaceKind.pages || _preset != PageSizePreset.custom) {
+    if (_spaceKind != SpaceKind.pages || _preset != PageSizePreset.custom) {
       return null;
     }
     final w = _parseMm(_customWController.text);
@@ -276,7 +276,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       _coverPreviewImage?.dispose();
       _coverPreviewImage = decoded;
       _coverImport = res.asset;
-      _cover = core.CoverSpecOut(
+      _cover = CoverSpecOut(
         hasCover: true,
         builtInDesign: null,
         showTitle: _cover.showTitle,
@@ -326,8 +326,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       _paperPreviewImage?.dispose();
       _paperPreviewImage = decoded;
       _paperImport = res.asset;
-      _paper = core.PaperSpecOut(
-        pattern: core.PaperPattern.customImage,
+      _paper = PaperSpecOut(
+        pattern: PaperPattern.customImage,
         paperColor: _paper.paperColor,
         basePattern: _paper.basePattern,
         spacingMm: _paper.spacingMm,
@@ -343,10 +343,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   void _confirm() {
     if (!_canCreate) return;
     final (wMm, hMm) = _resolvedSizeMm;
-    final effectivePaper = _spaceKind == core.SpaceKind.infinite &&
-            _paper.pattern == core.PaperPattern.customImage
-        ? core.PaperSpecOut(
-            pattern: core.PaperPattern.blank,
+    final effectivePaper = _spaceKind == SpaceKind.infinite &&
+            _paper.pattern == PaperPattern.customImage
+        ? PaperSpecOut(
+            pattern: PaperPattern.blank,
             paperColor: _paper.paperColor,
             basePattern: _paper.basePattern,
             spacingMm: _paper.spacingMm,
@@ -357,23 +357,23 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           )
         : _paper;
 
-    final assets = <core.ImageAssetIn>[
-      if (_spaceKind == core.SpaceKind.pages &&
+    final assets = <ImageAssetIn>[
+      if (_spaceKind == SpaceKind.pages &&
           _cover.hasCover &&
           _cover.imageAssetId == _coverTempAssetId &&
           _coverImport != null)
-        core.ImageAssetIn(
+        ImageAssetIn(
           id: _coverTempAssetId,
           mimeIsJpeg: _coverImport!.mimeIsJpeg,
           widthPx: _coverImport!.widthPx,
           heightPx: _coverImport!.heightPx,
           bytes: _coverImport!.bytes,
         ),
-      if (_spaceKind == core.SpaceKind.pages &&
-          effectivePaper.pattern == core.PaperPattern.customImage &&
+      if (_spaceKind == SpaceKind.pages &&
+          effectivePaper.pattern == PaperPattern.customImage &&
           effectivePaper.imageAssetId == _paperTempAssetId &&
           _paperImport != null)
-        core.ImageAssetIn(
+        ImageAssetIn(
           id: _paperTempAssetId,
           mimeIsJpeg: _paperImport!.mimeIsJpeg,
           widthPx: _paperImport!.widthPx,
@@ -382,12 +382,12 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         ),
     ];
 
-    final effectiveCover = _spaceKind == core.SpaceKind.pages ? _cover : PaperPalette.noCover;
-    final config = core.NewCanvasConfig(
+    final effectiveCover = _spaceKind == SpaceKind.pages ? _cover : PaperPalette.noCover;
+    final config = NewCanvasConfig(
       spaceKind: _spaceKind,
       pageWidthMm: wMm,
       pageHeightMm: hMm,
-      infiniteZoom: _spaceKind == core.SpaceKind.pages ? false : _infiniteZoom,
+      infiniteZoom: _spaceKind == SpaceKind.pages ? false : _infiniteZoom,
       defaultPaper: effectivePaper,
       cover: effectiveCover,
       assets: assets,
@@ -399,8 +399,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       customWidthMm: wMm,
       customHeightMm: hMm,
       landscape: _landscape,
-      paperPattern: effectivePaper.pattern == core.PaperPattern.customImage
-          ? core.PaperPattern.blank
+      paperPattern: effectivePaper.pattern == PaperPattern.customImage
+          ? PaperPattern.blank
           : effectivePaper.pattern,
       paperColor: effectivePaper.paperColor,
       customBasePattern: effectivePaper.basePattern,
@@ -485,7 +485,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         ? 'Untitled canvas'
         : _titleController.text.trim();
 
-    if (_spaceKind == core.SpaceKind.infinite) {
+    if (_spaceKind == SpaceKind.infinite) {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -647,9 +647,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 key: const ValueKey('setup-space-pages'),
                 label: 'Pages',
                 caption: 'Sheets in order',
-                selected: _spaceKind == core.SpaceKind.pages,
+                selected: _spaceKind == SpaceKind.pages,
                 picture: const _SpacePicture(pages: true),
-                onTap: () => setState(() => _spaceKind = core.SpaceKind.pages),
+                onTap: () => setState(() => _spaceKind = SpaceKind.pages),
               ),
             ),
             const SizedBox(width: 10),
@@ -658,14 +658,14 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 key: const ValueKey('setup-space-infinite'),
                 label: 'Infinite',
                 caption: 'One space, no edges',
-                selected: _spaceKind == core.SpaceKind.infinite,
+                selected: _spaceKind == SpaceKind.infinite,
                 picture: const _SpacePicture(pages: false),
-                onTap: () => setState(() => _spaceKind = core.SpaceKind.infinite),
+                onTap: () => setState(() => _spaceKind = SpaceKind.infinite),
               ),
             ),
           ],
         ),
-        if (_spaceKind == core.SpaceKind.pages) ...[
+        if (_spaceKind == SpaceKind.pages) ...[
           const SizedBox(height: 14),
           Text(
             'Page size & orientation (locked)',
@@ -814,7 +814,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             ],
           ],
         ],
-        if (_spaceKind == core.SpaceKind.infinite) ...[
+        if (_spaceKind == SpaceKind.infinite) ...[
           const SizedBox(height: 10),
           SwitchListTile(
             key: const ValueKey('setup-infinite-zoom-switch'),
@@ -840,7 +840,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_spaceKind == core.SpaceKind.pages) ...[
+        if (_spaceKind == SpaceKind.pages) ...[
           Row(
             children: [
               Expanded(
@@ -864,7 +864,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           ),
           const SizedBox(height: 12),
         ],
-        if (_spaceKind == core.SpaceKind.pages && _tab == _SetupTab.cover)
+        if (_spaceKind == SpaceKind.pages && _tab == _SetupTab.cover)
           CoverPickerControls(
             cover: _cover,
             title: _titleController.text.trim().isEmpty
@@ -882,8 +882,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         else
           PaperPickerControls(
             spec: _paper,
-            allowImageBackground: _spaceKind == core.SpaceKind.pages,
-            allowMargin: _spaceKind == core.SpaceKind.pages,
+            allowImageBackground: _spaceKind == SpaceKind.pages,
+            allowMargin: _spaceKind == SpaceKind.pages,
             onChanged: (next) {
               _paperPickSeq++;
               setState(() => _paper = next);

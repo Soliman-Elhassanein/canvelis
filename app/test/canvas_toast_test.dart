@@ -19,6 +19,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
+  testWidgets('A progress toast stays with Cancel and no Dismiss', (tester) async {
+    var cancelled = 0;
+    var dismissed = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: CanvasToast(
+            message: 'Adding 3 images…',
+            actionLabel: 'Cancel',
+            onAction: () => cancelled++,
+            onDismiss: () => dismissed++,
+            progress: true,
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(seconds: 30));
+    expect(dismissed, 0);
+    expect(find.byKey(const ValueKey('canvas-toast-progress')), findsOneWidget);
+    expect(find.byKey(const ValueKey('canvas-toast-dismiss')), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    expect((cancelled, dismissed), (1, 1));
+  });
+
   testWidgets('CanvasToast is compact, accessible, and respects dark and light themes', (tester) async {
     for (final size in _sizes) {
       for (final dark in [false, true]) {

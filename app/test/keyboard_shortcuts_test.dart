@@ -111,6 +111,53 @@ void main() {
     expect(AppShortcuts.display(AppShortcuts.nextPage, apple: false), [['Page Down']]);
   });
 
+  test('resize shortcuts are listed with distinct defaults', () {
+    final selection = AppShortcuts.groups.singleWhere((group) => group.$1 == 'Selection').$2;
+    expect(selection, containsAll([AppShortcuts.resize, AppShortcuts.resizeFar]));
+    expect(AppShortcuts.display(AppShortcuts.resize, apple: false), [['['], [']']]);
+    expect(AppShortcuts.display(AppShortcuts.resizeFar, apple: false), [['Shift', '['], ['Shift', ']']]);
+    final canvasKeys = [
+      for (final (group, shortcuts) in AppShortcuts.groups)
+        if (group != 'Desk')
+          for (final shortcut in shortcuts)
+            for (final key in shortcut.keys) _activatorId(key),
+    ];
+    for (final shortcut in [AppShortcuts.resize, AppShortcuts.resizeFar]) {
+      for (final key in shortcut.keys) {
+        expect(canvasKeys.where((candidate) => candidate == _activatorId(key)), hasLength(1));
+      }
+    }
+  });
+
+  testWidgets('bracket and Shift-bracket resize a pinned image, and arrows nudge it', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    final png = File('test/fixtures/embeds/clean/opaque.png').readAsBytesSync();
+    final ticket = core.beginAddImages(at: null);
+    final intake = await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket)));
+    final id = core.addImages(ticket: ticket, items: [intake!.item!]).added.single;
+    core.selectEmbeds(ids: [id]);
+    await tester.pump();
+
+    List<double> rect() => core.frame(width: canvasSize.width, height: canvasSize.height,
+      frameIntervalUs: BigInt.zero).pinnedEmbeds.single.rect;
+    final original = rect();
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+    expect(rect()[2], closeTo(original[2] + 1, 0.001));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+    expect(rect()[2], closeTo(original[2] - 9, 0.001));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(rect()[0], closeTo(original[0] + 1, 0.001));
+    expect(rect()[1], closeTo(original[1] + 10, 0.001));
+    core.undo();
+    expect(rect()[0], closeTo(original[0], 0.001));
+    expect(rect()[1], closeTo(original[1] + 10, 0.001));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
   testWidgets('the canvas binds exactly the Anywhere, Canvas and Selection shortcuts the page lists', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(

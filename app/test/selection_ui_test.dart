@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
@@ -71,6 +74,28 @@ void main() {
   const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
   const desktop = Size(1440, 900);
 
+  testWidgets('a selected image has no rotate target and Pen switches tools to write on it',
+      (tester) => onLinux(() async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, desktop, settings);
+    final png = await tester.runAsync(() => File('test/fixtures/embeds/clean/opaque.png').readAsBytes());
+    final ticket = core.beginAddImages();
+    final intake = await tester.runAsync(() => core.intakeBytes(bytes: png!, budgetLeft: core.addBudget(ticket: ticket)));
+    final outcome = core.addImages(ticket: ticket, items: [intake!.item!]);
+    await tester.tap(find.byTooltip('Select'));
+    core.selectEmbeds(ids: outcome.added);
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    expect(find.bySemanticsLabel('Rotate selection'), findsNothing);
+    expect(find.bySemanticsLabel('Move selection'), findsOneWidget);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    expect(find.byType(DrawingStylePopover), findsNothing);
+    expect(core.selectionCount(), 0);
+    expect(bar, findsNothing);
+    semantics.dispose();
+  }));
+
   testWidgets('Select button chooses lasso or rectangle and remembers it', (tester) => onLinux(() async {
     final semantics = tester.ensureSemantics();
     await open(tester, desktop, settings);
@@ -122,6 +147,36 @@ void main() {
         }
       }
     }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('one pump after Clone the move handle and ink follow the entire drag at 0.45158x',
+      (tester) => onLinux(() async {
+    await open(tester, desktop, settings);
+    core.zoomAt(x: 720, y: 450, factor: 0.45158);
+    await tester.pump();
+    await drawAndSelect(tester, const Offset(600, 450), const Offset(800, 450));
+    final move = find.bySemanticsLabel(RegExp('^Move selection'));
+    final original = tester.getCenter(move);
+    await tester.tap(find.byTooltip('Clone (Ctrl+D)'));
+    await tester.pump();
+    final start = tester.getCenter(move);
+    expect((start - original - const Offset(24, 24)).distance, lessThan(0.01));
+    final before = core.visibleTiles().last.bounds;
+    Offset displacement(int step) => Offset(-2.0 * step, 70 * step / 60 + math.sin(step / 5) * 20);
+    final delta = displacement(60);
+    await path(tester, [start, for (var i = 1; i <= 60; i++) start + displacement(i)]);
+    expect((tester.getCenter(move) - start - delta).distance, lessThan(0.01));
+    final after = core.visibleTiles().last.bounds;
+    expect((Offset(after[0] - before[0], after[1] - before[1]) - delta).distance, lessThan(0.01));
+    final next = tester.getCenter(move);
+    final interrupted = await tester.startGesture(next, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await interrupted.moveTo(next + displacement(25));
+    await tester.pump();
+    await interrupted.cancel();
+    await tester.pump();
+    expect((tester.getCenter(move) - next - displacement(25)).distance, lessThan(0.01));
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
@@ -11,22 +10,43 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
-import 'canvas.dart';
+import 'canvas/adapters/rust_engine.dart';
+import 'canvas/app/autosave.dart';
+import 'canvas/app/canvas_controller.dart';
+import 'canvas/app/ports.dart';
+import 'canvas/app/values.dart';
+import 'canvas/render/embed_images.dart';
+import 'canvas/render/flutter_presenter.dart';
+import 'canvas/render/frame_presenter.dart';
+import 'canvas_feed.dart';
+import 'canvas_prefs.dart';
 import 'canvas_folder.dart';
-import 'canvas_session.dart';
-import 'export/export_choice.dart';
+import 'canvas/adapters/file_store.dart';
+import 'embeds/embed_clipboard.dart';
+import 'embeds/embed_drop.dart';
+import 'embeds/embeds_list.dart';
+import 'embeds/floating_layer.dart';
+import 'embeds/image_actions.dart';
+import 'embeds/image_intake.dart';
+import 'embeds/minimized_button.dart';
 import 'export/export_runner.dart';
-import 'export/export_sheet.dart';
+import 'export/open_export.dart';
 import 'input.dart';
 import 'ink_layer.dart';
-import 'local_store.dart';
-import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
+import 'canvas/adapters/local_store.dart';
+import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'previews.dart';
 import 'records.dart';
 import 'screens/bookmarks_sheet.dart';
 import 'screens/brush_cursor.dart';
 import 'keyboard_shortcuts.dart';
+import 'screens/canvas_commands.dart';
 import 'screens/canvas_controls.dart';
+import 'screens/canvas_layout.dart';
+import 'screens/canvas_overlays.dart';
+import 'screens/canvas_pointers.dart';
+import 'screens/canvas_pulls.dart';
+import 'screens/canvas_shortcuts.dart';
 import 'screens/canvas_toast.dart';
 import 'screens/floating_palette.dart';
 import 'screens/canvas_dock.dart';
@@ -35,12 +55,16 @@ import 'screens/canvas_options_sheet.dart';
 import 'screens/canvases.dart';
 import 'screens/command_bar.dart';
 import 'screens/first_run.dart';
-import 'screens/image_import.dart';
+import 'screens/hold_to_paste.dart';
+import 'screens/live_announcer.dart';
 import 'screens/inspector.dart';
 import 'screens/minimap.dart';
 import 'screens/new_canvas_screen.dart';
 import 'screens/pages_panel.dart';
-import 'screens/paper_cover_controls.dart';
+import 'screens/pen_setup.dart';
+import 'screens/paper_images.dart';
+import 'screens/tool_controls.dart';
+import 'screens/unsaved_leave_dialog.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -98,14 +122,14 @@ Future<void> openLocalCanvas(LocalStore store) async {
   );
 }
 
-Future<CanvasSession> openCanvasAtPath(
+Future<FileStore> openCanvasAtPath(
   String path, {
   String? journalDirectory,
   void Function(core.SaveStatus status)? onSaveOutcome,
 }) async {
   final messenger = GlobalKey<ScaffoldMessengerState>();
-  late final CanvasSession session;
-  session = CanvasSession(
+  late final FileStore session;
+  session = FileStore(
     journalDirectory: journalDirectory,
     onSaveOutcome: onSaveOutcome,
     onSaveFailure: (error) {
@@ -187,7 +211,7 @@ class CanvasStartup {
   static Future<CanvasStartup> open(LocalStore store,
       {void Function(Object error)? onSaveFailure}) async {
     if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
-      final session = CanvasSession(
+      final session = FileStore(
         journalDirectory: '${store.directory}/journal',
         onSaveFailure: onSaveFailure,
       );
@@ -210,11 +234,11 @@ class CanvasStartup {
       return const CanvasStartup._(null, openFailed: true);
     }
     if (saved == null) {
-      return CanvasStartup._(Autosave(store, onFailure: onSaveFailure));
+      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
     }
     try {
-      final canvasId = await core.openDocument(bytes: saved);
-      return CanvasStartup._(Autosave(store, canvasId: canvasId, onFailure: onSaveFailure));
+      await store.open(saved);
+      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
     } catch (error, stack) {
       developer.log('Opening the saved canvas failed; it is kept and this session stays in memory',
         error: error, stackTrace: stack);
@@ -224,7 +248,7 @@ class CanvasStartup {
 }
 
 void startCanvasSession() {
-  core.loadScene(seed: BigInt.zero, strokes: 0);
+  const RustEngine().loadBlank();
   runApp(const SpikeApp());
 }
 
@@ -276,7 +300,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   String? _folderError;
   bool _rootMissing = false;
   bool _openingCanvas = false;
-  CanvasSession? _activeSession;
+  FileStore? _activeSession;
   String? _activeTitle;
   String? _activeCanvasIdHex;
   int _refreshToken = 0;
@@ -444,9 +468,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  CanvasSession _newSession() {
-    late final CanvasSession session;
-    session = CanvasSession(
+  FileStore _newSession() {
+    late final FileStore session;
+    session = FileStore(
       journalDirectory: widget.journalDirectory,
       onSaveFailure: (error) => _showSaveFailure(_messenger, error, () => session.flush()),
     );
@@ -464,7 +488,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (!file.existsSync()) return "Couldn't find that canvas file.";
     try {
       final bytes = await file.readAsBytes();
-      final status = await core.inspectCanvasBytes(bytes: bytes);
+      final status = await FileStore.inspect(bytes);
       return switch (status) {
         core.FileClass.newerVersion =>
           'This canvas was made with a newer version of Canvelis.',
@@ -556,8 +580,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
           (title != null && CanvasFolder.isValidEntryName(title)) ? title.trim() : 'Untitled canvas';
       final nextPath = await CanvasFolder.nextCanvasPath(folderPath, base: baseName);
       final session = _newSession();
-      await session.createAt(nextPath);
-      core.newConfiguredCanvas(config: config);
+      await session.createAt(nextPath, config: config);
       session.autosave?.edited();
       await session.flush();
       if (!mounted) return;
@@ -753,7 +776,8 @@ class CanvasScreen extends StatefulWidget {
     super.key,
     this.records,
     this.inkLayer = true,
-    this.pictures,
+    this.presenter,
+    this.engine,
     this.autosave,
     this.title = 'Canvas',
     this.canvasIdHex,
@@ -771,7 +795,12 @@ class CanvasScreen extends StatefulWidget {
 
   final RunRecords? records;
   final bool inkLayer;
-  final TilePictures? pictures;
+  /// Makes the presenter that puts frames on screen. It draws pinned images from `images`, which
+  /// the screen shares with its image panels.
+  final FramePresenter Function(EmbedImages images)? presenter;
+
+  /// Wraps the engine the screen edits through, such as with a recorder in tests.
+  final CanvasEngine Function(CanvasEngine engine)? engine;
   final Autosave? autosave;
   final String title;
   final String? canvasIdHex;
@@ -796,97 +825,141 @@ class CanvasScreen extends StatefulWidget {
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
 
-enum _UnsavedLeaveAction { retry, leave }
-
 class _CanvasScreenState extends State<CanvasScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   /// A save on quit gets this long before the app closes without waiting for it.
   static const _quitSaveTimeout = Duration(seconds: 5);
 
-  final _queue = InputQueue();
+  static const _rust = RustEngine();
+  late final CanvasEngine _engine = widget.engine?.call(_rust) ?? _rust;
+  late final _controller = CanvasController(_engine, autosave: widget.autosave);
   late final CanvasInput _input;
-  late final _pictures = widget.pictures ?? TilePictures();
+  late final CanvasFeed _feed;
+  late final _images = EmbedImages((id) => _rust.imageAssetBytes(id));
+  late final FramePresenter _presenter = widget.presenter?.call(_images) ?? TilePictures(embeds: _images);
   late final RunRecords _records;
   late final InkLayer _ink;
-  late final Autosave? _autosave = widget.autosave;
-  late DeviceSettings _settings = widget.settings ?? const DeviceSettings();
-  final _finishedCutoffs = <int>[];
-  ui.Picture? _recording;
-  core.FrameOut? _lastFrame;
-  bool _firstStroke = true;
-  int? _firstStrokePointer;
+  late final _prefs = CanvasPrefs(
+    widget.settings ?? const DeviceSettings(),
+    highlighting: () => _tool == core.Tool.highlight,
+    writers: () => (enqueue: widget.onEnqueueSettings, update: widget.onUpdateSettings),
+  );
+  DeviceSettings get _settings => _prefs.settings;
   late final Ticker _ticker;
-  int _nextId = 0;
   bool _inkWanted = false;
-  core.Tool _tool = core.Tool.draw;
-  bool _handSelected = false;
-  bool _handDragging = false;
-  bool _styleOpen = false;
-  core.Tool? _restyleTool;
-  (int?, double) _selectionStyle = (null, 0);
-  bool _restyleMerge = false;
-  bool _selectModeOpen = false;
-  bool _eraserModeOpen = false;
-  bool _dockMoreOpen = false;
-  bool _addingColor = false;
-  Timer? _longPress;
-  Offset? _pressAt;
+  core.Tool get _tool => _controller.tool.bridge;
+  bool get _handSelected => _controller.handSelected;
+  late final _tools = ToolControls(
+    controller: _controller,
+    prefs: _prefs,
+    tool: () => _tool,
+    handSelected: () => _handSelected,
+    inkSelected: () => _selectionHasInk && _controller.selectionCount > 0,
+    activate: _activateTool,
+    brushChanged: () {
+      _applyBrushes();
+      _syncInk();
+    },
+    feelChanged: ({required prediction}) {
+      _applyStrokeFeel();
+      if (prediction) unawaited(_ink.setPrediction(_prefs.prediction));
+    },
+    overlapChanged: (overlap) {
+      _presenter.overlap = overlap;
+      _rust.invalidateTiles();
+    },
+  )..addListener(() {
+      if (mounted) setState(() {});
+    });
+  late final _hold = HoldToPaste(
+    canPaste: () async {
+      final internal = _controller.canPaste;
+      return internal || (_intake.external && await EmbedClipboard.system.canPaste(internal: internal));
+    },
+    stillWanted: () => mounted && !_handSelected && _tool == core.Tool.select &&
+        ModalRoute.of(context)?.isCurrent != false,
+    open: (at) async {
+      _cancelInput();
+      final canvas = _stackKey.currentContext!.findRenderObject()! as RenderBox;
+      if (await showPasteMenu(context, canvas, at) && mounted) await _paste(at);
+    },
+  );
   final _stackKey = GlobalKey();
   final _screenFocus = FocusNode(debugLabel: 'canvas');
-  final _heldPointers = <int>{};
-  ({int pointer, Offset origin})? _middleClick;
-  int? _middlePanPointer;
-  ({int id, String message, String? actionLabel, VoidCallback? onAction})? _toast;
-  int _nextToastId = 0;
-  int? _quickSelectPointer;
-  core.Tool? _quickSelectTool;
+  final _announcer = LiveAnnouncer();
+  final _pointers = CanvasPointers();
+  final _toasts = CanvasToasts();
+  late final _intake = ImageIntake(
+    controller: _controller,
+    imageCount: () => _rust.listEmbeds().length,
+    alive: () => mounted,
+    announce: _announce,
+    toast: _toasts.show,
+    hideProgress: _toasts.hideProgress,
+    added: (ids) {
+      _activateTool(core.Tool.select);
+      _controller.selectImages(ids);
+      _refreshSpace();
+    },
+    pastedHere: (
+      prepare: () {
+        if (_handSelected || _tool != core.Tool.select) _tools.select(core.Tool.select);
+      },
+      done: () {
+        _imageUi.clearFocus();
+        _screenFocus.requestFocus();
+        _tools.close();
+      },
+    ),
+  );
 
-  static bool _isSecondaryButton(PointerEvent event) {
-    final mask = switch (event.kind) {
-      PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus =>
-        kSecondaryStylusButton,
-      PointerDeviceKind.mouse => kSecondaryMouseButton,
-      _ => 0,
-    };
-    return event.buttons & mask != 0;
-  }
+  late final _imageUi = CanvasImageActions(
+    controller: _controller,
+    list: _rust.listEmbeds,
+    announce: _announce,
+    toast: _toasts.show,
+    navigate: _runNavigation,
+    selectTool: () => _activateTool(core.Tool.select),
+    focusCanvas: _screenFocus.requestFocus,
+    closeInspector: _closeInspector,
+    closeStyle: _tools.close,
+    keyText: _keyText,
+    viewport: () => _feed.viewport,
+  )..addListener(() {
+      if (mounted) setState(() {});
+    });
+
   final _bookmarkNameFocus = FocusNode(debugLabel: 'bookmark name');
 
   /// The open inspector section, or null when it's closed.
   InspectorSection? _inspector;
 
-  /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
-  final _quiet = ValueNotifier<bool>(false);
-  Timer? _quietTimer;
-  int? _quietPointer;
   bool _backHidden = false;
   bool _settingsHidden = false;
-  Offset? _lastPointer;
-  final ValueNotifier<Offset?> _cursorPosition = ValueNotifier<Offset?>(null);
   ui.Rect? _selectionBox;
-  Timer? _brushSaveTimer;
-  Future<void> _settingsSaves = Future.value();
+
+  /// An image is selected: Pen and Highlighter switch tools instead of restyling, as they would
+  /// change no ink.
+  bool _selectionHasEmbed = false;
+  bool _selectionHasInk = false;
   final _toolbar = GlobalKey();
   final _dockKey = GlobalKey();
   final _dockMoreAnchor = GlobalKey();
   final _paletteSurface = GlobalKey();
-  Rect? _dockMoreAnchorRect;
-  Rect? _dockRect;
-  Rect? _nativePaletteBounds;
-  double? _canvasTop;
-  Size? _viewport;
-  Duration? _previousTick;
-  int _tickIntervalUs = 0;
   bool _penPopupRequested = false;
   bool _leaving = false;
   ToolPosition? _localToolPosition;
-  bool _lockZoom = false;
-  bool _lockPan = false;
+  bool get _lockZoom => _input.lockZoom;
+  bool get _lockPan => _input.lockPan;
   bool _minimapExpanded = false;
-  core.MinimapSnapshot? _minimapSnap;
-  (BigInt, double, double, double)? _minimapSnapKey;
-  final Map<int, ui.Image> _assetImages = {};
-  final Set<int> _loadingAssets = {};
+  final _minimapSnapshots = MinimapSnapshots();
+  late final _paperImages = PaperImages(
+    bytesOf: _rust.imageAssetBytes,
+    coverId: () => _rust.canvasSpaceInfo().cover.imageAssetId,
+    onLoaded: () {
+      if (mounted) setState(() {});
+    },
+  );
   core.SpaceKind _spaceKind = core.SpaceKind.infinite;
   bool _infiniteZoom = false;
   int _activePageIndex = 0;
@@ -896,9 +969,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// Bumps whenever pages, paper or the active page may have changed, so open inspector
   /// sections reread the core.
   int _spaceRevision = 0;
-  double? _trackedLastBottomY;
-  double? _trackedLastCenterX;
-  double _pullOverscrollPx = 0.0;
+  final _pagePull = PagePull();
+  final _pinchExit = PinchExit();
 
   void _claimKeyboardFocusAfterFirstFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -909,33 +981,55 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void initState() {
     super.initState();
+    unawaited(EmbedClipboard.systemAvailable().then((available) {
+      if (mounted && available) setState(() => _intake.external = true);
+    }));
     _claimKeyboardFocusAfterFirstFrame();
-    core.invalidateTiles();
-    final spaceInfo = core.canvasSpaceInfo();
+    for (final shown in [_announcer, _toasts]) {
+      shown.addListener(() {
+        if (mounted) setState(() {});
+      });
+    }
+    _rust.invalidateTiles();
+    final spaceInfo = _rust.canvasSpaceInfo();
     _syncSpaceFields(spaceInfo);
     _records = widget.records ?? RunRecords();
     _ink = InkLayer(_records.nativeSamples);
     _input = CanvasInput(
       _CanvasInputSink(
+        _controller,
         _ink,
-        onZoom: () {
-          _pullOverscrollPx = 0.0;
-        },
-        onPan: _handlePanStep,
+        pixelRatio: () => _feed.pixelRatio,
+        onZoom: _pagePull.reset,
+        onPan: (dx, dy) => _pagePull.step(dx, dy,
+            active: _spaceKind == core.SpaceKind.pages && !_lockPan,
+            viewportHeight: _feed.viewport?.height,
+            handPanning: _input.handPanning),
       ),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
-      lockZoom: _lockZoom,
-      lockPan: _lockPan,
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _onFirstPenLift,
       onPanEnd: _handlePanEnd,
       onPinch: _trackPinchExit,
-      onPanCancel: () => _pullOverscrollPx = 0.0,
+      onPanCancel: _pagePull.reset,
     );
-    core.setTool(tool: _tool);
-    core.setSelectMode(mode: _settings.selectMode);
-    _pictures.overlap = _settings.highlighterOverlap;
+    _feed = CanvasFeed(
+      controller: _controller,
+      input: _input,
+      records: _records,
+      ink: _ink,
+      presenter: _presenter,
+      frameOf: _rust.frame,
+      onStrokeStart: () {
+        if (_settings.keepHeaderHidden) _backHidden = _settingsHidden = true;
+      },
+    );
+    _controller.start(_settings.selectMode.app);
+    _images.onChanged = () {
+      if (mounted) setState(() {});
+    };
+    _presenter.overlap = _settings.highlighterOverlap;
     _applyBrushes();
     _applyStrokeFeel();
     if (widget.inkLayer && InkLayer.enabledByDefault) {
@@ -943,15 +1037,11 @@ class _CanvasScreenState extends State<CanvasScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncInk());
     }
     SchedulerBinding.instance.addTimingsCallback(_records.timings);
-    SchedulerBinding.instance.addTimingsCallback(_inkTimings);
+    SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
     _ticker = createTicker((elapsed) {
-      final previous = _previousTick;
-      if (previous != null) {
-        _tickIntervalUs = (elapsed - previous).inMicroseconds;
-      }
-      _previousTick = elapsed;
+      _feed.tick(elapsed);
       setState(() {});
     })..start();
   }
@@ -974,200 +1064,30 @@ class _CanvasScreenState extends State<CanvasScreen>
       widget.onRegisterQuitFlush?.call(_flushForQuit);
     }
     if (widget.settings != null && widget.settings != oldWidget.settings) {
-      _settings = widget.settings!.copyWith(
-        penColor: _settings.penColor,
-        penWidth: _settings.penWidth,
-        highlighterColor: _settings.highlighterColor,
-        highlighterWidth: _settings.highlighterWidth,
-        highlighterOverlap: _settings.highlighterOverlap,
-        penSmoothing: _settings.penSmoothing,
-        penPrediction: _settings.penPrediction,
-        highlighterSmoothing: _settings.highlighterSmoothing,
-        highlighterPrediction: _settings.highlighterPrediction,
-        penPalette: _settings.penPalette,
-        highlighterPalette: _settings.highlighterPalette,
-        penSizes: _settings.penSizes,
-        highlighterSizes: _settings.highlighterSizes,
-        minimapVisible: _settings.minimapVisible,
-        floatingPaletteVisible: _settings.floatingPaletteVisible,
-        exportFormat: _settings.exportFormat,
-        exportRange: _settings.exportRange,
-        exportDirectory: _settings.exportDirectory,
-      );
+      _prefs.adopt(widget.settings!);
       _input.palmRejection = _settings.palmRejection;
       _input.fingerToPan = _settings.fingerToPan;
     }
   }
 
-  double get _activeSmoothing =>
-      _tool == core.Tool.highlight ? _settings.highlighterSmoothing : _settings.penSmoothing;
-
-  bool get _activePrediction =>
-      _tool == core.Tool.highlight ? _settings.highlighterPrediction : _settings.penPrediction;
-
   void _applyStrokeFeel() {
-    core.setSmoothing(strength: _activeSmoothing);
-    core.setPrediction(on_: _activePrediction && !_ink.enabled);
-  }
-
-  void _setSmoothing(double value) {
-    final clamped = value.clamp(0.0, 1.0);
-    final next = _tool == core.Tool.highlight
-        ? _settings.copyWith(highlighterSmoothing: clamped)
-        : _settings.copyWith(penSmoothing: clamped);
-    setState(() => _settings = next);
-    _applyStrokeFeel();
-    _brushSaveTimer?.cancel();
-    _brushSaveTimer = Timer(const Duration(milliseconds: 400), _saveBrushes);
-  }
-
-  void _setPrediction(bool value) {
-    final next = _tool == core.Tool.highlight
-        ? _settings.copyWith(highlighterPrediction: value)
-        : _settings.copyWith(penPrediction: value);
-    setState(() => _settings = next);
-    _applyStrokeFeel();
-    unawaited(_ink.setPrediction(_activePrediction));
-    _saveBrushes();
+    _controller.applyStrokeFeel(smoothing: _prefs.smoothing, prediction: _prefs.prediction, nativeInk: _ink.enabled);
   }
 
   void _applyBrushes() {
-    core.setPenStyle(color: _settings.penColor, widthPx: _settings.penWidth);
-    core.setHighlighterStyle(color: _settings.highlighterColor, widthPx: _settings.highlighterWidth);
-  }
-
-  BrushPresets get _brushPresets =>
-      _tool == core.Tool.highlight ? _settings.highlighterPresets : _settings.penPresets;
-
-  int get _brushColor => _tool == core.Tool.highlight ? _settings.highlighterColor : _settings.penColor;
-
-  double get _brushWidth => _tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth;
-
-  void _setBrush(int color, double width) {
-    final next = _tool == core.Tool.highlight
-        ? _settings.copyWith(highlighterColor: color, highlighterWidth: width)
-        : _settings.copyWith(penColor: color, penWidth: width);
-    setState(() => _settings = next);
-    _applyBrushes();
-    _syncInk();
-    _brushSaveTimer?.cancel();
-    _brushSaveTimer = Timer(const Duration(milliseconds: 400), _saveBrushes);
-  }
-
-  List<int> _palette() =>
-      [for (final (_, value) in _brushPresets.colors) value];
-
-  DeviceSettings _withPalette(List<int> palette) => _tool == core.Tool.highlight
-      ? _settings.copyWith(highlighterPalette: palette)
-      : _settings.copyWith(penPalette: palette);
-
-  void _addColor(int color) {
-    final palette = _palette();
-    if (!palette.contains(color)) {
-      if (palette.length >= BrushPresets.savedColorLimit) return;
-      palette.add(color);
-    }
-    _settings = _withPalette(palette);
-    _addingColor = false;
-    _setBrush(color, _brushWidth);
-    _saveBrushes();
-  }
-
-  void _moveColor(int from, int? to) {
-    final palette = _palette();
-    if (from < 0 || from >= palette.length) return;
-    if (to == null) {
-      palette.removeAt(from);
-    } else {
-      if (to < 0 || to >= palette.length) return;
-      final color = palette[from];
-      palette[from] = palette[to];
-      palette[to] = color;
-    }
-    setState(() => _settings = _withPalette(palette));
-    _saveBrushes();
-  }
-
-  void _setSizes(List<double> sizes) {
-    setState(() => _settings = _tool == core.Tool.highlight
-        ? _settings.copyWith(highlighterSizes: sizes)
-        : _settings.copyWith(penSizes: sizes));
-    _saveBrushes();
-  }
-
-  void _moveSize(int from, int? to) {
-    final sizes = [..._brushPresets.sizes];
-    if (from < 0 || from >= sizes.length) return;
-    if (to == null) {
-      sizes.removeAt(from);
-    } else {
-      if (to < 0 || to >= sizes.length) return;
-      final size = sizes[from];
-      sizes[from] = sizes[to];
-      sizes[to] = size;
-    }
-    _setSizes(sizes);
-  }
-
-  void _addSize() {
-    final sizes = _brushPresets.sizes;
-    if (sizes.length < BrushPresets.savedSizeLimit && !sizes.contains(_brushWidth)) {
-      _setSizes([...sizes, _brushWidth]);
-    }
-  }
-
-  void _setOverlap(HighlighterOverlap overlap) {
-    setState(() => _settings = _settings.copyWith(highlighterOverlap: overlap));
-    _pictures.overlap = overlap;
-    core.invalidateTiles();
-    _saveBrushes();
-  }
-
-  void _saveBrushes() {
-    _brushSaveTimer?.cancel();
-    unawaited(_persistSettings(_settings));
+    _controller.applyBrushes(
+      pen: (color: _settings.penColor, widthPx: _settings.penWidth),
+      highlighter: (color: _settings.highlighterColor, widthPx: _settings.highlighterWidth),
+    );
   }
 
   void _onFirstPenLift() {
     if (_penPopupRequested || !mounted) return;
     _penPopupRequested = true;
-    final next = _settings.copyWith(penPopupShown: true);
-    _settings = next;
-    unawaited(_persistSettings(next));
+    unawaited(_prefs.keep(_settings.copyWith(penPopupShown: true)));
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      unawaited(showPenDetectedDialog(
-        context: context,
-        initialPalmRejection: _settings.palmRejection,
-        initialFingerToPan: _settings.fingerToPan,
-        onChanged: ({required bool palmRejection, required bool fingerToPan}) async {
-          _input.palmRejection = palmRejection;
-          _input.fingerToPan = fingerToPan;
-          final updated = _settings.copyWith(
-            palmRejection: palmRejection,
-            fingerToPan: fingerToPan,
-            penPopupShown: true,
-          );
-          _settings = updated;
-          await _persistSettings(updated);
-        },
-      ));
+      if (mounted) unawaited(askPenSetup(context, _prefs, _input));
     });
-  }
-
-  Future<void> _persistSettings(DeviceSettings next) {
-    final enqueue = widget.onEnqueueSettings;
-    final updater = enqueue ?? widget.onUpdateSettings;
-    if (updater == null) return Future.value();
-    Future<void> write() async {
-      try {
-        await updater(next);
-      } catch (error, stack) {
-        developer.log('Persisting canvas settings failed', error: error, stackTrace: stack);
-      }
-    }
-    if (enqueue != null) return write();
-    return _settingsSaves = _settingsSaves.then((_) => write());
   }
 
   Future<void> _handleBack() async {
@@ -1177,231 +1097,112 @@ class _CanvasScreenState extends State<CanvasScreen>
     try {
       _drainQueue();
       _ink.clear();
-      try {
-        await _autosave?.flush();
-      } catch (error, stack) {
-        developer.log('Saving before leaving canvas failed', error: error, stackTrace: stack);
-      }
-      if (!mounted) return;
-      if (_autosave?.dirty ?? false) {
-        final leave = await _confirmLeaveUnsaved();
-        if (!mounted || !leave) return;
-      }
-      if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
+      final leave = await _controller.saveBeforeLeaving(
+        () async => mounted ? askLeaveUnsaved(context) : null,
+        failed: (error, stack, {required retry}) => developer.log(
+            retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
+            error: error,
+            stackTrace: stack),
+      );
+      if (!mounted || !leave) return;
+      _prefs.saveWaitingBrushes();
       onBack();
     } finally {
       _leaving = false;
     }
   }
 
-  Future<bool> _confirmLeaveUnsaved() async {
-    while (mounted && (_autosave?.dirty ?? false)) {
-      if (!mounted) return false;
-      final action = await showDialog<_UnsavedLeaveAction>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: BrandTokens.of(ctx).surface,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Unsaved ink'),
-          content: const Text(
-            "Your latest changes couldn't be saved. Leaving now will lose them.",
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.leave),
-              style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
-              child: const Text('Leave without saving'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(_UnsavedLeaveAction.retry),
-              style: FilledButton.styleFrom(
-                backgroundColor: BrandTokens.of(ctx).ink,
-                minimumSize: const Size(80, 48),
-              ),
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      );
-      if (action == null) return false;
-      if (action == _UnsavedLeaveAction.leave) return true;
-      try {
-        await _autosave?.flush();
-      } catch (error, stack) {
-        developer.log('Retrying save before leaving canvas failed', error: error, stackTrace: stack);
-      }
-    }
-    return mounted;
-  }
-
   void _endCanvasGesture() {
-    _longPress?.cancel();
-    _pressAt = null;
+    _hold.cancel();
     _drainQueue();
     _ink.clear();
   }
 
-  void _handlePanStep(double dx, double dy) {
-    if (_spaceKind != core.SpaceKind.pages || _lockPan) {
-      _pullOverscrollPx = 0.0;
-      return;
-    }
-    final viewport = _viewport;
-    final prevBottom = _trackedLastBottomY;
-    if (viewport == null || prevBottom == null || !prevBottom.isFinite) {
-      return;
-    }
-    final thresholdY = viewport.height - 24.0;
-    final nextBottom = prevBottom + dy;
-    _trackedLastBottomY = nextBottom;
-    if (_trackedLastCenterX != null && _trackedLastCenterX!.isFinite) {
-      _trackedLastCenterX = _trackedLastCenterX! + dx;
-    }
-    if (_input.handPanning) return;
-    if (dy < 0 && nextBottom <= thresholdY) {
-      final pastDelta = prevBottom > thresholdY ? (thresholdY - nextBottom) : -dy;
-      _pullOverscrollPx = (_pullOverscrollPx + pastDelta).clamp(
-        0.0,
-        PullToAddPageIndicator.triggerThresholdPx * 1.35,
-      );
-    } else if (dy > 0 && _pullOverscrollPx > 0) {
-      _pullOverscrollPx = math.max(0.0, _pullOverscrollPx - dy);
-      if (nextBottom > thresholdY + 4.0) {
-        _pullOverscrollPx = 0.0;
-      }
-    }
-  }
-
   void _handlePanEnd() {
-    final ready =
-        _spaceKind == core.SpaceKind.pages &&
-        !_lockPan &&
-        _pullOverscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
-    _pullOverscrollPx = 0.0;
-    if (!ready) return;
-    final added = core.addPage(afterActive: false);
-    core.jumpToPage(index: added, fitMode: 0);
-    _autosave?.edited();
+    if (!_pagePull.end(active: _spaceKind == core.SpaceKind.pages && !_lockPan)) return;
+    _controller.appendPage();
     if (mounted &&
         SchedulerBinding.instance.schedulerPhase != SchedulerPhase.persistentCallbacks) {
       setState(() {});
     }
   }
 
-  void _ensureAssetsDecoded(core.FrameOut frame) {
-    final needed = <int>{
-      ?frame.infinitePaper?.imageAssetId,
-      for (final page in frame.pages) ?page.paper.imageAssetId,
-    };
-    if (frame.spaceKind == core.SpaceKind.pages) {
-      if (core.canvasSpaceInfo().cover.imageAssetId case final coverId?) {
-        needed.add(coverId);
-      }
-    }
-    for (final id in needed) {
-      if (_assetImages.containsKey(id) || _loadingAssets.contains(id)) continue;
-      _loadingAssets.add(id);
-      final bytes = core.imageAssetBytes(assetId: id);
-      if (bytes == null) {
-        _loadingAssets.remove(id);
-        continue;
-      }
-      unawaited(decodeUiImage(bytes).then((img) {
-        _loadingAssets.remove(id);
-        if (img == null) return;
-        if (!mounted) {
-          img.dispose();
-          return;
-        }
-        setState(() {
-          _assetImages[id]?.dispose();
-          _assetImages[id] = img;
-        });
-      }));
-    }
-  }
-
   void _runNavigation(bool Function() action) {
     _endCanvasGesture();
-    _pullOverscrollPx = 0.0;
-    if (!action()) return;
-    _autosave?.edited();
-    setState(() {});
+    _pagePull.reset();
+    if (action()) setState(() {});
   }
 
-  void _handleHome() => _runNavigation(() {
-    core.home();
-    return true;
-  });
+  void _handleHome() => _runNavigation(_controller.home);
 
-  void _handleFitAll() => _runNavigation(() {
-    core.fitAll();
-    return true;
-  });
+  void _handleFitAll() => _runNavigation(_controller.fitAll);
 
-  void _handleFitPage() => _runNavigation(() {
-    if (_spaceKind != core.SpaceKind.pages) return false;
-    return core.jumpToPage(index: _activePageIndex, fitMode: 1);
-  });
+  void _handleFitPage() => _runNavigation(() =>
+      _controller.fitPage(pages: _spaceKind == core.SpaceKind.pages, activePage: _activePageIndex));
 
-  void _handleFitWidth() => _runNavigation(() {
-    if (_spaceKind != core.SpaceKind.pages) return false;
-    return core.jumpToPage(index: _activePageIndex, fitMode: 2);
-  });
+  void _handleFitWidth() => _runNavigation(() =>
+      _controller.fitWidth(pages: _spaceKind == core.SpaceKind.pages, activePage: _activePageIndex));
 
-  void _stepPage(int delta) => _runNavigation(() {
-    if (_spaceKind != core.SpaceKind.pages || _pageCount <= 1) return false;
-    final target = (_activePageIndex + delta).clamp(0, _pageCount - 1);
-    if (target == _activePageIndex) return false;
-    return core.jumpToPage(index: target, fitMode: 1);
-  });
+  void _stepPage(int delta) => _runNavigation(() => _controller.stepPage(delta,
+      pages: _spaceKind == core.SpaceKind.pages, activePage: _activePageIndex, pageCount: _pageCount));
 
   void _syncSpaceFields(core.CanvasSpaceInfo info) {
     _spaceKind = info.spaceKind;
     _infiniteZoom = info.infiniteZoom;
     _activePageIndex = info.activePageIndex;
     _pageCount = info.pageCount;
-    _pictures.pageWidthMm = info.pageWidthMm;
-    _pictures.pageHeightMm = info.pageHeightMm;
+    if (_presenter case final ScreenStyle style) {
+      style
+        ..pageWidthMm = info.pageWidthMm
+        ..pageHeightMm = info.pageHeightMm;
+    }
   }
 
-  void _onSpaceMutated() {
-    _pullOverscrollPx = 0.0;
+  /// Rereads pages, paper and bookmarks after they may have changed.
+  void _refreshSpace() {
+    _pagePull.reset();
     _bookmarkNames = _readBookmarkNames();
-    _autosave?.edited();
     if (mounted) {
       setState(() {
         _spaceRevision++;
-        _syncSpaceFields(core.canvasSpaceInfo());
+        _syncSpaceFields(_rust.canvasSpaceInfo());
       });
     }
   }
 
   void _openInspector(InspectorSection section) {
-    _closeStyle();
+    _tools.close();
     setState(() => _inspector = section);
   }
 
   void _closeInspector() {
-    if (_inspector != null) setState(() => _inspector = null);
+    if (_inspector == null) return;
+    _imageUi.layerMenu = null;
+    setState(() => _inspector = null);
   }
 
   Widget _inspectorBody(InspectorSection section, ToolPosition toolPosition) {
     switch (section) {
       case InspectorSection.paper || InspectorSection.cover:
         return canvasOptionsSection(
+          engine: _rust,
           canvasTitle: widget.title,
-          assetImages: _assetImages,
-          onMutated: _onSpaceMutated,
+          assetImages: _paperImages.images,
+          onMutated: () {
+            _controller.edited();
+            _refreshSpace();
+          },
           revision: _spaceRevision,
           pickImagePath: widget.pickImageFile,
           cover: section == InspectorSection.cover,
         );
       case InspectorSection.pages:
         return pagesSection(
+          controller: _controller,
+          engine: _rust,
           canvasTitle: widget.title,
-          assetImages: _assetImages,
-          onMutated: _onSpaceMutated,
+          assetImages: _paperImages.images,
+          onMutated: _refreshSpace,
           revision: _spaceRevision,
           onOpenCanvasOptions: () => _openInspector(InspectorSection.paper),
         );
@@ -1443,175 +1244,135 @@ class _CanvasScreenState extends State<CanvasScreen>
             }
           },
         );
+      case InspectorSection.embeds:
+        return EmbedsList(
+          items: _rust.listEmbeds(),
+          images: _images,
+          onGoTo: _imageUi.goTo,
+          onState: (id, state) => _imageUi.setFloating(id, state.app),
+          onSwitch: _imageUi.switchPlace,
+          onLayer: (id, anchor) => _imageUi.toggleLayerMenu(id, _rectInStack(anchor)!),
+          onDelete: _imageUi.delete,
+        );
       case InspectorSection.bookmarks:
         return bookmarksSection(
-          loadBookmarks: core.bookmarks,
+          loadBookmarks: _rust.bookmarks,
           nameFocus: _bookmarkNameFocus,
-          onSaveBookmark: (name) {
-            final error = core.saveBookmark(name: name);
-            if (error == null) {
-              _autosave?.edited();
-              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-            }
-            return error;
-          },
-          onRenameBookmark: (index, newName) {
-            final error = core.renameBookmark(index: index, newName: newName);
-            if (error == null) {
-              _autosave?.edited();
-              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-            }
-            return error;
-          },
+          onSaveBookmark: (name) => _bookmarksChanged(_controller.saveBookmark(name)),
+          onRenameBookmark: (index, newName) => _bookmarksChanged(_controller.renameBookmark(index, newName)),
           onDeleteBookmark: (index) {
-            if (core.deleteBookmark(index: index)) {
-              _autosave?.edited();
-              if (mounted) setState(() => _bookmarkNames = _readBookmarkNames());
-            }
+            if (_controller.deleteBookmark(index)) _bookmarksChanged(null);
           },
           onJumpBookmark: _jumpBookmark,
         );
     }
   }
 
+  /// Shows the bookmarks as they are after a change, unless [error] says it did not happen.
+  String? _bookmarksChanged(String? error) {
+    if (error == null && mounted) setState(() => _bookmarkNames = _readBookmarkNames());
+    return error;
+  }
+
   void _openExport() {
-    final frame = _lastFrame;
-    final viewport = _viewport;
+    final frame = _feed.lastFrame;
+    final viewport = _feed.viewport;
     if (frame == null || viewport == null) return;
-    final pages = _spaceKind == core.SpaceKind.pages;
-    final export = CanvasExport(
-      snapshot: core.exportSnapshot(viewportW: viewport.width, viewportH: viewport.height),
-      pages: pages,
-      overlap: _settings.highlighterOverlap,
-      screenPng: () => screenPng(_pictures, _lastFrame!, _viewport!),
-    );
-    unawaited(showExportSheet(
-      context: context,
-      viewportWidth: MediaQuery.sizeOf(context).width,
-      canvasName: widget.title,
-      pages: pages,
-      pageCount: pages ? math.max(1, core.canvasSpaceInfo().pageCount) : 1,
-      initialChoice: ExportChoice.opening(
-        pages: pages,
-        remembered: _settings.exportFormat,
-        rememberedRange: _settings.exportRange,
-      ),
-      summary: export.summary,
-      start: (choice) => _startExport(export, choice),
-      pickLocation: widget.pickExportLocation,
-      initialDirectory: _settings.exportDirectory,
-      onToast: _showCanvasToast,
-      onSavedDirectory: _saveExportDirectory,
-    ));
+    openCanvasExport(context,
+        engine: _rust,
+        presenter: _presenter,
+        frame: frame,
+        viewport: viewport,
+        pages: _spaceKind == core.SpaceKind.pages,
+        prefs: _prefs,
+        title: widget.title,
+        canvasPath: widget.canvasPath,
+        pickLocation: widget.pickExportLocation,
+        onToast: _toasts.show,
+        onPrefsChanged: () => setState(() {}));
   }
 
-  void _showCanvasToast(String message, {String? actionLabel, VoidCallback? onAction}) {
-    if (!mounted) return;
-    setState(() {
-      _toast = (
-        id: _nextToastId++,
-        message: message,
-        actionLabel: actionLabel,
-        onAction: onAction,
-      );
-    });
+  /// Add image: picks PNG and JPEG files and adds them pinned at the center of the canvas area.
+  Future<void> _addImages() async {
+    if (_intake.busy) return;
+    setState(_tools.clear);
+    await _intake.pick();
   }
 
-  void _saveExportDirectory(String directory) {
-    if (!mounted || directory.isEmpty || _settings.exportDirectory == directory) return;
-    final next = _settings.copyWith(exportDirectory: directory);
-    setState(() => _settings = next);
-    unawaited(_persistSettings(next));
+  void _announce(String text) {
+    if (mounted) _announcer.announce(context, text);
   }
 
-  /// Takes the canvas content for [choice] now and remembers the choice for next time.
-  ExportJob _startExport(CanvasExport export, ExportChoice choice) {
-    _settings = _settings.copyWith(exportFormat: choice.format, exportRange: choice.range);
-    unawaited(_persistSettings(_settings));
-    return ExportJob(choice.format, choice.suggestedName(widget.title), export.bytes(choice),
-      openCanvasPath: widget.canvasPath);
+  void _deleteSelection() {
+    final name = _imageUi.selected == null ? null : _imageUi.item(_imageUi.selected!)?.name;
+    final before = _controller.deleteSelection();
+    _selectionChanged(before > 0);
+    if (_selectionHasEmbed && _controller.selectionCount < before) {
+      _announce(name == null ? 'Selection deleted.' : '$name deleted.');
+    }
+  }
+
+  String _keyText(KeyboardShortcut shortcut) {
+    final keys = AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
+    return keys.isEmpty ? '' : AppShortcuts.capNames(keys.first).join('+');
   }
 
   void _setPaperPattern(core.PaperPattern pattern) {
-    final pages = _spaceKind == core.SpaceKind.pages;
-    final info = core.canvasSpaceInfo();
-    final current = pages && info.pageCount > 0
-        ? core.listPages()[info.activePageIndex.clamp(0, info.pageCount - 1)].paper
-        : info.defaultPaper;
-    final next = paperWithPattern(current, pattern);
-    final error = core.setPaper(spec: next, allPages: !pages);
+    final error = setPaperPattern(_rust, pattern, pages: _spaceKind == core.SpaceKind.pages);
     if (error == null) {
-      _onSpaceMutated();
+      _controller.edited();
+      _refreshSpace();
     } else {
-      _showCanvasToast(error);
+      _toasts.show(error);
     }
   }
 
   void _openCommandBar() {
-    _closeStyle();
+    _tools.close();
     final pages = _spaceKind == core.SpaceKind.pages;
     final folder = _settings.canvasFolder;
     final open = widget.onOpenPath;
     unawaited(showCommandBar(
       context: context,
-      items: [
-        for (final (i, b) in core.bookmarks().indexed)
-          CommandItem(kind: CommandKind.bookmark, label: b.name, detail: b.zoomLabel, run: () => _jumpBookmark(i)),
-        for (final (pattern, label) in const [
-          (core.PaperPattern.blank, 'Blank'),
-          (core.PaperPattern.lined, 'Lined'),
-          (core.PaperPattern.grid, 'Grid'),
-          (core.PaperPattern.dotted, 'Dotted'),
-          (core.PaperPattern.cornell, 'Cornell'),
-          (core.PaperPattern.music, 'Music'),
-        ])
-          CommandItem(kind: CommandKind.command, label: 'Paper: $label', keywords: [label, 'paper', 'style'],
-            run: () => _setPaperPattern(pattern)),
-        CommandItem(kind: CommandKind.command, label: 'Fit everything', keywords: const ['fit', 'all'], run: _handleFitAll),
-        if (pages) ...[
-          CommandItem(kind: CommandKind.command, label: 'Fit page', keywords: const ['fit'], run: _handleFitPage),
-          CommandItem(kind: CommandKind.command, label: 'Fit width', keywords: const ['fit'], run: _handleFitWidth),
-          CommandItem(kind: CommandKind.command, label: 'Add page', keywords: const ['page', 'new'], run: () {
-            final added = core.addPage(afterActive: false);
-            core.jumpToPage(index: added, fitMode: 0);
-            _onSpaceMutated();
-          }),
-        ],
-        CommandItem(kind: CommandKind.command, label: 'Previous view', keywords: const ['back'], run: _handleViewBack),
-        CommandItem(kind: CommandKind.command, label: 'Home', keywords: const ['reset'], run: _handleHome),
-        CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: _addBookmark),
-        CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
-          run: () => unawaited(_setMinimapVisible(!_settings.minimapVisible))),
-        CommandItem(kind: CommandKind.command, label: 'Lock zoom', keywords: const ['lock'], run: () => _setLockZoom(!_lockZoom)),
-        CommandItem(kind: CommandKind.command, label: 'Lock pan', keywords: const ['lock'], run: () => _setLockPan(!_lockPan)),
-        CommandItem(kind: CommandKind.command, label: 'Canvas settings', keywords: const ['inspector', 'options'],
-          run: () => _openInspector(InspectorSection.paper)),
-      ],
+      items: canvasCommands(
+        bookmarks: _rust.bookmarks(),
+        pages: pages,
+        images: _imageUi.commands(pages: pages),
+        on: CanvasCommandActions(
+          jumpBookmark: _jumpBookmark,
+          paper: _setPaperPattern,
+          embeds: () => _openInspector(InspectorSection.embeds),
+          addImage: () => unawaited(_addImages()),
+          fitAll: _handleFitAll,
+          fitPage: _handleFitPage,
+          fitWidth: _handleFitWidth,
+          addPage: () {
+            _controller.appendPage();
+            _refreshSpace();
+          },
+          previousView: _handleViewBack,
+          home: _handleHome,
+          addBookmark: _addBookmark,
+          toggleMinimap: () => unawaited(_setMinimapVisible(!_settings.minimapVisible)),
+          toggleLockZoom: () => _setLockZoom(!_lockZoom),
+          toggleLockPan: () => _setLockPan(!_lockPan),
+          settings: () => _openInspector(InspectorSection.paper),
+        ),
+      ),
       search: folder == null || open == null
           ? null
-          : (query) async {
-              final matches = await CanvasFolder.search(folder, folder, query, searchAll: true);
-              return [
-                for (final m in matches.where((m) => !m.isFolder))
-                  CommandItem(
-                    kind: CommandKind.canvas,
-                    label: CanvasFolder.stripCanvasExtension(m.name),
-                    detail: m.relativeParent.isEmpty ? null : m.relativeParent,
-                    run: () {
-                      if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
-                      unawaited(open(m.path));
-                    },
-                  ),
-              ];
-            },
+          : canvasSearch(folder, (path) {
+              _prefs.saveWaitingBrushes();
+              unawaited(open(path));
+            }),
     ));
   }
 
   void _openPagesPanel() => _openInspector(InspectorSection.pages);
 
-  void _handleViewBack() => _runNavigation(core.viewBack);
+  void _handleViewBack() => _runNavigation(_controller.viewBack);
 
-  void _jumpBookmark(int index) => _runNavigation(() => core.jumpToBookmark(index: index));
+  void _jumpBookmark(int index) => _runNavigation(() => _controller.jumpToBookmark(index));
 
   void _addBookmark() => _showBookmarks(focusName: true);
 
@@ -1627,12 +1388,12 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   void _zoomFromMenu(double factor) {
-    if (!_lockZoom) _runNavigation(() => core.zoomStep(factor: factor));
+    if (!_lockZoom) _runNavigation(() => _controller.zoomStep(factor));
   }
 
   void _zoomFromGauge(double log10, {required bool recordHistory}) {
     if (!_lockZoom) {
-      _runNavigation(() => core.setZoomLog10(targetLog10: log10, keepHistory: recordHistory));
+      _runNavigation(() => _controller.zoomTo(log10, keepHistory: recordHistory));
     }
   }
 
@@ -1640,59 +1401,50 @@ class _CanvasScreenState extends State<CanvasScreen>
       (_settings.zoomGaugePosition ?? (Directionality.of(context) == TextDirection.rtl
           ? ZoomGaugePosition.left : ZoomGaugePosition.right)).availableWith(toolbar);
 
-  Future<void> _updateCanvasDisplay(DeviceSettings next) async {
-    setState(() => _settings = next);
-    await _persistSettings(next);
+  Future<void> _updateCanvasDisplay(DeviceSettings next) {
+    final saved = _prefs.keep(next);
+    setState(() {});
+    return saved;
   }
 
   Future<void> _setMinimapVisible(bool visible, {MinimapPosition? corner}) async {
-    final next = _settings.copyWith(minimapVisible: visible, minimapCorner: corner);
+    final saved = _prefs.keep(_settings.copyWith(minimapVisible: visible, minimapCorner: corner));
     setState(() {
-      _settings = next;
       if (!visible) {
         _minimapExpanded = false;
-        _minimapSnap = null;
-        _minimapSnapKey = null;
+        _minimapSnapshots.clear();
       }
     });
-    await _persistSettings(next);
+    await saved;
   }
 
-  void _setLockZoom(bool locked) {
-    _input.lockZoom = locked;
-    setState(() => _lockZoom = locked);
-  }
+  void _setLockZoom(bool locked) => setState(() => _input.lockZoom = locked);
 
   void _setLockPan(bool locked) {
-    _input.lockPan = locked;
-    if (locked) _pullOverscrollPx = 0.0;
-    setState(() => _lockPan = locked);
+    if (locked) _pagePull.reset();
+    setState(() => _input.lockPan = locked);
   }
 
-  void _unlockView() {
-    _input.lockZoom = false;
-    _input.lockPan = false;
-    setState(() {
-      _lockZoom = false;
-      _lockPan = false;
-    });
-  }
+  void _unlockView() => setState(() {
+    _input
+      ..lockZoom = false
+      ..lockPan = false;
+  });
 
   void _beginMinimap(double aspect) {
     _endCanvasGesture();
-    _pullOverscrollPx = 0.0;
-    _closeStyle();
-    core.minimapBeginNavigation(aspect: aspect);
+    _pagePull.reset();
+    _tools.close();
+    _controller.beginMinimap(aspect);
   }
 
   void _jumpMinimapNormalized(double nx, double ny) {
-    core.minimapJumpNormalized(nx: nx, ny: ny);
-    _autosave?.edited();
+    _controller.jumpMinimap(nx, ny);
     setState(() {});
   }
 
   void _endMinimap() {
-    core.minimapEndNavigation();
+    _controller.endMinimap();
     if (mounted) setState(() {});
   }
 
@@ -1714,15 +1466,9 @@ class _CanvasScreenState extends State<CanvasScreen>
       setState(() => _localToolPosition = pos);
       return;
     }
-    final nextMap = Map<String, ToolPosition>.from(_settings.perCanvasPositions);
-    if (pos == null) {
-      nextMap.remove(idHex);
-    } else {
-      nextMap[idHex] = pos;
-    }
-    final next = _settings.copyWith(perCanvasPositions: nextMap);
-    setState(() => _settings = next);
-    await _persistSettings(next);
+    final saved = _prefs.setCanvasToolPosition(idHex, pos);
+    setState(() {});
+    await saved;
   }
 
   bool get _nativeInkDrawsBrush => !_handSelected && _tool == core.Tool.draw &&
@@ -1735,65 +1481,10 @@ class _CanvasScreenState extends State<CanvasScreen>
     final enabled = _inkWanted && _nativeInkDrawsBrush;
     if (enabled != _ink.enabled) {
       await _ink.setEnabled(enabled);
-      await _ink.setPrediction(_activePrediction);
+      await _ink.setPrediction(_prefs.prediction);
     }
-    core.setPrediction(on_: _activePrediction && !_ink.enabled);
+    _controller.applyPrediction(_prefs.prediction, nativeInk: _ink.enabled);
     if (mounted) setState(() {});
-  }
-
-  void _clearPopoversState() {
-    _styleOpen = _selectModeOpen = _eraserModeOpen = _dockMoreOpen = _addingColor = false;
-    _dockMoreAnchorRect = null;
-    _dockRect = null;
-  }
-
-  /// A tap on the drawing tool already in use opens or closes its color and size controls.
-  void _selectTool(core.Tool tool) {
-    final brush = tool == core.Tool.draw || tool == core.Tool.highlight;
-    if (brush && core.selectionCount() > 0) {
-      setState(() {
-        _restyleTool = _restyleTool == tool ? null : tool;
-        _restyleMerge = false;
-        _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _clearPopoversState();
-      });
-      return;
-    }
-    if (!_handSelected && tool == _tool && (brush || tool == core.Tool.select || _isEraser(tool))) {
-      setState(() {
-        _dockMoreOpen = false;
-        _dockMoreAnchorRect = null;
-        _dockRect = null;
-        if (brush) {
-          _styleOpen = !_styleOpen;
-          _addingColor = false;
-        } else if (tool == core.Tool.select) {
-          _selectModeOpen = !_selectModeOpen;
-        } else {
-          _eraserModeOpen = !_eraserModeOpen;
-        }
-      });
-      return;
-    }
-    _activateTool(tool);
-  }
-
-  void _openToolMenu(core.Tool tool) {
-    if (tool != core.Tool.draw && tool != core.Tool.highlight) return;
-    if (core.selectionCount() > 0) {
-      setState(() {
-        _restyleTool = tool;
-        _restyleMerge = false;
-        _selectionStyle = (null, tool == core.Tool.highlight ? _settings.highlighterWidth : _settings.penWidth);
-        _clearPopoversState();
-      });
-      return;
-    }
-    if (_handSelected || _tool != tool) _activateTool(tool);
-    setState(() {
-      _clearPopoversState();
-      _styleOpen = true;
-    });
   }
 
   void _selectHand() {
@@ -1801,25 +1492,21 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   void _activateTool(core.Tool? tool) {
-    _longPress?.cancel();
-    _pressAt = null;
+    _hold.cancel();
     _drainQueue(keepPenContact: true);
-    _endQuiet();
-    _exitOverscrollPx = 0;
-    _firstStrokePointer = null;
-    _quickSelectPointer = null;
-    if (tool == null) {
-      core.clearSelection();
-    } else {
-      core.setTool(tool: tool);
-    }
+    _feed
+      ..endQuiet()
+      ..firstStrokePointer = null;
+    _pinchExit.overscrollPx = 0;
+    _pointers.quickSelect = null;
+    _controller.activateTool(tool?.app);
     setState(() {
-      _handSelected = tool == null;
-      _handDragging = false;
-      if (tool != null) _tool = tool;
-      _clearPopoversState();
-      _restyleTool = null;
-      _quickSelectTool = null;
+      _pointers
+        ..handDragging = false
+        ..quickSelectTool = null;
+      _tools
+        ..clear()
+        ..restyleTool = null;
     });
     _applyStrokeFeel();
     _syncInk();
@@ -1833,201 +1520,204 @@ class _CanvasScreenState extends State<CanvasScreen>
     _activateTool(tool);
   }
 
-  void _toggleDockMore() {
-    final open = !_dockMoreOpen;
-    final button = open ? _rectInStack(_dockMoreAnchor) : null;
-    final dock = open ? _rectInStack(_dockKey) : null;
-    setState(() {
-      _clearPopoversState();
-      _dockMoreOpen = open;
-      _dockMoreAnchorRect = button;
-      _dockRect = dock;
-      _restyleTool = null;
-    });
-  }
+  ({Rect? button, Rect? dock}) _measureDockMore() => (button: _rectInStack(_dockMoreAnchor.currentContext), dock: _rectInStack(_dockKey.currentContext));
 
   Future<void> _setFloatingPaletteVisible(bool visible) async {
     if (visible == _settings.floatingPaletteVisible) return;
-    final next = _settings.copyWith(floatingPaletteVisible: visible);
-    setState(() => _settings = next);
-    await _persistSettings(next);
+    final saved = _prefs.keep(_settings.copyWith(floatingPaletteVisible: visible));
+    setState(() {});
+    await saved;
   }
 
-  void _closeStyle() {
-    if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
-      setState(() {
-        _clearPopoversState();
-        _restyleTool = null;
-      });
+  void _undo() => _afterHistory(_controller.undo());
+
+  void _redo() => _afterHistory(_controller.redo());
+
+  void _afterHistory(bool stepped) {
+    if (!stepped) return;
+    _pagePull.reset();
+    setState(() {
+      _spaceRevision++;
+      _bookmarkNames = _readBookmarkNames();
+    });
+    _tools.close();
+  }
+
+  void _selectionChanged(bool changed) {
+    if (!changed) return;
+    setState(() {});
+    _tools.close();
+  }
+
+  void _cloneSelection() {
+    final before = _selectionHasEmbed ? _rust.listEmbeds().length : null;
+    _selectionChanged(_controller.cloneSelection());
+    if (before != null && _rust.listEmbeds().length > before) _announce('Selection cloned.');
+  }
+
+  void _copySelection() {
+    if (!_controller.copySelection()) return;
+    if (_intake.external) unawaited(EmbedClipboard.system.copied());
+    if (_selectionHasEmbed) _announce('Selection copied.');
+  }
+
+  void _cutSelection() {
+    final selected = _controller.cutSelection();
+    _selectionChanged(selected > 0);
+    if (_controller.selectionCount < selected) {
+      if (_intake.external) unawaited(EmbedClipboard.system.copied());
+      if (_selectionHasEmbed) _announce('Selection cut.');
     }
   }
 
-  void _undo() {
-    if (!core.canUndo()) return;
-    _pullOverscrollPx = 0.0;
-    setState(() {
-      core.undo();
-      _spaceRevision++;
-      _bookmarkNames = _readBookmarkNames();
-    });
-    _closeStyle();
-    _autosave?.edited();
+  Future<void> _paste([Offset? at]) {
+    final pointer = _pointers.hover;
+    return _intake.paste(at ?? (pointer != null && _imageUi.area.contains(pointer) ? pointer : null)
+        ?? (_feed.viewport ?? Size.zero).center(Offset.zero));
   }
 
-  void _redo() {
-    if (!core.canRedo()) return;
-    _pullOverscrollPx = 0.0;
-    setState(() {
-      core.redo();
-      _spaceRevision++;
-      _bookmarkNames = _readBookmarkNames();
-    });
-    _closeStyle();
-    _autosave?.edited();
+  void _pointerDown(PointerDownEvent event) {
+    if (_imageUi.unfocus()) _screenFocus.requestFocus();
+    final settingsOpen = switch (_inspector) {
+      InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
+      _ => false,
+    };
+    if (settingsOpen && event.buttons & kPrimaryButton != 0) {
+      _closeInspector();
+      return;
+    }
+    final press = _pointers.down(event, hand: _handSelected, selectTool: _tool == core.Tool.select);
+    if (press == CanvasPress.ignore) return;
+    if (press == CanvasPress.quickSelect) {
+      final previousTool = _tool;
+      _activateTool(core.Tool.select);
+      _pointers
+        ..quickSelect = event.pointer
+        ..quickSelectTool = previousTool;
+    }
+    if (_pointers.hold(event, hand: _handSelected)) setState(() {});
+    _enqueue(event, InputKind.down, _records.nowUs());
+    if (press != CanvasPress.quickSelect) _startLongPress(event);
   }
 
-  static bool _isEraser(core.Tool tool) => tool == core.Tool.erasePart || tool == core.Tool.eraseStroke;
-
-  void _setEraserMode(EraserMode mode) {
-    _activateTool(mode.tool);
-    final next = _settings.copyWith(eraserMode: mode);
-    setState(() => _settings = next);
-    unawaited(_persistSettings(next));
+  void _pointerMove(PointerMoveEvent event) {
+    final move = _pointers.move(event, lockPan: _lockPan, hand: _handSelected, selectTool: _tool == core.Tool.select);
+    if (move.changed) setState(() {});
+    if (!move.follow) return;
+    _enqueue(event, InputKind.move, _records.nowUs());
+    _hold.track(event);
   }
 
-  void _setSelectMode(core.SelectMode mode) {
-    core.setSelectMode(mode: mode);
-    final next = _settings.copyWith(selectMode: mode);
-    setState(() {
-      _settings = next;
-      _selectModeOpen = false;
-    });
-    unawaited(_persistSettings(next));
-  }
-
-  void _restyle({int? color, double? width}) {
-    core.restyleSelection(highlighter: _restyleTool == core.Tool.highlight, color: color, widthPx: width,
-      merge: _restyleMerge);
-    _restyleMerge = true;
-    setState(() => _selectionStyle = (color ?? _selectionStyle.$1, width ?? _selectionStyle.$2));
-    _autosave?.edited();
-  }
-
-  void _selectionAction(void Function() action) {
-    if (core.selectionCount() == 0) return;
-    setState(action);
-    _closeStyle();
-    _autosave?.edited();
-  }
-
-  void _paste([Offset? at]) {
-    final point = at ?? _lastPointer ?? (_viewport ?? Size.zero).center(Offset.zero);
-    if (_handSelected || _tool != core.Tool.select) _selectTool(core.Tool.select);
-    setState(() => core.paste(x: point.dx, y: point.dy));
-    _closeStyle();
-    _autosave?.edited();
+  void _pointerRelease(PointerEvent event) {
+    final release = _pointers.release(event);
+    if (release.changed) setState(() {});
+    if (!release.held) return;
+    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, _records.nowUs());
+    if (release.quick) return;
+    _hold.track(event);
+    if (release.selectHand) _selectHand();
   }
 
   void _startLongPress(PointerDownEvent event) {
-    _longPress?.cancel();
+    _hold.cancel();
     final at = event.localPosition;
     final box = _selectionBox;
     final onSelection = box != null && (box.inflate(24).contains(at) || Rect.fromCenter(
       center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48).contains(at));
-    if (_handSelected || _tool != core.Tool.select || !core.canPaste() || onSelection || event.buttons & kMiddleMouseButton != 0) return;
+    if (_handSelected || _tool != core.Tool.select || onSelection ||
+        event.buttons & kMiddleMouseButton != 0 ||
+        (!_intake.external && !_controller.canPaste)) {
+      return;
+    }
     if (event.kind == PointerDeviceKind.touch && _input.gestureFor(InputSample(
       id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
       x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
       return;
     }
-    _pressAt = at;
-    _longPress = Timer(const Duration(milliseconds: 500), () async {
-      if (!mounted) return;
-      _cancelInput();
-      final paste = await showMenu<bool>(
-        context: context,
-        position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
-        popUpAnimationStyle: AnimationStyle.noAnimation,
-        items: const [
-          PopupMenuItem(value: true, height: 48, child: Row(children: [
-            Icon(Icons.content_paste), SizedBox(width: 12), Text('Paste'),
-          ])),
-        ],
-      );
-      if (paste == true && mounted) _paste(at);
-    });
-  }
-
-  void _trackLongPress(PointerEvent event) {
-    final at = _pressAt;
-    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance >= 8)) {
-      _longPress?.cancel();
-      _pressAt = null;
-    }
-  }
-
-  /// Ends the right press itself. The Select tool stays with the selection it made, and
-  /// [_maybeRestoreQuickSelectTool] brings the interrupted tool back once nothing is selected.
-  void _finishQuickSelect() {
-    _quickSelectPointer = null;
+    _hold.start(at);
   }
 
   /// A right-press selection keeps the Select tool for as long as something is selected; when the
   /// selection goes away, the tool the right press interrupted returns on its own. Picking a tool
   /// yourself cancels that return.
   void _maybeRestoreQuickSelectTool() {
-    if (_quickSelectTool == null || _quickSelectPointer != null || core.selectionCount() > 0) return;
-    final tool = _quickSelectTool!;
+    final tool = _pointers.quickSelectTool;
+    if (tool == null || _pointers.quickSelect != null || _controller.selectionCount > 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _quickSelectTool != tool || _quickSelectPointer != null ||
-          _heldPointers.isNotEmpty || core.selectionCount() > 0) {
+      if (!mounted || _pointers.quickSelectTool != tool || _pointers.quickSelect != null ||
+          _pointers.anyHeld || _controller.selectionCount > 0) {
         return;
       }
       _activateTool(tool);
     });
   }
 
-  /// Recomputed on every build, so a change on the Keyboard page reaches the canvas on the next
-  /// rebuild; caching this map again would freeze the user's own keys in place.
-  Map<ShortcutActivator, VoidCallback> get _shortcuts {
-    Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) =>
-      AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
-    return {
-      for (final key in keysOf(AppShortcuts.delete)) key: () => _selectionAction(core.deleteSelection),
-      for (final key in keysOf(AppShortcuts.closeOrClear)) key: () {
-        if (_styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || _restyleTool != null) {
-          _closeStyle();
-        } else if (_inspector != null) {
-          _closeInspector();
-        } else if (_minimapExpanded) {
-          setState(() => _minimapExpanded = false);
-        } else {
-          setState(core.clearSelection);
+  Map<ShortcutActivator, VoidCallback> get _shortcuts => canvasShortcuts(
+    _settings.shortcutOverrides,
+    eraser: _settings.eraserMode.tool,
+    on: CanvasKeyActions(
+      delete: () {
+        if (!_imageUi.onKeyboardTarget(_imageUi.delete)) _deleteSelection();
+      },
+      closeOrClear: _closeOrClear,
+      previousView: _handleViewBack,
+      fitAll: _handleFitAll,
+      stepPage: _stepPage,
+      undo: _undo,
+      redo: _redo,
+      tool: _shortcutTool,
+      commandBar: _openCommandBar,
+      copy: () {
+        if (!_imageUi.onKeyboardTarget((id) => _imageUi.copy(id, cut: false, toSystem: _intake.external))) {
+          _copySelection();
         }
       },
-      for (final key in keysOf(AppShortcuts.previousView)) key: _handleViewBack,
-      for (final key in keysOf(AppShortcuts.fitAll)) key: _handleFitAll,
-      for (final key in keysOf(AppShortcuts.previousPage)) key: () => _stepPage(-1),
-      for (final key in keysOf(AppShortcuts.nextPage)) key: () => _stepPage(1),
-      for (final key in keysOf(AppShortcuts.undo)) key: _undo,
-      for (final key in keysOf(AppShortcuts.redo)) key: _redo,
-      for (final key in keysOf(AppShortcuts.pen)) key: () => _shortcutTool(core.Tool.draw),
-      for (final key in keysOf(AppShortcuts.eraser)) key: () => _shortcutTool(_settings.eraserMode.tool),
-      for (final key in keysOf(AppShortcuts.select)) key: () => _shortcutTool(core.Tool.select),
-      for (final key in keysOf(AppShortcuts.commandBar)) key: _openCommandBar,
-      for (final key in keysOf(AppShortcuts.copy)) key: core.copySelection,
-      for (final key in keysOf(AppShortcuts.cut)) key: () => _selectionAction(core.cutSelection),
-      for (final key in keysOf(AppShortcuts.duplicate)) key: () => _selectionAction(core.cloneSelection),
-      for (final key in keysOf(AppShortcuts.paste)) key: () {
-        if (core.canPaste()) _paste();
+      cut: () {
+        if (!_imageUi.onKeyboardTarget((id) => _imageUi.copy(id, cut: true, toSystem: _intake.external))) {
+          _cutSelection();
+        }
       },
-      for (final (shortcut, scale) in [(AppShortcuts.nudge, 1.0), (AppShortcuts.nudgeFar, 10.0)])
-        for (final (i, key) in keysOf(shortcut).indexed)
-          key: () {
-            final step = AppShortcuts.stepFor(i) * scale;
-            _selectionAction(() => core.nudgeSelection(dx: step.dx, dy: step.dy));
-          },
-    };
+      duplicate: () {
+        if (!_imageUi.onKeyboardTarget(_imageUi.clone)) _selectionChanged(_controller.cloneSelection());
+      },
+      paste: () => unawaited(_paste()),
+      layer: (step) {
+        if ((_imageUi.keyboardTarget ?? _imageUi.selected) case final id?) _imageUi.reorder(id, step);
+      },
+      nudge: (step) {
+        if (!_imageUi.onKeyboardTarget((id) => _imageUi.layerKey.currentState?.step(id, move: step))) {
+          _selectionChanged(_controller.nudgeSelection(step.dx, step.dy));
+        }
+      },
+      resize: (step) {
+        if (!_imageUi.onKeyboardTarget((id) => _imageUi.layerKey.currentState?.step(id, resize: step))) {
+          _selectionChanged(_controller.resizeSelection(step));
+        }
+      },
+    ),
+  );
+
+  /// Escape closes the topmost thing open: the Layer menu, image actions or focus, the dock's
+  /// controls, then the inspector and the large minimap; else it clears the selection.
+  void _closeOrClear() {
+    if (_imageUi.layerMenu != null) {
+      _imageUi.dismissLayerMenu();
+    } else if (_imageUi.actionsFor case final id?) {
+      _imageUi.hideActions(id);
+    } else if (_imageUi.keyboardTarget != null) {
+      _imageUi.focus(null);
+      _screenFocus.requestFocus();
+    } else if (_tools.anyOpen) {
+      _tools.close();
+    } else if (_selectionHasEmbed && _controller.selectionCount > 0) {
+      setState(_controller.clearSelection);
+    } else if (_inspector != null) {
+      _closeInspector();
+    } else if (_minimapExpanded) {
+      setState(() => _minimapExpanded = false);
+    } else {
+      setState(_controller.clearSelection);
+    }
   }
 
   /// The dock and the open style controls; a press anywhere else closes the controls and still
@@ -2035,7 +1725,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   /// menu or dialog opened on top, such as the overlap dropdown's list, do not close them.
   Widget _styleRegion(Widget child) =>
       TapRegion(groupId: #drawingStyle, onTapOutside: (_) {
-        if (ModalRoute.of(context)?.isCurrent ?? true) _closeStyle();
+        if (ModalRoute.of(context)?.isCurrent ?? true) _tools.close();
       }, child: child);
 
   void _measureNativePalette() {
@@ -2047,107 +1737,38 @@ class _CanvasScreenState extends State<CanvasScreen>
             box.localToGlobal(box.size.bottomRight(Offset.zero)),
           )
         : null;
-    if (bounds == _nativePaletteBounds) return;
-    _nativePaletteBounds = bounds;
-    unawaited(_ink.setPaletteBounds(bounds));
+    _ink.followPalette(bounds);
   }
 
-  Rect? _rectInStack(GlobalKey key) {
-    final box = key.currentContext?.findRenderObject() as RenderBox?;
+  Rect? _rectInStack(BuildContext? context) {
+    final box = context?.findRenderObject() as RenderBox?;
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || stackBox == null || !box.hasSize || !stackBox.hasSize) return null;
     return box.localToGlobal(Offset.zero, ancestor: stackBox) & box.size;
   }
 
-  void _measureDockMoreAnchor() {
-    if (!mounted || !_dockMoreOpen) return;
-    final button = _rectInStack(_dockMoreAnchor);
-    final dock = _rectInStack(_dockKey);
-    if (button != _dockMoreAnchorRect || dock != _dockRect) {
-      setState(() {
-        _dockMoreAnchorRect = button;
-        _dockRect = dock;
-      });
-    }
-  }
-
   void _measureToolbar() {
     final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final top = box.localToGlobal(Offset(0, box.size.height)).dy;
-    if (top == _canvasTop) return;
-    _canvasTop = top;
-    _ink.setCanvasTop(top);
+    _ink.followCanvasTop(box.localToGlobal(Offset(0, box.size.height)).dy);
   }
 
-  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) {
-    final device = switch (event.kind) {
-      PointerDeviceKind.touch => InputDevice.touch,
-      PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => InputDevice.pen,
-      _ => InputDevice.mouse,
-    };
-    final id = _nextId++;
-    final middleButton = device == InputDevice.mouse && event.buttons & kMiddleMouseButton != 0;
-    _records.input(common: _records.metadata(
-      refreshHz: View.of(context).display.refreshRate, prediction: _activePrediction,
-      inkLayer: _ink.enabled),
-      id: id, inputType: switch (device) {
-        InputDevice.touch => 'finger', InputDevice.pen => 'pen',
-        InputDevice.mouse => 'mouse',
-      }, arrivalUs: arrivalUs, osEventUs: event.timeStamp.inMicroseconds,
-      phase: kind.name, pointer: event.pointer,
-      x: event.localPosition.dx, y: event.localPosition.dy);
-    _queue.add(InputSample(
-      id: id, kind: kind, pointer: event.pointer, device: device,
-      x: event.localPosition.dx, y: event.localPosition.dy,
-      pressure: penPressure(device, event.pressure, event.pressureMin, event.pressureMax),
-      timeUs: event.timeStamp.inMicroseconds,
-      middleButton: middleButton,
-      handPan: _handSelected && !middleButton,
-      scrollDy: event is PointerScrollEvent ? event.scrollDelta.dy : 0,
-    ));
-  }
-
-  void _inkTimings(List<ui.FrameTiming> timings) {
-    for (final timing in timings) {
-      final start = timing.timestampInMicroseconds(ui.FramePhase.buildStart);
-      final end = timing.timestampInMicroseconds(ui.FramePhase.buildFinish);
-      final finished = _finishedCutoffs.any((cutoff) => start <= cutoff && cutoff <= end);
-      _finishedCutoffs.removeWhere((cutoff) => start <= cutoff && cutoff <= end);
-      if (finished) _ink.clear();
-    }
-  }
-
-  void _consume(List<InputSample> samples) {
-    for (final sample in samples) {
-      _input.consume(sample);
-    }
-  }
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) => _feed.enqueue(event, kind, arrivalUs,
+      refreshHz: View.of(context).display.refreshRate, prediction: _prefs.prediction, hand: _handSelected);
 
   /// Ends any live gesture and applies the queued edits now, instead of at the next frame.
-  /// Drained input marks the autosave dirty, so a following flush persists it.
   void _drainQueue({bool keepPenContact = false}) {
-    _middleClick = null;
-    _middlePanPointer = null;
-    final samples = _queue.takeCutoff();
-    _consume(samples);
-    if (keepPenContact) {
-      _input.finishGesture();
-    } else {
-      _input.consume(InputSample(id: _nextId++, kind: InputKind.finish));
-    }
-    if (samples.isNotEmpty) _autosave?.edited();
+    _pointers.dropMiddle();
+    _feed.drain(keepPenContact: keepPenContact);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _previousTick = null;
-    if (state != AppLifecycleState.resumed) {
-      _ink.clear();
-      _finishedCutoffs.clear();
-      _firstStrokePointer = null;
+    final away = state != AppLifecycleState.resumed;
+    _feed.pause(away: away);
+    if (away) {
       _drainQueue();
-      unawaited(_autosave?.flush());
+      unawaited(_controller.flush());
     }
   }
 
@@ -2156,7 +1777,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   Future<void> _flushForQuit() async {
     _drainQueue();
     try {
-      await _autosave?.flush().timeout(_quitSaveTimeout);
+      await _controller.flush().timeout(_quitSaveTimeout);
     } catch (error, stack) {
       developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
     }
@@ -2169,125 +1790,77 @@ class _CanvasScreenState extends State<CanvasScreen>
     return ui.AppExitResponse.exit;
   }
 
-  Widget _quietLayer(Widget child) => ValueListenableBuilder<bool>(
-    valueListenable: _quiet,
+  Widget _quietLayer(Widget child, {double opacity = 0}) => ValueListenableBuilder<bool>(
+    valueListenable: _feed.quiet,
     builder: (context, quiet, child) => AnimatedOpacity(
-      opacity: quiet ? 0 : 1,
-      duration: Duration(milliseconds: quiet ? 120 : 200),
+      opacity: quiet ? opacity : 1,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : Duration(milliseconds: quiet ? 120 : 200),
       child: IgnorePointer(ignoring: quiet, child: child),
     ),
     child: child,
   );
 
-  void _trackQuiet(List<InputSample> samples, Map<int, String> gestures) {
-    for (final sample in samples) {
-      if (sample.kind == InputKind.down && gestures[sample.id] == 'draw' && _quietPointer == null) {
-        if (_settings.keepHeaderHidden) _backHidden = _settingsHidden = true;
-        _quietPointer = sample.pointer;
-        _quietTimer?.cancel();
-        _quietTimer = Timer(const Duration(milliseconds: 150), () {
-          if (mounted && _quietPointer != null) _quiet.value = true;
-        });
-      } else if ((sample.kind == InputKind.up || sample.kind == InputKind.cancel ||
-          sample.kind == InputKind.finish) && sample.pointer == _quietPointer) {
-        _endQuiet();
-      }
-    }
-  }
-
-  void _endQuiet() {
-    _quietTimer?.cancel();
-    _quietPointer = null;
-    _quiet.value = false;
-  }
-
   /// Drops queued input and the stroke in progress, as if every pointer had lifted.
   void _cancelInput() {
-    _middleClick = null;
-    _middlePanPointer = null;
-    _queue.takeCutoff();
-    _input.cancel();
-    _endQuiet();
+    _pointers.dropMiddle();
+    _feed.cancel();
   }
-
-  /// Extra pinch-out travel past the lowest zoom; at [_pinchExitTravelPx], letting go returns to the Desk.
-  double _exitOverscrollPx = 0;
-  static const _pinchExitTravelPx = 96.0;
 
   /// Bookmark names for the gauge's flags, refreshed when bookmarks change rather than every frame.
   late List<String> _bookmarkNames = _readBookmarkNames();
 
-  List<String> _readBookmarkNames() => [for (final b in core.bookmarks()) b.name];
+  List<String> _readBookmarkNames() => [for (final b in _rust.bookmarks()) b.name];
 
-  bool _pinchExitAllowedFor(core.ZoomGaugeOut gauge) =>
-      widget.onBack != null && !_lockZoom && !_infiniteZoom;
+  bool get _pinchExitAllowed => widget.onBack != null && !_lockZoom && !_infiniteZoom;
 
   void _trackPinchExit(double oldDistance, double newDistance) {
-    final gauge = core.zoomGauge();
-    if (!_pinchExitAllowedFor(gauge)) return;
-    final shrink = oldDistance - newDistance;
-    if (shrink > 0 && gauge.atMin) {
-      _exitOverscrollPx += shrink;
-    } else if (shrink < 0 && _exitOverscrollPx > 0) {
-      _exitOverscrollPx = math.max(0, _exitOverscrollPx + shrink);
-    }
+    if (_pinchExitAllowed) _pinchExit.track(oldDistance, newDistance, atMin: _rust.zoomGauge().atMin);
   }
 
   void _finishPinchExit(List<InputSample> samples) {
-    if (_exitOverscrollPx <= 0 || _input.touching) return;
-    if (!samples.any((s) => s.device == InputDevice.touch &&
-        (s.kind == InputKind.up || s.kind == InputKind.cancel))) {
-      return;
-    }
-    final leave = _exitOverscrollPx >= _pinchExitTravelPx;
-    _exitOverscrollPx = 0;
-    if (leave) {
-      _dismissHint('pinchExit');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_handleBack());
-      });
-    }
+    if (!_pinchExit.finish(samples, touching: _input.touching)) return;
+    _dismissHint('pinchExit');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_handleBack());
+    });
   }
-
-  /// A one-time hint shows until the user dismisses it or uses what it explains.
-  bool _hintOpen(String id) =>
-      (widget.onUpdateSettings != null || widget.onEnqueueSettings != null) &&
-      !_settings.seenHints.contains(id);
 
   void _dismissHint(String id) {
-    if (!_hintOpen(id)) return;
-    final next = _settings.copyWith(seenHints: {..._settings.seenHints, id});
-    setState(() => _settings = next);
-    unawaited(_persistSettings(next));
+    if (_prefs.dismissHint(id)) setState(() {});
   }
+
+  double get _brushCursorDiameter => isEraserTool(_tool) ? eraserCursorDiameterPx : _prefs.brushWidth;
 
   bool get _brushTool => !_handSelected && (_tool == core.Tool.draw || _tool == core.Tool.highlight);
 
   @override
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
-    _longPress?.cancel();
-    _quietTimer?.cancel();
-    _quiet.dispose();
-    _cursorPosition.dispose();
+    _hold.cancel();
+    _intake.cancel();
+    _announcer.dispose();
+    _toasts.dispose();
+    _pointers.dispose();
     _screenFocus.dispose();
+    _imageUi.dispose();
+    _tools.dispose();
     _bookmarkNameFocus.dispose();
-    if (_brushSaveTimer?.isActive ?? false) _saveBrushes();
+    _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_records.timings);
-    SchedulerBinding.instance.removeTimingsCallback(_inkTimings);
+    SchedulerBinding.instance.removeTimingsCallback(_feed.inkTimings);
     _ink.clear();
-    if (_nativePaletteBounds != null) unawaited(_ink.setPaletteBounds(null));
+    _ink.followPalette(null);
     _ink.dispose();
     _ticker.dispose();
     _drainQueue();
-    unawaited(_autosave?.flush());
-    _pictures.dispose();
-    _recording?.dispose();
-    for (final img in _assetImages.values) {
-      img.dispose();
-    }
-    _assetImages.clear();
+    unawaited(_controller.flush());
+    _presenter.dispose();
+    _images.dispose();
+    _feed.dispose();
+    _paperImages.dispose();
     super.dispose();
   }
 
@@ -2297,475 +1870,208 @@ class _CanvasScreenState extends State<CanvasScreen>
     final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _screenFocus, autofocus: true, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
-        final cutoffUs = _records.nowUs();
-        final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
-        final samples = _queue.takeCutoff();
-        if (samples.isNotEmpty) _autosave?.edited();
-        if (_ink.enabled && samples.any((sample) =>
-            sample.kind == InputKind.up || sample.kind == InputKind.cancel)) {
-          _finishedCutoffs.add(cutoffUs);
-        }
-        final refreshRate = View.of(context).display.refreshRate;
-        final intervalUs = refreshRate > 0
-            ? (Duration.microsecondsPerSecond / refreshRate).round()
-            : _tickIntervalUs;
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
-        final coreWatch = Stopwatch();
-        final drawWatch = Stopwatch();
-        if (_viewport != viewport) {
-          coreWatch.start();
-          final initial = core.frame(width: viewport.width, height: viewport.height,
-            frameIntervalUs: BigInt.from(intervalUs));
-          coreWatch.stop();
-          drawWatch.start();
-          _pictures.update(initial);
-          drawWatch.stop();
-          _viewport = viewport;
-        }
-        final inputWatch = Stopwatch()..start();
-        final gestures = <int, String>{};
-        for (final sample in samples) {
-          if (sample.kind != InputKind.finish) gestures[sample.id] = _input.gestureFor(sample);
-          _input.consume(sample);
-        }
-        inputWatch.stop();
-        _trackQuiet(samples, gestures);
-        _finishPinchExit(samples);
-        coreWatch.start();
-        final frame = core.frame(width: constraints.maxWidth, height: constraints.maxHeight,
-          frameIntervalUs: BigInt.from(intervalUs));
-        coreWatch.stop();
+        final refreshRate = View.of(context).display.refreshRate;
+        final taken = _feed.takeInput(viewport,
+            refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
+        _feed.alignTo(_stackKey, View.of(context).devicePixelRatio);
+        _finishPinchExit(taken.samples);
+        final phone = _imageUi.phone = viewport.width < 600;
+        final frame = _feed.core(() {
+          final frame = _rust.frame(viewport.width, viewport.height, taken.intervalUs);
+          final open = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
+          final keep = _imageUi.keptOnPhone(open);
+          if (keep == null) return frame;
+          _controller.keepOneFloatingOpen(keep, open.map((embed) => embed.id));
+          return _rust.frame(viewport.width, viewport.height, 0);
+        });
+        final minimized = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
         if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
         _activePageIndex = frame.activePageIndex;
         _pageCount = frame.pageCount;
-        _trackedLastBottomY = frame.lastPageBottomY;
-        core.PageFrameOut? lastPageFrame;
-        if (frame.spaceKind == core.SpaceKind.pages) {
-          for (final page in frame.pages) {
-            if (page.pageNumber == frame.pageCount && page.rectScreen.length >= 4) {
-              lastPageFrame = page;
-              break;
-            }
-          }
-          if (lastPageFrame != null) {
-            final centerX = (lastPageFrame.rectScreen[0] + lastPageFrame.rectScreen[2]) / 2.0;
-            if (centerX.isFinite) _trackedLastCenterX = centerX;
-          }
-        } else {
-          _trackedLastCenterX = null;
-        }
-        _ensureAssetsDecoded(frame);
-        drawWatch.start();
-        _pictures.viewport = viewport;
-        _pictures.assets = _assetImages;
-        _pictures.deskColor = BrandTokens.of(context).desk;
-        _pictures.update(frame);
-        _recording?.dispose();
-        final recorder = ui.PictureRecorder();
-        _pictures.paint(ui.Canvas(recorder), frame);
-        _recording = recorder.endRecording();
-        _lastFrame = frame;
-        drawWatch.stop();
-        for (final sample in samples) {
-          if (_firstStroke && sample.kind == InputKind.down &&
-              gestures[sample.id] == 'draw') {
-            _firstStroke = false;
-            _firstStrokePointer = sample.pointer;
-          }
-        }
-        final firstStroke = _firstStrokePointer != null;
-        if (samples.any((s) => s.pointer == _firstStrokePointer &&
-            (s.kind == InputKind.up || s.kind == InputKind.cancel)) ||
-            samples.any((s) => s.device == InputDevice.touch &&
-              gestures[s.id] == 'zoom')) { _firstStrokePointer = null; }
-        _records.frame(common: _records.metadata(
-          refreshHz: refreshRate, prediction: _activePrediction, inkLayer: _ink.enabled),
-          vsyncUs: vsyncUs, cutoffUs: cutoffUs, inputs: gestures,
-          inputUs: inputWatch.elapsedMicroseconds, coreUs: coreWatch.elapsedMicroseconds,
-          drawUs: drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
-          firstUse: firstStroke ? 'first_stroke' : null,
-          activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
+        _pagePull.track(frame);
+        _paperImages.need(frame);
+        _feed
+          ..present(frame, viewport, assets: _paperImages.images, deskColor: BrandTokens.of(context).desk)
+          ..record(frame, taken, refreshHz: refreshRate, prediction: _prefs.prediction);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _measureToolbar();
           _measureNativePalette();
-          _measureDockMoreAnchor();
+          if (mounted) _tools.remeasure(_measureDockMore());
         });
 
-        final pad = MediaQuery.paddingOf(context);
-        final topSafe = pad.top + 8;
-        final leftSafe = pad.left + 8;
-        final rightSafe = pad.right + 8;
-        final bottomSafe = pad.bottom + 8;
         final toolPosition = _effectiveToolPosition(viewport.width);
-        final topDockTop = topSafe + CanvasTopBar.actionSize +
-            (toolPosition == ToolPosition.top ? 8 : 14);
-        final zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
-
+        final layout = CanvasChromeLayout(
+          viewport: viewport,
+          padding: MediaQuery.paddingOf(context),
+          toolPosition: toolPosition,
+          gaugePosition: _gaugePosition(toolPosition),
+          rtl: Directionality.of(context) == TextDirection.rtl,
+          minimapVisible: _settings.minimapVisible,
+          minimapPosition: _settings.minimapCorner,
+          hasMinimized: minimized.isNotEmpty,
+          inspectorOpen: _inspector != null,
+        );
         final dock = _quietLayer(_styleRegion(CanvasDock(
           position: toolPosition,
           selectedTool: _tool,
-          handSelected: _handSelected || _middlePanPointer != null,
+          handSelected: _handSelected || _pointers.middlePan != null,
           onSelectHand: _selectHand,
           selectMode: _settings.selectMode,
           eraserMode: _settings.eraserMode,
-          canUndo: core.canUndo(),
-          canRedo: core.canRedo(),
+          canUndo: _controller.canUndo,
+          canRedo: _controller.canRedo,
           pen: (_settings.penColor, _settings.penWidth),
           highlighter: (_settings.highlighterColor, _settings.highlighterWidth),
-          onSelectTool: _selectTool,
-          onHoldTool: _openToolMenu,
-          onMoreOptions: _toggleDockMore,
-          moreOptionsOpen: _dockMoreOpen,
+          onSelectTool: _tools.select,
+          onHoldTool: _tools.hold,
+          onMoreOptions: () => _tools.toggleMore(_measureDockMore),
+          moreOptionsOpen: _tools.moreOpen,
           moreOptionsAnchorKey: _dockMoreAnchor,
           dockKey: _dockKey,
           onUndo: _undo,
           onRedo: _redo,
         )));
-        const dockReach = 64.0;
         final minimapAspect = CanvasMinimapOverlay.aspectForViewport(
           viewport.width,
           viewport.height,
           expanded: _minimapExpanded,
         );
-        core.MinimapSnapshot? minimapSnapshot;
-        if (_settings.minimapVisible) {
-          final key = (core.navigationRevision(), minimapAspect, viewport.width, viewport.height);
-          if (_minimapSnap == null || _minimapSnapKey != key) {
-            _minimapSnap = core.minimapSnapshot(aspect: minimapAspect);
-            _minimapSnapKey = key;
-          }
-          minimapSnapshot = _minimapSnap;
-        }
-        final gauge = core.zoomGauge();
-        final gaugePosition = _gaugePosition(toolPosition);
-        final gaugeOnLeft = gaugePosition == ZoomGaugePosition.left;
-        final rtl = Directionality.of(context) == TextDirection.rtl;
-        final minimapCorner = switch (_settings.minimapCorner) {
-          MinimapPosition.topLeft => Alignment.topLeft,
-          MinimapPosition.topRight => Alignment.topRight,
-          MinimapPosition.bottomLeft => Alignment.bottomLeft,
-          MinimapPosition.bottomRight || MinimapPosition.off => Alignment.bottomRight,
-        };
-        final minimapOnTop = minimapCorner.y < 0;
-        final minimapOnLeft = minimapCorner.x < 0;
-        final minimapTop = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
-        final minimapBottom = bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0);
-        final minimapInsets = EdgeInsets.fromLTRB(
-          leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-          minimapTop,
-          rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-          minimapBottom,
+        final minimapSnapshot = _settings.minimapVisible
+            ? _minimapSnapshots.take((_controller.navigationRevision, minimapAspect, viewport.width, viewport.height),
+                () => _rust.minimapSnapshot(minimapAspect))
+            : null;
+        final gauge = _rust.zoomGauge();
+        final selected = _controller.selectionCount;
+        if (selected == 0) _tools.restyleTool = null;
+        final popoverOpen = _tools.anyOpen;
+        final cursor = canvasCursorFor(
+          overlayOpen: _inspector != null || popoverOpen,
+          grabbing: _pointers.middlePan != null || (_handSelected && _pointers.handDragging),
+          hand: _handSelected,
+          selecting: _pointers.quickSelect != null || _tool == core.Tool.select,
+          selectMode: _settings.selectMode,
+          brush: _tool == core.Tool.draw || _tool == core.Tool.highlight || isEraserTool(_tool),
+          brushDiameter: _brushCursorDiameter * _uiScale,
+          scale: View.of(context).devicePixelRatio.round().clamp(1, 4),
         );
-        final mapSharesGaugeEdge = _settings.minimapVisible && minimapOnLeft == gaugeOnLeft;
-        final gaugeTopLimit = minimapTop + (mapSharesGaugeEdge && minimapOnTop
-            ? CanvasMinimapOverlay.compactSizeForWidth(viewport.width).height + 12 : 0);
-        final gaugeBottomLimit = viewport.height - minimapBottom -
-            (mapSharesGaugeEdge && !minimapOnTop ? 200 : 8);
-        final gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, gaugeBottomLimit - gaugeTopLimit)));
-        final gaugeTop = (gaugeTopLimit + gaugeBottomLimit - gaugeHeight) / 2;
-        final gaugeInset = gaugeOnLeft ? leftSafe : rightSafe;
-        final gaugeVisible = gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width;
-        final paletteInsets = EdgeInsets.fromLTRB(leftSafe, topSafe, rightSafe, bottomSafe);
-        final paletteField = Size(
-          math.max(0.0, viewport.width - paletteInsets.horizontal),
-          math.max(0.0, viewport.height - paletteInsets.vertical),
-        );
-        const pullIndicatorGap = 14.0;
-        const pullIndicatorSlotWidth = 220.0;
-        final pullSafeLeft = minimapInsets.left;
-        final pullSafeRight = viewport.width - minimapInsets.right;
-        final pullMaxWidth = math.max(0.0, pullSafeRight - pullSafeLeft);
-        final pullSlotWidth = math.min(pullIndicatorSlotWidth, pullMaxWidth);
-        final pullHalfSlot = pullSlotWidth / 2.0;
-        final pullFallbackCenterX = (pullSafeLeft + pullSafeRight) / 2.0;
-        final pullRawCenterX = lastPageFrame != null
-            ? (lastPageFrame.rectScreen[0] + lastPageFrame.rectScreen[2]) / 2.0
-            : (_trackedLastCenterX ?? pullFallbackCenterX);
-        final pullMinCenterX = math.min(pullFallbackCenterX, pullSafeLeft + pullHalfSlot);
-        final pullMaxCenterX = math.max(pullFallbackCenterX, pullSafeRight - pullHalfSlot);
-        final pullCenterX = (pullRawCenterX.isFinite ? pullRawCenterX : pullFallbackCenterX)
-            .clamp(pullMinCenterX, pullMaxCenterX);
-        final pullBottomY = frame.lastPageBottomY ?? _trackedLastBottomY;
-        final paletteInitialPosition = Offset(
-          (toolPosition == ToolPosition.left ? dockReach : 0) + math.min(64, paletteField.width * 0.055),
-          math.max(toolPosition == ToolPosition.top ? topDockTop + dockReach - topSafe : 72.0, paletteField.height * 0.24),
-        );
-        final selected = core.selectionCount();
-        if (selected == 0) _restyleTool = null;
-        final restyling = _restyleTool;
-        final highlighting = (restyling ?? _tool) == core.Tool.highlight;
-        final Widget popover = _selectModeOpen
-            ? SelectModePopover(mode: _settings.selectMode, onChanged: _setSelectMode)
-            : _eraserModeOpen
-            ? EraserModePopover(mode: _settings.eraserMode, onChanged: _setEraserMode)
-            : DrawingStylePopover(
-                key: ValueKey((highlighting, restyling != null)),
-                presets: highlighting ? _settings.highlighterPresets : _settings.penPresets,
-                color: restyling != null ? _selectionStyle.$1
-                    : highlighting ? _settings.highlighterColor : _settings.penColor,
-                width: restyling != null ? _selectionStyle.$2
-                    : highlighting ? _settings.highlighterWidth : _settings.penWidth,
-                onChanged: _setBrush,
-                onColor: restyling != null ? (color) => _restyle(color: color) : null,
-                onWidth: restyling != null ? (width) => _restyle(width: width) : null,
-                overlap: _settings.highlighterOverlap,
-                onOverlapChanged: _setOverlap,
-                smoothing: highlighting ? _settings.highlighterSmoothing : _settings.penSmoothing,
-                prediction: highlighting ? _settings.highlighterPrediction : _settings.penPrediction,
-                onSmoothingChanged: restyling != null ? null : _setSmoothing,
-                onPredictionChanged: restyling != null ? null : _setPrediction,
-                forSelection: restyling != null,
-                onAddColor: restyling != null || _brushPresets.colors.length >= BrushPresets.savedColorLimit
-                    ? null : _addColor,
-                onClose: restyling != null ? null : _closeStyle,
-                onMoveColor: restyling != null ? null : _moveColor,
-                onMoveSize: restyling != null ? null : _moveSize,
-                onAddSize: restyling != null || _brushPresets.sizes.length >= BrushPresets.savedSizeLimit
-                    ? null : _addSize,
-                adding: _addingColor,
-                onAdding: (adding) => setState(() => _addingColor = adding),
-              );
-        final popoverOpen = _styleOpen || _selectModeOpen || _eraserModeOpen || _dockMoreOpen || restyling != null;
-        final overlayOpen = _inspector != null || popoverOpen;
-        final cursorScale = View.of(context).devicePixelRatio.round().clamp(1, 4);
-        final brushCursorDiameter = _isEraser(_tool) ? eraserCursorDiameterPx : _brushWidth;
-        final CanvasCursorKind? customCursorKind;
-        final MouseCursor canvasCursor;
-        if (overlayOpen) {
-          customCursorKind = null;
-          canvasCursor = MouseCursor.defer;
-        } else if (_middlePanPointer != null || (_handSelected && _handDragging)) {
-          customCursorKind = null;
-          canvasCursor = SystemMouseCursors.grabbing;
-        } else if (_handSelected) {
-          customCursorKind = null;
-          canvasCursor = SystemMouseCursors.grab;
-        } else if (_quickSelectPointer != null || _tool == core.Tool.select) {
-          customCursorKind = _settings.selectMode == core.SelectMode.lasso
-              ? CanvasCursorKind.selectLasso
-              : CanvasCursorKind.selectRectangle;
-          canvasCursor = CanvasImageCursor.select(_settings.selectMode, scale: cursorScale);
-        } else if (_tool == core.Tool.draw || _tool == core.Tool.highlight || _isEraser(_tool)) {
-          customCursorKind = CanvasCursorKind.brush;
-          canvasCursor = CanvasImageCursor.brush(
-            diameter: brushCursorDiameter * _uiScale,
-            scale: cursorScale,
-          );
-        } else {
-          customCursorKind = null;
-          canvasCursor = MouseCursor.defer;
-        }
-        final (toolHintId, toolHintText, toolHintKey) = _tool == core.Tool.highlight
-            ? ('highlighterMenuHint', 'Press or press and hold to open the highlighter menu',
-                const ValueKey('highlighter-menu-hint'))
-            : ('penMenuHint', 'Press or press and hold to open the pen menu',
-                const ValueKey('pen-menu-hint'));
+        final toolHint = toolMenuHint(highlighter: _tool == core.Tool.highlight);
         final box = frame.selection?.bounds;
         _selectionBox = box != null && box.length == 4 ? ui.Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
+        _selectionHasEmbed = frame.selection?.hasEmbed ?? false;
+        _selectionHasInk = frame.selection?.hasInk ?? false;
         final selectionBox = _selectionBox;
         final dragging = frame.selection?.pivot.isNotEmpty ?? false;
-        Offset? barAt;
-        if (selectionBox != null && !dragging && !popoverOpen) {
-          const bar = SelectionActionBar.size;
-          final minX = leftSafe + 8 + (toolPosition == ToolPosition.left ? dockReach : 0);
-          final maxX = viewport.width - rightSafe - 8 - bar.width - (toolPosition == ToolPosition.right ? dockReach : 0);
-          final minY = topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0);
-          final maxY = viewport.height - bottomSafe - bar.height - (toolPosition == ToolPosition.bottom ? dockReach : 0);
-          final above = selectionBox.top - selectionRotateHandle - 16 - 8 - bar.height;
-          final y = above >= minY ? above : selectionBox.bottom + 16;
-          barAt = Offset((selectionBox.center.dx - bar.width / 2).clamp(minX, math.max(minX, maxX)),
-            y.clamp(minY, math.max(minY, maxY)));
-        }
+        final selectedEmbeds = [
+          for (final e in [...frame.pinnedEmbeds, for (final p in frame.pages) ...p.pinnedEmbeds])
+            if (e.selected) e,
+        ];
+        final oneImage = selected == 1 && selectedEmbeds.length == 1 ? selectedEmbeds.first : null;
+        final floatingArea = layout.floatingArea;
+        _imageUi.showFrame(frame.floatingEmbeds, area: floatingArea, withoutInspector: layout.areaWithoutInspector,
+            selected: oneImage?.id,
+            selectedRect: oneImage == null
+                ? null
+                : Rect.fromLTWH(oneImage.rect[0], oneImage.rect[1], oneImage.rect[2], oneImage.rect[3]));
+        final layerItem = _imageUi.layerMenuItem;
+        final layerMenu = _imageUi.layerMenu;
+        final bar = selectionBox != null && !dragging && !popoverOpen
+            ? layout.selectionBar(selectionBox, image: _selectionHasEmbed, oneImage: oneImage != null)
+            : null;
 
         return Stack(key: _stackKey, children: [
-          Positioned.fill(child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (event) {
-              _cursorPosition.value =
-                  event.kind == PointerDeviceKind.touch ? null : event.localPosition;
-              final settingsOpen = switch (_inspector) {
-                InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
-                _ => false,
-              };
-              if (settingsOpen && event.buttons & kPrimaryButton != 0) {
-                _closeInspector();
-                return;
-              }
-              _middleClick = _heldPointers.isEmpty &&
-                  event.kind == PointerDeviceKind.mouse &&
-                  event.buttons == kMiddleMouseButton
-                  ? (pointer: event.pointer, origin: event.position)
-                  : null;
-              final secondary = _isSecondaryButton(event);
-              if (_handSelected && (secondary || (event.kind != PointerDeviceKind.touch &&
-                  event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0))) {
-                return;
-              }
-              // A right press selects for one gesture while the Select tool is not in use. Other
-              // right presses are swallowed, so they can never start a stray stroke.
-              final quick = !_handSelected && secondary && _tool != core.Tool.select
-                && _quickSelectPointer == null && _heldPointers.isEmpty;
-              final swallowed = secondary && _tool != core.Tool.select && !quick;
-              if (quick) {
-                final previousTool = _tool;
-                _activateTool(core.Tool.select);
-                _quickSelectPointer = event.pointer;
-                _quickSelectTool = previousTool;
-              }
-              if (swallowed) return;
-              _heldPointers.add(event.pointer);
-              if (_handSelected && event.kind != PointerDeviceKind.touch && !_handDragging) {
-                setState(() => _handDragging = true);
-              }
-              final arrival = _records.nowUs();
-              _enqueue(event, InputKind.down, arrival);
-              _lastPointer = event.localPosition;
-              if (!quick) {
-                _startLongPress(event);
-              }
-            },
-            onPointerMove: (event) {
-              _cursorPosition.value =
-                  event.kind == PointerDeviceKind.touch ? null : event.localPosition;
-              final middleClick = _middleClick;
-              if (middleClick != null && middleClick.pointer == event.pointer) {
-                if (event.buttons == kMiddleMouseButton &&
-                    (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop) {
-                  _lastPointer = event.localPosition;
-                  return;
-                }
-                _middleClick = null;
-                if (!_lockPan &&
-                    event.buttons & kMiddleMouseButton != 0 &&
-                    _middlePanPointer != event.pointer) {
-                  setState(() => _middlePanPointer = event.pointer);
-                }
-              }
-              if (_middlePanPointer == event.pointer && event.buttons & kMiddleMouseButton == 0) {
-                setState(() => _middlePanPointer = null);
-              }
-              if (!_heldPointers.contains(event.pointer)) return;
-              final quick = event.pointer == _quickSelectPointer;
-              if (!_handSelected && !quick && _isSecondaryButton(event) && _tool != core.Tool.select) return;
-              final arrival = _records.nowUs();
-              _enqueue(event, InputKind.move, arrival);
-              _lastPointer = event.localPosition;
-              _trackLongPress(event);
-            },
-            onPointerHover: (event) => _lastPointer = event.localPosition,
-            onPointerUp: (event) {
-              final held = _heldPointers.remove(event.pointer);
-              final middleClick = _middleClick;
-              final selectHand = held &&
-                  middleClick != null &&
-                  middleClick.pointer == event.pointer &&
-                  event.buttons == 0 &&
-                  (event.position - middleClick.origin).distance <= kPrecisePointerHitSlop;
-              if (middleClick?.pointer == event.pointer) _middleClick = null;
-              final releaseMiddle = _middlePanPointer == event.pointer;
-              final releaseHand = _handDragging && _heldPointers.isEmpty;
-              if (releaseMiddle || releaseHand) {
-                setState(() {
-                  if (releaseMiddle) _middlePanPointer = null;
-                  if (releaseHand) _handDragging = false;
-                });
-              }
-              if (!held) return;
-              if (event.pointer == _quickSelectPointer) {
-                final arrival = _records.nowUs();
-                _enqueue(event, InputKind.up, arrival);
-                _finishQuickSelect();
-                return;
-              }
-              final arrival = _records.nowUs();
-              _enqueue(event, InputKind.up, arrival);
-              _trackLongPress(event);
-              if (selectHand) _selectHand();
-            },
-            onPointerCancel: (event) {
-              final held = _heldPointers.remove(event.pointer);
-              if (_middleClick?.pointer == event.pointer) _middleClick = null;
-              final releaseMiddle = _middlePanPointer == event.pointer;
-              final releaseHand = _handDragging && _heldPointers.isEmpty;
-              if (releaseMiddle || releaseHand) {
-                setState(() {
-                  if (releaseMiddle) _middlePanPointer = null;
-                  if (releaseHand) _handDragging = false;
-                });
-              }
-              if (!held) return;
-              if (event.pointer == _quickSelectPointer) {
-                final arrival = _records.nowUs();
-                _enqueue(event, InputKind.cancel, arrival);
-                _finishQuickSelect();
-                return;
-              }
-              final arrival = _records.nowUs();
-              _enqueue(event, InputKind.cancel, arrival);
-              _trackLongPress(event);
-            },
-            onPointerSignal: (event) {
+          Positioned.fill(child: CanvasPointerSurface(
+            pointers: _pointers,
+            cursor: cursor.cursor,
+            onDown: _pointerDown,
+            onMove: _pointerMove,
+            onRelease: _pointerRelease,
+            onSignal: (event) {
               final arrival = _records.nowUs();
               if (event is PointerScrollEvent) {
                 GestureBinding.instance.pointerSignalResolver.register(
                   event, (event) => _enqueue(event, InputKind.wheel, arrival));
               }
             },
-            child: MouseRegion(
-              cursor: canvasCursor,
-              onEnter: (event) {
-                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
-              },
-              onHover: (event) {
-                if (event.kind != PointerDeviceKind.touch) _cursorPosition.value = event.localPosition;
-              },
-              onExit: (_) => _cursorPosition.value = null,
-              child: RepaintBoundary(
-                child: CustomPaint(painter: CanvasPainter(frame, _pictures, recording: _recording)),
+            child: CustomPaint(painter: CanvasPainter(
+              frame, _presenter, recording: _feed.recording,
+              onGoToEmbed: _imageUi.goTo, textDirection: Directionality.of(context),
+            )),
+          )),
+          if (_intake.external)
+            Positioned.fill(
+              child: CanvasImageDropRegion(
+                area: popoverOpen || _intake.busy ? Rect.zero : floatingArea,
+                paletteBounds: () => _brushTool && _settings.floatingPaletteVisible
+                    ? _rectInStack(_paletteSurface.currentContext)
+                    : null,
+                onDrop: _intake.drop,
               ),
             ),
-          )),
-          if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0 && pullBottomY != null && pullBottomY.isFinite)
-            Positioned(
-              left: pullCenterX - pullHalfSlot,
-              width: pullSlotWidth,
-              top: math.max(minimapTop, pullBottomY + pullIndicatorGap),
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: PullToAddPageIndicator(
-                  overscrollPx: _pullOverscrollPx,
-                  reducedMotion: MediaQuery.disableAnimationsOf(context),
-                ),
-              ),
-            )
-          else if (_spaceKind == core.SpaceKind.pages && _pullOverscrollPx > 2.0)
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 12 : 16),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: PullToAddPageIndicator(
-                  overscrollPx: _pullOverscrollPx,
-                  reducedMotion: MediaQuery.disableAnimationsOf(context),
-                ),
-              ),
+          if (_spaceKind == core.SpaceKind.pages && _pagePull.overscrollPx > 2.0)
+            PagePullSlot(
+              layout: layout,
+              overscrollPx: _pagePull.overscrollPx,
+              lastPageBottomY: _pagePull.lastBottomY,
+              lastPageCenterX: _pagePull.centerX,
             ),
           Positioned.fill(
             child: BrushCursorOverlay(
               key: const ValueKey('brush-cursor-overlay'),
-              position: _cursorPosition,
-              kind: customCursorKind,
-              diameter: brushCursorDiameter,
-              visible: customCursorKind != null,
+              position: _pointers.position,
+              kind: cursor.kind,
+              diameter: _brushCursorDiameter,
+              visible: cursor.kind != null,
             ),
           ),
+          Positioned.fill(
+            child: FloatingLayer(
+              key: _imageUi.layerKey,
+              embeds: frame.floatingEmbeds,
+              area: floatingArea,
+              phone: phone,
+              images: _images,
+              pixelRatio: _feed.pixelRatio,
+              actionsFor: _imageUi.actionsFor,
+              focused: _imageUi.focused,
+              accepts: (event) => _input.acceptsOffCanvas(InputSample(
+                id: 0,
+                kind: InputKind.down,
+                pointer: event.pointer,
+                device: inputDeviceOf(event.kind),
+                timeUs: event.timeStamp.inMicroseconds,
+              )),
+              onMove: _imageUi.move,
+              onActions: _imageUi.showActions,
+              onFocus: _imageUi.focus,
+              onPin: _imageUi.pin,
+              onClone: _imageUi.clone,
+              onMinimize: (id) => _imageUi.setFloating(id, FloatingImageState.minimized),
+              onClose: (id) => _imageUi.setFloating(id, FloatingImageState.closed),
+              controls: (child, opacity) => _quietLayer(child, opacity: opacity),
+              paletteBounds: _brushTool && _settings.floatingPaletteVisible && _imageUi.actionsFor != null
+                  ? _rectInStack(_paletteSurface.currentContext)
+                  : null,
+              onLayer: _imageUi.toggleLayerMenu,
+            ),
+          ),
+          if (layout.showMinimized)
+            Positioned(
+              right: viewport.width - floatingArea.right,
+              bottom: viewport.height - layout.minimizedBottom,
+              child: _quietLayer(MinimizedButton(
+                items: minimized,
+                images: _images,
+                onRestore: (id) => _imageUi.setFloating(id, FloatingImageState.open),
+                onAllEmbeds: () => _openInspector(InspectorSection.embeds),
+              )),
+            ),
           Positioned(
-            top: topSafe,
-            left: leftSafe,
-            right: rightSafe,
+            top: layout.topSafe,
+            left: layout.leftSafe,
+            right: layout.rightSafe,
             child: _quietLayer(CanvasTopBar(
               cardKey: _toolbar,
               title: widget.title,
@@ -2778,99 +2084,48 @@ class _CanvasScreenState extends State<CanvasScreen>
               onMore: () => _openInspector(InspectorSection.view),
             )),
           ),
-          if (toolPosition == ToolPosition.left)
+          DockSlot(layout: layout, child: dock),
+          if (selectionBox != null && !dragging)
+            ...selectionHandleLabels(selectionBox, image: _selectionHasEmbed, selected: selected),
+          if (bar != null)
             Positioned(
-              left: leftSafe,
-              top: topDockTop,
-              bottom: bottomSafe,
-              child: Align(alignment: Alignment.topLeft, child: dock),
-            )
-          else if (toolPosition == ToolPosition.right)
-            Positioned(
-              right: rightSafe,
-              top: topDockTop,
-              bottom: bottomSafe,
-              child: Align(alignment: Alignment.topRight, child: dock),
-            )
-          else if (toolPosition == ToolPosition.top)
-            Positioned(
-              top: topDockTop,
-              left: leftSafe,
-              right: rightSafe,
-              child: Align(alignment: Alignment.topCenter, child: dock),
-            )
-          else
-            Positioned(
-              bottom: bottomSafe,
-              left: leftSafe,
-              right: rightSafe,
-              child: Align(alignment: Alignment.bottomCenter, child: dock),
-            ),
-          if (selectionBox != null && !dragging) ...[
-            for (final (at, label) in [
-              (selectionBox.topLeft, 'Resize from top left corner'),
-              (selectionBox.topRight, 'Resize from top right corner'),
-              (selectionBox.bottomRight, 'Resize from bottom right corner'),
-              (selectionBox.bottomLeft, 'Resize from bottom left corner'),
-              (selectionBox.center, 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
-              (selectionBox.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
-            ])
-              Positioned(
-                left: at.dx - 24,
-                top: at.dy - 24,
-                width: 48,
-                height: 48,
-                child: IgnorePointer(child: Semantics(container: true, label: label, child: const SizedBox.expand())),
-              ),
-          ],
-          if (barAt case final at?)
-            Positioned(
-              left: at.dx,
-              top: at.dy,
+              left: bar.at.dx,
+              top: bar.at.dy,
               child: SelectionActionBar(
                 count: selected,
-                onClone: () => _selectionAction(core.cloneSelection),
-                onCut: () => _selectionAction(core.cutSelection),
-                onCopy: core.copySelection,
-                onDelete: () => _selectionAction(core.deleteSelection),
+                twoRows: bar.twoRows,
+                onClone: _cloneSelection,
+                onCut: _cutSelection,
+                onCopy: _copySelection,
+                onDelete: _deleteSelection,
+                hasEmbed: _selectionHasEmbed,
+                onFloat: oneImage == null ? null : () => _imageUi.float(oneImage.id),
+                onLayer: oneImage == null
+                    ? null
+                    : () => _imageUi.toggleLayerMenu(oneImage.id, SelectionActionBar.layerButton.shift(bar.at)),
               ),
             ),
-          Positioned(
-            top: zoomTop,
-            left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-            right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_lockZoom || _lockPan)
-                    ViewLockPill(
-                      lockZoom: _lockZoom,
-                      lockPan: _lockPan,
-                      onUnlock: _unlockView,
-                    ),
-                ],
-              ),
-            ),
+          ViewLockSlot(
+            layout: layout,
+            child: _lockZoom || _lockPan
+                ? ViewLockPill(lockZoom: _lockZoom, lockPan: _lockPan, onUnlock: _unlockView)
+                : null,
           ),
-          if (gaugeVisible) Positioned(
-            top: gaugeTop,
-            left: gaugeOnLeft ? gaugeInset : null,
-            right: gaugeOnLeft ? null : gaugeInset,
+          if (layout.gaugeVisible) GaugeSlot(
+            layout: layout,
             child: _quietLayer(DepthGauge(
-              height: gaugeHeight,
-              readout: core.zoomReadout(),
+              height: layout.gaugeHeight,
+              readout: _rust.zoomReadout(),
               gauge: gauge,
               bookmarkNames: _bookmarkNames,
               pageCount: _spaceKind == core.SpaceKind.pages && _pageCount > 0 ? _pageCount : null,
               activePage: _activePageIndex,
-              canViewBack: core.canViewBack(),
+              canViewBack: _controller.canViewBack,
               minimapOpen: _settings.minimapVisible,
               zoomLocked: _lockZoom,
-              labelsOnLeft: !gaugeOnLeft,
+              labelsOnLeft: !layout.gaugeOnLeft,
               onJumpBookmark: _jumpBookmark,
-              onPage: (page) => _runNavigation(() => core.jumpToPage(index: page, fitMode: 0)),
+              onPage: (page) => _runNavigation(() => _controller.jumpToPage(page)),
               onPageMarker: _openPagesPanel,
               onAddBookmark: _addBookmark,
               onToggleMinimap: () => _setMinimapVisible(!_settings.minimapVisible),
@@ -2887,11 +2142,11 @@ class _CanvasScreenState extends State<CanvasScreen>
               },
             )),
           ),
-          if (_exitOverscrollPx > 2.0)
+          if (_pinchExit.overscrollPx > 2.0)
             Positioned.fill(
               child: Center(
                 child: PullToAddPageIndicator(
-                  overscrollPx: _exitOverscrollPx * PullToAddPageIndicator.triggerThresholdPx / _pinchExitTravelPx,
+                  overscrollPx: _pinchExit.indicatorPx,
                   reducedMotion: MediaQuery.disableAnimationsOf(context),
                   pullLabel: 'Keep pinching to return to the Desk',
                   readyLabel: 'Let go to return to the Desk',
@@ -2901,25 +2156,18 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
-          if (_hintOpen('pinchExit') && _pinchExitAllowedFor(gauge) && gauge.atMin && _exitOverscrollPx <= 2.0)
-            Positioned(
-              top: topDockTop + 8,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: _quietLayer(OneTimeHint(
-                  key: const ValueKey('pinch-exit-hint'),
-                  text: 'Pinch out to go back to the Desk',
-                  onDismiss: () => _dismissHint('pinchExit'),
-                )),
-              ),
-            ),
+          if (_prefs.hintOpen('pinchExit') && _pinchExitAllowed && gauge.atMin && _pinchExit.overscrollPx <= 2.0)
+            HintSlot(layout: layout, child: _quietLayer(OneTimeHint(
+              key: const ValueKey('pinch-exit-hint'),
+              text: 'Pinch out to go back to the Desk',
+              onDismiss: () => _dismissHint('pinchExit'),
+            ))),
           if (minimapSnapshot case final snap?)
             CanvasMinimapOverlay(
               viewportWidth: viewport.width,
               viewportHeight: viewport.height,
-              corner: minimapCorner,
-              insets: minimapInsets,
+              corner: layout.minimapCorner,
+              insets: layout.minimapInsets,
               snapshot: snap,
               infinitePaperColor: frame.infinitePaper?.paperColor,
               highlighterOverlap: _settings.highlighterOverlap,
@@ -2928,7 +2176,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpNormalized: _jumpMinimapNormalized,
               onEndNavigation: _endMinimap,
               onExpand: () {
-                _closeStyle();
+                _tools.close();
                 setState(() => _minimapExpanded = true);
               },
               onCollapse: () => setState(() => _minimapExpanded = false),
@@ -2938,110 +2186,83 @@ class _CanvasScreenState extends State<CanvasScreen>
             ),
           Positioned(
             key: const ValueKey('floating-palette-slot'),
-            left: paletteInsets.left,
-            top: paletteInsets.top,
-            width: paletteField.width,
-            height: paletteField.height,
+            left: layout.paletteInsets.left,
+            top: layout.paletteInsets.top,
+            width: layout.paletteField.width,
+            height: layout.paletteField.height,
             child: Stack(children: [
               FloatingPalette(
-                field: paletteField,
-                initialPosition: paletteInitialPosition,
+                field: layout.paletteField,
+                initialPosition: layout.paletteInitialPosition,
                 surfaceKey: _paletteSurface,
                 visible: _brushTool && _settings.floatingPaletteVisible,
-                presets: _brushPresets,
-                color: _brushColor,
-                width: _brushWidth,
-                onChanged: _setBrush,
+                presets: _prefs.brushPresets,
+                color: _prefs.brushColor,
+                width: _prefs.brushWidth,
+                onChanged: _tools.setBrush,
               ),
             ]),
           ),
           // Above the minimap: on small screens the open controls reach down over it.
-          if (_dockMoreOpen)
-            Positioned.fill(
-              child: CustomSingleChildLayout(
-                delegate: _DockMoreMenuLayout(
-                  button: _dockMoreAnchorRect,
-                  dock: _dockRect,
-                  position: toolPosition,
-                  safePadding: EdgeInsets.fromLTRB(leftSafe, topSafe, rightSafe, bottomSafe),
-                  textDirection: Directionality.of(context),
-                ),
-                child: _styleRegion(DockMoreOptionsPopover(
-                  floatingPaletteVisible: _settings.floatingPaletteVisible,
-                  onFloatingPaletteChanged: (visible) => unawaited(_setFloatingPaletteVisible(visible)),
-                )),
-              ),
+          if (_tools.moreOpen)
+            DockMoreSlot(
+              layout: layout,
+              button: _tools.moreButton,
+              dock: _tools.dock,
+              child: _styleRegion(DockMoreOptionsPopover(
+                onAddImage: () => unawaited(_addImages()),
+                onEmbeds: () => _openInspector(InspectorSection.embeds),
+                floatingPaletteVisible: _settings.floatingPaletteVisible,
+                onFloatingPaletteChanged: (visible) => unawaited(_setFloatingPaletteVisible(visible)),
+              )),
             )
           else if (popoverOpen)
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-              top: topDockTop + (toolPosition == ToolPosition.top ? dockReach : 0),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach : 0),
-              child: Align(
-                alignment: switch (toolPosition) {
-                  ToolPosition.left => Alignment.topLeft,
-                  ToolPosition.right => Alignment.topRight,
-                  ToolPosition.top => Alignment.topCenter,
-                  ToolPosition.bottom => Alignment.bottomCenter,
-                },
-                child: _styleRegion(popover),
-              ),
-            ),
-          if (_brushTool && !popoverOpen && _hintOpen(toolHintId))
-            Positioned(
-              left: leftSafe + (toolPosition == ToolPosition.left ? dockReach + 8 : 8),
-              right: rightSafe + (toolPosition == ToolPosition.right ? dockReach + 8 : 8),
-              bottom: bottomSafe + (toolPosition == ToolPosition.bottom ? dockReach + 18 : 16),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: _quietLayer(OneTimeHint(
-                  key: toolHintKey,
-                  text: toolHintText,
-                  onDismiss: () => _dismissHint(toolHintId),
-                )),
-              ),
-            ),
+            ToolControlsSlot(layout: layout, child: _styleRegion(ToolControlsPopover(controls: _tools, tool: _tool))),
+          if (_brushTool && !popoverOpen && _prefs.hintOpen(toolHint.id))
+            HintSlot.bottom(layout: layout, child: _quietLayer(OneTimeHint(
+              key: toolHint.key,
+              text: toolHint.text,
+              onDismiss: () => _dismissHint(toolHint.id),
+            ))),
           if (_inspector case final section?)
             Positioned(
               top: 0,
               bottom: 0,
-              right: rtl && viewport.width >= 720 ? null : 0,
-              left: !rtl && viewport.width >= 720 ? null : 0,
+              right: layout.rtl && layout.wide ? null : 0,
+              left: !layout.rtl && layout.wide ? null : 0,
               child: DefaultTextEditingShortcuts(
                 child: Inspector(
                   section: section,
                   isPages: _spaceKind == core.SpaceKind.pages,
-                  wide: viewport.width >= 720,
+                  wide: layout.wide,
                   onSection: (next) => setState(() => _inspector = next),
                   onClose: _closeInspector,
                   builder: (s) => _inspectorBody(s, toolPosition),
                 ),
               ),
             ),
-          if (_toast case final toast?)
-            PositionedDirectional(
-              top: toolPosition == ToolPosition.top
-                  ? zoomTop
-                  : topSafe + CanvasTopBar.actionSize + 8,
-              start: rtl
-                  ? rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0)
-                  : leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0),
-              end: rtl
-                  ? leftSafe + (toolPosition == ToolPosition.left ? dockReach : 0)
-                  : rightSafe + (toolPosition == ToolPosition.right ? dockReach : 0),
-              child: Align(
-                alignment: AlignmentDirectional.topStart,
-                child: CanvasToast(
-                  key: const ValueKey('canvas-toast'),
-                  token: toast.id,
-                  message: toast.message,
-                  actionLabel: toast.actionLabel,
-                  onAction: toast.onAction,
-                  onDismiss: () => setState(() => _toast = null),
-                ),
+          if (layerMenu != null && layerItem != null)
+            LayerMenuSlot(
+              anchor: layerMenu.anchor,
+              focus: _imageUi.layerMenuFocus,
+              onDismiss: _imageUi.dismissLayerMenu,
+              child: LayerMenu(
+                key: const ValueKey('layer-menu'),
+                name: layerItem.name,
+                index: layerItem.layerIndex,
+                count: layerItem.layerCount,
+                note: _imageUi.layerNote(layerItem, pages: _spaceKind == core.SpaceKind.pages),
+                keys: {
+                  core.LayerStep.top: _keyText(AppShortcuts.layerTop),
+                  core.LayerStep.up: _keyText(AppShortcuts.layerUp),
+                  core.LayerStep.down: _keyText(AppShortcuts.layerDown),
+                  core.LayerStep.bottom: _keyText(AppShortcuts.layerBottom),
+                },
+                onStep: (step) => _imageUi.reorder(layerItem.id, step.app),
               ),
             ),
+          if (_announcer.text.isNotEmpty) LiveRegion(text: _announcer.text),
+          if (_toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
         ]);
       }),
     )));
@@ -3058,112 +2279,47 @@ class _CanvasScreenState extends State<CanvasScreen>
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._ink, {this.onZoom, this.onPan});
+  _CanvasInputSink(this._controller, this._ink, {required this.pixelRatio, this.onZoom, this.onPan});
 
+  final CanvasController _controller;
   final InkLayer _ink;
+  final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy)? onPan;
+  final _steps = DevicePixelPan();
 
   @override
   void cancel() {
-    core.cancelStroke();
+    _controller.cancelStroke();
     _ink.clear();
   }
 
   @override
-  void down(InputSample sample) => core.pointerDown(
-    id: BigInt.from(sample.pointer), x: sample.x, y: sample.y,
-    pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
+  void down(InputSample sample) => _controller.pointerDown(_point(sample));
 
   @override
-  void move(InputSample sample) => core.pointerMove(
-    id: BigInt.from(sample.pointer), x: sample.x, y: sample.y,
-    pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
+  void move(InputSample sample) => _controller.pointerMove(_point(sample));
 
   @override
-  void up(InputSample sample) => core.pointerUp(
-    id: BigInt.from(sample.pointer), tUs: BigInt.from(sample.timeUs));
+  void up(InputSample sample) => _controller.pointerUp(sample.pointer, sample.timeUs);
 
   @override
-  void finish() => core.finishStroke();
+  void finish() => _controller.finishStroke();
 
   @override
   void pan(double dx, double dy) {
-    core.pan(dx: dx, dy: dy);
+    final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
+    if (x != 0 || y != 0) _controller.pan(x, y);
+    _steps.moved(_controller.navigationRevision);
     onPan?.call(dx, dy);
   }
 
   @override
   void zoom(double x, double y, double factor) {
-    core.zoomAt(x: x, y: y, factor: factor);
+    _controller.zoomAt(x, y, factor);
     onZoom?.call();
   }
+
+  static PointerSample _point(InputSample sample) =>
+      PointerSample(pointer: sample.pointer, x: sample.x, y: sample.y, pressure: sample.pressure, timeUs: sample.timeUs);
 }
-
-
-class _DockMoreMenuLayout extends SingleChildLayoutDelegate {
-  const _DockMoreMenuLayout({
-    required this.button,
-    required this.dock,
-    required this.position,
-    required this.safePadding,
-    required this.textDirection,
-  });
-
-  final Rect? button;
-  final Rect? dock;
-  final ToolPosition position;
-  final EdgeInsets safePadding;
-  final TextDirection textDirection;
-
-  static const double _gap = 8.0;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.loose(
-    Size(
-      math.max(0.0, constraints.maxWidth - safePadding.horizontal),
-      math.max(0.0, constraints.maxHeight - safePadding.vertical),
-    ),
-  );
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final minX = safePadding.left;
-    final maxX = math.max(minX, size.width - safePadding.right - childSize.width);
-    final minY = safePadding.top;
-    final maxY = math.max(minY, size.height - safePadding.bottom - childSize.height);
-    final rtl = textDirection == TextDirection.rtl;
-    final button = this.button;
-    final dock = this.dock;
-    if (button == null || dock == null) {
-      return switch (position) {
-        ToolPosition.top => Offset(rtl ? minX : maxX, minY),
-        ToolPosition.bottom => Offset(rtl ? minX : maxX, maxY),
-        ToolPosition.left => Offset(minX, minY),
-        ToolPosition.right => Offset(maxX, minY),
-      };
-    }
-
-    final (double x, double y) = switch (position) {
-      ToolPosition.top => (rtl ? button.left : button.right - childSize.width, dock.bottom + _gap),
-      ToolPosition.bottom => (rtl ? button.left : button.right - childSize.width, dock.top - _gap - childSize.height),
-      ToolPosition.left => dock.bottom + _gap + childSize.height <= size.height - safePadding.bottom
-          ? (dock.left, dock.bottom + _gap)
-          : (dock.right + _gap, button.bottom - childSize.height),
-      ToolPosition.right => dock.bottom + _gap + childSize.height <= size.height - safePadding.bottom
-          ? (dock.right - childSize.width, dock.bottom + _gap)
-          : (dock.left - _gap - childSize.width, button.bottom - childSize.height),
-    };
-    return Offset(x.clamp(minX, maxX), y.clamp(minY, maxY));
-  }
-
-  @override
-  bool shouldRelayout(_DockMoreMenuLayout oldDelegate) =>
-      button != oldDelegate.button ||
-      dock != oldDelegate.dock ||
-      position != oldDelegate.position ||
-      safePadding != oldDelegate.safePadding ||
-      textDirection != oldDelegate.textDirection;
-}
-
-List<double>? _xy(core.ScreenPoint? point) => point == null ? null : [point.x, point.y];

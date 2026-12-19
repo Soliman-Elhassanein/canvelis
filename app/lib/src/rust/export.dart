@@ -12,6 +12,53 @@ import 'stroke.dart';
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ExportSnapshotHandle>>
 abstract class ExportSnapshotHandle implements RustOpaqueInterface {}
 
+class ExportEmbed {
+  final int assetId;
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final int? sheet;
+  final bool overflow;
+  final bool damaged;
+
+  const ExportEmbed({
+    required this.assetId,
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    this.sheet,
+    required this.overflow,
+    required this.damaged,
+  });
+
+  @override
+  int get hashCode =>
+      assetId.hashCode ^
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      sheet.hashCode ^
+      overflow.hashCode ^
+      damaged.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportEmbed &&
+          runtimeType == other.runtimeType &&
+          assetId == other.assetId &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          sheet == other.sheet &&
+          overflow == other.overflow &&
+          damaged == other.damaged;
+}
+
 enum ExportFormat { png, pdf, svg, canvelis }
 
 class ExportGeometry {
@@ -123,6 +170,7 @@ class ExportPage {
   final int? desk;
   final ExportInfinitePaper? infinitePaper;
   final List<ExportSheet> sheets;
+  final List<ExportEmbed> embeds;
 
   /// Triangles in export units from the page's top left.
   final Mesh mesh;
@@ -136,6 +184,7 @@ class ExportPage {
     this.desk,
     this.infinitePaper,
     required this.sheets,
+    required this.embeds,
     required this.mesh,
     required this.strokes,
   });
@@ -149,6 +198,7 @@ class ExportPage {
       desk.hashCode ^
       infinitePaper.hashCode ^
       sheets.hashCode ^
+      embeds.hashCode ^
       mesh.hashCode ^
       strokes.hashCode;
 
@@ -164,6 +214,7 @@ class ExportPage {
           desk == other.desk &&
           infinitePaper == other.infinitePaper &&
           sheets == other.sheets &&
+          embeds == other.embeds &&
           mesh == other.mesh &&
           strokes == other.strokes;
 }
@@ -286,8 +337,10 @@ class ExportStroke {
 class ExportSurvey {
   final bool hasInk;
 
-  /// Strokes in the range too thin for other apps, left out of PDF and SVG files.
+  /// Items in the range too small for other apps to draw.
   final int deepInkCount;
+  final bool hasDeepEmbed;
+  final int floatingLeftOut;
   final int pngWidth;
   final int pngHeight;
 
@@ -297,6 +350,8 @@ class ExportSurvey {
   const ExportSurvey({
     required this.hasInk,
     required this.deepInkCount,
+    required this.hasDeepEmbed,
+    required this.floatingLeftOut,
     required this.pngWidth,
     required this.pngHeight,
     required this.pngLimited,
@@ -306,6 +361,8 @@ class ExportSurvey {
   int get hashCode =>
       hasInk.hashCode ^
       deepInkCount.hashCode ^
+      hasDeepEmbed.hashCode ^
+      floatingLeftOut.hashCode ^
       pngWidth.hashCode ^
       pngHeight.hashCode ^
       pngLimited.hashCode;
@@ -317,6 +374,8 @@ class ExportSurvey {
           runtimeType == other.runtimeType &&
           hasInk == other.hasInk &&
           deepInkCount == other.deepInkCount &&
+          hasDeepEmbed == other.hasDeepEmbed &&
+          floatingLeftOut == other.floatingLeftOut &&
           pngWidth == other.pngWidth &&
           pngHeight == other.pngHeight &&
           pngLimited == other.pngLimited;

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:canvelis/export/svg_writer.dart';
@@ -74,6 +75,7 @@ ExportPage _page({
   int? desk,
   ExportInfinitePaper? infinite,
   List<ExportSheet> sheets = const [],
+  List<ExportEmbed> embeds = const [],
   Mesh? mesh,
   List<ExportStroke> strokes = const [],
 }) => ExportPage(
@@ -84,11 +86,32 @@ ExportPage _page({
   desk: desk,
   infinitePaper: infinite,
   sheets: sheets,
+  embeds: embeds,
   mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
   strokes: strokes,
 );
 
 void main() {
+  test('pinned SVG image keeps its data URI and size inside the sheet clip', () {
+    final png = File('test/fixtures/embeds/clean/transparent.png').readAsBytesSync();
+    final svg = utf8.decode(writeSvg(ExportGeometry(
+      pages: [
+        _page(width: 100, height: 100, sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
+          embeds: const [ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35,
+            sheet: 0, overflow: true, damaged: false)]),
+      ],
+      droppedDeepInk: 0,
+      unitPerPx: 1,
+      stackWidth: 100,
+      stackHeight: 100,
+      images: [ExportImage(assetId: 1, jpeg: false, widthPx: 64, heightPx: 48, bytes: png)],
+    ), overlap: HighlighterOverlap.blend));
+    expect('data:image/png;base64,${base64Encode(png)}'.allMatches(svg), hasLength(1));
+    expect(svg, contains('<use href="#embed-1" transform="matrix(20 0 0 15 5 20)"'));
+    expect(svg, contains('<g opacity="0.32">'));
+    expect(svg, contains('<rect x="10" y="20" width="15" height="15"/>'));
+  });
+
   test('empty geometry returns a zero-sized valid SVG root', () {
     final svg = utf8.decode(writeSvg(
       const ExportGeometry(pages: [], droppedDeepInk: 0, unitPerPx: 1, stackWidth: 0, stackHeight: 0, images: []),

@@ -1,0 +1,233 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:canvelis/embeds/add_images.dart';
+import 'package:canvelis/embeds/embed_clipboard.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:super_clipboard/super_clipboard.dart';
+import 'package:super_native_extensions/raw_clipboard.dart'
+    show DataRepresentationSimple;
+
+class _Progress extends Fake implements ReadProgress {}
+
+class _ImageFile extends Fake implements DataReaderFile {
+  _ImageFile(this.bytes, {this.fileSize});
+
+  final Uint8List bytes;
+  bool streamed = false;
+
+  @override
+  final int? fileSize;
+
+  @override
+  Stream<Uint8List> getStream() async* {
+    streamed = true;
+    yield bytes;
+  }
+}
+
+class _ClipboardItem extends Fake implements ClipboardDataReader {
+  _ClipboardItem({this.token, this.image});
+
+  final Uint8List? token;
+  final _ImageFile? image;
+
+  @override
+  bool canProvide(DataFormat format) =>
+      (format == Formats.png && image != null) ||
+      (format is CustomValueFormat<Uint8List> && token != null);
+
+  @override
+  Future<T?> readValue<T extends Object>(ValueFormat<T> format) async =>
+      token is T && canProvide(format) ? token as T : null;
+
+  @override
+  ReadProgress? getFile(
+    FileFormat? format,
+    AsyncValueChanged<DataReaderFile> onFile, {
+    ValueChanged<Object>? onError,
+    bool allowVirtualFiles = true,
+    bool synthesizeFilesFromURIs = true,
+  }) {
+    expect(allowVirtualFiles, isFalse);
+    expect(synthesizeFilesFromURIs, isFalse);
+    final file = image;
+    if (file == null || format != Formats.png) return null;
+    scheduleMicrotask(() => onFile(file));
+    return _Progress();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  });
+
+  test('menu discovery only asks which formats the owner offers', () async {
+    final file = _ImageFile(Uint8List.fromList([1]));
+    var probes = 0;
+    var payloadReads = 0;
+    final clipboard = EmbedClipboard(
+      findFormats: () async {
+        probes++;
+        return ['image/png'];
+      },
+      read: () async {
+        payloadReads++;
+        return ClipboardReader([_ClipboardItem(image: file)]);
+      },
+      write: (_) async {},
+    );
+
+    expect(await clipboard.canPaste(internal: false), isTrue);
+    expect(probes, 1);
+    expect(payloadReads, 0);
+    expect(file.streamed, isFalse);
+
+    final images = await clipboard.readPaste(internal: false);
+    expect(images!.single, isA<ImageBytes>());
+    expect(payloadReads, 1);
+    expect(file.streamed, isTrue);
+  });
+
+  test('a rejected clipboard write does not block the next copy', () async {
+    var attempts = 0;
+    final clipboard = EmbedClipboard(
+      findFormats: () async => [],
+      read: () async => null,
+      write: (_) async {
+        if (++attempts == 1) throw PlatformException(code: 'unavailable');
+      },
+    );
+
+    await clipboard.copied();
+    expect(await clipboard.readPaste(internal: true), isNull);
+    await clipboard.copied();
+    expect(attempts, 2);
+  });
+
+  test('Copy writes only a random token and the latest copy wins', () async {
+    Uint8List? token;
+    final previousImage = _ImageFile(Uint8List.fromList([1]));
+    final laterImage = _ImageFile(Uint8List.fromList([2]));
+    ClipboardReader current = ClipboardReader([
+      _ClipboardItem(image: previousImage),
+    ]);
+    final clipboard = EmbedClipboard(
+      findFormats: () async => [],
+      read: () async => current,
+      write: (items) async {
+        final data = await items.single.data.single;
+        final representation = data.representations.single;
+        expect(
+          representation.format,
+          'application/x-private;appId=com.canvelis.clipboard-token',
+        );
+        final next =
+            (representation as DataRepresentationSimple).data as Uint8List;
+        expect(next, hasLength(16));
+        if (token != null) expect(next, isNot(orderedEquals(token!)));
+        token = next;
+        current = ClipboardReader([_ClipboardItem(token: token)]);
+      },
+    );
+
+    await clipboard.copied();
+    expect(await clipboard.readPaste(internal: true), isNull);
+    expect(previousImage.streamed, isFalse);
+    await clipboard.copied();
+
+    current = ClipboardReader([_ClipboardItem(image: laterImage)]);
+    final images = await clipboard.readPaste(internal: true);
+    expect((images!.single as ImageBytes).bytes, [2]);
+  });
+
+  test(
+    'empty data falls back and oversize data stops before streaming',
+    () async {
+      var file = _ImageFile(Uint8List(0));
+      final clipboard = EmbedClipboard(
+        findFormats: () async => ['image/png'],
+        read: () async => ClipboardReader([_ClipboardItem(image: file)]),
+        write: (_) async {},
+      );
+
+      expect(await clipboard.readPaste(internal: true), isNull);
+      file = _ImageFile(Uint8List(0), fileSize: (50 << 20) + 1);
+      final images = await clipboard.readPaste(internal: true);
+      expect(
+        (images!.single as RejectedImage).reason,
+        core.SkipReason.tooLarge,
+      );
+      expect(file.streamed, isFalse);
+    },
+  );
+
+  test(
+    'pasted PNG bytes use the shared sanitizer and add at the given point',
+    () async {
+      await RustLib.init();
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      core.FrameOut frame() =>
+          core.frame(width: 1100, height: 800, frameIntervalUs: BigInt.zero);
+      frame();
+      final original = await File(
+        'test/fixtures/embeds/intake/device.png',
+      ).readAsBytes();
+      expect(latin1.decode(original), contains('CNVL'));
+      final file = _ImageFile(original);
+      final clipboard = EmbedClipboard(
+        findFormats: () async => ['image/png'],
+        read: () async => ClipboardReader([_ClipboardItem(image: file)]),
+        write: (_) async {},
+      );
+      await AddImages(at: (300, 400)).runTransfer(
+        () async => await clipboard.readPaste(internal: false) ?? [],
+      );
+
+      final rect = frame().pinnedEmbeds.single.rect;
+      expect(rect[0] + rect[2] / 2, closeTo(300, .01));
+      expect(rect[1] + rect[3] / 2, closeTo(400, .01));
+      final stored = core.imageAssetBytes(
+        assetId: core.listEmbeds().single.assetId,
+      );
+      expect(latin1.decode(stored!), isNot(contains('CNVL')));
+      core.undo();
+      expect(core.listEmbeds(), isEmpty);
+    },
+  );
+
+  test('unsupported platforms do not call the native bridge', () async {
+    const channel = MethodChannel('canvelis/clipboard');
+    var calls = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      calls++;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    for (final platform in [
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      expect(await EmbedClipboard.systemAvailable(), isFalse);
+    }
+    expect(calls, 0);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    expect(await EmbedClipboard.systemAvailable(), isTrue);
+    expect(calls, 1);
+  });
+}

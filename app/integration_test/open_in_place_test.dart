@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:canvelis/canvas.dart';
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/canvas_file.dart';

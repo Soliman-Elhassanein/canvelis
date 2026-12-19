@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas.dart' show highlighterInk;
-import 'package:canvelis/local_store.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show highlighterInk;
+import 'package:canvelis/embeds/add_images.dart';
+import 'package:canvelis/canvas/adapters/local_store.dart';
+import 'package:canvelis/screens/image_import.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -37,6 +39,39 @@ void main() {
     final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
     await File(path).writeAsBytes(bytes, flush: true);
   }
+
+  test('embed-only Desk cards show stored pixels and keep the preview cache key', () async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16667));
+    await AddImages().run(['test/fixtures/embeds/clean/opaque.png']);
+    final path = '${root.path}/image.cnvl';
+    final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
+    await File(path).writeAsBytes(bytes, flush: true);
+    final preview = await core.previewStrokes(bytes: bytes, maxPoints: 0);
+    expect(preview.embeds, hasLength(1));
+    expect(preview.embedImages, hasLength(1));
+    final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path);
+    expect(result.status, PreviewStatus.ready);
+    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v4_'));
+    final image = (await decodeUiImage(result.pngBytes!))!;
+    try {
+      final rect = preview.embeds.single;
+      final data = (await image.toByteData())!;
+      final x = ((rect.left + rect.right) * 0.5 * image.width).floor();
+      final y = ((rect.top + rect.bottom) * 0.5 * image.height).floor();
+      final pixel = data.getUint32((y * image.width + x) * 4);
+      expect(pixel, isNot(anyOf(0xFFFFFFFF, 0xBDBDBDFF)));
+    } finally {
+      image.dispose();
+    }
+
+    final tall = (await decodeUiImage(
+      File('test/fixtures/embeds/clean/tall.png').readAsBytesSync(), targetWidth: 256,
+    ))!;
+    expect(tall.height, 256);
+    expect(tall.width, lessThan(256));
+    tall.dispose();
+  });
 
   test('renders and caches preview PNGs, rebuilds on mtime/content change, and handles errors', () async {
     final cache = PreviewCache(cacheDirectory: cacheDir.path);

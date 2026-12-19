@@ -21,6 +21,7 @@ class CanvasToast extends StatefulWidget {
     this.onAction,
     this.token,
     this.duration,
+    this.progress = false,
   });
 
   static const double maxWidth = 360.0;
@@ -33,6 +34,9 @@ class CanvasToast extends StatefulWidget {
   final VoidCallback? onAction;
   final Object? token;
   final Duration? duration;
+
+  /// Shows a progress bar and stays until replaced; no Dismiss button.
+  final bool progress;
 
   bool get hasAction => actionLabel != null && onAction != null;
 
@@ -55,7 +59,8 @@ class _CanvasToastState extends State<CanvasToast> {
     if (oldWidget.token != widget.token ||
         oldWidget.message != widget.message ||
         oldWidget.actionLabel != widget.actionLabel ||
-        oldWidget.duration != widget.duration) {
+        oldWidget.duration != widget.duration ||
+        oldWidget.progress != widget.progress) {
       _scheduleDismiss();
     }
   }
@@ -68,6 +73,7 @@ class _CanvasToastState extends State<CanvasToast> {
 
   void _scheduleDismiss() {
     _timer?.cancel();
+    if (widget.progress) return;
     final timeout = widget.duration ??
         (widget.hasAction ? CanvasToast.actionDuration : CanvasToast.defaultDuration);
     _timer = Timer(timeout, () {
@@ -110,14 +116,24 @@ class _CanvasToastState extends State<CanvasToast> {
                 Flexible(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text(
-                      widget.message,
-                      style: TextStyle(
-                        color: t.onInk,
-                        fontSize: 13,
-                        height: 1.35,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          widget.message,
+                          style: TextStyle(
+                            color: t.onInk,
+                            fontSize: 13,
+                            height: 1.35,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (widget.progress) ...[
+                          const SizedBox(height: 6),
+                          _ProgressBar(color: t.onInk),
+                        ],
+                      ],
                     ),
                   ),
                 ),
@@ -137,21 +153,22 @@ class _CanvasToastState extends State<CanvasToast> {
                     ),
                   ),
                 ],
-                IconButton(
-                  key: const ValueKey('canvas-toast-dismiss'),
-                  tooltip: 'Dismiss',
-                  style: IconButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    minimumSize: const Size(48, 48),
+                if (!widget.progress)
+                  IconButton(
+                    key: const ValueKey('canvas-toast-dismiss'),
+                    tooltip: 'Dismiss',
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.standard,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: Icon(
+                      Icons.close,
+                      size: 18,
+                      color: t.onInk,
+                      semanticLabel: 'Dismiss',
+                    ),
+                    onPressed: _dismiss,
                   ),
-                  icon: Icon(
-                    Icons.close,
-                    size: 18,
-                    color: t.onInk,
-                    semanticLabel: 'Dismiss',
-                  ),
-                  onPressed: _dismiss,
-                ),
               ],
             ),
           ),
@@ -159,4 +176,79 @@ class _CanvasToastState extends State<CanvasToast> {
       ),
     );
   }
+}
+
+/// The toast's thin running bar; it stands still at 60% when motion is reduced.
+class _ProgressBar extends StatelessWidget {
+  const _ProgressBar({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    return LinearProgressIndicator(
+      key: const ValueKey('canvas-toast-progress'),
+      value: still ? 1 : null,
+      minHeight: 4,
+      borderRadius: BorderRadius.circular(2),
+      color: still ? color.withValues(alpha: 0.6) : color,
+      backgroundColor: color.withValues(alpha: 0.25),
+    );
+  }
+}
+
+/// The one toast a canvas shows; each new one replaces it. Listeners rebuild when it changes.
+/// Once disposed, as when the canvas closed during an image add, new toasts are dropped.
+class CanvasToasts extends ChangeNotifier {
+  int _nextId = 0;
+  bool _disposed = false;
+  ({int id, String message, String? actionLabel, VoidCallback? onAction, bool progress, Duration? duration})?
+      _current;
+
+  void show(String message, {String? actionLabel, VoidCallback? onAction, bool progress = false,
+      Duration? duration}) {
+    if (_disposed) return;
+    _current = (
+      id: _nextId++,
+      message: message,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      progress: progress,
+      duration: duration,
+    );
+    notifyListeners();
+  }
+
+  void hide() {
+    if (_disposed || _current == null) return;
+    _current = null;
+    notifyListeners();
+  }
+
+  /// Takes down the toast when it shows progress.
+  void hideProgress() {
+    if (_current?.progress ?? false) hide();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// The toast showing now, or null.
+  Widget? get shown => switch (_current) {
+    final toast? => CanvasToast(
+        key: const ValueKey('canvas-toast'),
+        token: toast.id,
+        message: toast.message,
+        actionLabel: toast.actionLabel,
+        onAction: toast.onAction,
+        progress: toast.progress,
+        duration: toast.duration,
+        onDismiss: hide,
+      ),
+    null => null,
+  };
 }
