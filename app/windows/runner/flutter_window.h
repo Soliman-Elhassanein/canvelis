@@ -5,6 +5,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
+#include <flutter/plugin_registrar.h>
 
 #include <memory>
 
@@ -38,6 +39,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<flutter::PluginRegistrar> vello_plugin_registrar_;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       cursor_channel_;

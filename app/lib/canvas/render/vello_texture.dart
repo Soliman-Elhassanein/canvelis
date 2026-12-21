@@ -518,6 +518,7 @@ class VelloTexture {
       if (target != null) {
         await _trackClose(_closeLane(transport, target.id.toInt()));
       }
+      if (stale()) return false;
       rethrow;
     } finally {
       lane.opening = false;

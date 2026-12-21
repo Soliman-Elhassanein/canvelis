@@ -107,7 +107,7 @@ class _Present {
 class _Transport implements InkTextureTransport {
   _Transport({this.refuse});
 
-  final String? refuse;
+  String? refuse;
   final presented = <_Present>[];
   final dropped = <(int, int)>[];
   final closed = <int>[];
@@ -1956,6 +1956,125 @@ void main() {
         (false, VelloTexture.maxRecoveries, opensAfterExhaustion));
     await exhausted.dispose();
     await tester.pump();
+  });
+
+  testWidgets('delayed transient error after second pressure preserves newer cooldown and recovers', (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    core
+      ..holdOpens = true
+      ..fails = true
+      ..openError = 'device lost';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, core.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    core.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+
+    core
+      ..holdOpens = false
+      ..fails = false;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((texture.opened, core.opens), (false, 2));
+
+    await tester.pump(const Duration(milliseconds: 60));
+    expect((texture.opened, texture.failure, texture.recoveries, core.opens), (true, null, 0, 3));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('delayed permanent error after second pressure cleans up, preserves newer cooldown and recovers',
+      (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    transport
+      ..holdOpens = true
+      ..refuse = 'OpenGL lacks GL_EXT_memory_object';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, transport.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    transport.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+    expect(core.closed, [7, 8]);
+
+    transport
+      ..holdOpens = false
+      ..refuse = null;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((texture.opened, core.opens), (false, 2));
+
+    await tester.pump(const Duration(milliseconds: 60));
+    expect((texture.opened, texture.failure, texture.recoveries, core.opens), (true, null, 0, 3));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('delayed core permanent error after second pressure and disposal never resurrects target',
+      (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    core
+      ..holdOpens = true
+      ..fails = true
+      ..openError = 'llvmpipe is a software adapter';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, core.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    core.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+
+    core
+      ..holdOpens = false
+      ..fails = false;
+    await texture.dispose();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((texture.opened, texture.failure, core.opens), (false, null, 2));
+    expect(core.closed, [7]);
   });
 }
 
