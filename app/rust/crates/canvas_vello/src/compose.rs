@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape};
+use vello_cpu::kurbo::{Affine, BezPath, Cap, Circle, Join, Rect, Shape, Stroke, stroke};
 use vello_cpu::peniko::{BlendMode, Compose, Extend, ImageAlphaType, ImageQuality, ImageSampler, Mix};
 use vello_cpu::{Image, ImageSource, PixelMetadata, Pixmap, RenderContext, Resources};
 
@@ -24,6 +24,7 @@ pub enum Blend {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
+    Stroke { argb: u32, paths: u32, width: f64 },
     Fill { argb: u32, contours: u32, transform: [f64; 6] },
     Image { image: u64, source: [f64; 4], transform: [f64; 6] },
     Clip { rect: [f64; 4] },
@@ -116,12 +117,53 @@ fn rect(r: &[f64; 4]) -> Option<Rect> {
         .then(|| Rect::new(l, t, right, b))
 }
 
+fn clip_line(mut a: [f64; 2], mut b: [f64; 2], bounds: [f64; 4]) -> Option<[[f64; 2]; 2]> {
+    for axis in 0..2 {
+        let other = 1 - axis;
+        for edge in [axis, axis + 2] {
+            let limit = bounds[edge];
+            let outside = |v| if edge < 2 { v < limit } else { v > limit };
+            match (outside(a[axis]), outside(b[axis])) {
+                (true, true) => return None,
+                (false, false) => continue,
+                (left, _) => {
+                    let t = (limit - a[axis]) / (b[axis] - a[axis]);
+                    let value = (b[other] - a[other]).mul_add(t, a[other]);
+                    let end = if left { &mut a } else { &mut b };
+                    end[axis] = limit;
+                    end[other] = value;
+                }
+            }
+        }
+    }
+    Some([a, b])
+}
+
+fn stroke_path(path: &mut BezPath, points: &[[f32; 2]], style: &Stroke, bounds: [f64; 4]) {
+    let first = points[0].map(f64::from);
+    if points.iter().all(|p| p == &points[0]) {
+        if clip_line(first, first, bounds).is_some() {
+            path.extend(Circle::new((first[0], first[1]), style.width / 2.).path_elements(0.1));
+        }
+        return;
+    }
+    let mut line = BezPath::new();
+    let mut last = None;
+    for pair in points.windows(2) {
+        let Some([a, b]) = clip_line(pair[0].map(f64::from), pair[1].map(f64::from), bounds) else { continue };
+        if a == b { continue; }
+        if last != Some(a) { line.move_to((a[0], a[1])); }
+        line.line_to((b[0], b[1]));
+        last = Some(b);
+    }
+    path.extend(stroke(line, style, &Default::default(), 0.1));
+}
+
 fn prepare(c: &Composition) -> Option<Prepared> {
     if c.width == 0 || c.height == 0 || c.width > MAX_SIDE || c.height > MAX_SIDE
         || u32::from(c.width) * u32::from(c.height) > MAX_PIXELS
         || c.ops.len() > MAX_OPS || c.points.len() > MAX_FLOATS
         || c.counts.iter().map(|&n| u64::from(n)).sum::<u64>() * 2 != c.points.len() as u64
-        || c.counts.iter().any(|&n| n < 3)
         || c.points.iter().any(|p| !p.is_finite())
     {
         return None;
@@ -142,6 +184,7 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                 let mut path = BezPath::new();
                 for _ in 0..*contours {
                     let n = *counts.next()? as usize;
+                    if n < 3 { return None; }
                     for (i, p) in xy.by_ref().take(n).enumerate() {
                         let pt = (f64::from(p[0]), f64::from(p[1]));
                         if i == 0 { path.move_to(pt) } else { path.line_to(pt) }
@@ -150,6 +193,23 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                 }
                 let [a, r, g, b] = argb.to_be_bytes();
                 Step::Fill(AlphaColor::from_rgba8(r, g, b, a), path, affine(transform)?)
+            }
+            Op::Stroke { argb, paths, width } => {
+                if *paths == 0 || !width.is_finite() || *width <= 0. || *width > f64::from(MAX_SIDE) {
+                    return None;
+                }
+                let style = Stroke::new(*width).with_caps(Cap::Round).with_join(Join::Round);
+                let mut path = BezPath::new();
+                let pad = width / 2. + 1.;
+                let bounds = [-pad, -pad, f64::from(c.width) + pad, f64::from(c.height) + pad];
+                for _ in 0..*paths {
+                    let n = *counts.next()? as usize;
+                    if n == 0 { return None; }
+                    stroke_path(&mut path, xy.as_slice().get(..n)?, &style, bounds);
+                    xy.nth(n - 1)?;
+                }
+                let [a, r, g, b] = argb.to_be_bytes();
+                Step::Fill(AlphaColor::from_rgba8(r, g, b, a), path, Affine::IDENTITY)
             }
             Op::Image { image, source, transform } => {
                 let stored = registry.images.get(image)?;

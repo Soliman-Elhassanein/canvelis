@@ -123,7 +123,7 @@ void main() {
   setUpAll(() => RustLib.init());
   final requireGpu = Platform.environment.containsKey('CANVELIS_REQUIRE_GPU');
 
-  test('ink becomes layers that keep run order and blend like the vector presenter', () {
+  test('ink becomes layers that keep run order and preserve blend modes', () {
     final ink = _highlighted();
     final blend = VelloInk.of(ink.mesh, ink.runs)!;
     expect([for (final l in blend.layers) l.blend], [
@@ -199,12 +199,12 @@ void main() {
 
     Future<void> ready(VelloTiles cache, int tiles) async {
       await _until(() => cache.debugPending == 0 && cache.ready == tiles && !cache.moving);
-      if (gpu && requireGpu) expect(cache.gpuTiles, greaterThan(0), reason: 'rasters come from the GPU');
-      if (!gpu) expect(cache.gpuTiles, 0);
+      if (cache.preferGpu && requireGpu) expect(cache.gpuTiles, greaterThan(0), reason: 'rasters come from the GPU');
+      if (!cache.preferGpu) expect(cache.gpuTiles, 0);
     }
 
     for (final ratio in [1.0, 2.0]) {
-      test('$backend at ${ratio}x: mixed, translucent and triangle pen ink match vectors', () async {
+      test('$backend at ${ratio}x: mixed, translucent and triangle pen ink match Vello CPU', () async {
         final (presenter, cache) = await open(const ui.Size(120, 120));
         presenter.pixelRatio = ratio;
         final ink = _pens();
@@ -216,7 +216,7 @@ void main() {
       for (final overlap in HighlighterOverlap.values) {
         for (final paper in [white, _darkPaper]) {
           final dark = paper == _darkPaper;
-          test('$backend at ${ratio}x: highlighters ${overlap.name} on ${dark ? 'dark' : 'light'} paper match vectors',
+          test('$backend at ${ratio}x: highlighters ${overlap.name} on ${dark ? 'dark' : 'light'} paper match Vello CPU',
               () async {
             final (presenter, cache) = await open(const ui.Size(120, 120), overlap: overlap);
             presenter.pixelRatio = ratio;
@@ -245,7 +245,7 @@ void main() {
       });
     }
 
-    test('$backend: page ink, inside the sheet and in its overflow, matches vectors', () async {
+    test('$backend: page ink, inside the sheet and in its overflow, matches Vello CPU', () async {
       final (presenter, cache) = await open(const ui.Size(160, 140));
       presenter.pixelRatio = 1;
       final ink = _highlighted();
@@ -263,7 +263,7 @@ void main() {
       expectVelloMatch(await comparePaint(presenter, frame(false), 1), 2 * layers, 'page sheet and overflow');
       final draws = cache.debugDraws;
       await shot(presenter, frame(false), 1, vello: false);
-      expect(cache.debugDraws, draws, reason: 'a vector export of pages never draws rasters');
+      expect(cache.debugDraws, draws, reason: 'page export is independent of screen rasters');
     });
 
     test('$backend: overlap and paper changes restyle rasters exactly when pictures restyle', () async {
@@ -280,18 +280,21 @@ void main() {
 
       presenter.update(frame(white, content: true));
       await matches(white, HighlighterOverlap.blend, false, 'blend');
+      final jobs = cache.debugJobs;
       presenter.overlap = HighlighterOverlap.darken;
       presenter.update(frame(white));
-      await matches(white, HighlighterOverlap.blend, false, 'overlap changed, tiles not resent: both keep blend');
-      final jobs = cache.debugJobs;
-      presenter.update(frame(white, content: true));
-      expect(cache.ready, 0, reason: 'a resent tile in a new style drops its old raster at once');
-      await matches(white, HighlighterOverlap.darken, false, 'resent in darken');
+      expect(cache.ready, 0, reason: 'the old style cannot be reused after overlap changes');
+      await matches(white, HighlighterOverlap.darken, false, 'overlap changed with retained geometry');
       expect(cache.debugJobs, greaterThan(jobs));
+      final darkened = cache.debugJobs;
+      presenter.update(frame(white, content: true));
+      await matches(white, HighlighterOverlap.darken, false, 'resent in darken');
+      expect(cache.debugJobs, darkened);
       presenter.update(frame(_darkPaper));
-      await matches(_darkPaper, HighlighterOverlap.darken, false, 'paper changed, tiles not resent');
+      expect(cache.ready, 0, reason: 'a paper change invalidates the old highlighter style');
+      await matches(_darkPaper, HighlighterOverlap.darken, true, 'paper changed with retained geometry');
+      expect(cache.debugJobs, greaterThan(darkened));
       presenter.update(frame(_darkPaper, content: true));
-      expect(cache.ready, 0);
       await matches(_darkPaper, HighlighterOverlap.darken, true, 'resent on dark paper');
     });
 
@@ -310,7 +313,7 @@ void main() {
       final still = infinite([after.tile(1, content: false)]);
       final draws = cache.debugDraws;
       final vector = await shot(presenter, still, 1, vello: false);
-      expect(await shot(presenter, still, 1, vello: true), vector, reason: 'vectors until the new raster lands');
+      expect(await shot(presenter, still, 1, vello: true), vector, reason: 'synchronous Vello until the new raster lands');
       expect(cache.debugDraws, draws);
       await ready(cache, 1);
       expectVelloMatch(await comparePaint(presenter, still, 1), 1, 'erased');
@@ -321,7 +324,7 @@ void main() {
           'a single stroke left after erasing');
     });
 
-    test('$backend: live ink and its prediction stay vector while moving, then match from Vello', () async {
+    test('$backend: live ink and its prediction use synchronous Vello while moving and match the settled raster', () async {
       final (presenter, cache) = await open(const ui.Size(120, 120));
       final committed = _highlighted();
       final layers = VelloInk.of(committed.mesh, committed.runs)!.layers.length;
@@ -344,7 +347,7 @@ void main() {
         presenter.update(moving);
         await Future<void>.delayed(const Duration(milliseconds: 20));
         final result = await comparePaint(presenter, moving, 1);
-        expect(result.draws, layers, reason: 'committed ink stays on Vello and the moving stroke on vectors');
+        expect(result.draws, layers, reason: 'committed ink stays cached and the moving stroke uses synchronous Vello');
         expect((result.inside, result.edges < 0.06), (0, true));
       }
       final predicted = frame(stroke(66));

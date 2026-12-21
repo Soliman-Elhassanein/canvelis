@@ -30,7 +30,7 @@ function validSoakData() {
         ambiguous_frames: 0,
         unmatched_frames: 0,
         dropped_latencies: 0,
-        total_ink_paths: { gpuDirect: 450, cachedFallback: 150 },
+        total_ink_paths: { gpuDirect: 450, cpuReadback: 150 },
       },
     },
   };

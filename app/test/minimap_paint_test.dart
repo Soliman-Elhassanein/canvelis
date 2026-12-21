@@ -1,8 +1,10 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart' show highlighterInk;
 import 'package:canvelis/screens/minimap.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show MinimapStroke;
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
@@ -22,11 +24,11 @@ core.MinimapSnapshot snapshot(int rev, double left, {double strokeX = 0.2, List<
   hasInk: true, canViewBack: false, pageRects: const [],
 );
 
-Future<void> show(WidgetTester tester, core.MinimapSnapshot snap) => tester.pumpWidget(MaterialApp(
+Future<void> show(WidgetTester tester, core.MinimapSnapshot snap, {int paper = 0xFFFFFFFF}) => tester.pumpWidget(MaterialApp(
   theme: CanvelisTheme.light(),
   home: Stack(children: [CanvasMinimapOverlay(
     viewportWidth: 1440, viewportHeight: 900, corner: Alignment.bottomRight, insets: EdgeInsets.zero,
-    snapshot: snap, infinitePaperColor: 0xFFFFFFFF, expanded: false,
+    snapshot: snap, infinitePaperColor: paper, expanded: false,
     onBeginNavigation: () {}, onJumpNormalized: (_, _) {}, onEndNavigation: () {}, onExpand: () {},
     onCollapse: () {}, onFitAll: () {}, onHome: () {}, onJumpBookmark: (_) {},
   )]),
@@ -35,20 +37,44 @@ Future<void> show(WidgetTester tester, core.MinimapSnapshot snap) => tester.pump
 Finder surface() => find.descendant(of: find.byKey(const ValueKey('minimap-surface')), matching: find.byType(CustomPaint));
 
 void main() {
-  testWidgets('runs of opaque minimap strokes in one color draw as one path, in order', (tester) async {
+  setUpAll(() => RustLib.init());
+
+  Future<ByteData> inkPixels(WidgetTester tester) async {
+    final ink = tester.renderObjectList<RenderCustomPaint>(surface()).last;
+    final recorder = ui.PictureRecorder();
+    const size = Size(200, 160);
+    ink.painter!.paint(Canvas(recorder), size);
+    final picture = recorder.endRecording();
+    final data = await tester.runAsync(() async {
+      final image = await picture.toImage(200, 160);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      image.dispose();
+      return bytes!;
+    });
+    picture.dispose();
+    return data!;
+  }
+
+  testWidgets('dark paper scales the original opacity of a minimap highlight', (tester) async {
+    final mark = MinimapStroke(points: Float32List.fromList([0.5, 0.5]), color: 0x80ffffff,
+        isHighlighter: true, widthNorm: 0.1, group: 0);
+    await show(tester, snapshot(1, 0.1, strokes: [mark]), paper: 0xff101010);
+    final data = await inkPixels(tester);
+    expect(data.getUint8((80 * 200 + 100) * 4 + 3), 48);
+  });
+
+  testWidgets('minimap ink preserves pen and highlighter colors in stroke order', (tester) async {
     const red = 0xFFD03030, blue = 0xFF3050D0, mark = 0xFFF5C518;
     await show(tester, snapshot(1, 0.1, strokes: [
       line(0, red), line(1, red), line(2, blue), line(3, red), line(4, red),
       line(5, mark, highlighter: true), line(6, red),
     ]));
-    final ink = surface().last;
-    expect(ink, paintsExactlyCountTimes(#drawPath, 5));
-    expect(ink, paints
-      ..path(color: const Color(red))
-      ..path(color: const Color(blue))
-      ..path(color: const Color(red))
-      ..path(color: highlighterInk(mark))
-      ..path(color: const Color(red)));
+    final data = await inkPixels(tester);
+    for (final (i, color) in [red, red, blue, red, red, highlighterInk(mark).toARGB32(), red].indexed) {
+      final offset = ((36 + i * 16) * 200 + 70) * 4;
+      expect(data.getUint32(offset) >>> 8, color & 0xffffff);
+      expect(data.getUint8(offset + 3), greaterThan(180));
+    }
   });
 
   testWidgets('panning moves the minimap screen box and shifts the minimap ink without repainting it', (tester) async {

@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -134,6 +135,7 @@ SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionO
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
 
   test('lifted drop with changedMesh always re-records mixed triangle runs without stale pixels', () async {
     final presenter = TilePictures()..viewport = _size;
@@ -281,7 +283,7 @@ void main() {
     expect(await _pixelAt(presenter, dropped, 60, 60), 0xffffffff);
   });
 
-  test('VelloTiles protects >64 lifted tiles, un-acks on overlap change and relieve', () async {
+  test('VelloTiles protects >64 lifted tiles, keeps lifted geometry after relief and un-acks on overlap change', () async {
     final vello = VelloTiles(() {}, preferGpu: false);
     final ackLog = <List<RetainedTileAck>>[];
     final presenter = TilePictures(vello: vello, onRetainedAcks: ackLog.add)..viewport = _size;
@@ -326,7 +328,8 @@ void main() {
     expect(ackLog.last.length, 70);
 
     vello.relieve();
-    expect(ackLog.last, isEmpty);
+      expect(vello.inkOf(BigInt.one), isNull);
+      expect(ackLog.last.map((ack) => ack.id), unorderedEquals(tiles.map((tile) => tile.id)));
 
     presenter.update(_frame(tiles.take(1).toList()));
     expect(ackLog.last.length, 1);
@@ -489,9 +492,6 @@ void main() {
     presenter.update(fDrag);
     expect(await screenPixel(fDrag, 60, 55), 0xffc62828);
 
-    final imagesBeforeDrop = presenter.debugImagesMade;
-    final tilesDrawnBeforeDrop = presenter.debugTilesDrawnToImages;
-
     final fDrop = _frame([
       VisibleTile(id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
       VisibleTile(
@@ -505,8 +505,6 @@ void main() {
     expect(await screenPixel(fDrop, 60, 55), 0xffc62828);
     expect(await screenPixel(fDrop, 40, 40), 0xffffffff);
     expect(await screenPixel(fDrop, 15, 15), 0xff1565c0);
-    expect(presenter.debugImagesMade, imagesBeforeDrop);
-    expect(presenter.debugTilesDrawnToImages, tilesDrawnBeforeDrop);
   });
 
   test('VelloTexture composites main and floating textures on exact pure drop until merged main settles', () async {

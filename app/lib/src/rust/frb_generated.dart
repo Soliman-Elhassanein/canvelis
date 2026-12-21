@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1064576609;
+  int get rustContentHash => -617141899;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -485,6 +485,15 @@ abstract class RustLibApi extends BaseApi {
     required int width,
     required int height,
     required List<int> pixels,
+  });
+
+  Uint32List? crateApiVelloScreenRuns({
+    required int width,
+    required int height,
+    required List<int> words,
+    required List<double> values,
+    required List<double> points,
+    required List<int> counts,
   });
 
   Future<void> crateApiVelloTrim();
@@ -3859,6 +3868,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Uint32List? crateApiVelloScreenRuns({
+    required int width,
+    required int height,
+    required List<int> words,
+    required List<double> values,
+    required List<double> points,
+    required List<int> counts,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_16(width, serializer);
+          sse_encode_u_16(height, serializer);
+          sse_encode_list_prim_u_32_loose(words, serializer);
+          sse_encode_list_prim_f_64_loose(values, serializer);
+          sse_encode_list_prim_f_32_loose(points, serializer);
+          sse_encode_list_prim_u_32_loose(counts, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 118,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_list_prim_u_32_strict,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVelloScreenRunsConstMeta,
+        argValues: [width, height, words, values, points, counts],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVelloScreenRunsConstMeta => const TaskConstMeta(
+    debugName: "vello_screen_runs",
+    argNames: ["width", "height", "words", "values", "points", "counts"],
+  );
+
+  @override
   Future<void> crateApiVelloTrim() {
     return handler.executeNormal(
       NormalTask(
@@ -3867,7 +3917,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 119,
             port: port_,
           );
         },
@@ -3894,7 +3944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 120,
           )!;
         },
         codec: SseCodec(
@@ -3920,7 +3970,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 121,
           )!;
         },
         codec: SseCodec(
@@ -3953,7 +4003,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 122,
           )!;
         },
         codec: SseCodec(
@@ -3979,7 +4029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 123,
           )!;
         },
         codec: SseCodec(
@@ -4005,7 +4055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 124,
           )!;
         },
         codec: SseCodec(
@@ -4032,7 +4082,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 125,
           )!;
         },
         codec: SseCodec(
@@ -4736,27 +4786,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut dco_decode_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return FrameOut(
-      pinnedEmbeds: dco_decode_list_embed_frame(arr[0]),
-      floatingEmbeds: dco_decode_list_floating_embed_out(arr[1]),
-      tiles: dco_decode_list_visible_tile(arr[2]),
-      activeMesh: dco_decode_mesh(arr[3]),
-      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[4]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[5]),
-      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[6]),
-      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[7]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[8]),
-      spaceKind: dco_decode_space_kind(arr[9]),
-      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[10]),
+      presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[0]),
+      pinnedEmbeds: dco_decode_list_embed_frame(arr[1]),
+      floatingEmbeds: dco_decode_list_floating_embed_out(arr[2]),
+      tiles: dco_decode_list_visible_tile(arr[3]),
+      activeMesh: dco_decode_mesh(arr[4]),
+      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[5]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[6]),
+      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[7]),
+      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[8]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[9]),
+      spaceKind: dco_decode_space_kind(arr[10]),
+      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[11]),
       infinitePattern: dco_decode_opt_box_autoadd_infinite_pattern_frame(
-        arr[11],
+        arr[12],
       ),
-      pages: dco_decode_list_page_frame_out(arr[12]),
-      activePageIndex: dco_decode_u_32(arr[13]),
-      pageCount: dco_decode_u_32(arr[14]),
-      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[15]),
+      pages: dco_decode_list_page_frame_out(arr[13]),
+      activePageIndex: dco_decode_u_32(arr[14]),
+      pageCount: dco_decode_u_32(arr[15]),
+      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[16]),
     );
   }
 
@@ -5350,6 +5401,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   VelloRaster? dco_decode_opt_box_autoadd_vello_raster(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_vello_raster(raw);
+  }
+
+  @protected
+  Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_32_strict(raw);
   }
 
   @protected
@@ -6579,6 +6636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_presentationEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
     var var_pinnedEmbeds = sse_decode_list_embed_frame(deserializer);
     var var_floatingEmbeds = sse_decode_list_floating_embed_out(deserializer);
     var var_tiles = sse_decode_list_visible_tile(deserializer);
@@ -6602,6 +6660,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pageCount = sse_decode_u_32(deserializer);
     var var_lastPageBottomY = sse_decode_opt_box_autoadd_f_32(deserializer);
     return FrameOut(
+      presentationEpoch: var_presentationEpoch,
       pinnedEmbeds: var_pinnedEmbeds,
       floatingEmbeds: var_floatingEmbeds,
       tiles: var_tiles,
@@ -7569,6 +7628,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_vello_raster(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint32List? sse_decode_opt_list_prim_u_32_strict(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_32_strict(deserializer));
     } else {
       return null;
     }
@@ -8769,6 +8841,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_u_64(self.presentationEpoch, serializer);
     sse_encode_list_embed_frame(self.pinnedEmbeds, serializer);
     sse_encode_list_floating_embed_out(self.floatingEmbeds, serializer);
     sse_encode_list_visible_tile(self.tiles, serializer);
@@ -9653,6 +9726,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_vello_raster(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_32_strict(
+    Uint32List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_32_strict(self, serializer);
     }
   }
 

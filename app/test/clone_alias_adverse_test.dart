@@ -5,6 +5,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,6 +93,7 @@ Future<int> _pixel(TilePictures presenter, FrameOut frame, int x, int y) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
 
   test('clonedFrom rejects legacy no-ack, overlap/darkPaper mismatch, and missing source without silent corruption', () async {
     final srcId = BigInt.from(1);
@@ -263,7 +265,9 @@ void main() {
 
     expect(ackLog.last.length, 3);
     fallback.relieve();
-    expect(ackLog.last.length, 2);
+      expect(fallback.inkOf(t1), isNull);
+      expect(ackLog.last.map((ack) => ack.id), unorderedEquals([t0, t1, t2]));
+      expect(await _pixel(presenter, fLifted, 60, 60), 0xff1565c0);
 
     presenter.dispose();
     expect(ackLog.last, isEmpty);

@@ -518,7 +518,7 @@ void main() {
       coreUs: 1,
       drawUs: 1,
       memoryBytes: null,
-      inkPath: 'cachedFallback',
+      inkPath: 'cpuReadback',
     );
     records.frame(
       common: common,
@@ -551,7 +551,7 @@ void main() {
 
     expect(matched, [
       (0, 'gpuDirect'),
-      (1, 'cachedFallback'),
+        (1, 'cpuReadback'),
       (2, 'vectorFallback'),
     ]);
     expect(records.totalFrames, 4);

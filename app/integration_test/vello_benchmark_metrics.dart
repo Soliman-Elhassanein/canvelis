@@ -33,7 +33,10 @@ Map<String, Object?> summarizeMicros(List<int> values) {
   }
   final sorted = List<int>.of(values)..sort();
   int pct(int p) {
-    final idx = ((sorted.length * p + 99) ~/ 100 - 1).clamp(0, sorted.length - 1);
+    final idx = ((sorted.length * p + 99) ~/ 100 - 1).clamp(
+      0,
+      sorted.length - 1,
+    );
     return sorted[idx];
   }
 
@@ -76,7 +79,8 @@ Map<String, Object?> scoreVelloOperation(
   var ambiguous = 0;
 
   for (final frame in frames) {
-    final ink = (frame['actual_ink_path'] as String?) ??
+    final ink =
+        (frame['actual_ink_path'] as String?) ??
         (frame['actual_renderer'] as String?) ??
         'unknown';
     inkPaths[ink] = (inkPaths[ink] ?? 0) + 1;
@@ -85,7 +89,9 @@ Map<String, Object?> scoreVelloOperation(
     if (frame['direct_used'] == true) {
       directFrames++;
     }
-    if (frame['visible_tiles'] case final int tc when tc >= 0) tileCounts.add(tc);
+    if (frame['visible_tiles'] case final int tc when tc >= 0) {
+      tileCounts.add(tc);
+    }
 
     final status = frame['timing_status'];
     final e2e = frame['cutoff_to_handoff_us'];
@@ -116,7 +122,8 @@ Map<String, Object?> scoreVelloOperation(
   final tilesSummary = summarizeMicros(tileCounts);
   final p95 = e2eStats['p95_us'] as int?;
   final software = isSoftwareAdapter(adapter);
-  final missingActionFrames = expectedActionFrames != null && frames.length < expectedActionFrames;
+  final missingActionFrames =
+      expectedActionFrames != null && frames.length < expectedActionFrames;
 
   final String timingVerdict;
   if (error != null) {
@@ -181,7 +188,7 @@ Map<String, Object?> scoreVelloOperation(
     'actual_ink_paths': inkPaths,
     'composition_paths': compositionPaths,
     'direct_frames': directFrames,
-    'cached_frames': inkPaths['cachedFallback'] ?? 0,
+    'cpu_readback_frames': inkPaths['cpuReadback'] ?? 0,
     'mixed_frames': inkPaths['mixed'] ?? 0,
     'fallback_frames': inkPaths['vectorFallback'] ?? 0,
     'unknown_frames': inkPaths['unknown'] ?? 0,
@@ -232,7 +239,9 @@ Map<String, Object?> summarizeMemorySoak(List<(double, int)> samples) {
   }
   double? slopePerMin;
   if (samples.length >= 2) {
-    final window = samples.length >= 4 ? samples.sublist(samples.length ~/ 2) : samples;
+    final window = samples.length >= 4
+        ? samples.sublist(samples.length ~/ 2)
+        : samples;
     final n = window.length.toDouble();
     var sumX = 0.0, sumY = 0.0, sumXY = 0.0, sumXX = 0.0;
     for (final (sec, bytes) in window) {
@@ -258,7 +267,10 @@ Map<String, Object?> summarizeMemorySoak(List<(double, int)> samples) {
   };
 }
 
-int? matchedActionToRasterUs(Map<String, Object?>? frame, int actionDispatchUs) {
+int? matchedActionToRasterUs(
+  Map<String, Object?>? frame,
+  int actionDispatchUs,
+) {
   if (frame == null) return null;
   if (frame['timing_status'] != 'matched') return null;
   final cutoff = frame['cutoff_us'];
@@ -268,7 +280,10 @@ int? matchedActionToRasterUs(Map<String, Object?>? frame, int actionDispatchUs) 
   return rasterFinish - actionDispatchUs;
 }
 
-int? matchedActionToCutoffUs(Map<String, Object?>? frame, int actionDispatchUs) {
+int? matchedActionToCutoffUs(
+  Map<String, Object?>? frame,
+  int actionDispatchUs,
+) {
   if (frame == null) return null;
   if (frame['timing_status'] != 'matched') return null;
   final cutoff = frame['cutoff_us'];

@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show StyleRun, VisibleTile;
 import 'package:canvelis/src/rust/stroke.dart' show Mesh;
 import 'package:flutter/foundation.dart';
@@ -199,6 +200,8 @@ VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlight
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
   late _Core core;
   late _Transport transport;
   late int changes;
@@ -212,8 +215,13 @@ void main() {
         recoveryDelay: recoveryDelay)
       ..orderAllows = true
       ..viewport = const ui.Size(100, 50);
-    await texture.open();
-    return texture;
+    try {
+      await texture.open();
+      return texture;
+    } on Object {
+      await texture.dispose();
+      rethrow;
+    }
   }
 
   test('the define picks the mode and anything unknown is off', () {
@@ -243,7 +251,7 @@ void main() {
     expect(texture.layer, isNull);
   });
 
-  test('force turns any fallback into an error', () async {
+  testWidgets('force turns any fallback into an error', (tester) async {
     await expectLater(opened(mode: DirectMode.force, withTransport: _Transport(refuse: 'no GL import')),
         throwsA(isA<DirectUnavailable>().having((e) => e.reason, 'reason', 'no GL import')));
     expect(core.closed, [7]);
@@ -550,7 +558,7 @@ void main() {
         reason: 'the screen paint leaves committed ink to the texture and live ink above it');
     expect(presenter.leftAbove, isTrue);
     expect(await colors(presenter.paintAbove), (clear, live), reason: 'the layer above holds only live ink');
-    expect(await colors((c) => presenter.paint(c, moving)), (ink, live), reason: 'exports stay whole vectors');
+    expect(await colors((c) => presenter.paint(c, moving)), (ink, live), reason: 'the CPU reference contains both ink layers');
     expect(presenter.leftAbove, isFalse);
 
     final released = infinite([tile(1)]);
@@ -681,7 +689,7 @@ void main() {
       expect(texture.floatingExact, isTrue, reason: 'a held pose shows its own image, untransformed');
       final export = await colors((c) => presenter.paint(c, drag(dx: 30), selectionChrome: false), [(5, 5), (75, 15), (45, 15)]);
       expect([export[0] != paper, export[1] != paper, export[2]], [true, true, paper],
-          reason: 'exports draw every stroke as vectors where the drag holds it');
+          reason: 'the CPU reference includes every stroke where the drag holds it');
 
       final turning = drag(angle: math.pi / 2, dx: 30);
       presenter.update(turning);
@@ -967,21 +975,22 @@ void main() {
     await tester.pump();
   });
 
-  test('a platform failure stops the texture, and force reports it', () async {
+  testWidgets('a platform failure stops the texture, and force reports it', (tester) async {
     final reported = <FlutterErrorDetails>[];
     final previous = FlutterError.onError;
     FlutterError.onError = reported.add;
     addTearDown(() => FlutterError.onError = previous);
     final texture = await opened(mode: DirectMode.force);
     texture.update([_ink(1)], 1);
-    await pumpEventQueue();
+    await tester.pump();
     transport.failed!(8, 'another target');
     expect(texture.failure, isNull);
     transport.failed!(7, 'GL import failed');
-    await pumpEventQueue();
+    await tester.pump();
     expect(texture.failure, 'GL import failed');
     expect(reported.single.exception, isA<DirectUnavailable>());
     expect(transport.closed, [7]);
+    await texture.dispose();
   });
 
   testWidgets('a platform failure mid-render hands the latest ink to the fallback, and the late frame never shows',
@@ -991,7 +1000,9 @@ void main() {
     final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
-    hook.update([_ink(1), _ink(2)], 1);
+    final first = _ink(1);
+    final second = _ink(2);
+    hook.update([first, second], 1);
     await tester.pump();
     hook.update([tile(1), tile(2)], 1);
     expect(hook.paint(canvas, tile(1), 1), isTrue);
@@ -1007,7 +1018,14 @@ void main() {
 
     hook.update([tile(1), tile(2)], 1);
     expect(texture.layer, isNull);
-    expect(fallback.updates.single.map((t) => t.changedStyles), [same(newer.changedStyles), isNotNull]);
+    expect(fallback.updates, hasLength(2));
+    expect(fallback.updates.last, hasLength(2));
+    final styleBatch = fallback.updates.lastWhere(
+      (batch) => batch.any((tile) => tile.changedStyles != null),
+    );
+    expect(styleBatch, hasLength(2));
+    expect(styleBatch[0].changedStyles, same(newer.changedStyles));
+    expect(styleBatch[1].changedStyles, same(second.changedStyles));
     expect(hook.paint(canvas, tile(1), 1), isTrue);
     expect(hook.usedInLastPaint, isFalse);
     expect(hook.skippedTiles, 1, reason: 'the painter draws the ink again');
@@ -1057,8 +1075,14 @@ void main() {
     expect(texture.failure, contains('did not retire'));
 
     hook.update([tile(1, x: 3)], 1);
-    expect(fallback.updates.single.single.changedMesh, same(one.changedMesh));
-    expect(fallback.updates.single.single.transform.translateX, 3);
+    expect(fallback.updates, hasLength(6));
+    expect(fallback.updates.last, hasLength(1));
+    final meshBatch = fallback.updates.lastWhere(
+      (batch) => batch.any((tile) => tile.changedMesh != null),
+    );
+    expect(meshBatch, hasLength(1));
+    expect(meshBatch.single.changedMesh, same(one.changedMesh));
+    expect(meshBatch.single.transform.translateX, 3);
     expect(hook.paint(canvas, tile(1, x: 3), 1), isTrue);
     expect((hook.usedInLastPaint, hook.skippedTiles), (false, skipped));
     expect(texture.layer, isNull);
@@ -1576,7 +1600,7 @@ void main() {
     final t1 = _ink(1);
     final t2 = _ink(2, x: 20);
 
-    expect(hook.activePath, VelloPresentationPath.vectorFallback);
+      expect(hook.activePath, VelloPresentationPath.unavailable);
 
     hook.update([t1], 1);
     await pumpEventQueue();
@@ -1603,7 +1627,7 @@ void main() {
       ..paintDraws = false;
     recorder = ui.PictureRecorder();
     expect(hook.paint(ui.Canvas(recorder), tile(1), 1), isFalse);
-    expect(hook.activePath, VelloPresentationPath.vectorFallback,
+    expect(hook.activePath, VelloPresentationPath.unavailable,
         reason: 'populated cache must not report readback when vectors painted');
     recorder.endRecording().dispose();
 

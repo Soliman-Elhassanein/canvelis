@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1064576609;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -617141899;
 
 // Section: executor
 
@@ -3973,6 +3973,43 @@ fn wire__crate__api__vello_image_put_impl(
         },
     )
 }
+fn wire__crate__api__vello_screen_runs_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "vello_screen_runs",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_width = <u16>::sse_decode(&mut deserializer);
+            let api_height = <u16>::sse_decode(&mut deserializer);
+            let api_words = <Vec<u32>>::sse_decode(&mut deserializer);
+            let api_values = <Vec<f64>>::sse_decode(&mut deserializer);
+            let api_points = <Vec<f32>>::sse_decode(&mut deserializer);
+            let api_counts = <Vec<u32>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::vello_screen_runs(
+                    api_width, api_height, api_words, api_values, api_points, api_counts,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__vello_trim_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5015,6 +5052,7 @@ impl SseDecode for crate::api::FloatingState {
 impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_pinnedEmbeds = <Vec<crate::api::EmbedFrame>>::sse_decode(deserializer);
         let mut var_floatingEmbeds = <Vec<crate::api::FloatingEmbedOut>>::sse_decode(deserializer);
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
@@ -5033,6 +5071,7 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
+            presentation_epoch: var_presentationEpoch,
             pinned_embeds: var_pinnedEmbeds,
             floating_embeds: var_floatingEmbeds,
             tiles: var_tiles,
@@ -5971,6 +6010,17 @@ impl SseDecode for Option<crate::api::VelloRaster> {
     }
 }
 
+impl SseDecode for Option<Vec<u32>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<u32>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6640,7 +6690,7 @@ fn pde_ffi_dispatcher_primary_impl(
         114 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
         115 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
         117 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6739,12 +6789,13 @@ fn pde_ffi_dispatcher_sync_impl(
         110 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
         113 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
         116 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7461,6 +7512,7 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::FloatingState>>
 impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.presentation_epoch.into_into_dart().into_dart(),
             self.pinned_embeds.into_into_dart().into_dart(),
             self.floating_embeds.into_into_dart().into_dart(),
             self.tiles.into_into_dart().into_dart(),
@@ -8930,6 +8982,7 @@ impl SseEncode for crate::api::FloatingState {
 impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
         <Vec<crate::api::EmbedFrame>>::sse_encode(self.pinned_embeds, serializer);
         <Vec<crate::api::FloatingEmbedOut>>::sse_encode(self.floating_embeds, serializer);
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
@@ -9693,6 +9746,16 @@ impl SseEncode for Option<crate::api::VelloRaster> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::VelloRaster>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<u32>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<u32>>::sse_encode(value, serializer);
         }
     }
 }

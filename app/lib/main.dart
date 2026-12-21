@@ -892,6 +892,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     overlapChanged: (overlap) {
       _presenter.overlap = overlap;
       _rust.invalidateTiles();
+      _feed.invalidatePresentation();
     },
   )..addListener(() {
       if (mounted) setState(() {});
@@ -1097,6 +1098,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void didUpdateWidget(CanvasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.canvasPath != widget.canvasPath || oldWidget.autosave != widget.autosave) {
+      _feed.invalidatePresentation();
+      _rust.invalidateTiles();
+    }
     if (oldWidget.onRegisterQuitFlush != widget.onRegisterQuitFlush) {
       oldWidget.onRegisterQuitFlush?.call(null);
       widget.onRegisterQuitFlush?.call(_flushForQuit);
@@ -1344,6 +1349,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _deleteSelection() {
     final name = _imageUi.selected == null ? null : _imageUi.item(_imageUi.selected!)?.name;
     final before = _controller.deleteSelection();
+    if (before > 0) _feed.invalidatePresentation();
     _selectionChanged(before > 0);
     if (_selectionHasEmbed && _controller.selectionCount < before) {
       _announce(name == null ? 'Selection deleted.' : '$name deleted.');
@@ -1573,6 +1579,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
+    _feed.invalidatePresentation();
     _pagePull.reset();
     setState(() {
       _spaceRevision++;
@@ -1601,6 +1608,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _cutSelection() {
     final selected = _controller.cutSelection();
+    if (selected > 0) _feed.invalidatePresentation();
     _selectionChanged(selected > 0);
     if (_controller.selectionCount < selected) {
       if (_intake.external) unawaited(EmbedClipboard.system.copied());
@@ -1748,13 +1756,19 @@ class _CanvasScreenState extends State<CanvasScreen>
     } else if (_tools.anyOpen) {
       _tools.close();
     } else if (_selectionHasEmbed && _controller.selectionCount > 0) {
-      setState(_controller.clearSelection);
+      setState(() {
+        _controller.clearSelection();
+        _feed.invalidatePresentation();
+      });
     } else if (_inspector != null) {
       _closeInspector();
     } else if (_minimapExpanded) {
       setState(() => _minimapExpanded = false);
     } else {
-      setState(_controller.clearSelection);
+      setState(() {
+        _controller.clearSelection();
+        _feed.invalidatePresentation();
+      });
     }
   }
 
@@ -1924,15 +1938,17 @@ class _CanvasScreenState extends State<CanvasScreen>
         _feed.alignTo(_stackKey, View.of(context).devicePixelRatio);
         _finishPinchExit(taken.samples);
         final phone = _imageUi.phone = viewport.width < 600;
-        final frame = _feed.core(() {
-          final frame = _rust.frame(viewport.width, viewport.height, taken.intervalUs);
-          final open = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
-          final keep = _imageUi.keptOnPhone(open);
-          if (keep == null) return frame;
+        final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
+        final open = first.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
+        final keep = _imageUi.keptOnPhone(open);
+        if (keep != null) _feed.ingest(first);
+        final frame = keep == null ? first : _feed.core(() {
           _controller.keepOneFloatingOpen(keep, open.map((embed) => embed.id));
           return _rust.frame(viewport.width, viewport.height, 0);
         });
-        final minimized = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
+        if (frame.spaceKind != _spaceKind || frame.pageCount != _pageCount) {
+          _feed.invalidatePresentation();
+        }
         if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
         _activePageIndex = frame.activePageIndex;
@@ -1943,6 +1959,9 @@ class _CanvasScreenState extends State<CanvasScreen>
         _feed
           ..present(frame, viewport, assets: _paperImages.images, deskColor: BrandTokens.of(context).desk)
           ..record(frame, taken, refreshHz: refreshRate, prediction: _prefs.prediction);
+        final visible = _feed.visibleFrame;
+        final floatingEmbeds = frame.floatingEmbeds;
+        final minimized = floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _measureToolbar();
@@ -2018,7 +2037,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         ];
         final oneImage = selected == 1 && selectedEmbeds.length == 1 ? selectedEmbeds.first : null;
         final floatingArea = layout.floatingArea;
-        _imageUi.showFrame(frame.floatingEmbeds, area: floatingArea, withoutInspector: layout.areaWithoutInspector,
+        _imageUi.showFrame(floatingEmbeds, area: floatingArea, withoutInspector: layout.areaWithoutInspector,
             selected: oneImage?.id,
             selectedRect: oneImage == null
                 ? null
@@ -2044,7 +2063,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
             },
             child: CustomPaint(painter: CanvasPainter(
-              frame, _presenter, recording: _feed.recording,
+              frame, _presenter, recording: _feed.recording, presentedFrame: visible,
               onGoToEmbed: _imageUi.goTo, textDirection: Directionality.of(context),
             )),
           )),
@@ -2083,7 +2102,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(
             child: FloatingLayer(
               key: _imageUi.layerKey,
-              embeds: frame.floatingEmbeds,
+              embeds: floatingEmbeds,
               area: floatingArea,
               phone: phone,
               images: _images,

@@ -62,7 +62,12 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
   final height = (size.height * ratio).round();
   final shown = await _captureScreen(tester);
   final recorder = ui.PictureRecorder();
-  pictures.paint(ui.Canvas(recorder)..scale(ratio), frame, selectionChrome: false);
+  final reference = pictures.createExportPresenter(decoded: pictures.embeds)..viewport = size;
+  try {
+    reference.paintExportScreen(ui.Canvas(recorder)..scale(ratio), frame, pixelRatio: ratio);
+  } finally {
+    reference.dispose();
+  }
   final picture = recorder.endRecording();
   final image = await picture.toImage(width, height);
   final vector = (await image.toByteData())!;
@@ -203,7 +208,7 @@ void main() {
           final px = await _compareRegion(tester, pictures, painter().frame, size);
           expect(px.inkPixels, greaterThan(500), reason: 'Vello readback renders visible ink at $size');
           expect(px.insideFarPixels, 0,
-              reason: 'Vello readback interior pixels match vectors at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
+              reason: 'Vello readback interior pixels match Vello CPU at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
           expect(px.strayPixels, 0, reason: 'Vello readback has no stray interior ink at $size');
           viewports['${size.width.toInt()}x${size.height.toInt()}'] = {
             'path': vello.activePath.name,
@@ -238,7 +243,7 @@ void main() {
           final px = await _compareRegion(tester, pictures, painter().frame, size);
           expect(px.inkPixels, greaterThan(500), reason: 'fallback keeps visible ink at $size');
           expect(px.insideFarPixels, 0,
-              reason: 'fallback interior pixels match vectors at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
+              reason: 'fallback interior pixels match Vello CPU at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
           expect(px.strayPixels, 0, reason: 'fallback has no stray interior ink at $size');
           viewports['${size.width.toInt()}x${size.height.toInt()}'] = {
             'path': direct.activePath.name,
@@ -272,7 +277,7 @@ void main() {
         final px = await _compareRegion(tester, pictures, painter().frame, size);
         expect(px.inkPixels, greaterThan(500), reason: 'direct renders visible ink at $size');
         expect(px.insideFarPixels, 0,
-            reason: 'direct interior pixels match vectors at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
+            reason: 'direct interior pixels match Vello CPU at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
         expect(px.strayPixels, 0, reason: 'direct has no stray interior ink at $size');
 
         viewports['${size.width.toInt()}x${size.height.toInt()}'] = {
@@ -361,8 +366,7 @@ void main() {
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final pictures = painter.presenter as TilePictures;
-        final screenPngBytes = await screenPng(pictures, painter.frame, const Size(800, 700));
+        final screenPngBytes = await screenPng(painter.presenter as TilePictures, painter.frame, const Size(800, 700));
         expect(screenPngBytes, isNotEmpty);
 
         final snapshot = core.exportSnapshot(viewportW: 800, viewportH: 700);

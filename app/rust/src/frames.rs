@@ -23,6 +23,7 @@ use crate::stroke::Mesh;
 /// lock and no reference into the session.
 pub(crate) struct FrameRead {
     events: Vec<SceneEvent>,
+    presentation_history_epoch: u64,
     document: Arc<DocumentSnapshot>,
     view: ViewState,
     interaction: InteractionSnapshot,
@@ -34,6 +35,7 @@ impl FrameRead {
         assert_published(session);
         Self {
             events: session.take_scene_events(),
+            presentation_history_epoch: crate::api::presentation_history_epoch(),
             document: session.live_snapshot(),
             view: session.view(),
             interaction: session.interaction(),
@@ -144,6 +146,7 @@ type Producer = crate::lock_hooks::Paused<MeshProducer>;
 pub(crate) struct Frames {
     scheduler: Scheduler<Producer>,
     pub(crate) active_mesh: Mesh,
+    presentation_scene_epoch: u64,
 }
 
 impl Frames {
@@ -162,8 +165,14 @@ impl Frames {
     fn catch_up(&mut self, events: &[SceneEvent]) {
         for event in events {
             match *event {
-                SceneEvent::Replaced => self.scheduler.clear(),
-                SceneEvent::PageRemoved(id) => self.scheduler.forget(id),
+                SceneEvent::Replaced => {
+                    self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
+                    self.scheduler.clear();
+                }
+                SceneEvent::PageRemoved(id) => {
+                    self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
+                    self.scheduler.forget(id);
+                }
                 SceneEvent::PaperChanged(id) => self.scheduler.invalidate_page(id),
             }
         }
@@ -220,6 +229,7 @@ impl Frames {
 
     pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64) -> FrameOut {
         self.catch_up(&read.events);
+        let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
         let plan = self.scheduler.plan(&read.input());
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
@@ -237,6 +247,7 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(interaction);
             return FrameOut {
+                presentation_epoch,
                 pinned_embeds,
                 floating_embeds: floating_frames(document),
                 tiles,
@@ -348,6 +359,7 @@ impl Frames {
 
         let selection = self.selection_out(interaction);
         FrameOut {
+            presentation_epoch,
             pinned_embeds: vec![],
             floating_embeds: floating_frames(document),
             tiles: Vec::new(),

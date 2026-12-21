@@ -15,7 +15,7 @@ enum VelloPresentationPath {
   gpuReadback,
   cpuReadback,
   mixed,
-  vectorFallback,
+  unavailable,
 }
 
 class VelloRequest {
@@ -128,35 +128,54 @@ class VelloInk {
   final Uint32List colors;
   final Uint32List fillCounts;
   final List<VelloLayer> layers;
+  late final Uint32List contourOffsets = _contourOffsets();
+
+  Uint32List _contourOffsets() {
+    final offsets = Uint32List(counts.length + 1);
+    for (var i = 0; i < counts.length; i++) {
+      offsets[i + 1] = offsets[i] + counts[i] * 2;
+    }
+    return offsets;
+  }
 
   static const maxLayers = 64;
 
-  static VelloInk? of(Mesh mesh, List<StyleRun>? styles,
-      {HighlighterOverlap overlap = HighlighterOverlap.blend, bool darkPaper = false}) {
+  static VelloInk? of(
+    Mesh mesh,
+    List<StyleRun>? styles, {
+    HighlighterOverlap overlap = HighlighterOverlap.blend,
+    bool darkPaper = false,
+    bool frame = false,
+  }) {
     final hasOutlines = mesh.outlineCounts.isNotEmpty;
     if (hasOutlines && (styles == null || styles.isEmpty || styles.every((r) => r.outlineCount > 0))) {
-      return _ofOutlines(mesh, styles, overlap: overlap, darkPaper: darkPaper);
+      return _ofOutlines(
+        mesh,
+        styles,
+        overlap: overlap,
+        darkPaper: darkPaper,
+        frame: frame,
+      );
     }
-    return _ofMixed(mesh, styles, overlap: overlap, darkPaper: darkPaper);
+    return _ofMixed(
+      mesh,
+      styles,
+      overlap: overlap,
+      darkPaper: darkPaper,
+      frame: frame,
+    );
   }
 
-  static (int, ui.BlendMode) _runPaint(StyleRun run, HighlighterOverlap overlap, bool darkPaper) {
-    var color = run.color;
-    var blend = ui.BlendMode.srcOver;
-    if (run.isHighlighter) {
-      if (darkPaper) {
-        final alpha = ((color >>> 24) * darkPaperHighlighterAlpha(overlap) / 255).round();
-        color = alpha << 24 | (color & 0xffffff);
-      } else {
-        color = highlighterInk(color).toARGB32();
-        blend = overlap == HighlighterOverlap.blend ? ui.BlendMode.darken : ui.BlendMode.multiply;
-      }
-    }
-    return (color, blend);
-  }
+  static (int, ui.BlendMode) _runPaint(StyleRun run, HighlighterOverlap overlap, bool darkPaper) =>
+      inkPaint(run.color, highlighter: run.isHighlighter, darkPaper: darkPaper, overlap: overlap);
 
-  static VelloInk? _ofOutlines(Mesh mesh, List<StyleRun>? styles,
-      {required HighlighterOverlap overlap, required bool darkPaper}) {
+  static VelloInk? _ofOutlines(
+    Mesh mesh,
+    List<StyleRun>? styles, {
+    required HighlighterOverlap overlap,
+    required bool darkPaper,
+    required bool frame,
+  }) {
     final source = mesh.outlinePoints, sourceCounts = mesh.outlineCounts;
     final colors = <int>[];
     final fillCounts = <int>[];
@@ -192,7 +211,7 @@ class VelloInk {
           }
           totalContours++;
           totalFloats += floats;
-          if (totalFloats > _maxFloats) return false;
+          if (!frame && totalFloats > _maxFloats) return false;
         } else {
           contiguous = false;
         }
@@ -202,7 +221,11 @@ class VelloInk {
       if (blend != layerBlend || blend != ui.BlendMode.srcOver) {
         if (colors.length > layerFill) {
           layers.add(VelloLayer(layerBlend, layerFill, colors.length, layerContour, before));
-          if (layers.length > maxLayers || before - layerContour > _maxContours) return false;
+          if (!frame &&
+              (layers.length > maxLayers ||
+                  before - layerContour > _maxContours)) {
+            return false;
+          }
         }
         layerFill = colors.length;
         layerContour = before;
@@ -210,10 +233,10 @@ class VelloInk {
       }
       colors.add(color);
       fillCounts.add(totalContours - before);
-      if (totalContours - layerContour > _maxContours) return false;
+      if (!frame && totalContours - layerContour > _maxContours) return false;
       if (blend != ui.BlendMode.srcOver) {
         endLayer();
-        if (layers.length > maxLayers) return false;
+        if (!frame && layers.length > maxLayers) return false;
       }
       return true;
     }
@@ -227,8 +250,13 @@ class VelloInk {
       }
     }
     endLayer();
-    if (totalContours == 0 || layers.length > maxLayers || totalFloats > _maxFloats ||
-        layers.any((l) => l.contourEnd - l.contourStart > _maxContours)) {
+    if (totalContours == 0 ||
+        (!frame &&
+            (layers.length > maxLayers ||
+                totalFloats > _maxFloats ||
+                layers.any(
+                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                )))) {
       return null;
     }
     if (contiguous) {
@@ -267,8 +295,13 @@ class VelloInk {
         List.unmodifiable(layers));
   }
 
-  static VelloInk? _ofMixed(Mesh mesh, List<StyleRun>? styles,
-      {required HighlighterOverlap overlap, required bool darkPaper}) {
+  static VelloInk? _ofMixed(
+    Mesh mesh,
+    List<StyleRun>? styles, {
+    required HighlighterOverlap overlap,
+    required bool darkPaper,
+    required bool frame,
+  }) {
     final points = <double>[];
     final counts = <int>[];
     final colors = <int>[];
@@ -287,7 +320,11 @@ class VelloInk {
     }
 
     void fill(int color, ui.BlendMode blend, {required bool outlines, int contourStart = 0, int contourCount = 0,
-        int pointStart = 0, int indexStart = 0, int indexCount = 0}) {
+      int pointStart = 0,
+      int indexStart = 0,
+      int indexCount = 0,
+      bool separateTriangles = false,
+    }) {
       final before = counts.length;
       if (outlines) {
         final source = mesh.outlinePoints, sourceCounts = mesh.outlineCounts;
@@ -323,8 +360,15 @@ class VelloInk {
         layerContour = before;
         layerBlend = blend;
       }
+      if (separateTriangles) {
+        for (var i = before; i < counts.length; i++) {
+          colors.add(color);
+          fillCounts.add(1);
+        }
+      } else {
       colors.add(color);
       fillCounts.add(counts.length - before);
+      }
       if (blend != ui.BlendMode.srcOver) endLayer();
     }
 
@@ -334,15 +378,25 @@ class VelloInk {
     } else {
       for (final run in styles) {
         final outlines = hasOutlines && run.outlineCount > 0;
-        if (!outlines && run.color >>> 24 != 0xff) return null;
+        if (!frame && !outlines && run.color >>> 24 != 0xff) return null;
         final (color, blend) = _runPaint(run, overlap, darkPaper);
         fill(color, blend, outlines: outlines, contourStart: run.outlineStart, contourCount: run.outlineCount,
-            pointStart: run.outlinePointStart, indexStart: run.indexStart, indexCount: run.indexCount);
+          pointStart: run.outlinePointStart,
+          indexStart: run.indexStart,
+          indexCount: run.indexCount,
+          separateTriangles:
+              !outlines && !run.isHighlighter && run.color >>> 24 != 0xff,
+        );
       }
     }
     endLayer();
-    if (counts.isEmpty || layers.length > maxLayers || points.length > _maxFloats ||
-        layers.any((l) => l.contourEnd - l.contourStart > _maxContours)) {
+    if (counts.isEmpty ||
+        (!frame &&
+            (layers.length > maxLayers ||
+                points.length > _maxFloats ||
+                layers.any(
+                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                )))) {
       return null;
     }
     return VelloInk._(Float32List.fromList(points), Uint32List.fromList(counts), Uint32List.fromList(colors),
@@ -568,7 +622,7 @@ class VelloTiles {
   int _cpuDraws = 0;
   int _frameGpuDraws = 0;
   int _frameCpuDraws = 0;
-  int _frameVectorDraws = 0;
+  int _frameMisses = 0;
   int _started = 0;
   int _stale = 0;
   int _evictions = 0;
@@ -576,16 +630,16 @@ class VelloTiles {
 
   VelloPresentationPath get activePath {
     if (_frameGpuDraws > 0) {
-      return (_frameCpuDraws > 0 || _frameVectorDraws > 0)
+      return (_frameCpuDraws > 0 || _frameMisses > 0)
           ? VelloPresentationPath.mixed
           : VelloPresentationPath.gpuReadback;
     }
     if (_frameCpuDraws > 0) {
-      return _frameVectorDraws > 0
+      return _frameMisses > 0
           ? VelloPresentationPath.mixed
           : VelloPresentationPath.cpuReadback;
     }
-    return VelloPresentationPath.vectorFallback;
+    return VelloPresentationPath.unavailable;
   }
 
   int get debugDraws => _draws;
@@ -615,6 +669,8 @@ class VelloTiles {
   }
 
   bool paintFloating() => false;
+
+  bool get canPaintFloating => false;
 
   void prepareFloating() {}
 
@@ -656,9 +712,10 @@ class VelloTiles {
     if (_disposed) return;
     _frameGpuDraws = 0;
     _frameCpuDraws = 0;
-    _frameVectorDraws = 0;
+    _frameMisses = 0;
     _clock++;
     var moving = ratio != _ratio && _visible.isNotEmpty;
+    var lostGeneration = false;
     _ratio = ratio;
     var visibleKnown = 0;
     var liveSeen = false;
@@ -686,7 +743,7 @@ class VelloTiles {
             continue;
           }
           final sameContent = ink != null &&
-              (live || gen == null || ink.contentGeneration == null) &&
+              ink.contentGeneration == gen &&
               ink.overlap == style.overlap &&
               ink.darkPaper == dark &&
               ink.ink.same(content);
@@ -699,7 +756,10 @@ class VelloTiles {
             _inks[id] = ink;
           }
         }
-      } else if (tile.clonedFrom case final srcId? when !live) {
+      } else if (tile.clonedFrom case final srcId?
+          when !live &&
+              (ink == null ||
+                  ink.contentGeneration != tile.contentGeneration)) {
         final src = _inks[srcId];
         if (src != null && src.overlap == style.overlap && src.darkPaper == dark) {
           _drop(id);
@@ -712,6 +772,12 @@ class VelloTiles {
           )..still = true;
           _inks[id] = ink;
         }
+      }
+      if (tile.contentGeneration case final generation?
+          when ink != null && ink.contentGeneration != generation) {
+        _drop(id);
+        lostGeneration = true;
+        continue;
       }
       if (ink == null) continue;
       final scale = tile.transform.scale * ratio;
@@ -740,9 +806,12 @@ class VelloTiles {
       });
     }
     _plan();
+    if (lostGeneration) onRetainedLost?.call();
   }
 
   bool get directEligible => false;
+
+  bool get coversCommittedWithTexture => false;
 
   bool hasRetainedInk(
     BigInt id, {
@@ -752,6 +821,15 @@ class VelloTiles {
     final ink = _inks[id];
     return ink != null && ink.overlap == overlap && ink.darkPaper == darkPaper;
   }
+
+  bool hasRetainedGeneration(
+    BigInt id,
+    BigInt generation, {
+    HighlighterOverlap overlap = HighlighterOverlap.blend,
+    bool darkPaper = false,
+  }) =>
+      _inks[id]?.contentGeneration == generation &&
+      hasRetainedInk(id, overlap: overlap, darkPaper: darkPaper);
 
   VelloInk? inkOf(BigInt id) {
     final ink = _inks[id];
@@ -766,12 +844,12 @@ class VelloTiles {
   bool paint(ui.Canvas canvas, VisibleTile tile, double ratio, {bool interim = false}) {
     final ink = _inks[tile.id];
     if (ink == null || !ink.visible) {
-      _frameVectorDraws++;
+      _frameMisses++;
       return false;
     }
     final cover = _cover(ink, tile.transform, ratio, interim: interim);
     if (cover == null) {
-      _frameVectorDraws++;
+      _frameMisses++;
       return false;
     }
     final t = tile.transform;

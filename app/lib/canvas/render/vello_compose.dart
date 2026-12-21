@@ -39,13 +39,14 @@ class VelloScene {
 const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6;
 
 class VelloCanvas implements ui.Canvas {
-  VelloCanvas(ui.Size size, double pixelRatio, this._idOf)
+  VelloCanvas(ui.Size size, double pixelRatio, this._idOf, {this.completeFrame = false})
       : width = (size.width * pixelRatio).ceil(),
         height = (size.height * pixelRatio).ceil(),
         _matrix = [pixelRatio, 0, 0, pixelRatio, 0, 0];
 
   final int width;
   final int height;
+  final bool completeFrame;
   final int Function(ui.Image) _idOf;
   List<double> _matrix;
   final _saves = <(List<double>, int)>[];
@@ -227,6 +228,10 @@ class VelloCanvas implements ui.Canvas {
     if (!doAntiAlias) {
       device = ui.Rect.fromLTRB(device.left.roundToDouble(), device.top.roundToDouble(),
           device.right.roundToDouble(), device.bottom.roundToDouble());
+    }
+    if (completeFrame) {
+      device = device.intersect(ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()));
+      if (device.isEmpty) device = ui.Rect.zero;
     }
     _words.add(_clip);
     _values.addAll([device.left, device.top, device.right, device.bottom]);
@@ -417,13 +422,30 @@ class BridgeCompositor implements VelloCompositor {
     final raster = await velloCompose(width: scene.width, height: scene.height, words: scene.words,
         values: scene.values, points: scene.points, counts: scene.counts, preferGpu: preferGpu);
     if (raster == null) return null;
-    final decoded = Completer<ui.Image>();
-    ui.decodeImageFromPixels(raster.pixels, raster.width, raster.height, ui.PixelFormat.rgba8888, decoded.complete);
-    return (image: await decoded.future, gpu: raster.gpu);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(raster.pixels);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    try {
+      descriptor = ui.ImageDescriptor.raw(buffer, width: raster.width, height: raster.height,
+          pixelFormat: ui.PixelFormat.rgba8888);
+      codec = await descriptor.instantiateCodec();
+      return (image: (await codec.getNextFrame()).image, gpu: raster.gpu);
+    } finally {
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
   }
 
   @override
   Future<void> trim() => velloTrim();
+}
+
+class VelloImageIds {
+  static var _next = 1;
+  final _ids = Expando<int>();
+
+  int idOf(ui.Image image) => _ids[image] ??= _next++;
 }
 
 class _View {
@@ -461,8 +483,7 @@ class VelloComposer {
   final int keepFor;
   final int imageBudget;
 
-  static var _nextId = 1;
-  final _ids = Expando<int>();
+  final _ids = VelloImageIds();
   final _held = <int, ({int bytes, int used})>{};
   int _heldBytes = 0;
 
@@ -507,8 +528,7 @@ class VelloComposer {
     final image = view.shown;
     if (image != null && scene.same(view.shownScene)) {
       if (slot == screen) {
-        composedFrames++;
-        if (view.shownGpu) gpuFrames++;
+        recordScreenPresentation(gpu: view.shownGpu);
       } else {
         windowFrames++;
         if (view.shownGpu) windowGpuFrames++;
@@ -522,6 +542,12 @@ class VelloComposer {
     if (slot == screen) fallbackFrames++;
     _start();
     return false;
+  }
+
+  void recordScreenPresentation({required bool gpu}) {
+    refusal = null;
+    composedFrames++;
+    if (gpu) gpuFrames++;
   }
 
   void refused(String why, {Object slot = screen}) {
@@ -540,7 +566,7 @@ class VelloComposer {
     });
   }
 
-  int _idOf(ui.Image image) => _ids[image] ??= _nextId++;
+  int _idOf(ui.Image image) => _ids.idOf(image);
 
   int Function(ui.Image) get idOf => _idOf;
 

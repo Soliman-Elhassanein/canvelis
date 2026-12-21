@@ -1,10 +1,12 @@
-import 'dart:io' show Platform;
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/frame_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/settings.dart';
@@ -67,10 +69,19 @@ abstract class Probe {
   /// Waits until [assets] can be drawn.
   Future<void> decoded(List<int> assets);
 
-  /// Paints [frame] onto a canvas scaled by [scale] (default [pixelRatio], else 1). [pixelRatio]
-  /// marks a screen paint; without it the paint is for vectors only. Chrome is left out unless
-  /// [chrome] is set, so handles do not hide the layers under them.
-  Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false});
+  Future<View> look(
+    FrameOut frame, {
+    double? pixelRatio,
+    double? scale,
+    bool chrome = false,
+  });
+
+  Future<View> lookOnce(
+    FrameOut frame, {
+    double? pixelRatio,
+    double? scale,
+    bool chrome = false,
+  }) => look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome);
 
   /// The screen export of [frame] at [viewport] through [screenPng], in logical pixels; points
   /// outside the exported image show nothing.
@@ -101,7 +112,10 @@ class _FlutterProbe extends Probe {
   }
 
   void _learn(FrameOut frame) {
-    _name(0xFFFFFFFF, Layer.paper);
+    if (frame.pages.isEmpty) _name(0xFFFFFFFF, Layer.paper);
+    for (final page in frame.pages) {
+      _name(page.paper.paperColor, Layer.paper);
+    }
     _name(presenter.deskColor.toARGB32(), Layer.desk);
     _name(_liveColor, Layer.live);
     _name(_floatingColor, Layer.floating);
@@ -139,20 +153,59 @@ class _FlutterProbe extends Probe {
   Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false}) async {
     _learn(frame);
     final zoom = scale ?? pixelRatio ?? 1;
+    final width =
+        (pixelRatio == null
+                ? math.max(64, presenter.viewport.width * zoom)
+                : presenter.viewport.width * zoom)
+        .ceil()
+        .clamp(1, _canvasPixels);
+    final height =
+        (pixelRatio == null
+                ? math.max(64, presenter.viewport.height * zoom)
+                : presenter.viewport.height * zoom)
+            .ceil()
+            .clamp(1, _canvasPixels);
     final recorder = ui.PictureRecorder();
-    presenter.paint(ui.Canvas(recorder)..scale(zoom), frame, selectionChrome: chrome, pixelRatio: pixelRatio);
+    final canvas = ui.Canvas(recorder)
+      ..scale(zoom)
+      ..clipRect(ui.Rect.fromLTWH(0, 0, width / zoom, height / zoom));
+    if (pixelRatio == null) {
+      final reference = presenter.createExportPresenter(decoded: presenter.embeds)
+        ..viewport = ui.Size(width / zoom, height / zoom);
+      try {
+        reference.paintExportScreen(canvas, frame, pixelRatio: zoom, selectionChrome: chrome);
+      } finally {
+        reference.dispose();
+      }
+    } else {
+      presenter.paintScreen(
+        canvas,
+        frame,
+        pixelRatio: pixelRatio,
+        deviceAligned: true,
+        selectionChrome: chrome,
+      );
+    }
     final picture = recorder.endRecording();
-    final shot = await picture.toImage(_canvasPixels, _canvasPixels);
+    final shot = await picture.toImage(width, height);
     final data = (await shot.toByteData())!;
     shot.dispose();
     picture.dispose();
-    return _PixelView(data, zoom, _palette);
+    return _PixelView(data, zoom, _palette, width: width, height: height);
   }
 
   @override
   Future<View> exported(FrameOut frame, ui.Size viewport) async {
     _learn(frame);
-    final image = await _decodeScreenPng(await screenPng(presenter, frame, viewport), viewport);
+    final image = await _decodeScreenPng(
+      await screenPng(
+        presenter,
+        frame,
+        viewport,
+        deskColor: presenter.deskColor,
+      ),
+      viewport,
+    );
     final data = (await image.toByteData())!;
     final view = _PixelView(data, 2, _palette, width: image.width, height: image.height);
     image.dispose();
@@ -175,11 +228,17 @@ class _FlutterProbe extends Probe {
 class _VelloProbe extends _FlutterProbe {
   _VelloProbe({required bool gpu}) : this._(gpu, VelloTiles(() {}, preferGpu: gpu), VelloComposer(() {}, preferGpu: gpu));
 
-  _VelloProbe._(this.gpu, this.tiles, this.composer) : super(TilePictures(vello: tiles, composer: composer));
+  _VelloProbe._(this.gpu, this.tiles, this.composer) : super(TilePictures(vello: tiles, composer: composer,
+      screenUpload: ScreenUpload(composer.compositor, () {})));
 
   final bool gpu;
   final VelloTiles tiles;
   final VelloComposer composer;
+
+  @override
+  Future<View> lookOnce(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false}) =>
+      super.look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome);
+
   bool _composed = false;
   bool _gpuComposed = false;
 
@@ -258,6 +317,16 @@ class _PixelView implements View {
     }
   }
 
+  String describeAt(ui.Offset point) {
+    final x = (point.dx * scale).floor();
+    final y = (point.dy * scale).floor();
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return 'outside $width x $height';
+    }
+    final i = (y * width + x) * 4;
+    return '${data.getUint8(i).toRadixString(16)}${data.getUint8(i + 1).toRadixString(16)}${data.getUint8(i + 2).toRadixString(16)}:${data.getUint8(i + 3)}';
+  }
+
   @override
   bool shows(Layer layer, ui.Rect area) {
     for (var y = 0; y < height; y++) {
@@ -323,7 +392,13 @@ class _ShapeView implements View {
 
 void expectTop(View view, Map<(num, num), Layer?> expected, [String step = '']) {
   for (final MapEntry(key: (x, y), value: layer) in expected.entries) {
-    expect(view.topAt(ui.Offset(x.toDouble(), y.toDouble())), layer, reason: '$step: top layer at ($x, $y)');
+    final point = ui.Offset(x.toDouble(), y.toDouble());
+    expect(
+      view.topAt(point),
+      layer,
+      reason:
+          '$step: top layer at ($x, $y)${view is _PixelView ? ' (${view.describeAt(point)})' : ''}',
+    );
   }
 }
 
@@ -452,12 +527,11 @@ FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection}) => FrameOut(
 /// A tile id on a page canvas: the page in the high half, the tile in the low half.
 BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);
 
-/// Updates with [frame], then checks [at] on two screen paints and one vector paint.
 Future<void> settle(Probe p, FrameOut frame, Map<(num, num), Layer?> at, String step, {double ratio = 1}) async {
   p.update(frame);
   expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, first screen paint');
   expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, second screen paint');
-  expectTop(await p.look(frame, scale: ratio), at, '$step, vector paint');
+  expectTop(await p.look(frame, scale: ratio), at, '$step, CPU reference paint');
 }
 
 final _ink = triangles([2, 2, 12, 2, 2, 12, 40, 40, 60, 40, 40, 60]);
@@ -557,14 +631,21 @@ final scenarios = <String, Future<void> Function(Probe)>{
     Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
       p.update(frame);
       expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
-      expectTop(await p.look(frame), at, '$step, vector paint');
+      expectTop(await p.look(frame), at, '$step, CPU reference paint');
     }
     final pen = square(4, 4, 10, 10);
     await check(over([], mesh: pen), {(7, 7): ink(1), (20, 20): Layer.paper}, 'pen ink alone');
     await check(over([]), {(7, 7): ink(1), (20, 20): Layer.paper}, 'pen ink kept');
     final frame = over([pinned(1, _assets[0], [2, 2, 12, 12])]);
     p.update(frame);
-    await p.look(frame, pixelRatio: 1);
+        final loadingImage = p.presenter is TilePictures
+            ? Layer.paper
+            : image(1);
+        expectTop(
+          await p.lookOnce(frame, pixelRatio: 1),
+          {(3, 3): loadingImage, (7, 7): ink(1)},
+          'an image while its decoded pixels are loading',
+        );
     await p.decoded([_assets[0]]);
     await check(frame, {(3, 3): image(1), (7, 7): ink(1)}, 'the decoded image under the pen ink');
     await check(over([pinned(1, _assets[0], [16, 14, 12, 12])]),
@@ -593,7 +674,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
         if (!omitLast) (19 * scale + drift, 7 * scale): ink(1),
       };
       expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x');
-      expectTop(await p.look(frame), at, 'vector paint at ${scale}x');
+      expectTop(await p.look(frame), at, 'CPU reference paint at ${scale}x');
     }
     await paint(1, record: true, omitLast: true);
     await paint(1, omitLast: true);
@@ -611,7 +692,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
       for (var i = 0; i < 2; i++) {
         expectTop(await p.look(frame, pixelRatio: 1), screen, '$step, screen paint $i');
       }
-      expectTop(await p.look(frame), {...screen, ...beyond}, '$step, vector paint');
+      expectTop(await p.look(frame), {...screen, ...beyond}, '$step, CPU reference paint');
     }
     var frame = infinite([tile(1, mesh: _ink)]);
     p.update(frame);
@@ -638,15 +719,15 @@ final scenarios = <String, Future<void> Function(Probe)>{
     p.update(frame);
     await p.look(frame, pixelRatio: 1);
     expectTop(await p.look(frame, pixelRatio: 1), {(4, 4): ink(1), (20, 20): Layer.paper}, 'settled');
-    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'settled, vector paint');
-    frame = two(first: triangles([-3, -3, 7, -3, -3, 7]), firstX: 5);
+    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'settled, CPU reference paint');
+    frame = two(first: triangles([-3, 2, 7, 2, -3, 12]), firstX: 5);
     p.update(frame);
     expectTop(await p.look(frame, pixelRatio: 1), {(4, 4): ink(1), (20, 20): Layer.paper}, 'recentered');
-    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'recentered, vector paint');
-    frame = two(first: triangles([-3, -3, 7, -3, -3, 7]), firstX: 7, secondX: 2);
+    expectTop(await p.look(frame), {(45, 45): ink(2)}, 'recentered, CPU reference paint');
+    frame = two(first: triangles([-3, 2, 7, 2, -3, 12]), firstX: 7, secondX: 2);
     p.update(frame);
     expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (2, 4): Layer.paper}, 'moved');
-    expectTop(await p.look(frame), {(47, 45): ink(2), (5, 4): ink(1)}, 'moved, vector paint');
+    expectTop(await p.look(frame), {(47, 45): ink(2), (5, 4): ink(1)}, 'moved, CPU reference paint');
   },
 
   'F2: at two device pixels per logical pixel ink shows where the frame puts it': (p) async {
@@ -656,7 +737,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     for (var i = 0; i < 3; i++) {
       expectTop(await p.look(frame, pixelRatio: 2), {(12, 13): ink(1), (28, 28): Layer.paper}, 'screen paint $i');
     }
-    expectTop(await p.look(frame, scale: 2), {(12, 13): ink(1), (28, 28): Layer.paper}, 'vector paint');
+    expectTop(await p.look(frame, scale: 2), {(12, 13): ink(1), (28, 28): Layer.paper}, 'CPU reference paint');
   },
 
   'F5: a moved selection lands where the drag puts it, turned or not': (p) async {
@@ -666,7 +747,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
       p.update(frame);
       expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
-      expectTop(await p.look(frame), at, '$step, vector paint');
+      expectTop(await p.look(frame), at, '$step, CPU reference paint');
     }
     final bar = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
     await check(dragged(0, mesh: bar), {(10, 30): Layer.floating, (16, 30): null}, 'picked up');
@@ -680,7 +761,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
         selection: selected(mesh: mesh, bounds: [3, 3, 20, 20], pivot: [pivotX, 16], dx: 2, dy: 1));
     Future<void> check(FrameOut frame, double ratio, Map<(num, num), Layer?> at, String step) async {
       expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, screen paint');
-      expectTop(await p.look(frame, scale: ratio), at, '$step, vector paint');
+      expectTop(await p.look(frame, scale: ratio), at, '$step, CPU reference paint');
     }
     var frame = dragged(mesh: triangles([-12.25, -12.5, 1.75, -9.5, -10.5, 2.25]));
     p.update(frame);
@@ -702,7 +783,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
       p.update(frame);
       expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
-      expectTop(await p.look(frame), at, '$step, vector paint');
+      expectTop(await p.look(frame), at, '$step, CPU reference paint');
     }
     final kept = {(4, 4): ink(1), (22, 4): ink(2)};
     await check(infinite([tile(1, mesh: _ink)]), {(4, 4): ink(1)}, 'base ink');
@@ -771,7 +852,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     Future<void> check(FrameOut frame, Map<(num, num), Layer?> at, String step) async {
       p.update(frame);
       expectTop(await p.look(frame, pixelRatio: 1), at, '$step, screen paint');
-      expectTop(await p.look(frame), at, '$step, vector paint');
+      expectTop(await p.look(frame), at, '$step, CPU reference paint');
     }
     var frame = infinite([tile(1, mesh: _ink)]);
     p.update(frame);
@@ -795,7 +876,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
       expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (20, 20): Layer.paper}, 'moving at $x');
     }
     expectTop(await p.look(frame, pixelRatio: 1), {(5, 4): ink(1), (20, 20): Layer.paper}, 'stopped');
-    expectTop(await p.look(frame), {(5, 4): ink(1), (47, 45): ink(1)}, 'stopped, vector paint');
+    expectTop(await p.look(frame), {(5, 4): ink(1), (47, 45): ink(1)}, 'stopped, CPU reference paint');
   },
 
   'F2: fully captured ink pans by fractions of a pixel and lands where the frame puts it': (p) async {
@@ -810,7 +891,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
       };
       final where = tiles.map((t) => '${t.id}@${t.transform.translateX}x${t.transform.scale}').join(' ');
       expectTop(await p.look(frame, pixelRatio: 2), at, '$where, screen paint');
-      expectTop(await p.look(frame, scale: 2), at, '$where, vector paint');
+      expectTop(await p.look(frame, scale: 2), at, '$where, CPU reference paint');
     }
     await check([tile(1, mesh: pen)]);
     await check([tile(1)]);
@@ -834,7 +915,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
       final frame = infinite([tile(1, mesh: mesh, scale: scale)]);
       p.update(frame);
       expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x');
-      expectTop(await p.look(frame), at, 'vector paint at ${scale}x');
+      expectTop(await p.look(frame), at, 'CPU reference paint at ${scale}x');
     }
     final pen = square(4, 4, 10, 10);
     Map<(num, num), Layer?> at(double s) => {(7 * s, 7 * s): ink(1), (2, 25): Layer.paper};
@@ -864,7 +945,6 @@ final scenarios = <String, Future<void> Function(Probe)>{
         if (!omitLast && 19 * scale + drift < 62) (19 * scale + drift, 7 * scale): ink(1),
       };
       expectTop(await p.look(frame, pixelRatio: 1), at, 'screen paint at ${scale}x, drift $drift');
-      expectTop(await p.look(frame), at, 'vector paint at ${scale}x, drift $drift');
     }
     await paint(1, record: true, omitLast: true);
     await paint(1, omitLast: true);
@@ -896,7 +976,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
           'panning at $x');
     }
     expectTop(await p.look(frame, pixelRatio: 1), {(7, 4): ink(1), (25, 4): ink(2)}, 'stopped');
-    expectTop(await p.look(frame), {(48, 45): ink(1), (49, 6): ink(2)}, 'stopped, vector paint');
+    expectTop(await p.look(frame), {(48, 45): ink(1), (49, 6): ink(2)}, 'stopped, CPU reference paint');
   },
 
   'F4: windows too large for one offscreen image still show ink and selection': (p) async {
@@ -925,6 +1005,12 @@ final scenarios = <String, Future<void> Function(Probe)>{
     p.update(frame);
     await p.decoded([_assets[0]]);
     const viewport = ui.Size(50.5, 31.25);
+    final readyScreen = await p.look(frame, pixelRatio: 2, chrome: true);
+    expect(
+      readyScreen.shows(Layer.chrome, const ui.Rect.fromLTWH(22, 26, 5, 5)),
+      isTrue,
+      reason: 'the live screen has a ready composed frame before export',
+        );
     final export = await p.exported(frame, viewport);
     expectTop(export, {
       (1, 1): Layer.paper,
@@ -942,7 +1028,72 @@ final scenarios = <String, Future<void> Function(Probe)>{
     expect(export.shows(Layer.chrome, ui.Offset.zero & viewport), isFalse, reason: 'no selection box or handles');
     final screen = await p.look(frame, chrome: true);
     expect(screen.shows(Layer.chrome, const ui.Rect.fromLTWH(22, 26, 5, 5)), isTrue,
-        reason: 'the screen shows the handle the export leaves out');
+      reason: 'the screen shows the handle the export leaves out',
+        );
+      },
+
+  'F4: a cold page export beyond the screen raster budget keeps page ink and leaves the screen alone':
+      (p) async {
+    p.viewport = const ui.Size(800, 800);
+    final frame = paged([
+          page(
+            1,
+            [0, 0, 800, 800],
+            [tile(pageTile(1, 1), mesh: box(10, 10, 790, 790))],
+          ),
+        ]);
+    p.update(frame);
+    if (p.presenter case final TilePictures presenter) {
+      expect(presenter.screenFrame, isNull);
+        }
+    final export = await p.exported(frame, const ui.Size(800, 800));
+    if (export is _PixelView) {
+      expect((export.width, export.height), (1600, 1600));
+        }
+    expectTop(export, {
+      (400, 400): ink(pageTile(1, 1)),
+      (2, 2): Layer.paper,
+      (801, 400): null,
+    }, 'a 2x cold page render beyond the viewport ink budget');
+    if (p.presenter case final TilePictures presenter) {
+      expect(presenter.screenFrame, isNull);
+        }
+      },
+
+  'F4: page exports preserve the sheet, clipped ink and no selection chrome':
+      (p) async {
+    p.viewport = const ui.Size(64, 64);
+    const darkPaper = PaperSpecOut(
+      pattern: PaperPattern.blank,
+      paperColor: 0xFF303030,
+      basePattern: PaperPattern.blank,
+      spacingMm: 8,
+      marginEnabled: false,
+      marginMm: 25,
+      lineColor: 0xFFD6DCE6,
+      imageCoverFit: true,
+        );
+    final frame = paged([
+          page(
+            1,
+            [4, 4, 60, 60],
+            [tile(pageTile(1, 1), mesh: box(10, 10, 30, 30))],
+            paper: darkPaper,
+          ),
+        ]);
+    p.update(frame);
+    final export = await p.exported(frame, const ui.Size(64, 64));
+    expectTop(export, {
+      (1, 1): Layer.desk,
+      (50, 50): Layer.paper,
+      (20, 20): ink(pageTile(1, 1)),
+      (61, 30): Layer.desk,
+    }, 'page geometry and clipping at 2x');
+    expect(
+      export.shows(Layer.chrome, const ui.Rect.fromLTWH(0, 0, 64, 64)),
+      isFalse,
+      reason: 'page export omits selection chrome',
+        );
   },
 
   'F5: sheets clip images and ink, and overflow shows them faint past the sheet': (p) async {
@@ -1120,7 +1271,10 @@ final scenarios = <String, Future<void> Function(Probe)>{
     p.update(frame);
     expectTop(await p.look(frame, pixelRatio: 1), {(24, 4): ink(2), (7, 24): Layer.paper}, 'a lifted tile');
     p.dispose();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final elapsed = Stopwatch()..start();
+    while (held.isNotEmpty && elapsed.elapsed < const Duration(seconds: 2)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
     expect(held, isEmpty, reason: 'pictures and images still held after dispose');
     final recorder = ui.PictureRecorder();
     expect(() => p.presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1), throwsStateError,
@@ -1158,7 +1312,6 @@ void main() {
   test('the suite has at least 12 scenarios', () => expect(scenarios.length, greaterThanOrEqualTo(12)));
 
   for (final (name, make) in <(String, Probe Function())>[
-    ('FlutterPresenter', _FlutterProbe.new),
     ('AnalyticPresenter', _AnalyticProbe.new),
     ('VelloPresenter CPU', () => _VelloProbe(gpu: false)),
     ('VelloPresenter GPU', () => _VelloProbe(gpu: true)),

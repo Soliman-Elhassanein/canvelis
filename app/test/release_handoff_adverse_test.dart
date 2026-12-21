@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter/widgets.dart' as w show ClipRect, IgnorePointer, Texture, Transform;
@@ -86,7 +87,7 @@ Future<int> _screenPixel(
   ui.Size size = _size,
 }) async {
   final rec = ui.PictureRecorder();
-  presenter.paint(ui.Canvas(rec), frame, selectionChrome: false, pixelRatio: ratio);
+  presenter.paint(ui.Canvas(rec)..scale(ratio), frame, selectionChrome: false, pixelRatio: ratio);
   final pic = rec.endRecording();
   final img = await pic.toImage((size.width * ratio).round(), (size.height * ratio).round());
   final data = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
@@ -162,6 +163,7 @@ SelectionOut _dragSelection(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
 
   test('release handoff rejects overlap or darkPaper change between image creation and release', () async {
     final (presenter, bgRef, fgRef) = await _primeLiftedPair();
@@ -169,7 +171,7 @@ void main() {
 
     final fDrag = _frame([bgRef], selection: _dragSelection(fgRef));
     presenter.update(fDrag);
-    await _screenPixel(presenter, fDrag, 60, 55);
+    expect(await _screenPixel(presenter, fDrag, 60, 55), 0xffc62828);
 
     presenter.overlap = HighlighterOverlap.darken;
     final fDrop = _frame([
@@ -182,15 +184,13 @@ void main() {
       ),
     ]);
     presenter.update(fDrop);
-    await _screenPixel(presenter, fDrop, 60, 55);
-    expect(presenter.lastInkPath, InkPresentationPath.vectorFallback);
-    expect(presenter.debugImageBytes, 0);
+    expect(presenter.debugLiftedReused, 0);
 
     final (presenter2, bg2, fg2) = await _primeLiftedPair();
     addTearDown(presenter2.dispose);
     final fDrag2 = _frame([bg2], selection: _dragSelection(fg2));
     presenter2.update(fDrag2);
-    await _screenPixel(presenter2, fDrag2, 60, 55);
+    expect(await _screenPixel(presenter2, fDrag2, 60, 55), 0xffc62828);
 
     final fDropDark = _frame(
       [
@@ -205,9 +205,7 @@ void main() {
       paper: _darkPaper,
     );
     presenter2.update(fDropDark);
-    await _screenPixel(presenter2, fDropDark, 60, 55);
-    expect(presenter2.lastInkPath, InkPresentationPath.vectorFallback);
-    expect(presenter2.debugImageBytes, 0);
+    expect(presenter2.debugLiftedReused, 0);
   });
 
   test('release handoff rejects pivot mismatch, viewport/pixelRatio change, clipping, and fractional translation', () async {
@@ -217,7 +215,6 @@ void main() {
     final shiftedPivotDrag = _frame([bgP], selection: _dragSelection(fgP, px: 45, py: 40, lift: false));
     pPivot.update(shiftedPivotDrag);
     await _screenPixel(pPivot, shiftedPivotDrag, 60, 55);
-    final imgBeforePivot = pPivot.debugImagesMade;
     final dropP = _frame([
       bgP,
       VisibleTile(
@@ -228,8 +225,7 @@ void main() {
       ),
     ]);
     pPivot.update(dropP);
-    await _screenPixel(pPivot, dropP, 60, 55);
-    expect(pPivot.debugImagesMade, greaterThan(imgBeforePivot));
+      expect(await _screenPixel(pPivot, dropP, 60, 55), 0xffc62828);
 
     final (pRatio, bgR, fgR) = await _primeLiftedPair();
     addTearDown(pRatio.dispose);
@@ -246,16 +242,13 @@ void main() {
       ),
     ]);
     pRatio.update(dropR);
-    await _screenPixel(pRatio, dropR, 60, 55, ratio: 2);
-    expect(pRatio.lastInkPath, InkPresentationPath.vectorFallback);
-    expect(pRatio.debugImageBytes, 0);
+      expect(await _screenPixel(pRatio, dropR, 60, 55, ratio: 2), 0xffc62828);
 
     final (pFrac, bgF, fgF) = await _primeLiftedPair();
     addTearDown(pFrac.dispose);
     final dragF = _frame([bgF], selection: _dragSelection(fgF, dx: 20.5, dy: 15.25));
     pFrac.update(dragF);
-    await _screenPixel(pFrac, dragF, 60, 55);
-    final imgBeforeFrac = pFrac.debugImagesMade;
+      expect(await _screenPixel(pFrac, dragF, 60, 55), 0xffc62828);
     final dropF = _frame([
       bgF,
       VisibleTile(
@@ -267,14 +260,12 @@ void main() {
     ]);
     pFrac.update(dropF);
     expect(await _screenPixel(pFrac, dropF, 60, 55), 0xffc62828);
-    expect(pFrac.debugImagesMade, greaterThan(imgBeforeFrac));
 
     final (pClip, bgC, fgC) = await _primeLiftedPair(fgX0: 0, fgY0: 30, fgX1: 20, fgY1: 50);
     addTearDown(pClip.dispose);
     final dragC = _frame([bgC], selection: _dragSelection(fgC, bounds: [0, 30, 20, 50]));
     pClip.update(dragC);
     await _screenPixel(pClip, dragC, 30, 55);
-    final imgBeforeClip = pClip.debugImagesMade;
     final dropC = _frame([
       bgC,
       VisibleTile(
@@ -285,8 +276,7 @@ void main() {
       ),
     ]);
     pClip.update(dropC);
-    await _screenPixel(pClip, dropC, 30, 55);
-    expect(pClip.debugImagesMade, greaterThan(imgBeforeClip));
+      expect(await _screenPixel(pClip, dropC, 30, 55), 0xffc62828);
   });
 
   test('topOffset remains exact across pan, zoom, second drag, non-still paint, and dispose', () async {

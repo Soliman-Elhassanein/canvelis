@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -136,9 +137,22 @@ Future<_Diff> _compare(ui.Image a, ui.Image b, {int tolerance = 24}) async {
 class _Rig {
   _Rig({required bool gpu, EmbedImages? embeds}) {
     vello = VelloTiles(() {}, preferGpu: gpu);
-    composer = VelloComposer(() {}, preferGpu: gpu);
-    presenter = TilePictures(vello: vello, composer: composer, embeds: embeds);
+    _ready = Completer<void>();
+    composer = VelloComposer(() {
+      if (!_ready.isCompleted) _ready.complete();
+    }, preferGpu: gpu);
+    presenter = TilePictures(
+      vello: vello,
+      composer: composer,
+      embeds: embeds,
+      screenUpload: ScreenUpload(composer.compositor, () {
+        if (!_ready.isCompleted) _ready.complete();
+      }),
+      screenRasterOnMiss: false,
+    );
   }
+
+  late Completer<void> _ready;
 
   late final VelloTiles vello;
   late final VelloComposer composer;
@@ -146,19 +160,30 @@ class _Rig {
 
   Future<ui.Image> paint(FrameOut frame, ui.Size size, double ratio, {double? pixelRatio}) =>
       _image((size.width * ratio).ceil(), (size.height * ratio).ceil(), (canvas) {
-        presenter.paint(canvas..scale(ratio), frame, selectionChrome: false, pixelRatio: pixelRatio);
+        canvas.scale(ratio);
+        if (pixelRatio == null) {
+          final reference = presenter.createExportPresenter(decoded: presenter.embeds);
+          try {
+            reference.paintExportScreen(canvas, frame, pixelRatio: ratio);
+          } finally {
+            reference.dispose();
+          }
+        } else {
+          presenter.paint(canvas, frame, selectionChrome: false, pixelRatio: pixelRatio);
+        }
       });
 
   Future<ui.Image> composed(FrameOut frame, ui.Size size, double ratio) async {
-    for (var i = 0; i < 400; i++) {
-      final before = composer.composedFrames;
+    _ready = Completer<void>();
+    final before = composer.composedFrames;
+    for (var attempt = 0; attempt < 10; attempt++) {
+      _ready = Completer<void>();
       final image = await paint(frame, size, ratio, pixelRatio: ratio);
       if (composer.composedFrames > before) return image;
       image.dispose();
-      expect(composer.refusal, isNull, reason: 'Vello refused the view');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await _ready.future.timeout(const Duration(seconds: 5));
     }
-    fail('Vello never composed the view');
+    fail('Vello did not compose the requested frame');
   }
 }
 

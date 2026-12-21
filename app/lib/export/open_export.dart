@@ -35,7 +35,7 @@ void openCanvasExport(
     pages: pages,
     overlap: settings.highlighterOverlap,
     screenPng: !pages && !engine.listEmbeds().any((embed) => !embed.floating)
-        ? () => screenPng(presenter, frame, viewport)
+        ? () => screenPng(presenter, frame, viewport, overlap: settings.highlighterOverlap)
         : null,
   );
   unawaited(showExportSheet(

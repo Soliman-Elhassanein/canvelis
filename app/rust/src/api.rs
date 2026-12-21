@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 use canvas_editor::images::{self, AddAt};
 use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
@@ -285,6 +286,7 @@ pub struct SelectionOut {
 
 #[derive(Clone, Debug)]
 pub struct FrameOut {
+    pub presentation_epoch: Option<u64>,
     pub pinned_embeds: Vec<EmbedFrame>,
     /// Every floating embed in draw order, open or not.
     pub floating_embeds: Vec<FloatingEmbedOut>,
@@ -745,9 +747,24 @@ pub fn set_highlighter_style(color: u32, width_px: f32) {
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_smoothing(strength: f64) { session().set_smoothing(strength); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn undo() { session().undo(); }
+pub fn undo() { edit_history(Session::undo); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn redo() { session().redo(); }
+pub fn redo() { edit_history(Session::redo); }
+
+static PRESENTATION_HISTORY_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn presentation_history_epoch() -> u64 {
+    PRESENTATION_HISTORY_EPOCH.load(Ordering::Relaxed)
+}
+
+fn edit_history(edit: fn(&mut Session)) {
+    let mut session = session();
+    let previous = session.navigation_revision();
+    edit(&mut session);
+    if session.navigation_revision() != previous {
+        PRESENTATION_HISTORY_EPOCH.fetch_add(1, Ordering::Relaxed);
+    }
+}
 #[flutter_rust_bridge::frb(sync)]
 pub fn can_undo() -> bool { session().can_undo() }
 #[flutter_rust_bridge::frb(sync)]
@@ -5282,6 +5299,12 @@ pub fn rasterize_ink_fills(points: Vec<f32>, counts: Vec<u32>, colors: Vec<u32>,
 pub fn vello_compose(width: u16, height: u16, words: Vec<u32>, values: Vec<f64>, points: Vec<f32>, counts: Vec<u32>,
     prefer_gpu: bool) -> Option<VelloRaster> {
     crate::vello_compose::compose(width, height, &words, &values, &points, &counts, prefer_gpu).map(VelloRaster::from)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn vello_screen_runs(width: u16, height: u16, words: Vec<u32>, values: Vec<f64>, points: Vec<f32>,
+    counts: Vec<u32>) -> Option<Vec<u32>> {
+    crate::vello_compose::screen_runs(width, height, &words, &values, &points, &counts)
 }
 
 pub fn vello_image_put(id: i64, width: u16, height: u16, pixels: Vec<u8>) -> bool {

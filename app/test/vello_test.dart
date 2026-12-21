@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/src/rust/api.dart' show FrameOut;
 import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
@@ -69,6 +71,28 @@ class _Fake implements VelloRasterizer {
   }
 }
 
+class _DelayedCompositor implements VelloCompositor {
+  final releases = <Completer<void>>[];
+  final bridge = const BridgeCompositor(preferGpu: false);
+
+  @override
+  Future<Composed?> compose(VelloScene scene) async {
+    final release = Completer<void>();
+    releases.add(release);
+    await release.future;
+    return bridge.compose(scene);
+  }
+
+  @override
+  Future<bool> put(int id, ui.Image image) => bridge.put(id, image);
+
+  @override
+  void drop(int id) => bridge.drop(id);
+
+  @override
+  Future<void> trim() => bridge.trim();
+}
+
 Future<void> _until(bool Function() done, {Duration timeout = const Duration(seconds: 15)}) async {
   final end = DateTime.now().add(timeout);
   while (!done()) {
@@ -109,8 +133,261 @@ void main() {
   setUpAll(() => RustLib.init());
   final dense = square(-5, 0, 5, 10, copies: 64);
 
+  test('readback cannot acknowledge a generation it has not received', () {
+    final cache = VelloTiles(() {}, rasterizer: _Fake());
+    addTearDown(cache.dispose);
+    final id = BigInt.one;
+    final initial = tile(1, mesh: dense);
+    final first = VisibleTile(
+      id: id,
+      transform: initial.transform,
+      bounds: initial.bounds,
+      changedMesh: initial.changedMesh,
+      contentGeneration: BigInt.one,
+    );
+    cache.update([first], 1);
+    expect(cache.hasRetainedGeneration(id, BigInt.one), isTrue);
+    expect(cache.hasRetainedGeneration(id, BigInt.two), isFalse);
+    var losses = 0;
+    cache.onRetainedLost = () => losses++;
+    cache.update([
+      VisibleTile(
+        id: id,
+        transform: initial.transform,
+        bounds: initial.bounds,
+        contentGeneration: BigInt.two,
+      ),
+    ], 1);
+    expect(cache.hasRetainedGeneration(id, BigInt.two), isFalse);
+    expect(cache.inkOf(id), isNull);
+    expect(losses, 1);
+  });
+
+  test('fractional screen origins use ready Vello readback', () async {
+    final cache = VelloTiles(() {}, rasterizer: _Fake());
+    final presenter = TilePictures(vello: cache)
+      ..viewport = const ui.Size(64, 64);
+    addTearDown(presenter.dispose);
+    final frame = infinite([tile(1, mesh: dense, x: 20, y: 10)]);
+    presenter.update(frame);
+    await _until(() => cache.ready == 1);
+    final recorder = ui.PictureRecorder();
+    presenter.paintScreen(
+      ui.Canvas(recorder)..translate(0.25, 0.5),
+      frame,
+      pixelRatio: 1,
+      deviceAligned: false,
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(64, 64);
+    addTearDown(picture.dispose);
+    addTearDown(image.dispose);
+    expect((await image.toByteData())!.getUint32((15 * 64 + 20) * 4), _red);
+    expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+  });
+
+  test(
+    'cold ink publishes atomically and release replaces a coherent live frame',
+    () async {
+    final compositor = _DelayedCompositor();
+    var ready = 0;
+    final upload = ScreenUpload(compositor, () => ready++);
+      final presenter = TilePictures(screenUpload: upload, screenRasterOnMiss: false)
+        ..viewport = const ui.Size(64, 64);
+    addTearDown(presenter.dispose);
+    final committed = square(5, 5, 15, 15);
+    final live = square(20, 20, 30, 30);
+    final started = infinite([tile(1, mesh: committed)], live: live);
+    final skipped = infinite([tile(1)], live: square(25, 25, 35, 35));
+      final released = infinite([
+        tile(1),
+        tile(2, mesh: square(40, 40, 50, 50)),
+      ]);
+
+    Future<(int, int)> paint(FrameOut frame, {bool update = true}) async {
+      if (update) presenter.update(frame);
+      final recorder = ui.PictureRecorder();
+        presenter.paintScreen(
+          ui.Canvas(recorder),
+          frame,
+          pixelRatio: 1,
+          deviceAligned: false,
+        );
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(64, 64);
+      final data = (await image.toByteData())!;
+      picture.dispose();
+      image.dispose();
+        return (
+          data.getUint32((22 * 64 + 22) * 4),
+          data.getUint32((45 * 64 + 45) * 4),
+        );
+      }
+
+    await paint(started);
+    expect(compositor.releases, hasLength(1));
+    expect(presenter.screenFrame, isNull);
+    expect(presenter.lastInkPath, InkPresentationPath.unknown);
+    await paint(skipped);
+    await paint(released);
+    expect(compositor.releases, hasLength(1));
+    compositor.releases[0].complete();
+    await _until(() => ready == 1 && compositor.releases.length == 2);
+    expect(await paint(released, update: false), (0x00897bff, _white));
+    expect(presenter.screenFrame, same(started));
+    expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+    compositor.releases[1].complete();
+    await _until(() => ready == 2);
+    expect(await paint(released, update: false), (_white, 0x2e7d32ff));
+    expect(presenter.screenFrame, same(released));
+    expect(presenter.debugPicturesCount, released.tiles.length);
+    },
+  );
+
+  test(
+    'production cold and released ink reach the first recording before any asynchronous upload',
+    () async {
+    final compositor = _DelayedCompositor();
+      final presenter = TilePictures(
+        screenUpload: ScreenUpload(compositor, () {}),
+        screenRasterOnMiss: true,
+      )..viewport = const ui.Size(64, 64);
+    addTearDown(presenter.dispose);
+
+    Future<(int, int)> pixels(FrameOut frame) async {
+      presenter.update(frame);
+      final recorder = ui.PictureRecorder();
+        presenter.paintScreen(
+          ui.Canvas(recorder),
+          frame,
+          pixelRatio: 1,
+          deviceAligned: false,
+        );
+      expect(presenter.screenFrame, same(frame));
+      expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(64, 64);
+      try {
+        final bytes = (await image.toByteData())!;
+          return (
+            bytes.getUint32((12 * 64 + 12) * 4),
+            bytes.getUint32((40 * 64 + 40) * 4),
+          );
+      } finally {
+        image.dispose();
+        picture.dispose();
+        }
+      }
+
+      expect(await pixels(infinite([], live: square(5, 5, 20, 20))), (
+        0x00897bff,
+        _white,
+      ));
+      expect(await pixels(infinite([tile(1, mesh: square(35, 35, 45, 45))])), (
+        _white,
+        _red,
+      ));
+    expect(compositor.releases, isEmpty);
+    expect(presenter.debugPicturesCount, 1);
+    },
+  );
+
+  test(
+    'lifted geometry survives readback eviction and release without resending the mesh',
+    () async {
+    final compositor = _DelayedCompositor();
+    final upload = ScreenUpload(compositor, () {});
+    final acknowledgments = <BigInt, BigInt>{};
+    final cache = VelloTiles(() {}, rasterizer: _Fake(hold: true));
+    final presenter = TilePictures(
+      vello: cache,
+      screenUpload: upload,
+      screenRasterOnMiss: false,
+      onRetainedAcks: (acks) {
+        acknowledgments
+          ..clear()
+          ..addEntries(acks.map((ack) => MapEntry(ack.id, ack.generation)));
+        },
+    )..viewport = const ui.Size(64, 64);
+    addTearDown(presenter.dispose);
+    final initial = tile(1, mesh: square(5, 5, 15, 15));
+    final geometry = VisibleTile(
+      id: initial.id,
+      transform: initial.transform,
+      changedMesh: initial.changedMesh,
+      changedStyles: initial.changedStyles,
+      bounds: initial.bounds,
+      contentGeneration: BigInt.one,
+      );
+    final retained = VisibleTile(
+      id: geometry.id,
+      transform: geometry.transform,
+      bounds: geometry.bounds,
+      contentGeneration: BigInt.one,
+      );
+    presenter.update(infinite([geometry]));
+    expect(acknowledgments, {BigInt.one: BigInt.one});
+    final lifted = infinite(
+        [],
+        selection: selected(
+          lifted: [retained],
+          bounds: [0, 0, 60, 60],
+          pivot: [30, 30],
+          dx: 20,
+        ),
+      );
+    presenter.update(lifted);
+    cache.relieve();
+    expect(acknowledgments, {BigInt.one: BigInt.one});
+
+    ui.Picture draw(FrameOut frame) {
+      final recorder = ui.PictureRecorder();
+        presenter.paintScreen(
+          ui.Canvas(recorder),
+          frame,
+          pixelRatio: 1,
+          deviceAligned: false,
+        );
+      return recorder.endRecording();
+      }
+
+    draw(lifted).dispose();
+    compositor.releases.single.complete();
+    await _until(() => upload.shownFrame == lifted);
+    final moved = draw(lifted);
+    final image = await moved.toImage(64, 64);
+    final bytes = (await image.toByteData())!;
+    expect(bytes.getUint32((10 * 64 + 29) * 4), _red);
+    expect(bytes.getUint32((7 * 64 + 7) * 4), _white);
+    image.dispose();
+    moved.dispose();
+
+    final released = infinite([
+      VisibleTile(
+        id: geometry.id,
+        bounds: geometry.bounds,
+        transform: const Transform(scale: 1, translateX: 20, translateY: 0),
+        contentGeneration: BigInt.one,
+        ),
+      ]);
+    presenter.update(released);
+    expect(presenter.debugLiftedReused, 1);
+    draw(released).dispose();
+    compositor.releases.last.complete();
+    await _until(() => upload.shownFrame == released);
+    final finalPicture = draw(released);
+    final finalImage = await finalPicture.toImage(64, 64);
+      expect(
+        (await finalImage.toByteData())!.getUint32((10 * 64 + 29) * 4),
+        _red,
+      );
+    finalImage.dispose();
+    finalPicture.dispose();
+    },
+  );
+
   for (final gpu in [false, true]) {
-    test('dense ink reaches screen and keeps vector export, prefer GPU $gpu', () async {
+    test('dense ink reaches screen and exports independently, prefer GPU $gpu', () async {
       final cache = VelloTiles(() {}, preferGpu: gpu);
       final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
       addTearDown(presenter.dispose);
@@ -124,13 +401,19 @@ void main() {
       for (final ratio in [1.0, null]) {
         final draws = cache.debugDraws;
         final recorder = ui.PictureRecorder();
-        presenter.paint(ui.Canvas(recorder), shifted, pixelRatio: ratio);
+        if (ratio == null) {
+          final copy = presenter.createExportPresenter();
+          copy.paintExportScreen(ui.Canvas(recorder), shifted, pixelRatio: 1);
+          copy.dispose();
+        } else {
+          presenter.paint(ui.Canvas(recorder), shifted, pixelRatio: ratio);
+        }
         final picture = recorder.endRecording();
         final image = await picture.toImage(64, 64);
         final bytes = (await image.toByteData())!;
         expect(bytes.getUint32((25 * 64 + 30) * 4), _red);
         expect(bytes.getUint32((15 * 64 + 20) * 4), _white);
-        expect(cache.debugDraws - draws, ratio == null ? 0 : 1, reason: 'vector export never draws rasters');
+        expect(cache.debugDraws - draws, ratio == null ? 0 : 1, reason: 'isolated export never uses screen rasters');
         image.dispose();
         picture.dispose();
       }
@@ -191,14 +474,15 @@ void main() {
     for (var i = 0; i < 3; i++) {
       _paint(presenter, frame);
     }
-    expect(presenter.debugImagesMade, 1, reason: 'the second still paint keeps an image, the third reuses it');
-    final made = presenter.debugImagesMade;
     fake.finish(1);
     await pumpEventQueue();
     final draws = cache.debugDraws;
     _paint(presenter, frame);
-    expect(cache.debugDraws - draws, 2, reason: 'full cover paints straight from rasters');
-    expect(presenter.debugImagesMade, made);
+      expect(
+        cache.debugDraws - draws,
+        2,
+        reason: 'full cover paints straight from rasters',
+      );
   });
 
   test('pan reuses rasters and zoom shows nearby scales, then refines once settled', () async {

@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/preview_ink.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate;
 import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
@@ -246,6 +246,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
     }
     _MinimapPainter layer(_MinimapLayer layer, MinimapSnapshot snapshot) => _MinimapPainter(
           layer: layer,
+          ratio: ratio,
           tokens: BrandTokens.of(context),
           snapshot: snapshot,
           infinitePaperColor: widget.infinitePaperColor,
@@ -537,6 +538,7 @@ enum _MinimapLayer { paper, ink, screenBox }
 class _MinimapPainter extends CustomPainter {
   const _MinimapPainter({
     required this.layer,
+    required this.ratio,
     required this.snapshot,
     required this.infinitePaperColor,
     required this.highlighterOverlap,
@@ -547,6 +549,7 @@ class _MinimapPainter extends CustomPainter {
   });
 
   final _MinimapLayer layer;
+  final double ratio;
   final MinimapSnapshot snapshot;
   final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
@@ -620,83 +623,22 @@ class _MinimapPainter extends CustomPainter {
       return;
     }
 
-    int? layerGroup;
-    void closeLayer() {
-      if (layerGroup != null) canvas.restore();
-      layerGroup = null;
-    }
-
-    void drawPath(ui.Path path, double width, Paint paint) => canvas.drawPath(
-      path,
-      paint
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-
-    ui.Path? run;
-    var runColor = 0;
-    var runWidth = 0.0;
-    void drawRun() {
-      if (run case final path?) drawPath(path, runWidth, Paint()..color = Color(runColor));
-      run = null;
-    }
-
     final minWidth = compact ? 1.25 : 1.6;
-    final maxWidth = size.width * 0.18;
-    for (final stroke in snapshot.strokes) {
-      final pts = stroke.points;
-      if (pts.length < 2) continue;
-      final width = (stroke.widthNorm * size.width).clamp(minWidth, maxWidth);
-      final opaque = !stroke.isHighlighter && stroke.color >>> 24 == 0xFF;
-      if (!opaque || runColor != stroke.color || runWidth != width) drawRun();
-      final path = opaque ? (run ??= ui.Path()) : ui.Path();
-      path.moveTo(pts[0] * size.width, pts[1] * size.height);
-      for (var i = 2; i + 1 < pts.length; i += 2) {
-        path.lineTo(pts[i] * size.width, pts[i + 1] * size.height);
-      }
-      if (pts.length == 2) {
-        path.lineTo(pts[0] * size.width, pts[1] * size.height);
-      }
-      if (opaque) {
-        closeLayer();
-        runColor = stroke.color;
-        runWidth = width;
-        continue;
-      }
-
-      void draw(Paint paint) => drawPath(path, width, paint);
-
-      final dark = stroke.isHighlighter && _strokeOnDarkPaper(pts[0], pts[1]);
-      if (dark) {
-        closeLayer();
-        canvas.saveLayer(
-          Offset.zero & size,
-          Paint()..color = Color.fromARGB(highlighterOverlap == HighlighterOverlap.blend ? 96 : 112, 255, 255, 255),
-        );
-        draw(Paint()..color = Color(stroke.color));
-        canvas.restore();
-        continue;
-      }
-
-      final stacks = stroke.isHighlighter && highlighterOverlap == HighlighterOverlap.darken;
-      if (!stacks || layerGroup != stroke.group) closeLayer();
-      if (stacks && layerGroup == null) {
-        canvas.saveLayer(Offset.zero & size, Paint()..blendMode = BlendMode.multiply);
-        layerGroup = stroke.group;
-      }
-      if (stroke.isHighlighter) {
-        draw(Paint()
-          ..color = highlighterInk(stroke.color)
-          ..blendMode = stacks ? BlendMode.srcOver : BlendMode.darken);
-      } else {
-        draw(Paint()..color = Color(stroke.color));
-      }
-    }
-    drawRun();
-    closeLayer();
-
+    final maxWidth = math.max(minWidth, size.width * 0.18);
+    paintPreviewInk(
+      canvas,
+      size,
+      snapshot.strokes.map((stroke) => (
+        points: stroke.points,
+        width: (stroke.widthNorm * size.width).clamp(minWidth, maxWidth),
+        color: stroke.color,
+        highlighter: stroke.isHighlighter,
+        group: stroke.group,
+      )),
+      ratio: ratio,
+      overlap: highlighterOverlap,
+      darkPaper: _strokeOnDarkPaper,
+    );
     canvas.restore();
   }
 
@@ -747,7 +689,7 @@ class _MinimapPainter extends CustomPainter {
       switch (layer) {
         _MinimapLayer.paper => oldDelegate.snapshot.pageRects.isEmpty != snapshot.pageRects.isEmpty ||
             (snapshot.pageRects.isNotEmpty && oldDelegate.snapshot.rev != snapshot.rev),
-        _MinimapLayer.ink => !identical(oldDelegate.snapshot, snapshot),
+        _MinimapLayer.ink => oldDelegate.ratio != ratio || !identical(oldDelegate.snapshot, snapshot),
         _MinimapLayer.screenBox => oldDelegate.snapshot.rev != snapshot.rev,
       } ||
       oldDelegate.infinitePaperColor != infinitePaperColor ||

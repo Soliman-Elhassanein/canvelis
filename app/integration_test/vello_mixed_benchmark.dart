@@ -271,8 +271,7 @@ Future<void> runMixedBenchmarkSuite({
     var ineligible = 0;
     var changedMeshTiles = 0;
     var liftedReused = 0;
-    var imagesMadeTotal = 0;
-    var tilesDrawnToImagesTotal = 0;
+    var picturesRecordedTotal = 0;
     var linkedInputFrames = 0;
 
     final uses100k = kind != 'noop_empty';
@@ -336,8 +335,7 @@ Future<void> runMixedBenchmarkSuite({
           } else {
             await tester.runAsync(() => Future<void>.delayed(window.cadence));
           }
-          final imagesBefore = picturesRef.debugImagesMade;
-          final tilesDrawnBefore = picturesRef.debugTilesDrawnToImages;
+          final picturesBefore = picturesRef.debugPicturesRecorded;
           final clonedReusedBefore = picturesRef.debugClonedReused;
           final startRow = records.lines.length;
           Map<String, Object?>? capturedFrame;
@@ -345,8 +343,7 @@ Future<void> runMixedBenchmarkSuite({
           String? capturedInkPath;
           bool? capturedDirectCovering;
           var capturedChangedMeshes = 0;
-          var capturedImagesDelta = 0;
-          var capturedTilesDrawnDelta = 0;
+          var capturedPicturesDelta = 0;
           var capturedClonedReusedDelta = 0;
 
           void watchClone(Duration _) {
@@ -357,8 +354,8 @@ Future<void> runMixedBenchmarkSuite({
               capturedFrameId = row['frame_id'] as int?;
               capturedInkPath = picturesRef.lastInkPath.name;
               capturedDirectCovering = picturesRef.vello?.leftToTexture ?? false;
-              capturedImagesDelta = picturesRef.debugImagesMade - imagesBefore;
-              capturedTilesDrawnDelta = picturesRef.debugTilesDrawnToImages - tilesDrawnBefore;
+              capturedPicturesDelta =
+                  picturesRef.debugPicturesRecorded - picturesBefore;
               capturedClonedReusedDelta = picturesRef.debugClonedReused - clonedReusedBefore;
               capturedChangedMeshes = picturesRef.debugLastChangedMeshTiles;
               return;
@@ -413,14 +410,12 @@ Future<void> runMixedBenchmarkSuite({
             'direct_left_to_texture': capturedDirectCovering,
             'changed_meshes': capturedChangedMeshes,
             'cloned_reused_delta': capturedClonedReusedDelta,
-            'images_made_delta': capturedImagesDelta,
-            'tiles_drawn_delta': capturedTilesDrawnDelta,
+            'pictures_recorded_delta': capturedPicturesDelta,
           });
           if (eligible) {
             linkedInputFrames++;
             changedMeshTiles += capturedChangedMeshes;
-            imagesMadeTotal += capturedImagesDelta;
-            tilesDrawnToImagesTotal += capturedTilesDrawnDelta;
+            picturesRecordedTotal += capturedPicturesDelta;
             a2r.add(r);
             a2c.add(cut);
             if (offsetFromPrior != null) priorCutoffOffsetUs.add(offsetFromPrior);
@@ -466,8 +461,7 @@ Future<void> runMixedBenchmarkSuite({
           }
           final picturesRef = window.pictures;
           final reusedBefore = picturesRef.debugLiftedReused;
-          final imagesBefore = picturesRef.debugImagesMade;
-          final tilesDrawnBefore = picturesRef.debugTilesDrawnToImages;
+          final picturesBefore = picturesRef.debugPicturesRecorded;
           final startRow = records.lines.length;
           Map<String, Object?>? capturedFrame;
           int? capturedInputId;
@@ -477,8 +471,7 @@ Future<void> runMixedBenchmarkSuite({
           bool? capturedDirectCovering;
           var capturedChangedMeshes = 0;
           var capturedReusedDelta = 0;
-          var capturedImagesDelta = 0;
-          var capturedTilesDrawnDelta = 0;
+          var capturedPicturesDelta = 0;
           var capturedSelectionDropped = false;
 
           void watchContinuous(Duration _) {
@@ -496,8 +489,8 @@ Future<void> runMixedBenchmarkSuite({
               capturedInkPath = picturesRef.lastInkPath.name;
               capturedDirectCovering = picturesRef.vello?.leftToTexture ?? false;
               capturedReusedDelta = picturesRef.debugLiftedReused - reusedBefore;
-              capturedImagesDelta = picturesRef.debugImagesMade - imagesBefore;
-              capturedTilesDrawnDelta = picturesRef.debugTilesDrawnToImages - tilesDrawnBefore;
+              capturedPicturesDelta =
+                  picturesRef.debugPicturesRecorded - picturesBefore;
               capturedChangedMeshes = picturesRef.debugLastChangedMeshTiles;
               capturedSelectionDropped = picturesRef.debugLastSelectionDropped;
               return;
@@ -555,15 +548,13 @@ Future<void> runMixedBenchmarkSuite({
             'direct_left_to_texture_before_up': mainCoveringBeforeUp,
             'reused_delta': capturedReusedDelta,
             'changed_meshes': capturedChangedMeshes,
-            'images_made_delta': capturedImagesDelta,
-            'tiles_drawn_delta': capturedTilesDrawnDelta,
+            'pictures_recorded_delta': capturedPicturesDelta,
           });
           if (eligible) {
             linkedInputFrames++;
             changedMeshTiles += capturedChangedMeshes;
             liftedReused += capturedReusedDelta;
-            imagesMadeTotal += capturedImagesDelta;
-            tilesDrawnToImagesTotal += capturedTilesDrawnDelta;
+            picturesRecordedTotal += capturedPicturesDelta;
             a2r.add(r);
             a2c.add(cut);
             if (offsetFromPrior != null) priorCutoffOffsetUs.add(offsetFromPrior);
@@ -606,8 +597,7 @@ Future<void> runMixedBenchmarkSuite({
 
         final picturesRef = window.pictures;
         final reusedBefore = picturesRef.debugLiftedReused;
-        final imagesBefore = picturesRef.debugImagesMade;
-        final tilesDrawnBefore = picturesRef.debugTilesDrawnToImages;
+        final picturesBefore = picturesRef.debugPicturesRecorded;
         final startRow = records.lines.length;
         Map<String, Object?>? capturedFrame;
         int? capturedInputId;
@@ -615,8 +605,7 @@ Future<void> runMixedBenchmarkSuite({
         String? capturedInkPath;
         var capturedChangedMeshes = 0;
         var capturedReusedDelta = 0;
-        var capturedImagesDelta = 0;
-        var capturedTilesDrawnDelta = 0;
+        var capturedPicturesDelta = 0;
         var capturedSelectionDropped = false;
 
         void watchFrame(Duration _) {
@@ -632,8 +621,8 @@ Future<void> runMixedBenchmarkSuite({
             capturedFrame = frame;
             capturedInkPath = picturesRef.lastInkPath.name;
             capturedReusedDelta = picturesRef.debugLiftedReused - reusedBefore;
-            capturedImagesDelta = picturesRef.debugImagesMade - imagesBefore;
-            capturedTilesDrawnDelta = picturesRef.debugTilesDrawnToImages - tilesDrawnBefore;
+            capturedPicturesDelta =
+                picturesRef.debugPicturesRecorded - picturesBefore;
             capturedChangedMeshes = picturesRef.debugLastChangedMeshTiles;
             capturedSelectionDropped = picturesRef.debugLastSelectionDropped;
             return;
@@ -682,8 +671,7 @@ Future<void> runMixedBenchmarkSuite({
           linkedInputFrames++;
           changedMeshTiles += capturedChangedMeshes;
           liftedReused += capturedReusedDelta;
-          imagesMadeTotal += capturedImagesDelta;
-          tilesDrawnToImagesTotal += capturedTilesDrawnDelta;
+          picturesRecordedTotal += capturedPicturesDelta;
           a2r.add(r);
           a2c.add(cut);
           if (target['queue_us'] case final int q when q >= 0) queue.add(q);
@@ -726,8 +714,7 @@ Future<void> runMixedBenchmarkSuite({
       if (ineligibleReasons.isNotEmpty) 'ineligible_reasons': ineligibleReasons,
       'changed_mesh_tiles_total': changedMeshTiles,
       'lifted_reused_total': liftedReused,
-      'images_made_total': imagesMadeTotal,
-      'tiles_drawn_to_images_total': tilesDrawnToImagesTotal,
+      'pictures_recorded_total': picturesRecordedTotal,
       'action_to_cutoff': summarizeMicros(a2c),
       'action_to_raster': summarizeMicros(a2r),
       'queue': summarizeMicros(queue),

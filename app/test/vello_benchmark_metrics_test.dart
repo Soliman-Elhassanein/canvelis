@@ -204,7 +204,7 @@ void main() {
     expect(missingAdapter['eligibility_errors'], contains('missing_adapter'));
 
     final noDirectDraws = scoreVelloOperation(
-      frames(List.filled(20, 2000), ink: 'cachedFallback', directUsed: false),
+      frames(List.filled(20, 2000), ink: 'cpuReadback', directUsed: false),
       rendererMode: 'vello_direct',
       timingSource: 'FrameTiming',
       adapter: 'Intel(R) Graphics (ARL)',
@@ -212,7 +212,7 @@ void main() {
     expect(noDirectDraws['timing_verdict'], 'pass');
     expect(noDirectDraws['gpu_eligibility'], 'ineligible');
     expect(noDirectDraws['verdict'], 'ineligible');
-    expect(noDirectDraws['cached_frames'], 20);
+    expect(noDirectDraws['cpu_readback_frames'], 20);
     expect(noDirectDraws['eligibility_errors'], contains('no_direct_draws'));
 
     final missingAction = scoreVelloOperation(
@@ -247,7 +247,7 @@ void main() {
     expect(summary['slope_bytes_per_min'], isNotNull);
   });
 
-  test('VelloTiles.activePath tracks cpuReadback, mixed, and vectorFallback accurately', () async {
+  test('VelloTiles.activePath tracks cpuReadback, mixed, and unavailable accurately', () async {
     final tiles = VelloTiles(() {}, preferGpu: false, rasterizer: _FakeRasterizer(gpu: false));
     tiles.viewport = const ui.Size(200, 200);
     final t1 = _squareTile(1);
@@ -256,7 +256,7 @@ void main() {
     final rec = ui.PictureRecorder();
     final canvas = ui.Canvas(rec);
     expect(tiles.paint(canvas, t1, 1.0), isFalse);
-    expect(tiles.activePath, VelloPresentationPath.vectorFallback);
+    expect(tiles.activePath, VelloPresentationPath.unavailable);
     rec.endRecording().dispose();
 
     await Future<void>.delayed(const Duration(milliseconds: 20));

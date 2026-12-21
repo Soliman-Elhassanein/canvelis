@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
@@ -595,7 +597,10 @@ void _embedExportComparison() {
       const imagePath = 'test/fixtures/embeds/clean/1x1.png';
       final pages = kind == core.SpaceKind.pages;
       core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: kind).toNewCanvasConfig());
-      final pictures = TilePictures()..viewport = size;
+      final pictures = TilePictures(
+        screenUpload: ScreenUpload(const BridgeCompositor(preferGpu: false), () {}),
+        screenRasterOnMiss: true,
+      )..viewport = size;
       addTearDown(pictures.dispose);
       core.FrameOut frame() {
         final out = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16667));

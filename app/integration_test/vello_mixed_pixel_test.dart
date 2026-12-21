@@ -30,7 +30,7 @@ Future<ByteData> _screen(WidgetTester tester) async {
   return bytes;
 }
 
-Future<ByteData> _renderLegacyFrame(
+Future<ByteData> _renderCpuFrame(
   TilePictures refPresenter,
   core.FrameOut frame,
   Size size,
@@ -42,7 +42,7 @@ Future<ByteData> _renderLegacyFrame(
   final width = (size.width * ratio).round();
   final height = (size.height * ratio).round();
   final recorder = ui.PictureRecorder();
-  refPresenter.paint(ui.Canvas(recorder)..scale(ratio), frame, selectionChrome: selectionChrome);
+  refPresenter.paintExportScreen(ui.Canvas(recorder)..scale(ratio), frame, pixelRatio: ratio, selectionChrome: selectionChrome);
   final picture = recorder.endRecording();
   final image = await picture.toImage(width, height);
   final bytes = (await image.toByteData())!;
@@ -287,12 +287,17 @@ void main() {
         await drag.moveBy(const Offset(4.0, 2.0), timeStamp: Duration(milliseconds: 16 * i));
         await tester.pump(const Duration(milliseconds: 16));
       }
+      final activeSelection = painter().frame.selection;
+      expect(activeSelection?.pivot, hasLength(2), reason: '100k drag at $width must be active before capture');
+      expect(activeSelection?.moved, orderedEquals([20.0, 10.0]), reason: '100k drag at $width must reach its target');
+      final reusedBefore = pictures.debugLiftedReused;
       final liveMidDragBytes = await _screen(tester);
       final liveMidDragPath = pictures.lastInkPath.name;
 
-      final reusedBefore = pictures.debugLiftedReused;
+      final releasedDuringCapture = pictures.debugLastSelectionDropped;
       await drag.up(timeStamp: const Duration(milliseconds: 96));
       await tester.pump(const Duration(milliseconds: 16));
+      expect(pictures.debugLastSelectionDropped, isTrue, reason: '100k drag at $width must finish on release');
       final reusedOnDrop = pictures.debugLiftedReused - reusedBefore;
       final dropChangedMeshes = painter().frame.tiles.where((t) => t.changedMesh != null).length;
       final liveDropFirstBytes = await _screen(tester);
@@ -346,7 +351,7 @@ void main() {
       final refMixed = TilePictures();
       await core.openDocument(bytes: mixedDoc);
       core.invalidateTiles();
-      final mixedRefBytes = await _renderLegacyFrame(
+      final mixedRefBytes = await _renderCpuFrame(
         refMixed,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -369,7 +374,7 @@ void main() {
       final refNested = TilePictures();
       await core.openDocument(bytes: nestedDestDoc);
       core.invalidateTiles();
-      final nestedDestRef = await _renderLegacyFrame(
+      final nestedDestRef = await _renderCpuFrame(
         refNested,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -432,7 +437,7 @@ void main() {
       core.setSelectMode(mode: core.SelectMode.rectangle);
       coreGesture([c.translate(-selR, -selR), c.translate(selR, selR)]);
       core.cloneSelection();
-      final refCloneBytes = await _renderLegacyFrame(
+      final refCloneBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -447,7 +452,7 @@ void main() {
         core.pointerMove(id: dragId, x: c.dx + 4.0 * i, y: c.dy + 2.0 * i, tUs: BigInt.from(tUs += 16000));
         ref100k.update(core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)));
       }
-      final refMidDragBytes = await _renderLegacyFrame(
+      final refMidDragBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -456,7 +461,7 @@ void main() {
       );
 
       core.pointerUp(id: dragId, tUs: BigInt.from(tUs += 16000));
-      final refDropBytes = await _renderLegacyFrame(
+      final refDropBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -465,7 +470,7 @@ void main() {
       );
 
       core.cloneSelection();
-      final refWholeCloneBytes = await _renderLegacyFrame(
+      final refWholeCloneBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -474,7 +479,7 @@ void main() {
       );
 
       core.restyleSelection(highlighter: false, color: 0xffc62828, merge: false);
-      final refWholeCloneEditedBytes = await _renderLegacyFrame(
+      final refWholeCloneEditedBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -486,7 +491,7 @@ void main() {
       core.undo();
       core.undo();
       core.undo();
-      final refUndoneBytes = await _renderLegacyFrame(
+      final refUndoneBytes = await _renderCpuFrame(
         ref100k,
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333)),
         size,
@@ -526,6 +531,7 @@ void main() {
 
       entry['drop_100k_handoff'] = {
         'selected_strokes': selected100k,
+        'released_during_capture': releasedDuringCapture,
         'lifted_reused': reusedOnDrop,
         'changed_mesh_tiles': dropChangedMeshes,
         'whole_clone_reused': wholeCloneReused,

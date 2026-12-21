@@ -220,8 +220,6 @@ class RasterRegions extends TilePictures {
     final before = {for (final (id, _, _) in _baked) id};
     final last = _baked.lastOrNull?.$1;
     final changed = {for (final tile in frame.tiles) if (tile.changedMesh != null) tile.id};
-    // Redrawing the last tile repaints its old strokes over themselves; exact
-    // only because drawMesh fills one opaque color without antialiasing.
     final append = appendPatches && (fresh || _appendTiles != null) &&
       changed.every((id) => id == last || before.every((old) => id > old));
     _appendTiles = append ? {if (!fresh) ...?_appendTiles, ...changed} : null;
@@ -500,6 +498,16 @@ class RasterRegions extends TilePictures {
     }
     if (delta == null) return null;
     return ui.Offset(delta.dx.roundToDouble(), delta.dy.roundToDouble());
+  }
+
+  @override
+  void paintScreen(ui.Canvas canvas, core.FrameOut frame, {
+    required double pixelRatio,
+    required bool deviceAligned,
+    bool selectionChrome = true,
+  }) {
+    screenFrame = frame;
+    paint(canvas, frame, pixelRatio: deviceAligned ? pixelRatio : null);
   }
 
   @override

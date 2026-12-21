@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
@@ -177,6 +178,47 @@ void main() {
     await interrupted.cancel();
     await tester.pump();
     expect((tester.getCenter(move) - next - displacement(25)).distance, lessThan(0.01));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('losing focus during a clone drag restores lifted ink exactly once before pointer up',
+      (tester) => onLinux(() async {
+    await open(tester, desktop, settings);
+    for (var i = 0; i < 64; i++) {
+      final id = BigInt.from(i + 1);
+      final start = BigInt.from(i * 40000);
+      final y = 418.0 + i;
+      core.pointerDown(id: id, x: 600, y: y, tUs: start);
+      core.pointerMove(id: id, x: 800, y: y, tUs: start + BigInt.from(16000));
+      core.pointerUp(id: id, tUs: start + BigInt.from(32000));
+    }
+    await tester.pump();
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    await path(tester, const [Offset(560, 380), Offset(840, 380), Offset(840, 520), Offset(560, 520), Offset(560, 381)]);
+    expect(core.selectionCount(), 64);
+    await tester.tap(find.byTooltip('Clone (Ctrl+D)'));
+    await tester.pump();
+    CanvasPainter painter() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+    final pictures = painter().presenter as TilePictures;
+    final drag = await tester.startGesture(const Offset(724, 474), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await drag.moveBy(const Offset(20, 10));
+    await tester.pump();
+    expect(painter().frame.selection?.moved, orderedEquals([20.0, 10.0]));
+    final before = pictures.debugLiftedReused;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(pictures.debugLastSelectionDropped, isTrue);
+    final restored = pictures.debugLiftedReused;
+    expect(restored, greaterThan(before));
+    expect(pictures.debugLastChangedMeshTiles, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await drag.up();
+    await tester.pump();
+    expect(pictures.debugLiftedReused, restored);
+    expect(core.selectionCount(), 64);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 

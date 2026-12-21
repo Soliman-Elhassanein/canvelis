@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,6 +10,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' show Colors;
 
 import '../canvas/render/flutter_presenter.dart';
+import '../canvas/render/vello_screen_ink.dart';
+import '../canvas/render/vello_tiles.dart' show VelloInk;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/adapters/local_store.dart';
 import '../screens/image_import.dart';
@@ -98,12 +102,71 @@ class ExportJob {
 
 /// The screen as an image at twice its size: the last frame's paper and ink, selected ink
 /// included, without the selection box and handles. Recorded at once; encoding finishes later.
-Future<Uint8List> screenPng(FramePresenter presenter, core.FrameOut frame, ui.Size viewport) async {
+Future<Uint8List> screenPng(
+  FramePresenter presenter,
+  core.FrameOut frame,
+  ui.Size viewport, {
+  HighlighterOverlap? overlap,
+  ui.Color? deskColor,
+}) async {
+  if (presenter is! TilePictures) {
+    return _encodeScreen(viewport, (canvas) => presenter.paint(canvas, frame, selectionChrome: false));
+  }
+  final isolated = presenter.createExportPresenter();
+  final styleAssets = <int, ui.Image>{};
+  try {
+    isolated.viewport = viewport;
+    isolated.pixelRatio = 2;
+    if (overlap != null) isolated.overlap = overlap;
+    if (deskColor != null) isolated.deskColor = deskColor;
+    isolated.update(frame);
+    for (final page in frame.pages) {
+      final id = page.paper.imageAssetId;
+      if (id == null || styleAssets.containsKey(id)) continue;
+      final bytes = core.imageAssetBytes(assetId: id);
+      if (bytes != null) {
+        final image = await decodeUiImage(bytes);
+        if (image != null) styleAssets[id] = image;
+      }
+    }
+    isolated.assets = styleAssets;
+    final sizes = <int, double>{};
+    for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
+      if (embed.damaged) continue;
+      final side = math.max(embed.rect[2], embed.rect[3]);
+      sizes[embed.assetId] = math.max(sizes[embed.assetId] ?? 0, side);
+    }
+    for (final entry in sizes.entries) {
+      final ready = Completer<void>();
+      isolated.embeds.onChanged = ready.complete;
+      if (isolated.embeds.lookup(entry.key, entry.value, 2) == null) {
+        await ready.future.timeout(const Duration(seconds: 15));
+      }
+      isolated.embeds.onChanged = null;
+    }
+    return await _encodeScreen(viewport, (canvas) {
+      canvas.drawRect(ui.Offset.zero & viewport, ui.Paint()..color = isolated.deskColor);
+      isolated.paintExportScreen(canvas, frame);
+    });
+  } finally {
+    isolated.dispose();
+    for (final image in styleAssets.values) {
+      image.dispose();
+    }
+  }
+}
+
+Future<Uint8List> _encodeScreen(ui.Size viewport, void Function(ui.Canvas) paint) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
     ..scale(2)
     ..clipRect(ui.Offset.zero & viewport);
-  presenter.paint(canvas, frame, selectionChrome: false);
+  try {
+    paint(canvas);
+  } catch (_) {
+    recorder.endRecording().dispose();
+    rethrow;
+  }
   final picture = recorder.endRecording();
   try {
     final size = screenPngSize(viewport);
@@ -255,6 +318,13 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
   if (width <= 0 || height <= 0 || geometry.stackWidth <= 0) throw StateError('Nothing to paint');
   final images = <int, ui.Image>{};
   final recorder = ui.PictureRecorder();
+  final ratio = width / geometry.stackWidth;
+  final ink = ScreenInk(
+    ui.Size(geometry.stackWidth, geometry.stackHeight),
+    ratio,
+    maxPixels: width * height * 64,
+    maxRuns: 1 << 26,
+  );
   try {
     for (final image in geometry.images) {
       final decoded = await decodeUiImage(image.bytes);
@@ -268,7 +338,7 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
         ..save()
         ..translate(page.left, page.top)
         ..clipRect(ui.Rect.fromLTWH(0, 0, page.width, page.height));
-      paintExportPage(canvas, page, geometry.unitPerPx, overlap, images);
+      paintExportPage(canvas, page, geometry.unitPerPx, overlap, images, ink);
       canvas.restore();
     }
     final picture = recorder.endRecording();
@@ -299,6 +369,7 @@ void paintExportPage(
   double unitPerPx,
   HighlighterOverlap overlap,
   Map<int, ui.Image> images,
+  ScreenInk screenInk,
 ) {
   final pageRect = ui.Rect.fromLTWH(0, 0, page.width, page.height);
   ui.Rect px(ui.Rect r) => ui.Rect.fromLTRB(r.left / unitPerPx, r.top / unitPerPx, r.right / unitPerPx,
@@ -323,7 +394,17 @@ void paintExportPage(
             bounds: run.bounds,
           ),
     ];
-    if (runs.isNotEmpty) drawMesh(canvas, page.mesh, styles: runs, overlap: overlap, darkPaper: darkPaper);
+    if (runs.isEmpty) return;
+    final content = VelloInk.of(
+      page.mesh,
+      runs,
+      overlap: overlap,
+      darkPaper: darkPaper,
+      frame: true,
+    );
+    if (content == null) throw StateError('Vello refused export ink');
+    screenInk.add(canvas, content, (a: 1, b: 0, c: 0, d: 1, x: 0, y: 0));
+    screenInk.flush(canvas);
   }
 
   void embeds(int? sheet, {bool overflow = false}) {

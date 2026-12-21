@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -181,7 +182,11 @@ FrameOut _infiniteFrame(List<core.VisibleTile> tiles) => FrameOut(
     );
 
 void main() {
-  test('composed backdrop preserves cached _paintZoom fallback when Vello cannot cover', () async {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+  test(
+    'composed backdrop preserves CPU Vello pixels when a Vello tile is not ready',
+    () async {
     final compRaster = _AlwaysReadyCompositor();
     final composer = VelloComposer(() {}, compositor: compRaster);
     final vello = VelloTiles(() {}, preferGpu: false, rasterizer: _NeverReadyRasterizer());
@@ -209,9 +214,7 @@ void main() {
     pictures.update(f1);
     paintFrame(f1);
 
-    expect(pictures.debugZoomFrames, greaterThan(0),
-        reason: 'composed backdrop must preserve cached _paintZoom when Vello does not cover');
-    expect(pictures.lastInkPath, InkPresentationPath.cachedFallback);
+    expect(pictures.lastInkPath, InkPresentationPath.cpuReadback);
     expect(pictures.lastCompositionPath, CompositionPresentationPath.velloComposed);
 
     pictures.dispose();
@@ -249,7 +252,7 @@ void main() {
 
     paintFrame(f0);
     paintFrame(f0);
-    expect(pictures.lastInkPath, InkPresentationPath.cachedFallback);
+    expect(pictures.lastInkPath, InkPresentationPath.cpuReadback);
 
     await Future<void>.delayed(const Duration(milliseconds: 20));
     final f0Settled = _infiniteFrame([
@@ -359,7 +362,7 @@ void main() {
       }
       expect(inkPixels, greaterThan(500), reason: 'ink visible at ${width.toInt()}px');
       expect(diffPixels, 0, reason: 'composed cached pan must match vector pixels at ${width.toInt()}px');
-      expect(withCompose.lastInkPath, InkPresentationPath.cachedFallback);
+      expect(withCompose.lastInkPath, InkPresentationPath.cpuReadback);
       expect(withCompose.lastCompositionPath, CompositionPresentationPath.velloComposed);
 
       withCompose.dispose();

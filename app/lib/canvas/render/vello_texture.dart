@@ -201,12 +201,13 @@ class RustDirectCore implements DirectCore {
 }
 
 class _Ink {
-  _Ink(this.tile, this.version, this.bounds)
+  _Ink(this.tile, this.version, this.bounds, this.generation)
       : extent = bounds == null ? 0.0 : bounds.topLeft.distance + bounds.bottomRight.distance;
 
   final VelloInkTile? tile;
   final int version;
   final ui.Rect? bounds;
+  final BigInt? generation;
   final double extent;
 }
 
@@ -639,8 +640,9 @@ class VelloTexture {
       if (tile.changedMesh != null) {
         anyChanged = true;
         final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2);
-      } else if (tile.clonedFrom case final srcId?) {
+        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
+      } else if (tile.clonedFrom case final srcId?
+          when tile.contentGeneration == null || _ink[tile.id]?.generation != tile.contentGeneration) {
         final src = _ink[srcId];
         if (src != null) {
           anyChanged = true;
@@ -651,6 +653,7 @@ class VelloTexture {
                 : VelloInkTile(id: tile.id, points: srcTile.points, counts: srcTile.counts, runs: srcTile.runs),
             ++_version,
             src.bounds,
+            tile.contentGeneration,
           );
         } else {
           allKnown = false;
@@ -663,7 +666,7 @@ class VelloTexture {
       if (tile.changedMesh != null) {
         anyChanged = true;
         final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2);
+        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
       }
     }
     if (anyChanged || !allKnown) {
@@ -963,6 +966,7 @@ class VelloTexture {
   bool _place(List<_Placed> placed, VisibleTile tile, double scale, double angle, double dx, double dy) {
     final ink = _ink[tile.id];
     if (ink == null || ink.tile == null) return false;
+    if (tile.contentGeneration case final generation? when ink.generation != generation) return false;
     if (!(scale > 0 && scale < 1e6 && dx.abs() < 1e7 && dy.abs() < 1e7 && angle.isFinite)) return false;
     placed.add((tile.id, ink.version, scale, angle, dx, dy));
     return true;
@@ -1341,6 +1345,7 @@ class DirectVelloTiles extends VelloTiles {
   VelloTexture? texture;
   final _fallbackContent = <BigInt, VisibleTile>{};
   bool _fallbackActive = false;
+  bool _hadDirectCoverage = false;
 
   bool _fallbackLive = false;
 
@@ -1357,24 +1362,24 @@ class DirectVelloTiles extends VelloTiles {
   int _directDraws = 0;
   int _gpuReadbackDraws = 0;
   int _cpuReadbackDraws = 0;
-  int _vectorFallbackDraws = 0;
+  int _misses = 0;
 
   @override
   VelloPresentationPath get activePath {
     if (_directDraws > 0) {
-      return (_gpuReadbackDraws > 0 || _cpuReadbackDraws > 0 || _vectorFallbackDraws > 0)
+      return (_gpuReadbackDraws > 0 || _cpuReadbackDraws > 0 || _misses > 0)
           ? VelloPresentationPath.mixed
           : VelloPresentationPath.gpuDirect;
     }
     if (_gpuReadbackDraws > 0) {
-      return (_cpuReadbackDraws > 0 || _vectorFallbackDraws > 0)
+      return (_cpuReadbackDraws > 0 || _misses > 0)
           ? VelloPresentationPath.mixed
           : VelloPresentationPath.gpuReadback;
     }
     if (_cpuReadbackDraws > 0) {
-      return _vectorFallbackDraws > 0 ? VelloPresentationPath.mixed : VelloPresentationPath.cpuReadback;
+      return _misses > 0 ? VelloPresentationPath.mixed : VelloPresentationPath.cpuReadback;
     }
-    return VelloPresentationPath.vectorFallback;
+    return VelloPresentationPath.unavailable;
   }
 
   @override
@@ -1382,6 +1387,9 @@ class DirectVelloTiles extends VelloTiles {
 
   @override
   bool get directEligible => texture?.eligible ?? false;
+
+  @override
+  bool get coversCommittedWithTexture => texture?.covering ?? false;
 
   @visibleForTesting
   int skippedTiles = 0;
@@ -1404,6 +1412,9 @@ class DirectVelloTiles extends VelloTiles {
   void prepareFloating() => texture?.prepareFloating();
 
   @override
+  bool get canPaintFloating => texture?.coversFloating ?? false;
+
+  @override
   bool paintFloating() {
     if (!(texture?.coversFloating ?? false)) return false;
     usedInLastPaint = true;
@@ -1417,7 +1428,7 @@ class DirectVelloTiles extends VelloTiles {
     _directDraws = 0;
     _gpuReadbackDraws = 0;
     _cpuReadbackDraws = 0;
-    _vectorFallbackDraws = 0;
+    _misses = 0;
     final live = visible.isNotEmpty && visible.last.id == VelloTiles.liveId;
     texture?.writing = live;
     texture?.update(live ? visible.sublist(0, visible.length - 1) : visible, ratio, floating: _floating);
@@ -1453,7 +1464,9 @@ class DirectVelloTiles extends VelloTiles {
       };
       _fallbackContent.removeWhere((id, _) => !ids.contains(id));
     }
-    if (texture?.eligible ?? false) {
+    final covers = texture?.covering ?? false;
+    _hadDirectCoverage = _hadDirectCoverage || covers;
+    if (covers || (!_hadDirectCoverage && (texture?.eligible ?? false))) {
       if (_fallbackActive || live || _fallbackLive) {
         fallback.update(live ? [visible.last] : const [], ratio, style: style);
       }
@@ -1486,6 +1499,20 @@ class DirectVelloTiles extends VelloTiles {
   VelloInk? inkOf(BigInt id) => _fallbackActive ? fallback?.inkOf(id) : null;
 
   @override
+  bool hasRetainedGeneration(
+    BigInt id,
+    BigInt generation, {
+    HighlighterOverlap overlap = HighlighterOverlap.blend,
+    bool darkPaper = false,
+  }) {
+    if (_fallbackContent[id]?.contentGeneration != generation) return false;
+    if (_fallbackActive) {
+      return fallback?.hasRetainedGeneration(id, generation, overlap: overlap, darkPaper: darkPaper) ?? false;
+    }
+    return hasRetainedInk(id, overlap: overlap, darkPaper: darkPaper);
+  }
+
+  @override
   bool hasRetainedInk(
     BigInt id, {
     HighlighterOverlap overlap = HighlighterOverlap.blend,
@@ -1512,14 +1539,14 @@ class DirectVelloTiles extends VelloTiles {
   bool _paintFallback(ui.Canvas canvas, VisibleTile tile, double ratio, {required bool interim}) {
     final fb = fallback;
     if (fb == null) {
-      _vectorFallbackDraws++;
+      _misses++;
       return false;
     }
     final gpuBefore = fb.debugGpuDraws;
     final cpuBefore = fb.debugCpuDraws;
     final drew = fb.paint(canvas, tile, ratio, interim: interim);
     if (!drew) {
-      _vectorFallbackDraws++;
+      _misses++;
       return false;
     }
     _gpuReadbackDraws += fb.debugGpuDraws - gpuBefore;
@@ -1539,7 +1566,7 @@ class DirectVelloTiles extends VelloTiles {
       return true;
     }
     if (!_fallbackActive) {
-      _vectorFallbackDraws++;
+      _misses++;
       return false;
     }
     return _paintFallback(canvas, tile, ratio, interim: interim);

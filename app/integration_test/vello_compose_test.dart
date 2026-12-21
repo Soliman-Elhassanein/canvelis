@@ -108,25 +108,47 @@ void main() {
           final where = '$kind at ${size.width.toInt()}';
 
           Future<void> settled(String step) async {
-            for (var i = 0; i < 200; i++) {
-              final before = composer.composedFrames;
-              await tester.pump(const Duration(milliseconds: 20));
-              if (composer.composedFrames > before && !composer.pending) break;
-            }
             final before = composer.composedFrames;
-            await tester.pump();
+            for (var i = 0; i < 200; i++) {
+              await tester.pump(const Duration(milliseconds: 20));
+              if (composer.composedFrames > before && !composer.pending && pictures.vello?.moving != true &&
+                  pictures.lastCompositionPath == CompositionPresentationPath.velloComposed) {
+                break;
+              }
+            }
+            expect(pictures.vello?.moving, isFalse, reason: '$step, $where: the camera has settled');
             expect(composer.composedFrames, greaterThan(before), reason: '$step, $where: Vello composed the screen');
+            expect(pictures.lastCompositionPath, CompositionPresentationPath.velloComposed, reason: '$step, $where');
             expect(composer.refusal, isNull, reason: '$step, $where');
           }
 
           final directInk = kind == core.SpaceKind.infinite && _direct != DirectMode.off;
 
+          Future<({int inside, double edges})> compareRecording() async {
+            final shown = painter();
+            final ratio = pictures.pixelRatio;
+            final width = (size.width * ratio).round();
+            final height = (size.height * ratio).round();
+            final reference = await shot(pictures, shown.frame, ratio, vello: false);
+            final recorder = ui.PictureRecorder();
+            (ui.Canvas(recorder)..scale(ratio)).drawPicture(shown.recording!);
+            final picture = recorder.endRecording();
+            final image = await picture.toImage(width, height);
+            try {
+              return comparePixels(reference, (await image.toByteData())!.buffer.asUint8List(), width);
+            } finally {
+              image.dispose();
+              picture.dispose();
+            }
+          }
+
           Future<int> screenFar(String step) async {
             final direct = pictures.vello! as DirectVelloTiles;
-            for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
+            bool ready() => direct.usedInLastPaint && direct.texture?.exactCovering == true;
+            for (var i = 0; i < 200 && !ready(); i++) {
               await tester.pump(const Duration(milliseconds: 20));
             }
-            expect(direct.usedInLastPaint, isTrue, reason: '$where: the texture shows the ink over the Vello view');
+            expect(ready(), isTrue, reason: '$where: the texture shows the ink over the Vello view');
             final boundary = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
             final ratio = pictures.pixelRatio;
             final image = await boundary.toImage(pixelRatio: ratio);
@@ -151,7 +173,7 @@ void main() {
             }
             expect(content, greaterThan(1000), reason: '$step, $where');
             expect(far / content, lessThan(0.01),
-                reason: '$step, $where: $far of $content ink, ruling and image pixels on screen differ from vectors');
+                reason: '$step, $where: $far of $content ink, ruling and image pixels on screen differ from the CPU reference');
             expect(stray, lessThan(content ~/ 100), reason: '$step, $where: $stray stray pixels on screen');
             return far;
           }
@@ -162,20 +184,24 @@ void main() {
               await screenFar(step);
               return;
             }
-            final before = composer.composedFrames;
-            final result = await comparePaint(pictures, painter().frame, pictures.pixelRatio);
-            expect(composer.composedFrames, greaterThan(before), reason: '$step, $where: the checked paint is Vello');
-            expect(result.inside, 0, reason: '$step, $where: pixels away from edges that differ from vectors');
+            expect(pictures.lastCompositionPath, CompositionPresentationPath.velloComposed,
+                reason: '$step, $where: the checked recording is Vello');
+            final result = await compareRecording();
+            expect(result.inside, 0, reason: '$step, $where: pixels away from edges that differ from the CPU reference');
             expect(result.edges, lessThan(0.15), reason: '$step, $where: share of edge pixels that differ');
           }
 
           Future<void> fresh(String step, {bool zoom = false}) async {
+            final previous = painter().frame;
             final before = composer.composedFrames;
+            (tester.state(find.byType(CanvasScreen)) as dynamic).setState(() {});
             await tester.pump();
+            expect(painter().frame, isNot(same(previous)), reason: '$step, $where: request a new frame');
             expect(composer.composedFrames, before, reason: '$step, $where: no Vello view of the old frame');
-            if (zoom || directInk) return;
-            final result = await comparePaint(pictures, painter().frame, pictures.pixelRatio);
-            expect(result.inside, 0, reason: '$step, $where: the first paint after the change is not stale');
+            expect(painter().presentedFrame, same(painter().frame), reason: '$step, $where: show the requested frame');
+            if (directInk || zoom && pictures.vello!.moving) return;
+            final result = await compareRecording();
+            expect(result.inside, 0, reason: '$step, $where: the first paint matches the requested frame');
           }
 
           await settled('first view');

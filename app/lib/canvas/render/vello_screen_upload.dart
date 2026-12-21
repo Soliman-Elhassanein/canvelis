@@ -1,0 +1,153 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../../src/rust/api.dart' show FrameOut, SpaceKind;
+import 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
+import 'vello_compose.dart';
+import 'vello_frame_queue.dart';
+
+class ScreenUpload {
+  ScreenUpload(this.compositor, this.onReady, {this.infiniteCompositor});
+
+  final VelloCompositor compositor;
+  final VelloCompositor? infiniteCompositor;
+  final void Function() onReady;
+  final ids = VelloImageIds();
+  late final _queue = VelloFrameQueue<ScreenUploadRequest, Composed>(
+    (request) =>
+        _render(request.frame.spaceKind == SpaceKind.infinite ? infiniteCompositor ?? compositor : compositor, request),
+    publish: _publish,
+    releaseRequest: (request) => request.dispose(),
+    releaseResult: (result) => result.image.dispose(),
+    equivalent: (a, b) => a.same(b),
+    failed: (request) => _failed = request,
+  );
+  ScreenUploadRequest? _shown;
+  Composed? _pixels;
+  ScreenUploadRequest? _failed;
+  ({FrameOut frame, ui.Picture picture, InkPresentationPath ink, CompositionPresentationPath composition})? held;
+
+  bool show(ui.Canvas canvas) {
+    if (held case final cached?) {
+      canvas.drawPicture(cached.picture);
+      return true;
+    }
+    final shown = _shown;
+    final pixels = _pixels;
+    if (shown == null || pixels == null) return false;
+    canvas.save();
+    canvas.scale(1 / shown.ratio);
+    canvas.drawImage(pixels.image, ui.Offset.zero, ui.Paint());
+    canvas.restore();
+    return true;
+  }
+
+  FrameOut? get shownFrame => held?.frame ?? _shown?.frame;
+  bool get gpu => _pixels?.gpu ?? false;
+  int get imageBytes {
+    final image = _pixels?.image;
+    return image == null ? 0 : image.width * image.height * 4;
+  }
+
+  bool submit(ScreenUploadRequest request) {
+    if (request.same(_shown)) {
+      _queue.invalidate();
+      request.dispose();
+      return true;
+    }
+    if (request.same(_failed)) {
+      _queue.invalidate();
+      request.dispose();
+      return false;
+    }
+    _failed = null;
+    _queue.submit(request);
+    return false;
+  }
+
+  static Future<Composed?> _render(VelloCompositor compositor, ScreenUploadRequest request) async {
+    final uploaded = <int>[];
+    try {
+      for (final entry in request.images.entries) {
+        if (!await compositor.put(entry.key, entry.value)) return null;
+        uploaded.add(entry.key);
+      }
+      return await compositor.compose(request.scene);
+    } finally {
+      for (final id in uploaded) {
+        compositor.drop(id);
+      }
+    }
+  }
+
+  void _publish(ScreenUploadRequest request, Composed result) {
+    _pixels?.image.dispose();
+    _shown = request;
+    _failed = null;
+    _pixels = result;
+    onReady();
+  }
+
+  void invalidate() {
+    _queue.invalidate();
+    _pixels?.image.dispose();
+    _pixels = null;
+    _shown = null;
+    _failed = null;
+    releaseHeld();
+  }
+
+  void retirePending() => _queue.invalidate();
+
+  void hold(
+    FrameOut frame,
+    ui.Picture picture, {
+    required InkPresentationPath ink,
+    required CompositionPresentationPath composition,
+    bool retire = true,
+  }) {
+    if (retire) {
+      invalidate();
+    } else {
+      releaseHeld();
+    }
+    held = (frame: frame, picture: picture, ink: ink, composition: composition);
+  }
+
+  void releaseHeld() {
+    held?.picture.dispose();
+    held = null;
+  }
+
+  void dispose() {
+    invalidate();
+    _queue.dispose();
+  }
+}
+
+class ScreenUploadRequest {
+  ScreenUploadRequest(this.scene, this.frame, this.ratio, this.chromeKey, this.floatingKey)
+    : images = {for (final entry in scene.images.entries) entry.key: entry.value.clone()};
+
+  final VelloScene scene;
+  final FrameOut frame;
+  final double ratio;
+  final Object chromeKey;
+  final List<Object> floatingKey;
+  final Map<int, ui.Image> images;
+
+  bool same(ScreenUploadRequest? other) =>
+      other != null &&
+      ratio == other.ratio &&
+      chromeKey == other.chromeKey &&
+      listEquals(floatingKey, other.floatingKey) &&
+      scene.same(other.scene);
+
+  void dispose() {
+    for (final image in images.values) {
+      image.dispose();
+    }
+    images.clear();
+  }
+}

@@ -21,6 +21,11 @@ class EmbedImages {
   bool _busy = false;
   bool _disposed = false;
   void Function()? onChanged;
+  final _listeners = <void Function()>[];
+
+  void addListener(void Function() listener) => _listeners.add(listener);
+
+  void removeListener(void Function() listener) => _listeners.remove(listener);
 
   bool failed(int id) => _failed.contains(id);
 
@@ -52,7 +57,13 @@ class EmbedImages {
 
   /// Draws the asset in [rect], or the damaged box. Pinned and floating embeds both draw here, so a
   /// switch between them reuses the same decoded image.
-  void paint(ui.Canvas canvas, ui.Rect rect, int id, {required bool damaged, required double pixelRatio}) {
+  void paint(
+    ui.Canvas canvas,
+    ui.Rect rect,
+    int id, {
+    required bool damaged,
+    required double pixelRatio,
+  }) {
     if (damaged || failed(id)) {
       canvas.save();
       canvas.clipRect(rect);
@@ -65,15 +76,28 @@ class EmbedImages {
         textDirection: TextDirection.ltr,
         textAlign: TextAlign.center,
       )..layout(maxWidth: math.min(240, rect.width));
-      label.paint(canvas, rect.center - ui.Offset(label.width / 2, label.height / 2));
+      label.paint(
+        canvas,
+        rect.center - ui.Offset(label.width / 2, label.height / 2),
+      );
       label.dispose();
       canvas.restore();
       return;
     }
     final image = lookup(id, rect.longestSide, pixelRatio);
     if (image == null) return;
-    final source = ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
-    canvas.drawImageRect(image, source, rect, ui.Paint()..filterQuality = ui.FilterQuality.low);
+    final source = ui.Rect.fromLTWH(
+      0,
+      0,
+      image.width.toDouble(),
+      image.height.toDouble(),
+    );
+    canvas.drawImageRect(
+      image,
+      source,
+      rect,
+      ui.Paint()..filterQuality = ui.FilterQuality.low,
+    );
   }
 
   Future<void> _drain() async {
@@ -105,6 +129,9 @@ class EmbedImages {
         _pending.remove(id);
       }
       onChanged?.call();
+      for (final listener in List<void Function()>.of(_listeners)) {
+        listener();
+      }
     }
     _busy = false;
   }
@@ -134,6 +161,7 @@ class EmbedImages {
   void dispose() {
     _disposed = true;
     onChanged = null;
+    _listeners.clear();
     _pending.clear();
     for (final image in _images.values) {
       image.dispose();

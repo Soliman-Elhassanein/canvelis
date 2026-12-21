@@ -11,7 +11,7 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `export_snapshot_of`, `frames`, `on_frame_path`, `rename_out`, `session`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
@@ -596,6 +596,22 @@ Future<VelloRaster?> velloCompose({
   preferGpu: preferGpu,
 );
 
+Uint32List? velloScreenRuns({
+  required int width,
+  required int height,
+  required List<int> words,
+  required List<double> values,
+  required List<double> points,
+  required List<int> counts,
+}) => RustLib.instance.api.crateApiVelloScreenRuns(
+  width: width,
+  height: height,
+  words: words,
+  values: values,
+  points: points,
+  counts: counts,
+);
+
 Future<bool> velloImagePut({
   required PlatformInt64 id,
   required int width,
@@ -1092,6 +1108,7 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? presentationEpoch;
   final List<EmbedFrame> pinnedEmbeds;
 
   /// Every floating embed in draw order, open or not.
@@ -1114,6 +1131,7 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.presentationEpoch,
     required this.pinnedEmbeds,
     required this.floatingEmbeds,
     required this.tiles,
@@ -1134,6 +1152,7 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      presentationEpoch.hashCode ^
       pinnedEmbeds.hashCode ^
       floatingEmbeds.hashCode ^
       tiles.hashCode ^
@@ -1156,6 +1175,7 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          presentationEpoch == other.presentationEpoch &&
           pinnedEmbeds == other.pinnedEmbeds &&
           floatingEmbeds == other.floatingEmbeds &&
           tiles == other.tiles &&

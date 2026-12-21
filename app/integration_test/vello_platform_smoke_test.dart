@@ -54,7 +54,8 @@ void main() {
       expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect),
           reason: 'fallback must never be labeled gpuDirect');
       core.pan(dx: 6, dy: -3);
-      for (var i = 0; i < 120 && pictures.lastInkPath != InkPresentationPath.cpuReadback; i++) {
+      for (var i = 0; i < 120 &&
+          (pictures.lastInkPath != InkPresentationPath.cpuReadback || direct.ready == 0); i++) {
         await tester.pump(const Duration(milliseconds: 25));
       }
       expect(direct.ready, greaterThan(0), reason: 'Vello CPU fallback rasterizes the synthetic strokes');
