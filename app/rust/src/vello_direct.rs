@@ -218,10 +218,11 @@ fn entry() -> i64 {
 }
 
 #[cfg(target_os = "android")]
-#[link(name = "android")]
 unsafe extern "C" {
-    fn ANativeWindow_fromSurface(env: *mut core::ffi::c_void, surface: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
-    fn ANativeWindow_release(window: *mut core::ffi::c_void);
+    fn canvelis_vello_android_window_from_jni_surface(
+        env: *mut core::ffi::c_void,
+        surface: *mut core::ffi::c_void,
+    ) -> Option<direct::NativeWindow>;
 }
 
 #[cfg(target_os = "android")]
@@ -234,16 +235,13 @@ pub unsafe extern "system" fn Java_com_canvelis_canvelis_VelloTextureChannel_nat
     generation: i64,
     surface: *mut core::ffi::c_void,
 ) -> i32 {
-    if target <= 0 || slot < 0 || generation <= 0 || surface.is_null() {
+    if target <= 0 || slot < 0 || generation <= 0 || env.is_null() || surface.is_null() {
         return -(VelloDirectStatus::Invalid as i32);
     }
-    let window = unsafe { ANativeWindow_fromSurface(env, surface) };
-    if window.is_null() {
+    let Some(window) = (unsafe { canvelis_vello_android_window_from_jni_surface(env, surface) }) else {
         return -(VelloDirectStatus::Lost as i32);
-    }
-    let result = direct::present_window(target as u64, slot as u32, generation as u64, window);
-    unsafe { ANativeWindow_release(window) };
-    match result {
+    };
+    match direct::present_window(target as u64, slot as u32, generation as u64, &window) {
         Ok((_, _, imported)) => if imported { 1 } else { 0 },
         Err(refusal) => -(status(refusal) as i32),
     }

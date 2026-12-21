@@ -323,6 +323,9 @@ class VelloTexture {
 
   final Map<String, int> motionRejectReasons = {};
   bool _relieved = false;
+  bool _permanentFailure = false;
+  bool _retryPressureAfterOpen = false;
+  bool _retryRecoveryAfterOpen = false;
   int _pressureStreak = 0;
   int _maxSide = 8192;
   int _budgetBytes = 256 << 20;
@@ -349,6 +352,8 @@ class VelloTexture {
   static bool get _platformHasTransport =>
       !kIsWeb && (Platform.isLinux || Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
 
+  bool get _canRecover => !_permanentFailure && recoveries < maxRecoveries;
+
   Future<void> open() async {
     if (_main.target != null || _main.opening || _closed || _relieved) return;
     try {
@@ -360,20 +365,28 @@ class VelloTexture {
       if (_closed || _relieved) return;
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
       failure = refusal.reason;
-      if (refusal is _TargetUnavailable) _scheduleRecovery();
+      if (refusal is _TargetUnavailable) {
+        _scheduleRecovery();
+      } else {
+        _permanentFailure = true;
+      }
       if (mode == DirectMode.force) throw refusal;
     }
   }
 
   void _scheduleRecovery() {
-    if (_closed || _relieved || recoveries >= maxRecoveries || _recovery != null) return;
+    if (_closed || _relieved || !_canRecover || _recovery != null) return;
     _recovery = Timer(recoveryDelay * (1 << recoveries), _recover);
   }
 
   Future<void> _recover() async {
     _recovery = null;
     final transport = _transport;
-    if (_closed || _relieved || transport == null || _main.target != null || _main.opening) return;
+    if (_closed || _relieved || !_canRecover || transport == null || _main.target != null) return;
+    if (_main.opening) {
+      _retryRecoveryAfterOpen = true;
+      return;
+    }
     if (writing) {
       _recovery = Timer(recoveryDelay, _recover);
       return;
@@ -388,7 +401,11 @@ class VelloTexture {
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
       failure = refusal.reason;
       _report(refusal, 'vello texture');
-      if (refusal is _TargetUnavailable) _scheduleRecovery();
+      if (refusal is _TargetUnavailable) {
+        _scheduleRecovery();
+      } else {
+        _permanentFailure = true;
+      }
       _onChange();
     }
   }
@@ -399,24 +416,40 @@ class VelloTexture {
     _pressureStreak = (_pressureStreak + 1).clamp(1, 4);
     _recovery?.cancel();
     _recovery = null;
+    _retryRecoveryAfterOpen = false;
+    _retryPressureAfterOpen = false;
     _floatIdle?.cancel();
     _floatIdle = null;
     _pressureTimer?.cancel();
+    _pressureTimer = null;
     _shut();
-    _pressureTimer = Timer(pressureCooldown * (1 << (_pressureStreak - 1)), _recoverFromPressure);
+    if (!_permanentFailure && (failure == null || recoveries < maxRecoveries)) {
+      _pressureTimer = Timer(pressureCooldown * (1 << (_pressureStreak - 1)), _recoverFromPressure);
+    }
     _onChange();
   }
 
   Future<void> _recoverFromPressure() async {
     _pressureTimer = null;
     final transport = _transport;
-    if (_closed || !_relieved || failure != null || transport == null || _main.target != null || _main.opening) return;
+    if (_closed || !_relieved || _permanentFailure || transport == null || _main.target != null) return;
+    final hadFailure = failure != null;
+    if (hadFailure && recoveries >= maxRecoveries) {
+      _relieved = false;
+      return;
+    }
+    if (_main.opening) {
+      _retryPressureAfterOpen = true;
+      return;
+    }
     if (writing) {
       _pressureTimer = Timer(recoveryDelay, _recoverFromPressure);
       return;
     }
+    if (hadFailure) recoveries++;
     try {
       if (!await _openLane(_main, transport)) return;
+      failure = null;
       _relieved = false;
       _onChange();
     } catch (error) {
@@ -425,7 +458,11 @@ class VelloTexture {
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
       failure = refusal.reason;
       _report(refusal, 'vello texture');
-      if (refusal is _TargetUnavailable) _scheduleRecovery();
+      if (refusal is _TargetUnavailable) {
+        _scheduleRecovery();
+      } else {
+        _permanentFailure = true;
+      }
       _onChange();
     }
   }
@@ -484,6 +521,19 @@ class VelloTexture {
       rethrow;
     } finally {
       lane.opening = false;
+      if (!lane.floating && !_closed) {
+        if (_retryPressureAfterOpen) {
+          _retryPressureAfterOpen = false;
+          if (_relieved && _pressureTimer == null && _main.target == null) {
+            scheduleMicrotask(_recoverFromPressure);
+          }
+        } else if (_retryRecoveryAfterOpen) {
+          _retryRecoveryAfterOpen = false;
+          if (!_relieved && _recovery == null && _main.target == null) {
+            scheduleMicrotask(_recover);
+          }
+        }
+      }
     }
   }
 
@@ -1111,7 +1161,11 @@ class VelloTexture {
     failure = reason;
     _report(DirectUnavailable(reason), 'vello texture');
     _shut();
-    if (!_isPermanentCapabilityRefusal(reason)) _scheduleRecovery();
+    if (_isPermanentCapabilityRefusal(reason)) {
+      _permanentFailure = true;
+    } else {
+      _scheduleRecovery();
+    }
     _onChange();
   }
 
@@ -1200,6 +1254,8 @@ class VelloTexture {
       return;
     }
     _closed = true;
+    _retryPressureAfterOpen = false;
+    _retryRecoveryAfterOpen = false;
     _recovery?.cancel();
     _recovery = null;
     _pressureTimer?.cancel();

@@ -1,4 +1,5 @@
 #include "vello_texture.h"
+#include "vello_texture_lifecycle.h"
 
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -84,7 +85,7 @@ struct Target {
   std::vector<Imported> imported;
   std::vector<Retire> retiring;
   std::vector<int64_t> texture_ids;
-  std::vector<std::unique_ptr<flutter::TextureVariant>> variants;
+  std::vector<std::shared_ptr<flutter::TextureVariant>> variants;
   bool closed = false;
   std::string failure;
   Stats stats;
@@ -99,25 +100,8 @@ struct SurfaceFrame {
 };
 
 void ReleaseSurfaceFrame(void* release_context) {
-  auto* frame = static_cast<SurfaceFrame*>(release_context);
-  if (frame == nullptr) return;
-  if (frame->target) {
-    Target& target = *frame->target;
-    std::lock_guard<std::mutex> guard(target.lock);
-    if (frame->slot < target.bindings.size()) {
-      Binding& binding = target.bindings[frame->slot];
-      if (binding.generation == frame->generation) {
-        if (binding.active_samples > 0) --binding.active_samples;
-        if (binding.active_samples == 0 && (binding.retired || target.closed)) {
-          if (target.entry->release(target.id, frame->slot, frame->generation) == 0) {
-            ++target.stats.released;
-          }
-          binding = Binding();
-        }
-      }
-    }
-  }
-  delete frame;
+  canvelis_vello::ReleaseSurfaceFrameRecord<Target>(
+      static_cast<SurfaceFrame*>(release_context));
 }
 
 bool ReadInt(const flutter::EncodableMap& map, const char* key, int64_t* out) {
@@ -294,12 +278,159 @@ bool RetireThroughLocked(Target& target, int64_t generation) {
   return true;
 }
 
+constexpr UINT kMsgFlushFailures = WM_APP + 1;
+constexpr wchar_t kDispatcherWindowClass[] = L"CanvelisVelloTextureDispatcher";
+
+LRESULT CALLBACK DispatcherWndProc(HWND hwnd, UINT msg, WPARAM wparam,
+                                   LPARAM lparam) {
+  if (msg == kMsgFlushFailures) {
+    auto* dispatcher = reinterpret_cast<canvelis_vello::ChannelDispatcher*>(
+        ::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (dispatcher != nullptr) {
+      dispatcher->FlushOnPlatformThread();
+    }
+    return 0;
+  }
+  return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+const FlutterDesktopGpuSurfaceDescriptor* AcquireSurface(
+    const std::weak_ptr<Target>& weak_target,
+    const std::weak_ptr<canvelis_vello::ChannelDispatcher>& weak_dispatcher,
+    uint32_t slot) {
+  auto target = weak_target.lock();
+  if (!target) return nullptr;
+  std::string failure_to_report;
+  SurfaceFrame* frame = nullptr;
+  {
+    std::lock_guard<std::mutex> guard(target->lock);
+    if (target->closed || !target->failure.empty()) return nullptr;
+    if (slot >= target->bindings.size()) return nullptr;
+    Binding& binding = target->bindings[slot];
+    if (binding.generation == 0) return nullptr;
+    Imported& image = target->imported[slot];
+    if (!binding.acquired) {
+      CanvelisVelloShared shared = {};
+      const int32_t code = target->entry->acquire(
+          target->id, slot, binding.generation, image.serial, &shared);
+      if (code == kLost || code == kGone) {
+        failure_to_report = "the D3D12 renderer is gone";
+      } else if (code != 0) {
+        failure_to_report = "the D3D12 renderer refused the binding";
+      } else {
+        if (shared.handle != 0) {
+          Imported fresh;
+          if (!ImportSharedHandle(*target, shared, fresh)) {
+            failure_to_report = "D3D11 could not import the shared texture";
+          } else {
+            image = std::move(fresh);
+            ++target->stats.imported;
+          }
+        }
+        if (failure_to_report.empty()) {
+          target->context->CopyResource(image.legacy_target.Get(),
+                                        image.shared_source.Get());
+          if (!WaitCopyComplete(target->context.Get(),
+                                image.copy_done_query.Get())) {
+            failure_to_report = "D3D11 copy synchronization timed out";
+          } else {
+            binding.acquired = true;
+            ++target->stats.acquired;
+            if (!RetireThroughLocked(*target, binding.generation)) {
+              failure_to_report = "D3D11 could not retire the previous images";
+            }
+          }
+        }
+      }
+      if (!failure_to_report.empty()) {
+        if (target->failure.empty()) {
+          target->failure = failure_to_report;
+        } else {
+          failure_to_report.clear();
+        }
+      }
+    }
+    if (target->failure.empty() && image.dxgi_handle != nullptr &&
+        image.legacy_target) {
+      frame = new SurfaceFrame();
+      frame->target = target;
+      frame->legacy_target = image.legacy_target;
+      frame->slot = slot;
+      frame->generation = binding.generation;
+      frame->descriptor.struct_size =
+          sizeof(FlutterDesktopGpuSurfaceDescriptor);
+      frame->descriptor.handle = image.dxgi_handle;
+      frame->descriptor.width = image.width;
+      frame->descriptor.height = image.height;
+      frame->descriptor.visible_width = image.width;
+      frame->descriptor.visible_height = image.height;
+      frame->descriptor.format = kFlutterDesktopPixelFormatBGRA8888;
+      frame->descriptor.release_callback = &ReleaseSurfaceFrame;
+      frame->descriptor.release_context = frame;
+      ++binding.active_samples;
+    }
+  }
+  if (!failure_to_report.empty()) {
+    if (auto dispatcher = weak_dispatcher.lock()) {
+      dispatcher->EnqueueFailure(target->id, std::move(failure_to_report));
+    }
+  }
+  return frame != nullptr ? &frame->descriptor : nullptr;
+}
+
 }
 
 struct VelloTextureChannel::Impl {
   flutter::TextureRegistrar* registrar = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel;
+  std::shared_ptr<canvelis_vello::ChannelDispatcher> dispatcher;
+  HWND message_hwnd = nullptr;
   std::map<int64_t, std::shared_ptr<Target>> targets;
+
+  void InitDispatcher() {
+    HINSTANCE instance = ::GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.lpfnWndProc = &DispatcherWndProc;
+    wc.hInstance = instance;
+    wc.lpszClassName = kDispatcherWindowClass;
+    ::RegisterClassExW(&wc);
+    message_hwnd = ::CreateWindowExW(0, kDispatcherWindowClass, L"", 0, 0, 0, 0,
+                                     0, HWND_MESSAGE, nullptr, instance,
+                                     nullptr);
+    HWND hwnd = message_hwnd;
+    dispatcher = std::make_shared<canvelis_vello::ChannelDispatcher>(
+        [hwnd]() {
+          if (hwnd != nullptr) {
+            ::PostMessageW(hwnd, kMsgFlushFailures, 0, 0);
+          }
+        },
+        [this](int64_t target_id, const std::string& reason) {
+          ReportFailure(target_id, reason);
+        });
+    if (message_hwnd != nullptr) {
+      ::SetWindowLongPtrW(message_hwnd, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(dispatcher.get()));
+    }
+  }
+
+  void Shutdown() {
+    if (dispatcher) {
+      dispatcher->Shutdown();
+    }
+    if (message_hwnd != nullptr) {
+      ::SetWindowLongPtrW(message_hwnd, GWLP_USERDATA, 0);
+      ::DestroyWindow(message_hwnd);
+      message_hwnd = nullptr;
+    }
+    if (channel) {
+      channel->SetMethodCallHandler(nullptr);
+    }
+    std::vector<int64_t> ids;
+    for (const auto& kv : targets) ids.push_back(kv.first);
+    for (int64_t id : ids) CloseTarget(id);
+    channel.reset();
+  }
 
   void ReportFailure(int64_t target_id, const std::string& reason) {
     if (!channel) return;
@@ -308,83 +439,6 @@ struct VelloTextureChannel::Impl {
     args[flutter::EncodableValue("reason")] = flutter::EncodableValue(reason);
     channel->InvokeMethod("failed",
                           std::make_unique<flutter::EncodableValue>(args));
-  }
-
-  const FlutterDesktopGpuSurfaceDescriptor* AcquireSurface(
-      const std::shared_ptr<Target>& target, uint32_t slot) {
-    std::string failure_to_report;
-    SurfaceFrame* frame = nullptr;
-    {
-      std::lock_guard<std::mutex> guard(target->lock);
-      if (target->closed || !target->failure.empty()) return nullptr;
-      Binding& binding = target->bindings[slot];
-      if (binding.generation == 0) return nullptr;
-      Imported& image = target->imported[slot];
-      if (!binding.acquired) {
-        CanvelisVelloShared shared = {};
-        const int32_t code = target->entry->acquire(
-            target->id, slot, binding.generation, image.serial, &shared);
-        if (code == kLost || code == kGone) {
-          failure_to_report = "the D3D12 renderer is gone";
-        } else if (code != 0) {
-          failure_to_report = "the D3D12 renderer refused the binding";
-        } else {
-          if (shared.handle != 0) {
-            Imported fresh;
-            if (!ImportSharedHandle(*target, shared, fresh)) {
-              failure_to_report = "D3D11 could not import the shared texture";
-            } else {
-              image = std::move(fresh);
-              ++target->stats.imported;
-            }
-          }
-          if (failure_to_report.empty()) {
-            target->context->CopyResource(image.legacy_target.Get(),
-                                          image.shared_source.Get());
-            if (!WaitCopyComplete(target->context.Get(),
-                                  image.copy_done_query.Get())) {
-              failure_to_report = "D3D11 copy synchronization timed out";
-            } else {
-              binding.acquired = true;
-              ++target->stats.acquired;
-              if (!RetireThroughLocked(*target, binding.generation)) {
-                failure_to_report = "D3D11 could not retire the previous images";
-              }
-            }
-          }
-        }
-        if (!failure_to_report.empty()) {
-          if (target->failure.empty()) {
-            target->failure = failure_to_report;
-          } else {
-            failure_to_report.clear();
-          }
-        }
-      }
-      if (target->failure.empty() && image.dxgi_handle != nullptr &&
-          image.legacy_target) {
-        frame = new SurfaceFrame();
-        frame->target = target;
-        frame->legacy_target = image.legacy_target;
-        frame->slot = slot;
-        frame->generation = binding.generation;
-        frame->descriptor.struct_size =
-            sizeof(FlutterDesktopGpuSurfaceDescriptor);
-        frame->descriptor.handle = image.dxgi_handle;
-        frame->descriptor.width = image.width;
-        frame->descriptor.height = image.height;
-        frame->descriptor.visible_width = image.width;
-        frame->descriptor.visible_height = image.height;
-        frame->descriptor.format = kFlutterDesktopPixelFormatBGRA8888;
-        frame->descriptor.release_callback = &ReleaseSurfaceFrame;
-        frame->descriptor.release_context = frame;
-        ++binding.active_samples;
-      }
-    }
-    if (!failure_to_report.empty()) {
-      ReportFailure(target->id, failure_to_report);
-    }
-    return frame != nullptr ? &frame->descriptor : nullptr;
   }
 
   void HandleOpen(
@@ -420,25 +474,29 @@ struct VelloTextureChannel::Impl {
     target->bindings.resize(static_cast<size_t>(slots));
     target->imported.resize(static_cast<size_t>(slots));
 
+    std::vector<int64_t> registered_ids;
+    std::weak_ptr<Target> weak_target(target);
+    std::weak_ptr<canvelis_vello::ChannelDispatcher> weak_dispatcher(
+        dispatcher);
+    const bool registered = canvelis_vello::RegisterTargetSlots<
+        Target, flutter::TextureRegistrar, flutter::TextureVariant>(
+        target, registrar, static_cast<size_t>(slots),
+        [weak_target, weak_dispatcher](uint32_t slot) {
+          return std::make_shared<flutter::TextureVariant>(
+              flutter::GpuSurfaceTexture(
+                  kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
+                  [weak_target, weak_dispatcher, slot](
+                      size_t, size_t) -> const FlutterDesktopGpuSurfaceDescriptor* {
+                    return AcquireSurface(weak_target, weak_dispatcher, slot);
+                  }));
+        },
+        &registered_ids);
+    if (!registered) {
+      result->Error("unsupported", "Flutter could not register DXGI textures");
+      return;
+    }
     flutter::EncodableList ids;
-    for (int64_t slot = 0; slot < slots; ++slot) {
-      auto variant = std::make_unique<flutter::TextureVariant>(
-          flutter::GpuSurfaceTexture(
-              kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
-              [this, target, slot = static_cast<uint32_t>(slot)](
-                  size_t, size_t) -> const FlutterDesktopGpuSurfaceDescriptor* {
-                return AcquireSurface(target, slot);
-              }));
-      const int64_t tex_id = registrar->RegisterTexture(variant.get());
-      if (tex_id < 0) {
-        for (int64_t registered : target->texture_ids) {
-          registrar->UnregisterTexture(registered);
-        }
-        result->Error("unsupported", "Flutter could not register DXGI textures");
-        return;
-      }
-      target->texture_ids.push_back(tex_id);
-      target->variants.push_back(std::move(variant));
+    for (int64_t tex_id : registered_ids) {
       ids.push_back(flutter::EncodableValue(tex_id));
     }
     targets[id] = std::move(target);
@@ -548,28 +606,9 @@ struct VelloTextureChannel::Impl {
     if (found == targets.end()) return;
     auto target = found->second;
     targets.erase(found);
-    std::vector<int64_t> ids;
-    {
-      std::lock_guard<std::mutex> guard(target->lock);
-      target->closed = true;
-      for (size_t slot = 0; slot < target->bindings.size(); ++slot) {
-        Binding& binding = target->bindings[slot];
-        if (binding.generation != 0 && !binding.acquired) {
-          target->entry->discard(target->id, static_cast<uint32_t>(slot),
-                                 binding.generation);
-          binding = Binding();
-        } else if (binding.generation != 0 && binding.active_samples == 0) {
-          target->entry->release(target->id, static_cast<uint32_t>(slot),
-                                 binding.generation);
-          binding = Binding();
-        }
-        target->imported[slot] = Imported();
-      }
-      ids = target->texture_ids;
-    }
-    for (int64_t tex_id : ids) {
-      registrar->UnregisterTexture(tex_id);
-    }
+    canvelis_vello::CloseTargetSlots<Target, flutter::TextureRegistrar,
+                                     flutter::TextureVariant>(*target,
+                                                              registrar);
   }
 
   flutter::EncodableMap StatsOf(int64_t id) {
@@ -610,6 +649,7 @@ VelloTextureChannel::VelloTextureChannel(flutter::BinaryMessenger* messenger,
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, "canvelis/vello_texture",
           &flutter::StandardMethodCodec::GetInstance());
+  impl_->InitDispatcher();
   impl_->channel->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
@@ -645,10 +685,5 @@ VelloTextureChannel::VelloTextureChannel(flutter::BinaryMessenger* messenger,
 
 VelloTextureChannel::~VelloTextureChannel() {
   if (!impl_) return;
-  if (impl_->channel) {
-    impl_->channel->SetMethodCallHandler(nullptr);
-  }
-  std::vector<int64_t> ids;
-  for (const auto& kv : impl_->targets) ids.push_back(kv.first);
-  for (int64_t id : ids) impl_->CloseTarget(id);
+  impl_->Shutdown();
 }

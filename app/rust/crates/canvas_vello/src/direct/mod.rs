@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+pub use android::NativeWindow;
 #[cfg(target_os = "windows")]
 mod dx12;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows"))]
@@ -318,7 +320,7 @@ pub fn release(id: u64, slot: u32, generation: u64) -> Result<(), Refusal> {
 }
 
 #[cfg(target_os = "android")]
-pub fn present_window(id: u64, slot: u32, generation: u64, window: *mut core::ffi::c_void)
+pub fn present_window(id: u64, slot: u32, generation: u64, window: &NativeWindow)
     -> Result<(u32, u32, bool), Refusal> {
     let target = target(id)?;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

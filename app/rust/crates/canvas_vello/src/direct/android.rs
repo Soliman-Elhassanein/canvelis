@@ -16,8 +16,49 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 #[link(name = "android")]
 unsafe extern "C" {
+    fn ANativeWindow_fromSurface(env: *mut c_void, surface: *mut c_void) -> *mut c_void;
     fn ANativeWindow_acquire(window: *mut c_void);
     fn ANativeWindow_release(window: *mut c_void);
+}
+
+#[repr(transparent)]
+pub struct NativeWindow {
+    ptr: NonNull<c_void>,
+}
+
+unsafe impl Send for NativeWindow {}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canvelis_vello_android_window_from_jni_surface(
+    env: *mut c_void,
+    surface: *mut c_void,
+) -> Option<NativeWindow> {
+    if env.is_null() || surface.is_null() {
+        return None;
+    }
+    let raw = unsafe { ANativeWindow_fromSurface(env, surface) };
+    NonNull::new(raw).map(|ptr| NativeWindow { ptr })
+}
+
+impl NativeWindow {
+    fn as_non_null(&self) -> NonNull<c_void> {
+        self.ptr
+    }
+
+    fn as_ptr(&self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    fn clone_ref(&self) -> Self {
+        unsafe { ANativeWindow_acquire(self.ptr.as_ptr()) };
+        Self { ptr: self.ptr }
+    }
+}
+
+impl Drop for NativeWindow {
+    fn drop(&mut self) {
+        unsafe { ANativeWindow_release(self.ptr.as_ptr()) };
+    }
 }
 
 struct Image {
@@ -36,8 +77,8 @@ struct Draw {
 }
 
 struct SurfaceBinding {
-    window: *mut c_void,
     surface: Option<wgpu::Surface<'static>>,
+    window: NativeWindow,
     size: (u32, u32),
     format: wgpu::TextureFormat,
 }
@@ -49,29 +90,24 @@ impl SurfaceBinding {
         instance: &wgpu::Instance,
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
-        window: NonNull<c_void>,
+        window: &NativeWindow,
         size: (u32, u32),
     ) -> Result<Self, Refusal> {
-        unsafe { ANativeWindow_acquire(window.as_ptr()) };
+        let owned = window.clone_ref();
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
                 raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window)),
+                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(owned.as_non_null())),
             })
-        };
-        let Ok(surface) = surface else {
-            unsafe { ANativeWindow_release(window.as_ptr()) };
-            return Err(Refusal::Lost);
-        };
+        }
+        .map_err(|_| Refusal::Lost)?;
         let mut binding = Self {
-            window: window.as_ptr(),
             surface: Some(surface),
+            window: owned,
             size,
             format: FORMAT,
         };
-        if let Err(refusal) = binding.configure(adapter, device, size) {
-            return Err(refusal);
-        }
+        binding.configure(adapter, device, size)?;
         Ok(binding)
     }
 
@@ -112,10 +148,6 @@ impl SurfaceBinding {
 impl Drop for SurfaceBinding {
     fn drop(&mut self) {
         self.surface = None;
-        if !self.window.is_null() {
-            unsafe { ANativeWindow_release(self.window) };
-            self.window = std::ptr::null_mut();
-        }
     }
 }
 
@@ -369,14 +401,11 @@ impl Target {
         Ok(())
     }
 
-    pub fn present_window(&self, slot: usize, generation: u64, window: *mut c_void) -> Result<(u32, u32, bool), Refusal> {
+    pub fn present_window(&self, slot: usize, generation: u64, window: &NativeWindow) -> Result<(u32, u32, bool), Refusal> {
         self.live()?;
         if slot >= SLOTS {
             return Err(Refusal::Invalid);
         }
-        let Some(window_nn) = NonNull::new(window) else {
-            return Err(Refusal::Invalid);
-        };
         let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
         let (width, height) = {
             let image = gpu.images.get(slot).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
@@ -387,14 +416,14 @@ impl Target {
         let result = (|| -> Result<(), Refusal> {
             let needs_surface = gpu.surfaces[slot]
                 .as_ref()
-                .is_none_or(|s| s.window != window_nn.as_ptr());
+                .is_none_or(|s| s.window.as_ptr() != window.as_ptr());
             if needs_surface {
                 gpu.surfaces[slot] = None;
                 let binding = SurfaceBinding::new(
                     &self.instance,
                     &self.adapter,
                     &self.device,
-                    window_nn,
+                    window,
                     (width, height),
                 )?;
                 gpu.surfaces[slot] = Some(binding);
