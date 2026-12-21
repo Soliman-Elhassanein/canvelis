@@ -833,17 +833,85 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       base.restoreToCount(1);
       recorder.endRecording().dispose();
       inkRecorder?.endRecording().dispose();
-      if (cache != null &&
-          infinite &&
-          frame.tiles.every((tile) => cache.canPaint(tile, ratio, interim: true)) &&
-          (!floating || cache.canPaintFloating)) {
+      if (cache != null && infinite && (!floating || cache.canPaintFloating)) {
+        final live = frame.activeTransform;
+        final activeTile = live != null &&
+                (frame.activeMesh.indices.isNotEmpty || frame.activeMesh.outlineCounts.isNotEmpty)
+            ? core.VisibleTile(id: VelloTiles.liveId, transform: live, bounds: _noBounds)
+            : null;
+        final activeRatio = math.min(
+          ratio,
+          math.sqrt((maxPixels ?? 1 << 21) * 0.75 / (viewport.width * viewport.height)),
+        );
+        final fallbackRecorder = ui.PictureRecorder();
+        final fallbackCanvas = ui.Canvas(fallbackRecorder);
+        final fallback = ScreenInk(
+          viewport,
+          activeRatio,
+          maxPixels: maxPixels ?? 1 << 21,
+          maxRuns: maxRuns ?? 1 << 20,
+        );
+        final paper = frame.infinitePaper;
+        var fallbackReady = true;
+        try {
+          for (final tile in frame.tiles) {
+            if (cache.canPaint(tile, ratio, interim: true)) continue;
+            final content = _pictures[tile.id];
+            final tileInk = content?.inkFor(overlap, paper != null && isDarkPaper(paper.paperColor));
+            if (tileInk == null) {
+              fallbackReady = false;
+              break;
+            }
+            fallback.add(
+              fallbackCanvas,
+              tileInk,
+              (a: tile.transform.scale, b: 0, c: 0, d: tile.transform.scale,
+                x: tile.transform.translateX, y: tile.transform.translateY),
+            );
+          }
+          if (fallbackReady && activeTile != null && !cache.canPaint(activeTile, ratio)) {
+            final activeInk = VelloInk.of(
+              frame.activeMesh,
+              frame.activeStyle == null ? null : [frame.activeStyle!],
+              overlap: overlap,
+              darkPaper: paper != null && isDarkPaper(paper.paperColor),
+              frame: true,
+            );
+            if (activeInk == null) {
+              fallbackReady = false;
+            } else {
+              fallback.add(
+                fallbackCanvas,
+                activeInk,
+                (a: live!.scale, b: 0, c: 0, d: live.scale, x: live.translateX, y: live.translateY),
+              );
+            }
+          }
+          if (fallbackReady) fallback.flush(fallbackCanvas);
+        } on ScreenInkBudgetExceeded {
+          fallbackReady = false;
+        }
+        if (!fallbackReady) {
+          fallbackRecorder.endRecording().dispose();
+          screenFrame = null;
+          _recordInkPath(hasInk: false);
+          return false;
+        }
+        final missingInk = fallbackRecorder.endRecording();
         _paintReadyScreen(
           canvas,
           frame,
           ratio,
-          activeTile: null,
+          activeTile: activeTile != null && cache.canPaint(activeTile, ratio) ? activeTile : null,
           selectionChrome: selectionChrome,
           interimRaster: true,
+          beforeTiles: (target) => target.drawPicture(missingInk),
+        );
+        missingInk.dispose();
+        screenFrame = frame;
+        _recordInkPath(
+          hasInk: frame.tiles.isNotEmpty || activeTile != null,
+          composedPath: fallback.rendered ? VelloPresentationPath.cpuReadback : null,
         );
         return true;
       }
@@ -931,6 +999,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     FrameOut frame,
     double ratio, {
     required core.VisibleTile? activeTile,
+    void Function(ui.Canvas)? beforeTiles,
     bool floatingInk = true,
     bool selectionChrome = true,
     bool interimRaster = false,
@@ -948,6 +1017,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         ? CompositionPresentationPath.velloComposed
         : CompositionPresentationPath.flutterPaper;
     if (!composed) background(canvas);
+    beforeTiles?.call(canvas);
     final tiles = vello;
     if (tiles != null) {
       for (final tile in frame.tiles) {

@@ -22,6 +22,16 @@ class VelloFrameQueue<Request extends Object, Result extends Object> {
   int _epoch = 0;
   int _runningEpoch = -1;
   bool _disposed = false;
+  final _idleWaiters = <Completer<void>>[];
+
+  bool get pending => _running != null || _pending != null;
+
+  Future<void> get whenIdle {
+    if (!pending) return Future<void>.value();
+    final done = Completer<void>();
+    _idleWaiters.add(done);
+    return done.future;
+  }
 
   void submit(Request request) {
     final running = _running;
@@ -44,6 +54,7 @@ class VelloFrameQueue<Request extends Object, Result extends Object> {
     _epoch++;
     if (_pending case final pending?) releaseRequest(pending);
     _pending = null;
+    _notifyIdle();
   }
 
   void _start() {
@@ -76,11 +87,20 @@ class VelloFrameQueue<Request extends Object, Result extends Object> {
       releaseRequest(request);
       _running = null;
       _start();
+      _notifyIdle();
     }
   }
 
   void dispose() {
     _disposed = true;
     invalidate();
+  }
+
+  void _notifyIdle() {
+    if (pending) return;
+    for (final waiter in _idleWaiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    _idleWaiters.clear();
   }
 }
