@@ -11,6 +11,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "vello_texture.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -19,6 +20,7 @@ struct _MyApplication {
   FlMethodChannel* cursor_channel;
   FlMethodChannel* clipboard_channel;
   FlMethodChannel* accessibility_channel;
+  VelloTextureChannel* vello_texture;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -304,6 +306,9 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->accessibility_channel, accessibility_method_call_cb, self, nullptr);
 
+  vello_texture_channel_free(self->vello_texture);
+  self->vello_texture = vello_texture_channel_new(view);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -376,6 +381,7 @@ static void my_application_dispose(GObject* object) {
                                               nullptr, nullptr);
     g_clear_object(&self->accessibility_channel);
   }
+  g_clear_pointer(&self->vello_texture, vello_texture_channel_free);
   self->view = nullptr;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
@@ -394,6 +400,7 @@ static void my_application_init(MyApplication* self) {
   self->view = nullptr;
   self->cursor_channel = nullptr;
   self->clipboard_channel = nullptr;
+  self->vello_texture = nullptr;
 }
 
 MyApplication* my_application_new() {

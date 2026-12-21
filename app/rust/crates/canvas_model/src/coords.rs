@@ -29,6 +29,31 @@ pub fn scaled_integer(value: &BigInt, exponent: f64) -> f64 {
     if value.sign() == num_bigint::Sign::Minus { -scaled } else { scaled }
 }
 
+enum Whole {
+    Small(i128),
+    Big(BigInt),
+}
+
+fn relative_axis(whole: Whole, fraction: f64, exponent: f64) -> f64 {
+    let near = match &whole {
+        Whole::Small(value) => i64::try_from(*value).ok(),
+        Whole::Big(value) => value.to_i64(),
+    };
+    if let Some(value) = near.filter(|value| value.abs_diff(0) < (1 << 20)) {
+        let local = value as f64 + fraction;
+        if local == 0.0 { return 0.0; }
+        let power = local.abs().log2().floor();
+        return (local / power.exp2()) * (exponent + power).exp2();
+    }
+    let whole = match whole {
+        Whole::Small(value) => BigInt::from(value),
+        Whole::Big(value) => value,
+    };
+    let shifted = scaled_integer(&whole, exponent);
+    if !shifted.is_finite() || fraction == 0.0 { return shifted; }
+    shifted + fraction * exponent.exp2()
+}
+
 pub fn cell_scale(level: i64, view_level: i64, zoom: f64) -> f64 {
     (16.0 * (view_level as i128 - level as i128) as f64 + zoom.log2()).exp2()
 }
@@ -68,23 +93,25 @@ impl CanvasPos {
 
     pub fn relative_to(&self, origin: &Self, view_level: i64, zoom: f64) -> [f64; 2] {
         let level = self.level.max(origin.level);
+        let exponent = 16.0 * (view_level as i128 - level as i128) as f64 + zoom.log2();
+        if self.level == origin.level {
+            return std::array::from_fn(|axis| {
+                let small = self.cell[axis].to_i64().zip(origin.cell[axis].to_i64())
+                    .map(|(a, b)| i128::from(a) - i128::from(b));
+                let fraction = f64::from(self.offset[axis]) - f64::from(origin.offset[axis]);
+                match small {
+                    Some(value) => relative_axis(Whole::Small(value), fraction, exponent),
+                    None => relative_axis(Whole::Big(&self.cell[axis] - &origin.cell[axis]), fraction, exponent),
+                }
+            });
+        }
         let mut a = self.clone();
         let mut b = origin.clone();
         a.refine(level);
         b.refine(level);
-        let exponent = 16.0 * (view_level as i128 - level as i128) as f64 + zoom.log2();
         std::array::from_fn(|axis| {
-            let whole = &a.cell[axis] - &b.cell[axis];
             let fraction = f64::from(a.offset[axis]) - f64::from(b.offset[axis]);
-            if let Some(value) = whole.to_i64().filter(|value| value.abs_diff(0) < (1 << 20)) {
-                let local = value as f64 + fraction;
-                if local == 0.0 { return 0.0; }
-                let power = local.abs().log2().floor();
-                return (local / power.exp2()) * (exponent + power).exp2();
-            }
-            let shifted = scaled_integer(&whole, exponent);
-            if !shifted.is_finite() || fraction == 0.0 { return shifted; }
-            shifted + fraction * exponent.exp2()
+            relative_axis(Whole::Big(&a.cell[axis] - &b.cell[axis]), fraction, exponent)
         })
     }
 
@@ -301,5 +328,65 @@ mod tests {
         camera.pan(20.0, 30.0);
         assert_eq!(camera.pos.level, level);
         near(camera.canvas_to_screen(&point, 0.0, 0.0), [120.0, -20.0]);
+    }
+
+    fn original_relative_to(a_pos: &CanvasPos, origin: &CanvasPos, view_level: i64, zoom: f64) -> [f64; 2] {
+        let level = a_pos.level.max(origin.level);
+        let mut a = a_pos.clone();
+        let mut b = origin.clone();
+        a.refine(level);
+        b.refine(level);
+        let exponent = 16.0 * (view_level as i128 - level as i128) as f64 + zoom.log2();
+        std::array::from_fn(|axis| {
+            let whole = &a.cell[axis] - &b.cell[axis];
+            let fraction = f64::from(a.offset[axis]) - f64::from(b.offset[axis]);
+            if let Some(value) = whole.to_i64().filter(|value| value.abs_diff(0) < (1 << 20)) {
+                let local = value as f64 + fraction;
+                if local == 0.0 { return 0.0; }
+                let power = local.abs().log2().floor();
+                return (local / power.exp2()) * (exponent + power).exp2();
+            }
+            let shifted = scaled_integer(&whole, exponent);
+            if !shifted.is_finite() || fraction == 0.0 { return shifted; }
+            shifted + fraction * exponent.exp2()
+        })
+    }
+
+    #[test]
+    fn relative_to_fast_path_matches_original_bit_for_bit() {
+        let big_pos: BigInt = BigInt::from(1u64) << 120usize;
+        let big_near: BigInt = &big_pos + BigInt::from(42);
+        let big_neg: BigInt = -(BigInt::from(1u64) << 130usize);
+        let samples = [
+            CanvasPos { level: 0, cell: [0.into(), 0.into()], offset: [0.0, 0.0] },
+            CanvasPos { level: 0, cell: [((1i64 << 20) - 1).into(), (-(1i64 << 20) + 1).into()], offset: [0.999_999_94, 0.0] },
+            CanvasPos { level: 0, cell: [(1i64 << 20).into(), (-(1i64 << 20)).into()], offset: [0.5, 0.25] },
+            CanvasPos { level: 0, cell: [i64::MAX.into(), i64::MIN.into()], offset: [0.75, 0.125] },
+            CanvasPos { level: 0, cell: [i64::MIN.into(), i64::MAX.into()], offset: [0.0, 0.999_999_94] },
+            CanvasPos { level: 0, cell: [big_pos.clone(), big_neg.clone()], offset: [0.375, 0.625] },
+            CanvasPos { level: 0, cell: [big_near.clone(), &big_neg + 10], offset: [0.375, 0.625] },
+            CanvasPos { level: 3, cell: [12345.into(), (-98765).into()], offset: [0.1, 0.9] },
+            CanvasPos { level: 3, cell: [12345.into(), (-98765).into()], offset: [0.1, 0.9] },
+            CanvasPos { level: 5, cell: [big_pos, (-1).into()], offset: [0.25, 0.75] },
+            CanvasPos { level: -2, cell: [(-500).into(), 500.into()], offset: [0.5, 0.5] },
+        ];
+        let views = [(0, 1.0), (0, 2.5), (3, 1.0), (-5, 0.5), (60, 1.0), (-60, 1.0), (0, 1e-200), (0, 1e200)];
+        for a in &samples {
+            for b in &samples {
+                for &(vl, z) in &views {
+                    let got = a.relative_to(b, vl, z);
+                    let exp = original_relative_to(a, b, vl, z);
+                    for axis in 0..2 {
+                        if exp[axis].is_nan() {
+                            assert!(got[axis].is_nan(), "expected NaN for a={a:?} b={b:?} vl={vl} z={z}");
+                        } else {
+                            assert_eq!(got[axis].to_bits(), exp[axis].to_bits(),
+                                "mismatch axis {axis} for a={a:?} b={b:?} vl={vl} z={z}: got={} exp={}",
+                                got[axis], exp[axis]);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

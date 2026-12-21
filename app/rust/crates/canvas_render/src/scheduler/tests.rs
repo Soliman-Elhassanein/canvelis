@@ -30,7 +30,14 @@ fn line(anchor: CanvasPos, length: f32, width: f32) -> Stroke {
 
 fn frame(scene: &Scene, cache: &mut TileCache, camera: &Camera, width: f64, height: f64,
     output: &mut Vec<PlannedTile<Vec<usize>>>) {
-    *output = plan_tiles(&mut Strokes, cache, &NOTHING_HIDDEN, scene, camera, [width, height], 0);
+    let acks = HashMap::new();
+    *output = plan_tiles(
+        &mut Strokes,
+        cache,
+        &acks,
+        &NOTHING_HIDDEN,
+        PlanView { scene, camera, viewport: [width, height], prefix: 0 },
+    );
 }
 
 #[test]
@@ -57,7 +64,7 @@ fn whole_tiles_are_lifted_only_when_every_stroke_is_selected_and_in_the_sent_mes
         "one partial tile is enough to refuse");
     assert_eq!(sent_whole_tiles(&Strokes, &scene, &meshes, &camera, view, &[(0, 0), (1, 0), (1, 1)]).unwrap().len(), 2);
     scene.edit(&camera, view, &[(1, 0)], [0.0; 2], |s, _, _| StrokeEdit::Replace(
-        TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 1.0, s.offset[1]], s.drawn_zoom)));
+        TileStroke::new(s.style, s.group, s.points().clone(), [s.offset[0] + 1.0, s.offset[1]], s.drawn_zoom)));
     assert!(sent_whole_tiles(&Strokes, &scene, &meshes, &camera, view, &both).is_none(), "a mesh not sent since the edit");
     frame(&scene, &mut meshes, &camera, view[0], view[1], &mut output);
     assert!(sent_whole_tiles(&Strokes, &scene, &meshes, &camera, view, &both).is_some());
@@ -138,4 +145,205 @@ fn a_page_off_screen_keeps_only_its_deferral() {
     session.view.camera = camera;
     assert_eq!(plan(&mut session, None), ((true, true), Some(false)), "the returning page waits for release");
     assert_eq!(plan(&mut session, Some(Vec::new())), ((true, false), Some(true)));
+}
+
+#[test]
+fn full_tile_fast_path_reuses_cached_tiles_and_rebuilds_when_small_strokes_disappear() {
+    let (w, h) = (1000.0, 800.0);
+    let mut session = Session::default();
+    session.set_viewport(w, h);
+    session.pointer_down(1, 300.0, 300.0, None, 0);
+    session.pointer_move(1, 400.0, 300.0, None, 8_000);
+    session.pointer_up(1, 16_000);
+    session.pointer_down(2, 320.0, 320.0, None, 20_000);
+    session.pointer_move(2, 323.0, 320.0, None, 28_000);
+    session.pointer_up(2, 36_000);
+
+    let mut scheduler = Scheduler::new(Strokes);
+    let mut run = |session: &mut Session| {
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction })
+    };
+
+    let first = run(&mut session);
+    assert_eq!(first.scenes[0].tiles.len(), 1);
+    assert_eq!(first.scenes[0].tiles[0].content, Some(vec![0, 1]));
+
+    session.pan(20.0, 10.0);
+    let panned = run(&mut session);
+    assert_eq!(panned.scenes[0].tiles.len(), 1);
+    assert!(panned.scenes[0].tiles[0].content.is_none(), "fully-inside cached tile reuses content on pan");
+
+    session.zoom_at(w / 2.0, h / 2.0, 0.1);
+    let zoomed_out = run(&mut session);
+    assert_eq!(zoomed_out.scenes[0].tiles.len(), 1);
+    assert_eq!(
+        zoomed_out.scenes[0].tiles[0].content,
+        Some(vec![0]),
+        "fast path must fall through and rebuild when a small stroke drops below large_enough"
+    );
+}
+
+#[test]
+fn retained_handoff_handles_cancel_after_cache_loss_reload_and_exact_zoom() {
+    let (w, h) = (1000.0, 800.0);
+    let mut session = Session::default();
+    session.set_viewport(w, h);
+    for i in 0..70 {
+        let y = 100.0 + (i as f64) * 3.0;
+        session.pointer_down(i + 1, 200.0, y, None, i * 20_000);
+        session.pointer_move(i + 1, 300.0, y, None, i * 20_000 + 8_000);
+        session.pointer_up(i + 1, i * 20_000 + 16_000);
+    }
+
+    let mut scheduler = Scheduler::new(Strokes);
+    let run = |scheduler: &mut Scheduler<Strokes>, session: &mut Session| {
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction })
+    };
+
+    let first = run(&mut scheduler, &mut session);
+    assert!(!first.scenes[0].tiles.is_empty());
+    let acks1: Vec<(u64, u64)> = first.scenes[0].tiles.iter().map(|t| (t.id, t.content_generation)).collect();
+    assert!(acks1.iter().all(|&(_, g)| g != 0));
+
+    session.set_tool(canvas_editor::Tool::Select);
+    session.set_select_mode(canvas_editor::SelectMode::Rectangle);
+    session.pointer_down(100, 180.0, 80.0, None, 2_000_000);
+    session.pointer_move(100, 320.0, 350.0, None, 2_010_000);
+    session.pointer_up(100, 2_020_000);
+    assert_eq!(session.selection_count(), 70);
+
+    let (b, _) = session.selection_box().expect("selection box");
+    let c = [(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5];
+
+    scheduler.acknowledge_retained_tiles(&acks1);
+    session.pointer_down(101, c[0], c[1], None, 2_030_000);
+    session.pointer_move(101, c[0] + 30.0, c[1] + 15.0, None, 2_040_000);
+    let during_drag = run(&mut scheduler, &mut session);
+    assert!(during_drag.scenes[0].tiles.is_empty());
+
+    scheduler.acknowledge_retained_tiles(&[]);
+    session.cancel_stroke();
+    let after_cancel_loss = run(&mut scheduler, &mut session);
+    assert_eq!(after_cancel_loss.scenes[0].tiles.len(), acks1.len());
+    assert!(after_cancel_loss.scenes[0].tiles.iter().all(|t| t.content.is_some()));
+    let acks2: Vec<(u64, u64)> = after_cancel_loss.scenes[0].tiles.iter().map(|t| (t.id, t.content_generation)).collect();
+    assert!(acks2.iter().zip(&acks1).all(|(a, b)| a.1 != 0 && a.1 != b.1));
+
+    scheduler.acknowledge_retained_tiles(&acks2);
+    scheduler.clear();
+    let after_clear = run(&mut scheduler, &mut session);
+    assert_eq!(after_clear.scenes[0].tiles.len(), acks2.len());
+    assert!(after_clear.scenes[0].tiles.iter().all(|t| t.content.is_some()));
+    let acks3: Vec<(u64, u64)> = after_clear.scenes[0].tiles.iter().map(|t| (t.id, t.content_generation)).collect();
+    assert!(acks3.iter().zip(&acks2).all(|(a, b)| a.1 != 0 && a.1 != b.1));
+
+    scheduler.acknowledge_retained_tiles(&acks3);
+    session.zoom_at(c[0], c[1], 1e6);
+    let deep_zoom = run(&mut scheduler, &mut session);
+    for tile in &deep_zoom.scenes[0].tiles {
+        assert_eq!(tile.content_generation, 0);
+        assert!(tile.content.is_some());
+    }
+}
+
+#[test]
+fn whole_tile_clone_aliases_acked_source_while_legacy_and_edited_tiles_produce_fresh() {
+    let mut session = Session::default();
+    session.set_viewport(800.0, 600.0);
+    for i in 0..70u64 {
+        let x = 200.0 + (i % 10) as f64 * 12.0;
+        let y = 200.0 + (i / 10) as f64 * 12.0;
+        session.pointer_down(i + 1, x, y, None, 1_000_000 + i * 100);
+        session.pointer_move(i + 1, x + 8.0, y + 6.0, None, 1_000_050 + i * 100);
+        session.pointer_up(i + 1, 1_000_090 + i * 100);
+    }
+
+    session.set_tool(canvas_editor::Tool::Select);
+    session.set_select_mode(canvas_editor::SelectMode::Rectangle);
+    session.pointer_down(500, 180.0, 180.0, None, 2_000_000);
+    session.pointer_move(500, 360.0, 360.0, None, 2_010_000);
+    session.pointer_up(500, 2_020_000);
+    assert_eq!(session.selection_count(), 70);
+
+    let run = |scheduler: &mut Scheduler<Strokes>, session: &mut Session| {
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction })
+    };
+
+    let mut opt_in = Scheduler::new(Strokes);
+    let mut legacy = Scheduler::new(Strokes);
+    let first_opt = run(&mut opt_in, &mut session);
+    let _first_leg = run(&mut legacy, &mut session);
+    let acks: Vec<(u64, u64)> = first_opt.scenes[0].tiles.iter().map(|t| (t.id, t.content_generation)).collect();
+    assert_eq!(acks.len(), 1);
+    opt_in.acknowledge_retained_tiles(&acks);
+
+    session.clone_selection();
+
+    let cloned_opt = run(&mut opt_in, &mut session);
+    let cloned_leg = run(&mut legacy, &mut session);
+    assert_eq!(cloned_opt.scenes[0].tiles.len(), 2);
+    assert_eq!(cloned_opt.scenes[0].tiles[1].cloned_from, Some(acks[0].0));
+    assert!(cloned_opt.scenes[0].tiles[1].content.is_none());
+    assert_ne!(cloned_opt.scenes[0].tiles[1].content_generation, 0);
+
+    assert_eq!(cloned_leg.scenes[0].tiles.len(), 2);
+    assert_eq!(cloned_leg.scenes[0].tiles[1].cloned_from, None);
+    assert!(cloned_leg.scenes[0].tiles[1].content.is_some());
+
+    let acks_after: Vec<(u64, u64)> = cloned_opt.scenes[0].tiles.iter().map(|t| (t.id, t.content_generation)).collect();
+    opt_in.acknowledge_retained_tiles(&acks_after);
+    session.restyle_selection(false, Some(0xFFCC_2222), None, false);
+    let after_edit = run(&mut opt_in, &mut session);
+    assert!(after_edit.scenes[0].tiles[1].content.is_some());
+    assert_eq!(after_edit.scenes[0].tiles[1].cloned_from, None);
+}
+
+#[test]
+fn offscreen_revisit_preserves_content_generation_unless_edited_or_invalidated() {
+    let mut session = Session::default();
+    session.set_viewport(800.0, 600.0);
+    session.pointer_down(1, 200.0, 200.0, None, 1_000_000);
+    session.pointer_move(1, 260.0, 240.0, None, 1_001_000);
+    session.pointer_up(1, 1_002_000);
+
+    let run = |scheduler: &mut Scheduler<Strokes>, session: &mut Session| {
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction })
+    };
+
+    let mut scheduler = Scheduler::new(Strokes);
+    let initial = run(&mut scheduler, &mut session);
+    assert_eq!(initial.scenes[0].tiles.len(), 1);
+    let gen0 = initial.scenes[0].tiles[0].content_generation;
+    assert_ne!(gen0, 0);
+
+    session.pan(5000.0, 5000.0);
+    let offscreen = run(&mut scheduler, &mut session);
+    assert!(offscreen.scenes[0].tiles.is_empty());
+
+    session.pan(-5000.0, -5000.0);
+    let revisit = run(&mut scheduler, &mut session);
+    assert_eq!(revisit.scenes[0].tiles.len(), 1);
+    assert_eq!(revisit.scenes[0].tiles[0].content_generation, gen0);
+
+    session.pan(5000.0, 5000.0);
+    let _ = run(&mut scheduler, &mut session);
+    let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+    scheduler.invalidate(&FrameInput { document: &document, view: &view, interaction: &interaction });
+    session.pan(-5000.0, -5000.0);
+    let after_invalidate = run(&mut scheduler, &mut session);
+    let gen1 = after_invalidate.scenes[0].tiles[0].content_generation;
+    assert_ne!(gen1, 0);
+    assert_ne!(gen1, gen0);
+
+    session.pointer_down(2, 210.0, 210.0, None, 2_000_000);
+    session.pointer_move(2, 250.0, 250.0, None, 2_001_000);
+    session.pointer_up(2, 2_002_000);
+    let after_edit = run(&mut scheduler, &mut session);
+    let gen2 = after_edit.scenes[0].tiles[0].content_generation;
+    assert_ne!(gen2, 0);
+    assert_ne!(gen2, gen1);
 }

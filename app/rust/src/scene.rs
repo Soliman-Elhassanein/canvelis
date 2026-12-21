@@ -40,6 +40,8 @@ pub struct VisibleTile {
     pub changed_styles: Option<Vec<StyleRun>>,
     /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
     pub bounds: Vec<f32>,
+    pub content_generation: Option<u64>,
+    pub cloned_from: Option<u64>,
 }
 
 impl From<canvas_render::PlannedTile<canvas_mesh::MeshTile>> for VisibleTile {
@@ -48,7 +50,15 @@ impl From<canvas_render::PlannedTile<canvas_mesh::MeshTile>> for VisibleTile {
             Some(canvas_mesh::MeshTile { mesh, runs }) => (Some(mesh), Some(runs.into_iter().map(StyleRun::from).collect())),
             None => (None, None),
         };
-        Self { id: tile.id, transform: tile.transform.into(), changed_mesh, changed_styles, bounds: tile.bounds.to_vec() }
+        Self {
+            id: tile.id,
+            transform: tile.transform.into(),
+            changed_mesh,
+            changed_styles,
+            bounds: tile.bounds.to_vec(),
+            content_generation: (tile.content_generation != 0).then_some(tile.content_generation),
+            cloned_from: tile.cloned_from,
+        }
     }
 }
 
@@ -104,7 +114,7 @@ pub struct _MinimapStroke {
 pub(crate) fn ink(scene: &canvas_model::scene::Scene)
     -> Vec<(usize, [f32; 2], Vec<canvas_model::stroke::Point>, canvas_model::stroke::StrokeStyle)> {
     scene.tiles().iter().enumerate().flat_map(|(id, tile)| tile.strokes.iter()
-        .map(move |stroke| (id, stroke.offset, stroke.points.to_vec(), stroke.style))).collect()
+        .map(move |stroke| (id, stroke.offset, stroke.iter_points().collect(), stroke.style))).collect()
 }
 
 #[cfg(test)]
@@ -134,7 +144,7 @@ mod tests {
             assert_eq!(a.origin, b.origin);
             assert_eq!(a.bounds, b.bounds);
             for (a, b) in a.strokes.iter().zip(&b.strokes) {
-                assert_eq!(a.points, b.points);
+                assert_eq!(a.points(), b.points());
                 assert_eq!(a.offset, b.offset);
             }
         }
@@ -187,10 +197,10 @@ mod tests {
         let camera = Camera::default();
         let all = [(0, 0), (0, 1), (0, 2)];
         let recolor = scene.edit(&camera, VIEW, &all, [0.0; 2], |s, _, _| {
-            StrokeEdit::Replace(TileStroke { style: MARKER, ..s.clone() })
+            StrokeEdit::Replace(s.restyled(MARKER))
         });
         let moved = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |s, _, _| {
-            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points.clone(), [s.offset[0] + 7.0, s.offset[1]], s.drawn_zoom))
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points().clone(), [s.offset[0] + 7.0, s.offset[1]], s.drawn_zoom))
         });
         let deleted = scene.edit(&camera, VIEW, &all[1..], [0.0; 2], |_, _, _| StrokeEdit::Delete);
         let kept = scene.edit(&camera, VIEW, &all[..1], [0.0; 2], |_, _, _| StrokeEdit::Keep);

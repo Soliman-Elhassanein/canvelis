@@ -1,0 +1,477 @@
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "windows")]
+mod dx12;
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows"))]
+mod ink;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod metal;
+pub mod ring;
+#[cfg(target_os = "linux")]
+mod vulkan;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::worker::Worker;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InkRun {
+    pub argb: u32,
+    pub outline_start: u32,
+    pub outline_count: u32,
+    pub point_start: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub tile: u64,
+    pub scale: f64,
+    pub angle: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+pub const SLOTS: usize = 3;
+pub const MAX_SIDE: u32 = 8192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub max_side: u32,
+    pub budget_bytes: u64,
+}
+
+impl Limits {
+    pub fn of(kind: wgpu::DeviceType, max_texture_2d: u32, device_local_bytes: u64) -> Self {
+        Self::of_platform(kind, max_texture_2d, device_local_bytes, cfg!(any(target_os = "android", target_os = "ios")))
+    }
+
+    pub fn of_platform(kind: wgpu::DeviceType, max_texture_2d: u32, device_local_bytes: u64, mobile: bool) -> Self {
+        let discrete = matches!(kind, wgpu::DeviceType::DiscreteGpu) && !mobile;
+        let side_cap = if discrete { MAX_SIDE } else { 4096 };
+        let max_side = max_texture_2d.min(side_cap).max(1);
+        let base_cap: u64 = if discrete {
+            256 << 20
+        } else if mobile {
+            64 << 20
+        } else {
+            160 << 20
+        };
+        let budget_bytes = if device_local_bytes > 0 {
+            let share = device_local_bytes / if discrete { 16 } else { 32 };
+            base_cap.min(share).max(16 << 20)
+        } else {
+            base_cap
+        };
+        Self { max_side, budget_bytes }
+    }
+}
+
+pub fn image_bytes(width: u32, height: u32) -> Option<u64> {
+    u64::from(width).checked_mul(u64::from(height))?.checked_mul(4)
+}
+
+pub fn target_bytes(width: u32, height: u32) -> Option<u64> {
+    image_bytes(width, height)?.checked_mul(SLOTS as u64 + 1)
+}
+
+#[derive(Default, Debug)]
+pub struct Residency {
+    bytes: u64,
+}
+
+impl Residency {
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn reserve_add(&mut self, extra: u64, budget: u64) -> Result<(), Refusal> {
+        let next = self.bytes.checked_add(extra).ok_or(Refusal::Invalid)?;
+        if extra > 0 && next > budget {
+            return Err(Refusal::Invalid);
+        }
+        self.bytes = next;
+        Ok(())
+    }
+
+    pub fn release(&mut self, old: u64) {
+        self.bytes = self.bytes.saturating_sub(old);
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct TargetResidency {
+    slots: [u64; SLOTS],
+    depth: u64,
+    reserved: u64,
+}
+
+impl TargetResidency {
+    pub fn reserved(&self) -> u64 {
+        self.reserved
+    }
+
+    pub fn actual(&self) -> u64 {
+        self.slots.iter().copied().sum::<u64>() + self.depth
+    }
+
+    pub fn begin_draw(
+        &mut self,
+        global: &mut Residency,
+        slot: usize,
+        size: (u32, u32),
+        slot_matches: bool,
+        depth_matches: bool,
+        budget: u64,
+    ) -> Result<(), Refusal> {
+        if slot >= SLOTS {
+            return Err(Refusal::Invalid);
+        }
+        let img = image_bytes(size.0, size.1).ok_or(Refusal::Invalid)?;
+        let extra_slot = if slot_matches { 0 } else { img };
+        let extra_depth = if depth_matches { 0 } else { img };
+        let extra = extra_slot.checked_add(extra_depth).ok_or(Refusal::Invalid)?;
+        global.reserve_add(extra, budget)?;
+        self.reserved = self.reserved.checked_add(extra).ok_or(Refusal::Invalid)?;
+        Ok(())
+    }
+
+    pub fn sync_after_draw(
+        &mut self,
+        global: &mut Residency,
+        live_slots: [u64; SLOTS],
+        live_depth: u64,
+    ) {
+        self.slots = live_slots;
+        self.depth = live_depth;
+        let live = self.actual();
+        if self.reserved > live {
+            global.release(self.reserved - live);
+            self.reserved = live;
+        }
+    }
+
+    pub fn release_all(&mut self, global: &mut Residency) {
+        if self.reserved > 0 {
+            global.release(self.reserved);
+            self.reserved = 0;
+        }
+        self.slots = [0; SLOTS];
+        self.depth = 0;
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows"))]
+pub(crate) fn residency() -> &'static Mutex<Residency> {
+    static RESIDENCY: OnceLock<Mutex<Residency>> = OnceLock::new();
+    RESIDENCY.get_or_init(Default::default)
+}
+
+pub fn total_reserved_bytes() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows"))]
+    {
+        residency().lock().map(|r| r.bytes()).unwrap_or(0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows")))]
+    {
+        0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Busy,
+    Lost,
+    Gone,
+    Stale,
+    Invalid,
+}
+
+#[derive(Clone, Debug)]
+pub struct TargetInfo {
+    pub id: u64,
+    pub adapter: String,
+    pub device_uuid: [u8; 16],
+    pub driver_uuid: [u8; 16],
+    pub limits: Limits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub slot: u32,
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Shared {
+    pub serial: u64,
+    pub width: u32,
+    pub height: u32,
+    pub memory_size: u64,
+    #[cfg(target_os = "linux")]
+    pub fds: Option<[i32; 3]>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub surface: Option<usize>,
+    #[cfg(target_os = "windows")]
+    pub handle: Option<usize>,
+}
+
+pub struct TileInk {
+    pub id: u64,
+    pub points: Vec<f32>,
+    pub counts: Vec<u32>,
+    pub runs: Vec<InkRun>,
+}
+
+pub struct Frame<'a> {
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    pub changed: &'a [TileInk],
+    pub keep: &'a [u64],
+    pub placements: &'a [Placement],
+}
+
+#[cfg(target_os = "linux")]
+type Target = vulkan::Target;
+#[cfg(target_os = "android")]
+type Target = android::Target;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+type Target = metal::Target;
+#[cfg(target_os = "windows")]
+type Target = dx12::Target;
+
+fn targets() -> &'static Mutex<HashMap<u64, Arc<Target>>> {
+    static TARGETS: OnceLock<Mutex<HashMap<u64, Arc<Target>>>> = OnceLock::new();
+    TARGETS.get_or_init(Default::default)
+}
+
+fn target(id: u64) -> Result<Arc<Target>, Refusal> {
+    targets().lock().map_err(|_| Refusal::Lost)?.get(&id).cloned().ok_or(Refusal::Gone)
+}
+
+static DIRECT_WORKER: Worker = Worker::new("canvelis-vello-direct");
+
+pub fn open() -> Result<TargetInfo, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    DIRECT_WORKER.run(move || {
+        let target = std::panic::catch_unwind(|| Target::open(id))
+            .map_err(|_| "the GPU driver panicked while opening".to_string())??;
+        let info = target.info.clone();
+        targets().lock().map_err(|_| "target registry poisoned")?.insert(id, Arc::new(target));
+        Ok(info)
+    })
+}
+
+pub fn close(id: u64) {
+    let removed = targets().lock().ok().and_then(|mut all| all.remove(&id));
+    if let Some(target) = removed {
+        DIRECT_WORKER.run(move || drop(target));
+    }
+}
+
+pub fn render_owned(
+    id: u64,
+    generation: u64,
+    width: u32,
+    height: u32,
+    changed: Vec<TileInk>,
+    keep: Vec<u64>,
+    placements: Vec<Placement>,
+) -> Result<Rendered, Refusal> {
+    DIRECT_WORKER.run(move || {
+        let frame = Frame {
+            generation,
+            width,
+            height,
+            changed: &changed,
+            keep: &keep,
+            placements: &placements,
+        };
+        render(id, &frame)
+    })
+}
+
+pub fn render(id: u64, frame: &Frame) -> Result<Rendered, Refusal> {
+    let target = target(id)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| target.render(frame)))
+        .unwrap_or_else(|_| {
+            target.lose();
+            Err(Refusal::Lost)
+        })
+}
+
+pub fn discard(id: u64, slot: u32, generation: u64) -> Result<(), Refusal> {
+    target(id)?.ring(|ring| ring.discard(slot as usize, generation))
+}
+
+pub fn acquire(id: u64, slot: u32, generation: u64, known_serial: u64) -> Result<Shared, Refusal> {
+    target(id)?.acquire(slot as usize, generation, known_serial)
+}
+
+pub fn release(id: u64, slot: u32, generation: u64) -> Result<(), Refusal> {
+    target(id)?.ring(|ring| ring.release(slot as usize, generation))
+}
+
+#[cfg(target_os = "android")]
+pub fn present_window(id: u64, slot: u32, generation: u64, window: *mut core::ffi::c_void)
+    -> Result<(u32, u32, bool), Refusal> {
+    let target = target(id)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        target.present_window(slot as usize, generation, window)
+    }))
+    .unwrap_or_else(|_| {
+        target.lose();
+        Err(Refusal::Lost)
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn detach_slot(id: u64, slot: u32) {
+    if let Ok(target) = target(id) {
+        target.detach_slot(slot as usize);
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn detach_window(id: u64) {
+    if let Ok(target) = target(id) {
+        target.detach_window();
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows")))]
+mod unsupported {
+    use super::*;
+
+    pub struct Target {
+        pub info: TargetInfo,
+    }
+
+    impl Target {
+        pub fn open(_: u64) -> Result<Self, String> {
+            Err("no direct transport on this platform yet".into())
+        }
+        pub fn lose(&self) {}
+        pub fn render(&self, _: &Frame) -> Result<Rendered, Refusal> {
+            Err(Refusal::Lost)
+        }
+        pub fn ring<T>(&self, _: impl FnOnce(&mut ring::Ring) -> Result<T, Refusal>) -> Result<T, Refusal> {
+            Err(Refusal::Lost)
+        }
+        pub fn acquire(&self, _: usize, _: u64, _: u64) -> Result<Shared, Refusal> {
+            Err(Refusal::Lost)
+        }
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios", target_os = "windows")))]
+type Target = unsupported::Target;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_scale_with_device_type_and_memory() {
+        let discrete = Limits::of_platform(wgpu::DeviceType::DiscreteGpu, 16384, 16 << 30, false);
+        assert_eq!(discrete.max_side, MAX_SIDE);
+        assert_eq!(discrete.budget_bytes, 256 << 20);
+
+        let integrated = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 16384, 32 << 30, false);
+        assert_eq!(integrated.max_side, 4096);
+        assert_eq!(integrated.budget_bytes, 160 << 20);
+
+        let constrained = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 2048, 2 << 30, false);
+        assert_eq!(constrained.max_side, 2048);
+        assert_eq!(constrained.budget_bytes, 64 << 20);
+
+        let mobile_high = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 16384, 8 << 30, true);
+        assert_eq!(mobile_high.max_side, 4096);
+        assert_eq!(mobile_high.budget_bytes, 64 << 20);
+
+        let mobile_low = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 4096, 512 << 20, true);
+        assert_eq!(mobile_low.max_side, 4096);
+        assert_eq!(mobile_low.budget_bytes, 16 << 20);
+
+        let current = Limits::of(wgpu::DeviceType::DiscreteGpu, 16384, 16 << 30);
+        assert_eq!(
+            current,
+            Limits::of_platform(
+                wgpu::DeviceType::DiscreteGpu,
+                16384,
+                16 << 30,
+                cfg!(any(target_os = "android", target_os = "ios")),
+            ),
+        );
+    }
+
+    #[test]
+    fn residency_bounds_combined_targets_before_allocation_and_releases_on_close() {
+        let mut global = Residency::default();
+        let mut main = TargetResidency::default();
+        let mut selection = TargetResidency::default();
+        let img = image_bytes(1000, 1000).unwrap();
+        let budget = img * 5;
+
+        for slot in 0..SLOTS {
+            main.begin_draw(&mut global, slot, (1000, 1000), false, slot > 0, budget).unwrap();
+            let mut live = [0; SLOTS];
+            live[..=slot].fill(img);
+            main.sync_after_draw(&mut global, live, img);
+        }
+        assert_eq!(global.bytes(), img * 4);
+
+        assert_eq!(selection.begin_draw(&mut global, 0, (1000, 1000), false, false, budget), Err(Refusal::Invalid));
+        assert_eq!(global.bytes(), img * 4);
+
+        let small = image_bytes(500, 500).unwrap();
+        selection.begin_draw(&mut global, 0, (500, 500), false, false, budget).unwrap();
+        selection.sync_after_draw(&mut global, [small, 0, 0], small);
+        assert_eq!(global.bytes(), img * 4 + small * 2);
+
+        selection.release_all(&mut global);
+        assert_eq!(global.bytes(), img * 4);
+        main.release_all(&mut global);
+        assert_eq!(global.bytes(), 0);
+    }
+
+    #[test]
+    fn large_to_small_mixed_slot_shrink_accounts_for_held_slots_and_transient_peak() {
+        let mut global = Residency::default();
+        let mut main = TargetResidency::default();
+        let mut selection = TargetResidency::default();
+        let large = image_bytes(1000, 1000).unwrap();
+        let small = image_bytes(100, 100).unwrap();
+        let budget = large * 4 + small * 2;
+
+        for slot in 0..SLOTS {
+            main.begin_draw(&mut global, slot, (1000, 1000), false, slot > 0, budget).unwrap();
+            let mut live = [0; SLOTS];
+            live[..=slot].fill(large);
+            main.sync_after_draw(&mut global, live, large);
+        }
+        assert_eq!(global.bytes(), large * 4);
+
+        main.begin_draw(&mut global, 0, (100, 100), false, false, budget).unwrap();
+        assert_eq!(global.bytes(), large * 4 + small * 2);
+
+        main.sync_after_draw(&mut global, [small, large, large], small);
+        assert_eq!(main.reserved(), large * 2 + small * 2);
+        assert_eq!(global.bytes(), large * 2 + small * 2);
+
+        let mut sel_live = [0; SLOTS];
+        selection.begin_draw(&mut global, 0, (1000, 1000), false, false, budget).unwrap();
+        sel_live[0] = large;
+        selection.sync_after_draw(&mut global, sel_live, large);
+        assert_eq!(global.bytes(), large * 4 + small * 2);
+        assert_eq!(selection.begin_draw(&mut global, 1, (1000, 1000), false, true, budget), Err(Refusal::Invalid));
+
+        main.begin_draw(&mut global, 0, (100, 100), true, true, budget).unwrap();
+        main.sync_after_draw(&mut global, [small, large, large], small);
+        assert_eq!(global.bytes(), large * 4 + small * 2);
+    }
+}

@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var channel: MethodChannel
     private var cursorChannel: MethodChannel? = null
     private var exportChannel: MethodChannel? = null
+    private var velloTextureChannel: VelloTextureChannel? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
@@ -151,6 +152,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         cursorChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/cursor")
+        velloTextureChannel = VelloTextureChannel(flutterEngine)
         cursorChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "setImageCursor" -> result.success(applyImageCursor(call.arguments))
@@ -519,6 +521,8 @@ class MainActivity : FlutterActivity() {
         exportExecutor.shutdown()
         renderer?.release(cancelPending = true)
         renderer = null
+        velloTextureChannel?.dispose()
+        velloTextureChannel = null
         cursorChannel?.setMethodCallHandler(null)
         cursorChannel = null
         channel.setMethodCallHandler(null)

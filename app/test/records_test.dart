@@ -19,6 +19,91 @@ void main() {
     records.frame(common: common, vsyncUs: vsync, cutoffUs: cutoffUs,
       inputs: inputs, inputUs: 3, coreUs: 5, drawUs: 7, memoryBytes: 1024);
 
+  test('bounded sessions keep chronological rows and exact recent frame links', () {
+    final records = RunRecords(maxLines: 8);
+    for (var id = 0; id < 10000; id++) {
+      final cutoff = 100 + id * 100;
+      records.input(common: common, id: id, inputType: 'pen',
+        phase: id.isEven ? 'down' : 'up', pointer: id ~/ 2,
+        arrivalUs: cutoff - 10, osEventUs: cutoff - 10);
+      expect(frame(records, cutoff, cutoffUs: cutoff, inputs: {id: 'draw'}), id);
+    }
+    expect(records.lines, hasLength(8));
+    expect(records.lines.map((row) => row['frame_id']),
+      [9996, 9996, 9997, 9997, 9998, 9998, 9999, 9999]);
+    expect(records.retainedCounts['pending_frames'], 4);
+    expect(records.retainedCounts['live_pointers'], 0);
+    records.timings([timing(1000000, buildStart: 1000000)]);
+    expect(records.lines[6]['wait_us'], 10);
+    expect(records.lines[6]['handoff_us'], 1000080);
+    expect(records.lines.last['timing_status'], 'matched');
+    expect(records.retainedCounts['pending_frames'], 3);
+  });
+
+  test('bounded captures release old web callbacks and keep a live stroke', () {
+    final callbacks = <void Function(int)>[];
+    final records = RunRecords(maxLines: 4, webHandoff: callbacks.add);
+    void draw(int id, String phase, double x) {
+      records.input(common: common, id: id, inputType: 'pen', pointer: 1,
+        phase: phase, x: x, y: 0, arrivalUs: id * 10, osEventUs: id * 10);
+      records.frame(common: common, vsyncUs: id * 10, cutoffUs: id * 10,
+        inputs: {id: 'draw'}, inputUs: 0, coreUs: 0, drawUs: 0,
+        memoryBytes: null, activeTip: [x + 1, 0]);
+    }
+    draw(0, 'down', 0);
+    draw(1, 'move', 2);
+    draw(2, 'move', 4);
+    callbacks.first(5);
+    callbacks.last(25);
+    expect(records.lines.last['tip_lag_px'], 1);
+    expect(records.lines.last['overshoot_px'], 1);
+    expect(records.lines[2]['handoff_us'], 25);
+    draw(3, 'cancel', 4);
+    expect(records.retainedCounts['live_pointers'], 0);
+  });
+
+  test('evicting a pending frame does not make a shared timing exact', () {
+    final records = RunRecords(maxLines: 1);
+    frame(records, 100);
+    frame(records, 110, cutoffUs: 110);
+    records.timings([timing(100)]);
+    expect(records.lines.single['timing_status'], 'ambiguous');
+  });
+
+  test('bounded native queues discard expired rows and match late samples', () {
+    final records = RunRecords(maxLines: 4);
+    Map<Object?, Object?> sample(int n) => {
+      'time_us': n, 'phase': 'move', 'arrival_us': n - 1, 'commit_us': n + 1,
+    };
+    for (var n = 0; n < 100; n++) {
+      records.nativeSamples([sample(n)]);
+    }
+    expect(records.retainedCounts['pending_native_timings'], 4);
+    for (var n = 100; n < 200; n++) {
+      records.input(common: {...common, 'ink_layer': 'metal'}, id: n,
+        inputType: 'pen', phase: 'move', arrivalUs: n, osEventUs: n);
+    }
+    expect(records.retainedCounts['pending_inputs'], 4);
+    expect(records.retainedCounts['pending_native_inputs'], 4);
+    frame(records, 210, cutoffUs: 210, inputs: {199: 'draw'});
+    records.nativeSamples([sample(199)]);
+    expect(records.lines[2]['handoff_us'], 200);
+    expect(records.lines[2]['wait_us'], 12);
+    expect(records.retainedCounts['pending_native_inputs'], 2);
+  });
+
+  test('full capture keeps absolute list positions and late links', () {
+    final records = RunRecords();
+    for (var id = 0; id < 5000; id++) {
+      frame(records, id * 100, cutoffUs: id * 100);
+    }
+    records.timings([timing(0, buildStart: 0)]);
+    expect(records.lines, hasLength(5000));
+    expect(records.lines.first['timing_status'], 'matched');
+    expect(records.lines.last['frame_id'], 4999);
+    expect(records.jsonLines(lineCount: 2).trim().split('\n'), hasLength(2));
+  });
+
   test('tip lag uses the newest draw input at handoff from the same stroke', () {
     var now = 10;
     final callbacks = <void Function(int)>[];
@@ -374,5 +459,146 @@ void main() {
     } finally {
       await file.parent.delete(recursive: true);
     }
+  });
+
+  test('bounded captures evict orphan pointer strokes while full capture keeps them', () {
+    final bounded = RunRecords(maxLines: 8);
+    for (var i = 0; i < 64; i++) {
+      bounded.input(
+        common: common,
+        id: i,
+        inputType: 'pen',
+        phase: 'down',
+        pointer: i,
+        arrivalUs: i * 10,
+        osEventUs: i * 10,
+      );
+    }
+    expect(bounded.retainedCounts['live_pointers'], lessThanOrEqualTo(8));
+    expect(bounded.retainedCounts['stroke_samples'], lessThanOrEqualTo(8));
+
+    final full = RunRecords();
+    for (var i = 0; i < 16; i++) {
+      full.input(
+        common: common,
+        id: i,
+        inputType: 'pen',
+        phase: 'down',
+        pointer: i,
+        arrivalUs: i * 10,
+        osEventUs: i * 10,
+      );
+    }
+    expect(full.retainedCounts['live_pointers'], 16);
+  });
+
+  test('batched delayed timings preserve per-frame ink path and frame match counts', () {
+    final matched = <(int, Object?)>[];
+    final records = RunRecords(
+      maxLines: 16,
+      onMatchedFrame: (row) => matched.add((row['frame_id'] as int, row['ink_path'])),
+    );
+    records.frame(
+      common: common,
+      vsyncUs: 100,
+      cutoffUs: 110,
+      inputs: const {},
+      inputUs: 1,
+      coreUs: 1,
+      drawUs: 1,
+      memoryBytes: null,
+      inkPath: 'gpuDirect',
+    );
+    records.frame(
+      common: common,
+      vsyncUs: 200,
+      cutoffUs: 210,
+      inputs: const {},
+      inputUs: 1,
+      coreUs: 1,
+      drawUs: 1,
+      memoryBytes: null,
+      inkPath: 'cachedFallback',
+    );
+    records.frame(
+      common: common,
+      vsyncUs: 300,
+      cutoffUs: 310,
+      inputs: const {},
+      inputUs: 1,
+      coreUs: 1,
+      drawUs: 1,
+      memoryBytes: null,
+      inkPath: 'vectorFallback',
+    );
+    records.frame(
+      common: common,
+      vsyncUs: 400,
+      cutoffUs: 410,
+      inputs: const {},
+      inputUs: 1,
+      coreUs: 1,
+      drawUs: 1,
+      memoryBytes: null,
+      inkPath: 'gpuDirect',
+    );
+
+    records.timings([
+      timing(100, buildStart: 100),
+      timing(200, buildStart: 200),
+      timing(300, buildStart: 300),
+    ]);
+
+    expect(matched, [
+      (0, 'gpuDirect'),
+      (1, 'cachedFallback'),
+      (2, 'vectorFallback'),
+    ]);
+    expect(records.totalFrames, 4);
+    expect(records.matchedFrames, 3);
+    expect(records.ambiguousFrames, 0);
+  });
+
+  test('frame ID window excludes pre-window and post-window delayed batched timings and reports ambiguous', () {
+    final windowMatched = <int>[];
+    final windowAmbiguous = <int>[];
+    int? startId;
+    int? endId;
+    final records = RunRecords(
+      maxLines: 32,
+      onMatchedFrame: (row) {
+        final fid = row['frame_id'] as int;
+        if (startId != null && fid >= startId && (endId == null || fid < endId)) {
+          windowMatched.add(fid);
+        }
+      },
+      onAmbiguousFrame: (row) {
+        final fid = row['frame_id'] as int;
+        if (startId != null && fid >= startId && (endId == null || fid < endId)) {
+          windowAmbiguous.add(fid);
+        }
+      },
+    );
+
+    frame(records, 100, cutoffUs: 110);
+    startId = records.totalFrames;
+    frame(records, 200, cutoffUs: 210);
+    frame(records, 300, cutoffUs: 310);
+    frame(records, 300, cutoffUs: 315);
+    endId = records.totalFrames;
+    frame(records, 400, cutoffUs: 410);
+
+    records.timings([
+      timing(100, buildStart: 100),
+      timing(200, buildStart: 200),
+      timing(300, buildStart: 300),
+      timing(400, buildStart: 400),
+    ]);
+
+    final expected = endId - startId;
+    expect(expected, 3);
+    expect(windowMatched, [1]);
+    expect(windowAmbiguous, [2, 3]);
+    expect(expected - windowMatched.length - windowAmbiguous.length, 0);
   });
 }

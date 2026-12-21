@@ -1,8 +1,11 @@
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/frame_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart';
@@ -57,7 +60,9 @@ abstract class Probe {
   }
 
   /// The color at [point] in a paint of [frame], for presenters that paint pixels.
-  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio}) async => null;
+  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio, double? scale}) async => null;
+
+  void expectVello(String step, {bool composed = true}) {}
 
   /// Waits until [assets] can be drawn.
   Future<void> decoded(List<int> assets);
@@ -82,8 +87,10 @@ Future<ui.Image> _decodeScreenPng(Uint8List png, ui.Size viewport) async {
 }
 
 class _FlutterProbe extends Probe {
+  _FlutterProbe([TilePictures? presenter]) : presenter = presenter ?? TilePictures();
+
   @override
-  final TilePictures presenter = TilePictures();
+  final TilePictures presenter;
 
   final _palette = <int, Layer>{};
 
@@ -161,8 +168,51 @@ class _FlutterProbe extends Probe {
   }
 
   @override
-  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio}) async =>
-      (await look(frame, pixelRatio: pixelRatio) as _PixelView).rgbAt(point);
+  Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio, double? scale}) async =>
+      (await look(frame, pixelRatio: pixelRatio, scale: scale) as _PixelView).rgbAt(point);
+}
+
+class _VelloProbe extends _FlutterProbe {
+  _VelloProbe({required bool gpu}) : this._(gpu, VelloTiles(() {}, preferGpu: gpu), VelloComposer(() {}, preferGpu: gpu));
+
+  _VelloProbe._(this.gpu, this.tiles, this.composer) : super(TilePictures(vello: tiles, composer: composer));
+
+  final bool gpu;
+  final VelloTiles tiles;
+  final VelloComposer composer;
+  bool _composed = false;
+  bool _gpuComposed = false;
+
+  @override
+  void expectVello(String step, {bool composed = true}) {
+    expect(_composed, composed, reason: '$step: whether Vello composed the screen paint (${composer.refusal})');
+    if (composed && gpu && Platform.environment['CANVELIS_REQUIRE_GPU'] != null) {
+      expect(_gpuComposed, isTrue, reason: '$step: the GPU composed it');
+    }
+    if (composed && !gpu) expect(_gpuComposed, isFalse, reason: '$step: the CPU composed it');
+  }
+
+  @override
+  Future<View> look(FrameOut frame, {double? pixelRatio, double? scale, bool chrome = false}) async {
+    if (pixelRatio == null) return super.look(frame, scale: scale, chrome: chrome);
+    final first = await super.look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome) as _PixelView;
+    var view = first;
+    var idle = 0;
+    _composed = false;
+    for (var i = 0; i < 2000 && idle < 2; i++) {
+      final (before, gpuBefore) = (composer.composedFrames, composer.gpuFrames);
+      view = await super.look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome) as _PixelView;
+      if (composer.composedFrames > before) {
+        _composed = true;
+        _gpuComposed = composer.gpuFrames > gpuBefore;
+        break;
+      }
+      idle = composer.pending ? 0 : idle + 1;
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    first.expectSameLayers(view, 'the first screen paint and the one Vello composed');
+    return view;
+  }
 }
 
 class _PixelView implements View {
@@ -194,6 +244,19 @@ class _PixelView implements View {
 
   @override
   Layer? topAt(ui.Offset point) => _at((point.dx * scale).floor(), (point.dy * scale).floor());
+
+  void expectSameLayers(_PixelView other, String what) {
+    Layer? layer(_PixelView view, int i) {
+      if (view.data.getUint8(i + 3) != 255) return null;
+      return view.palette[view.data.getUint8(i) << 16 | view.data.getUint8(i + 1) << 8 | view.data.getUint8(i + 2)];
+    }
+    for (var i = 0; i < data.lengthInBytes; i += 4) {
+      final (a, b) = (layer(this, i), layer(other, i));
+      if (a != null && b != null && a != b) {
+        fail('$what differ at pixel (${i ~/ 4 % width}, ${i ~/ 4 ~/ width}): $a and $b');
+      }
+    }
+  }
 
   @override
   bool shows(Layer layer, ui.Rect area) {
@@ -316,6 +379,7 @@ SelectionOut selected({
   double dx = 0,
   double dy = 0,
   double angle = 0,
+  double scale = 1,
 }) => SelectionOut(
   hasEmbed: false,
   hasInk: true,
@@ -325,7 +389,7 @@ SelectionOut selected({
   styles: mesh == null ? null : [styled(mesh, _floatingColor)],
   lifted: lifted,
   pivot: f32(pivot),
-  scale: 1,
+  scale: scale,
   angle: angle,
   moved: f32([dx, dy]),
 );
@@ -358,18 +422,19 @@ FrameOut infinite(
   pageCount: 0,
 );
 
-PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles, {List<EmbedFrame> images = const [], Mesh? live}) =>
+PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles,
+        {List<EmbedFrame> images = const [], Mesh? live, bool overflow = false, PaperSpecOut paper = white}) =>
     PageFrameOut(
       pinnedEmbeds: images,
       pageId: BigInt.from(id),
       pageNumber: id,
       rectScreen: f32(ltrb),
-      paper: white,
+      paper: paper,
       tiles: tiles,
       activeMesh: live ?? triangles([]),
       activeStyle: live == null ? null : styled(live, _liveColor),
       activeTransform: live == null ? null : _still,
-      hasOverflow: false,
+      hasOverflow: overflow,
     );
 
 FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection}) => FrameOut(
@@ -880,6 +945,152 @@ final scenarios = <String, Future<void> Function(Probe)>{
         reason: 'the screen shows the handle the export leaves out');
   },
 
+  'F5: sheets clip images and ink, and overflow shows them faint past the sheet': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    final id = pageTile(1, 1);
+    FrameOut frame(bool overflow) => paged([
+      page(1, [8, 8, 40, 40], [tile(id, mesh: square(2, 20, 20, 30))],
+          images: [pinned(1, _assets[0], [30, 30, 20, 20])], overflow: overflow),
+    ]);
+    final clipped = frame(false);
+    p.update(clipped);
+    await p.decoded([_assets[0]]);
+    final inside = {(35, 35): image(1), (12, 25): ink(id), (20, 12): Layer.paper};
+    for (final ratio in [1.0, 2.0]) {
+      expectTop(await p.look(clipped, pixelRatio: ratio, scale: 1),
+          {...inside, (45, 45): Layer.desk, (45, 35): Layer.desk, (4, 25): Layer.desk}, 'clipped at $ratio');
+      p.expectVello('clipped at $ratio');
+    }
+    expectTop(await p.look(clipped), {...inside, (45, 45): Layer.desk, (4, 25): Layer.desk}, 'clipped vectors');
+    final faint = frame(true);
+    p.update(faint);
+    int mix(int under, int over) {
+      var rgb = 0;
+      for (final shift in [16, 8, 0]) {
+        final (a, b) = ((under >> shift) & 0xFF, (over >> shift) & 0xFF);
+        rgb |= (a + (b - a) * 0.32).round() << shift;
+      }
+      return rgb;
+    }
+    final desk = BrandTokens.light.desk.toARGB32();
+    for (final ratio in [null, 1.0, 2.0]) {
+      expectTop(await p.look(faint, pixelRatio: ratio, scale: 1), inside, 'overflow at $ratio');
+      if (ratio != null) p.expectVello('overflow at $ratio');
+      for (final (point, over) in [((4.0, 25.0), _inkColor(id)), ((45.0, 45.0), _imageColors[0])]) {
+        final color = await p.colorAt(faint, ui.Offset(point.$1, point.$2), pixelRatio: ratio, scale: 1);
+        if (color == null) continue;
+        final want = mix(desk, over);
+        for (final shift in [16, 8, 0]) {
+          expect(((color >> shift) & 0xFF) - ((want >> shift) & 0xFF), inInclusiveRange(-3, 3),
+              reason: 'a third of ${over.toRadixString(16)} over the desk at $point, ratio $ratio: '
+                  '${color.toRadixString(16)} for ${want.toRadixString(16)}');
+        }
+      }
+    }
+  },
+
+  'F6: paper, desk, images and ink keep their exact colors': (p) async {
+    p.viewport = const ui.Size(48, 48);
+    final open = infinite([tile(1, mesh: square(20, 4, 30, 14))], images: [pinned(1, _assets[0], [4, 4, 12, 12])]);
+    final sheet = paged([
+      page(1, [10, 10, 46, 46], [tile(pageTile(1, 2), mesh: square(30, 30, 40, 40))],
+          images: [pinned(2, _assets[1], [14, 14, 10, 10])]),
+    ]);
+    p.update(open);
+    await p.decoded(_assets);
+    for (final ratio in [null, 1.0, 2.0]) {
+      for (final (frame, at) in [
+        (open, {(8, 8): _imageColors[0], (25, 8): _inkColor(BigInt.one), (40, 40): 0xFFFFFFFF}),
+        (sheet, {(2, 2): BrandTokens.light.desk.toARGB32(), (18, 18): _imageColors[1],
+            (35, 35): _inkColor(pageTile(1, 2)), (28, 20): 0xFFFFFFFF}),
+      ]) {
+        p.update(frame);
+        for (final MapEntry(key: (x, y), value: color) in at.entries) {
+          final shown = await p.colorAt(frame, ui.Offset(x + 0.5, y + 0.5), pixelRatio: ratio, scale: 1);
+          if (shown == null) continue;
+          expect(shown, color & 0xFFFFFF, reason: '($x, $y) at ratio $ratio');
+          if (ratio != null) p.expectVello('${frame.spaceKind} at $ratio');
+        }
+      }
+    }
+  },
+
+  'F6: an image replaced, moved and removed shows no stale pixels on either canvas': (p) async {
+    p.viewport = const ui.Size(48, 48);
+    await p.decoded(_assets);
+    final pen = tile(1, mesh: square(30, 30, 40, 40));
+    final sheetInk = tile(pageTile(1, 1), mesh: square(30, 30, 40, 40));
+    for (final (name, make) in <(String, FrameOut Function(List<EmbedFrame>, bool))>[
+      ('infinite', (images, first) => infinite([first ? pen : tile(1)], images: images)),
+      ('pages', (images, first) => paged([page(1, [0, 0, 48, 48], [first ? sheetInk : tile(pageTile(1, 1))], images: images)])),
+    ]) {
+      final inkLayer = name == 'pages' ? ink(pageTile(1, 1)) : ink(1);
+      final steps = [
+        ([pinned(1, _assets[0], [4, 4, 12, 12])], {(8, 8): image(1), (35, 35): inkLayer}, 'an image'),
+        ([pinned(1, _assets[1], [4, 4, 12, 12])], {(8, 8): image(1), (35, 35): inkLayer}, 'its asset replaced'),
+        ([pinned(1, _assets[1], [20, 4, 12, 12])], {(8, 8): Layer.paper, (24, 8): image(1)}, 'moved'),
+        ([pinned(1, _assets[1], [26, 26, 12, 12])], {(28, 28): image(1), (35, 35): inkLayer}, 'moved under the ink'),
+        (<EmbedFrame>[], {(24, 8): Layer.paper, (28, 28): Layer.paper, (35, 35): inkLayer}, 'removed'),
+      ];
+      for (final (i, (images, at, step)) in steps.indexed) {
+        final frame = make(images, i == 0);
+        p.update(frame);
+        expectTop(await p.look(frame, pixelRatio: 1), at, '$name: $step');
+        p.expectVello('$name: $step');
+        expectTop(await p.look(frame), at, '$name: $step, vectors');
+        if (step == 'its asset replaced') {
+          final color = await p.colorAt(frame, const ui.Offset(8, 8), pixelRatio: 1);
+          if (color != null) expect(color, _imageColors[1] & 0xFFFFFF, reason: '$name: the new pixels');
+        }
+      }
+    }
+  },
+
+  'F7: rulings stay under images and ink on the infinite canvas and on pages': (p) async {
+    p.viewport = const ui.Size(64, 64);
+    await p.decoded([_assets[0]]);
+    const pattern = InfinitePatternFrame(coarseSpacingPx: 32, fineSpacingPx: 8, fineAlpha: 0.5, phaseXPx: 4.5,
+        phaseYPx: 4.5);
+    PaperSpecOut ruled(PaperPattern kind) => PaperSpecOut(pattern: kind, paperColor: 0xFFFFFFFF,
+        basePattern: PaperPattern.lined, spacingMm: 25, marginEnabled: false, marginMm: 25, lineColor: 0xFF3D7BD9,
+        imageCoverFit: true);
+    for (final kind in [PaperPattern.grid, PaperPattern.lined, PaperPattern.dotted, PaperPattern.music]) {
+      final frame = infinite([tile(1, mesh: square(36, 36, 52, 52))],
+          images: [pinned(1, _assets[0], [16, 16, 16, 16])], paper: ruled(kind), pattern: pattern);
+      p.update(frame);
+      for (final ratio in [null, 1.0, 2.0]) {
+        expectTop(await p.look(frame, pixelRatio: ratio, scale: 1),
+            {(8.5, 26.5): Layer.paper, (24.5, 24.5): image(1), (40.5, 40.5): ink(1)}, '$kind at $ratio');
+        if (ratio != null) p.expectVello('$kind at $ratio');
+      }
+    }
+    final sheet = paged([
+      page(1, [4, 4, 60, 60], [tile(pageTile(1, 1), mesh: square(40, 40, 52, 52))],
+          images: [pinned(1, _assets[0], [20, 20, 16, 16])], paper: ruled(PaperPattern.customPattern)),
+    ]);
+    p.update(sheet);
+    for (final ratio in [null, 1.0, 2.0]) {
+      expectTop(await p.look(sheet, pixelRatio: ratio, scale: 1),
+          {(10, 14): Layer.paper, (28, 27): image(1), (46, 47): ink(pageTile(1, 1)), (2, 2): Layer.desk},
+          'ruled sheet at $ratio');
+      if (ratio != null) p.expectVello('ruled sheet at $ratio');
+    }
+  },
+
+  'F7: a damaged image keeps its placeholder, painted by Flutter': (p) async {
+    p.viewport = const ui.Size(48, 48);
+    final frame = infinite([tile(1, mesh: square(30, 30, 40, 40))], images: [
+      EmbedFrame(id: 1, assetId: _assets[0], rect: f32([4, 4, 40, 40]), damaged: true, selected: false),
+    ]);
+    p.update(frame);
+    for (final ratio in [null, 1.0]) {
+      final color = await p.colorAt(frame, const ui.Offset(6, 6), pixelRatio: ratio);
+      if (color != null) expect(color, BrandTokens.light.sheetPlain.toARGB32() & 0xFFFFFF, reason: 'at $ratio');
+      if (ratio != null) p.expectVello('a damaged image', composed: false);
+    }
+    expectTop(await p.look(frame, pixelRatio: 1), {(35, 35): ink(1)}, 'ink above the placeholder');
+  },
+
   'F7: dispose releases every picture and image the presenter made': (p) async {
     final held = <Object>{};
     ui.Picture.onCreate = held.add;
@@ -949,6 +1160,8 @@ void main() {
   for (final (name, make) in <(String, Probe Function())>[
     ('FlutterPresenter', _FlutterProbe.new),
     ('AnalyticPresenter', _AnalyticProbe.new),
+    ('VelloPresenter CPU', () => _VelloProbe(gpu: false)),
+    ('VelloPresenter GPU', () => _VelloProbe(gpu: true)),
   ]) {
     group(name, () {
       for (final MapEntry(key: name, value: run) in scenarios.entries) {

@@ -87,6 +87,9 @@ bool FlutterWindow::OnCreate() {
             reinterpret_cast<LONG_PTR>(&FlutterWindow::FlutterViewCursorProc)));
   }
   RegisterCursorChannel();
+  vello_texture_channel_ = std::make_unique<VelloTextureChannel>(
+      flutter_controller_->engine()->messenger(),
+      flutter_controller_->engine()->texture_registrar());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -105,6 +108,7 @@ void FlutterWindow::OnDestroy() {
     cursor_channel_->SetMethodCallHandler(nullptr);
     cursor_channel_.reset();
   }
+  vello_texture_channel_.reset();
   if (flutter_view_hwnd_ != nullptr && ::IsWindow(flutter_view_hwnd_)) {
     if (original_flutter_view_proc_ != nullptr) {
       ::SetWindowLongPtrW(

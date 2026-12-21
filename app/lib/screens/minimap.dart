@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/render/flutter_presenter.dart' show highlighterInk;
 import '../settings.dart' show HighlighterOverlap;
-import '../src/rust/api.dart' show MinimapSnapshot;
+import '../src/rust/api.dart' show MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate;
 import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
 
@@ -19,6 +19,10 @@ class CanvasMinimapOverlay extends StatefulWidget {
     required this.corner,
     required this.insets,
     required this.snapshot,
+    this.inkScale = 1.0,
+    this.inkDx = 0.0,
+    this.inkDy = 0.0,
+    this.onRefineInk,
     required this.infinitePaperColor,
     this.highlighterOverlap = HighlighterOverlap.blend,
     required this.expanded,
@@ -64,6 +68,10 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final Alignment corner;
   final EdgeInsets insets;
   final MinimapSnapshot snapshot;
+  final double inkScale;
+  final double inkDx;
+  final double inkDy;
+  final VoidCallback? onRefineInk;
   final int? infinitePaperColor;
   final HighlighterOverlap highlighterOverlap;
   final bool expanded;
@@ -85,9 +93,12 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
   late final AnimationController _bounce;
   late final Animation<double> _scale;
   Timer? _settleTimer;
+  Timer? _inkSettleTimer;
   int? _activePointer;
   bool _dragging = false;
   MinimapSnapshot? _inkBase;
+  Size? _inkBaseSize;
+  BigInt? _lastScaledRev;
 
   @override
   void initState() {
@@ -109,6 +120,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
   @override
   void dispose() {
     _settleTimer?.cancel();
+    _inkSettleTimer?.cancel();
     _bounce.dispose();
     super.dispose();
   }
@@ -164,19 +176,74 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
     widget.onJumpNormalized(nx, ny);
   }
 
+  void _scheduleInkRefine() {
+    if (_lastScaledRev == widget.snapshot.rev && (_inkSettleTimer?.isActive ?? false)) return;
+    _lastScaledRev = widget.snapshot.rev;
+    _inkSettleTimer?.cancel();
+    _inkSettleTimer = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      _lastScaledRev = null;
+      if ((widget.inkScale - 1.0).abs() > 1e-5 && widget.onRefineInk != null) {
+        widget.onRefineInk!();
+      } else if (!identical(_inkBase, widget.snapshot)) {
+        setState(() {
+          _inkBase = widget.snapshot;
+        });
+      }
+    });
+  }
+
   Widget _buildMapSurface({
     required Key key,
     required Size size,
     required bool drawPins,
     required bool animateBounce,
   }) {
-    final shift = _inkBase == null ? null : _inkShift(_inkBase!, widget.snapshot);
-    if (shift == null) _inkBase = widget.snapshot;
+    final hasExplicitTransform = (widget.inkScale - 1.0).abs() > 1e-5 ||
+        widget.inkDx.abs() > 1e-5 ||
+        widget.inkDy.abs() > 1e-5;
+    _InkTransform transform;
+    if (_inkBase == null || _inkBaseSize != size) {
+      _inkBase = widget.snapshot;
+      _inkBaseSize = size;
+      _inkSettleTimer?.cancel();
+      _lastScaledRev = null;
+      transform = (scale: widget.inkScale, dx: widget.inkDx, dy: widget.inkDy);
+    } else if (identical(_inkBase!.strokes, widget.snapshot.strokes)) {
+      transform = (scale: widget.inkScale, dx: widget.inkDx, dy: widget.inkDy);
+    } else if (hasExplicitTransform) {
+      _inkBase = widget.snapshot;
+      _inkSettleTimer?.cancel();
+      _lastScaledRev = null;
+      transform = (scale: widget.inkScale, dx: widget.inkDx, dy: widget.inkDy);
+    } else {
+      final inferred = _inkTransform(_inkBase!, widget.snapshot);
+      if (inferred == null) {
+        _inkBase = widget.snapshot;
+        _inkSettleTimer?.cancel();
+        _lastScaledRev = null;
+        transform = (scale: 1.0, dx: 0.0, dy: 0.0);
+      } else {
+        transform = inferred;
+      }
+    }
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    final offset = shift == null ? Offset.zero : Offset(
-      (shift.dx * size.width * ratio).roundToDouble() / ratio,
-      (shift.dy * size.height * ratio).roundToDouble() / ratio,
-    );
+    final Matrix4 matrix;
+    if ((transform.scale - 1.0).abs() <= 1e-5 && transform.dx == 0.0 && transform.dy == 0.0) {
+      _inkSettleTimer?.cancel();
+      _lastScaledRev = null;
+      matrix = Matrix4.identity();
+    } else if ((transform.scale - 1.0).abs() <= 1e-5) {
+      _inkSettleTimer?.cancel();
+      _lastScaledRev = null;
+      final ox = (transform.dx * size.width * ratio).roundToDouble() / ratio;
+      final oy = (transform.dy * size.height * ratio).roundToDouble() / ratio;
+      matrix = Matrix4.translationValues(ox, oy, 0);
+    } else {
+      _scheduleInkRefine();
+      matrix = Matrix4.diagonal3Values(transform.scale, transform.scale, 1)
+        ..setTranslationRaw(transform.dx * size.width, transform.dy * size.height, 0);
+    }
     _MinimapPainter layer(_MinimapLayer layer, MinimapSnapshot snapshot) => _MinimapPainter(
           layer: layer,
           tokens: BrandTokens.of(context),
@@ -197,8 +264,8 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
       child: RepaintBoundary(child: CustomPaint(
         painter: layer(_MinimapLayer.paper, widget.snapshot),
         foregroundPainter: layer(_MinimapLayer.screenBox, widget.snapshot),
-        child: ClipRect(child: Transform.translate(
-          offset: offset,
+        child: ClipRect(child: Transform(
+          transform: matrix,
           child: RepaintBoundary(child: CustomPaint(painter: layer(_MinimapLayer.ink, _inkBase!))),
         )),
       )),
@@ -510,6 +577,18 @@ class _MinimapPainter extends CustomPainter {
         ? tokens.ink
         : isDarkPaper(paperColor) ? Colors.white : Colors.black87;
     if (layer == _MinimapLayer.screenBox) {
+      if (drawPins) {
+        final dotFill = Paint()..color = overlayInk;
+        final dotRing = Paint()
+          ..color = overlayInk == Colors.white ? Colors.black87 : Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0;
+        for (final pin in snapshot.pins) {
+          final center = Offset(pin.nx * size.width, pin.ny * size.height);
+          canvas.drawCircle(center, 3.0, dotFill);
+          canvas.drawCircle(center, 3.0, dotRing);
+        }
+      }
       _paintViewport(canvas, size, paperColor, overlayInk);
       canvas.restore();
       return;
@@ -519,28 +598,26 @@ class _MinimapPainter extends CustomPainter {
         canvas.drawRect(Offset.zero & size, Paint()..color = Color(paperColor));
       } else if (snapshot.pageRects.isNotEmpty) {
         canvas.drawRect(Offset.zero & size, Paint()..color = tokens.desk);
+        for (final page in snapshot.pageRects) {
+          final rect = Rect.fromLTRB(
+            page.left * size.width,
+            page.top * size.height,
+            page.right * size.width,
+            page.bottom * size.height,
+          );
+          final dark = isDarkPaper(page.paperColor);
+          canvas.drawRect(rect, Paint()..color = Color(page.paperColor));
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..color = pageEdgeColor(darkPaper: dark)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.8,
+          );
+        }
       }
       canvas.restore();
       return;
-    }
-    if (paperColor == null) {
-      for (final page in snapshot.pageRects) {
-        final rect = Rect.fromLTRB(
-          page.left * size.width,
-          page.top * size.height,
-          page.right * size.width,
-          page.bottom * size.height,
-        );
-        final dark = isDarkPaper(page.paperColor);
-        canvas.drawRect(rect, Paint()..color = Color(page.paperColor));
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..color = pageEdgeColor(darkPaper: dark)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.8,
-        );
-      }
     }
 
     int? layerGroup;
@@ -620,19 +697,6 @@ class _MinimapPainter extends CustomPainter {
     drawRun();
     closeLayer();
 
-    if (drawPins) {
-      final dotFill = Paint()..color = overlayInk;
-      final dotRing = Paint()
-        ..color = overlayInk == Colors.white ? Colors.black87 : Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0;
-      for (final pin in snapshot.pins) {
-        final center = Offset(pin.nx * size.width, pin.ny * size.height);
-        canvas.drawCircle(center, 3.0, dotFill);
-        canvas.drawCircle(center, 3.0, dotRing);
-      }
-    }
-
     canvas.restore();
   }
 
@@ -681,7 +745,8 @@ class _MinimapPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MinimapPainter oldDelegate) =>
       switch (layer) {
-        _MinimapLayer.paper => oldDelegate.snapshot.pageRects.isEmpty != snapshot.pageRects.isEmpty,
+        _MinimapLayer.paper => oldDelegate.snapshot.pageRects.isEmpty != snapshot.pageRects.isEmpty ||
+            (snapshot.pageRects.isNotEmpty && oldDelegate.snapshot.rev != snapshot.rev),
         _MinimapLayer.ink => !identical(oldDelegate.snapshot, snapshot),
         _MinimapLayer.screenBox => oldDelegate.snapshot.rev != snapshot.rev,
       } ||
@@ -693,61 +758,195 @@ class _MinimapPainter extends CustomPainter {
       oldDelegate.viewportAspect != viewportAspect;
 }
 
-Offset? _inkShift(MinimapSnapshot from, MinimapSnapshot to) {
-  if (identical(from, to)) return Offset.zero;
+typedef _InkTransform = ({double scale, double dx, double dy});
+
+_InkTransform? _inkTransform(MinimapSnapshot from, MinimapSnapshot to) {
+  if (identical(from, to)) return (scale: 1.0, dx: 0.0, dy: 0.0);
+  if (identical(from.strokes, to.strokes) &&
+      identical(from.pins, to.pins) &&
+      identical(from.pageRects, to.pageRects)) {
+    return (scale: 1.0, dx: 0.0, dy: 0.0);
+  }
   if (from.strokes.length != to.strokes.length || from.pins.length != to.pins.length ||
       from.pageRects.length != to.pageRects.length) {
     return null;
   }
-  double? dx;
-  double? dy;
-  bool moved(double a, double b, {required bool x}) {
-    final d = b - a;
-    final first = x ? (dx ??= d) : (dy ??= d);
-    return (d - first).abs() <= 1e-5;
+
+  var fMinX = double.infinity, fMaxX = double.negativeInfinity;
+  var fMinY = double.infinity, fMaxY = double.negativeInfinity;
+  var tMinX = double.infinity, tMaxX = double.negativeInfinity;
+  var tMinY = double.infinity, tMaxY = double.negativeInfinity;
+
+  void include(double fx, double fy, double tx, double ty) {
+    if (fx < fMinX) fMinX = fx;
+    if (fx > fMaxX) fMaxX = fx;
+    if (fy < fMinY) fMinY = fy;
+    if (fy > fMaxY) fMaxY = fy;
+    if (tx < tMinX) tMinX = tx;
+    if (tx > tMaxX) tMaxX = tx;
+    if (ty < tMinY) tMinY = ty;
+    if (ty > tMaxY) tMaxY = ty;
   }
+
   for (var i = 0; i < from.strokes.length; i++) {
     final (s, t) = (from.strokes[i], to.strokes[i]);
-    if (s.color != t.color || s.isHighlighter != t.isHighlighter || s.widthNorm != t.widthNorm ||
+    if (s.color != t.color || s.isHighlighter != t.isHighlighter ||
         s.group != t.group || s.points.length != t.points.length) {
       return null;
     }
-    for (var j = 0; j < s.points.length; j++) {
-      if (!moved(s.points[j], t.points[j], x: j.isEven)) return null;
+    for (var j = 0; j + 1 < s.points.length; j += 2) {
+      include(s.points[j], s.points[j + 1], t.points[j], t.points[j + 1]);
     }
   }
   for (var i = 0; i < from.pins.length; i++) {
     final (p, q) = (from.pins[i], to.pins[i]);
-    if (p.bookmarkIndex != q.bookmarkIndex || p.name != q.name ||
-        !moved(p.nx, q.nx, x: true) || !moved(p.ny, q.ny, x: false)) {
-      return null;
-    }
+    if (p.bookmarkIndex != q.bookmarkIndex || p.name != q.name) return null;
+    include(p.nx, p.ny, q.nx, q.ny);
   }
   for (var i = 0; i < from.pageRects.length; i++) {
     final (p, q) = (from.pageRects[i], to.pageRects[i]);
-    if (p.paperColor != q.paperColor || !moved(p.left, q.left, x: true) || !moved(p.right, q.right, x: true) ||
-        !moved(p.top, q.top, x: false) || !moved(p.bottom, q.bottom, x: false)) {
+    if (p.paperColor != q.paperColor) return null;
+    include(p.left, p.top, q.left, q.top);
+    include(p.right, p.bottom, q.right, q.bottom);
+  }
+
+  if (!fMinX.isFinite) return (scale: 1.0, dx: 0.0, dy: 0.0);
+  if (!tMinX.isFinite || !tMaxX.isFinite || !tMinY.isFinite || !tMaxY.isFinite) return null;
+  if (fMinX < 0.0 || fMaxX > 1.0 || fMinY < 0.0 || fMaxY > 1.0) return null;
+
+  final fSpanX = fMaxX - fMinX;
+  final fSpanY = fMaxY - fMinY;
+  final double scale;
+  if (fSpanX >= fSpanY && fSpanX >= 1e-4) {
+    scale = (tMaxX - tMinX) / fSpanX;
+  } else if (fSpanY >= 1e-4) {
+    scale = (tMaxY - tMinY) / fSpanY;
+  } else {
+    scale = 1.0;
+  }
+  if (!scale.isFinite || scale < 0.8 || scale > 1.25) return null;
+
+  final dx = tMinX - fMinX * scale;
+  final dy = tMinY - fMinY * scale;
+  if (!dx.isFinite || !dy.isFinite) return null;
+
+  final eps = (scale - 1.0).abs() <= 1e-5 ? 1e-5 : 1e-4;
+  bool match(double a, double b, double offset) => (b - (a * scale + offset)).abs() <= eps;
+
+  for (var i = 0; i < from.strokes.length; i++) {
+    final (s, t) = (from.strokes[i], to.strokes[i]);
+    if ((t.widthNorm - s.widthNorm * scale).abs() > eps) return null;
+    for (var j = 0; j + 1 < s.points.length; j += 2) {
+      if (!match(s.points[j], t.points[j], dx) || !match(s.points[j + 1], t.points[j + 1], dy)) {
+        return null;
+      }
+    }
+  }
+  for (var i = 0; i < from.pins.length; i++) {
+    final (p, q) = (from.pins[i], to.pins[i]);
+    if (!match(p.nx, q.nx, dx) || !match(p.ny, q.ny, dy)) return null;
+  }
+  for (var i = 0; i < from.pageRects.length; i++) {
+    final (p, q) = (from.pageRects[i], to.pageRects[i]);
+    if (!match(p.left, q.left, dx) || !match(p.right, q.right, dx) ||
+        !match(p.top, q.top, dy) || !match(p.bottom, q.bottom, dy)) {
       return null;
     }
   }
-  return Offset(dx ?? 0, dy ?? 0);
+  return (scale: scale, dx: dx, dy: dy);
 }
 
 /// The last minimap snapshot, taken again only when its key, the view and the minimap's shape,
 /// changed.
 class MinimapSnapshots {
+  MinimapSnapshot? _baseSnapshot;
   MinimapSnapshot? _snapshot;
   Object? _key;
+  BigInt _inkRev = BigInt.zero;
+  double inkScale = 1.0;
+  double inkDx = 0.0;
+  double inkDy = 0.0;
 
   MinimapSnapshot take(Object key, MinimapSnapshot Function() snapshot) {
     final last = _snapshot;
     if (last != null && _key == key) return last;
     _key = key;
-    return _snapshot = snapshot();
+    _inkRev = BigInt.zero;
+    inkScale = 1.0;
+    inkDx = 0.0;
+    inkDy = 0.0;
+    final full = snapshot();
+    _baseSnapshot = full;
+    return _snapshot = full;
+  }
+
+  MinimapSnapshot takeUpdate(Object key, MinimapUpdate Function(BigInt knownInkRev) update) {
+    final last = _snapshot;
+    if (last != null && _key == key) return last;
+    _key = key;
+    final res = update(_baseSnapshot == null ? BigInt.zero : _inkRev);
+    _inkRev = res.inkRev;
+    inkScale = res.inkScale;
+    inkDx = res.inkDx;
+    inkDy = res.inkDy;
+    if (res.snapshot case final full?) {
+      _baseSnapshot = full;
+      return _snapshot = full;
+    }
+    final base = _baseSnapshot!;
+    final identity = inkScale == 1.0 && inkDx == 0.0 && inkDy == 0.0;
+    final pins = (identity || base.pins.isEmpty)
+        ? base.pins
+        : [
+            for (final p in base.pins)
+              if (p.nx * inkScale + inkDx >= -0.05 &&
+                  p.nx * inkScale + inkDx <= 1.05 &&
+                  p.ny * inkScale + inkDy >= -0.05 &&
+                  p.ny * inkScale + inkDy <= 1.05)
+                MinimapPin(
+                  bookmarkIndex: p.bookmarkIndex,
+                  name: p.name,
+                  nx: (p.nx * inkScale + inkDx).clamp(0.0, 1.0),
+                  ny: (p.ny * inkScale + inkDy).clamp(0.0, 1.0),
+                ),
+          ];
+    final pageRects = (identity || base.pageRects.isEmpty)
+        ? base.pageRects
+        : [
+            for (final r in base.pageRects)
+              MinimapPageRect(
+                left: r.left * inkScale + inkDx,
+                top: r.top * inkScale + inkDy,
+                right: r.right * inkScale + inkDx,
+                bottom: r.bottom * inkScale + inkDy,
+                paperColor: r.paperColor,
+              ),
+          ];
+    return _snapshot = MinimapSnapshot(
+      rev: res.rev,
+      strokes: base.strokes,
+      pins: pins,
+      vpLeft: res.vpLeft,
+      vpTop: res.vpTop,
+      vpRight: res.vpRight,
+      vpBottom: res.vpBottom,
+      hasInk: base.hasInk,
+      canViewBack: res.canViewBack,
+      pageRects: pageRects,
+    );
+  }
+
+  void invalidateInk() {
+    _key = null;
+    _inkRev = BigInt.zero;
+    inkScale = 1.0;
+    inkDx = 0.0;
+    inkDy = 0.0;
   }
 
   void clear() {
+    _baseSnapshot = null;
     _snapshot = null;
-    _key = null;
+    invalidateInk();
   }
 }

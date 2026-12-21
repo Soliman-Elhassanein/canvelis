@@ -1,0 +1,506 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_texture.dart';
+import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/scene.dart' as core;
+import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _NeverReadyRasterizer implements VelloRasterizer {
+  @override
+  Future<VelloResult?> raster(VelloRequest request) => Completer<VelloResult?>().future;
+}
+
+class _AlwaysReadyCompositor implements VelloCompositor {
+  int calls = 0;
+
+  @override
+  Future<bool> put(int id, ui.Image image) async => true;
+
+  @override
+  void drop(int id) {}
+
+  @override
+  Future<void> trim() async {}
+
+  @override
+  Future<Composed?> compose(VelloScene scene) async {
+    calls++;
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawRect(
+      ui.Rect.fromLTWH(0, 0, scene.width.toDouble(), scene.height.toDouble()),
+      ui.Paint()..color = const ui.Color(0xffffffff),
+    );
+    final pic = rec.endRecording();
+    final image = await pic.toImage(scene.width, scene.height);
+    pic.dispose();
+    return (image: image, gpu: true);
+  }
+}
+
+class _CountingDirectCore implements DirectCore {
+  int renders = 0;
+  final List<int> renderedGenerations = [];
+
+  @override
+  Future<VelloDirectTarget> open() async => VelloDirectTarget(
+        id: 7,
+        slots: 3,
+        adapter: 'Test Hardware GPU',
+        deviceUuid: Uint8List(16),
+        driverUuid: Uint8List(16),
+        entry: 0,
+        maxSide: 8192,
+        budgetBytes: BigInt.from(256 << 20),
+      );
+
+  @override
+  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
+      List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async {
+    renders++;
+    renderedGenerations.add(generation);
+    return VelloDirectFrame(
+      status: VelloDirectStatus.ready,
+      slot: renders % 3,
+      generation: generation,
+      width: width,
+      height: height,
+    );
+  }
+
+  @override
+  VelloDirectStatus discard(int target, int slot, int generation) => VelloDirectStatus.ready;
+
+  @override
+  Future<void> close(int target) async {}
+}
+
+class _NoopTransport implements InkTextureTransport {
+  @override
+  set onFailed(void Function(int target, String reason)? callback) {}
+
+  @override
+  Future<List<int>> open(VelloDirectTarget target) async => [101, 102, 103];
+
+  @override
+  Future<void> present(int target, int slot, int generation,
+      {required List<(int, int)> retire, required List<(int, int)> drop, int? width, int? height}) async {}
+
+  @override
+  Future<void> dropUnused(int target, int slot, int generation) async {}
+
+  @override
+  Future<void> close(int target) async {}
+
+  @override
+  Future<Map<String, Object?>> stats(int target) async => const {};
+}
+
+core.VisibleTile _densePenTile(
+  int id, {
+  int contours = 300,
+  double scale = 1.0,
+  double tx = 100.0,
+  double ty = 100.0,
+  double span = 200.0,
+  int color = 0xff111111,
+  bool includeMesh = true,
+}) {
+  final pts = <double>[];
+  final counts = <int>[];
+  for (var i = 0; i < contours; i++) {
+    final x = (i % 20) * (span / 20.0);
+    final y = (i ~/ 20) * (span / 20.0);
+    pts.addAll([x, y, x + 4, y, x + 4, y + 4, x, y + 4]);
+    counts.add(4);
+  }
+  return core.VisibleTile(
+    id: BigInt.from(id),
+    transform: core.Transform(scale: scale, translateX: tx, translateY: ty),
+    bounds: Float32List.fromList([0, 0, span, span]),
+    changedMesh: includeMesh
+        ? Mesh(
+            vertices: Float32List(0),
+            indices: Uint32List(0),
+            outlinePoints: Float32List.fromList(pts),
+            outlineCounts: Uint32List.fromList(counts),
+          )
+        : null,
+    changedStyles: includeMesh
+        ? [
+            core.StyleRun(
+              color: color,
+              isHighlighter: false,
+              indexStart: 0,
+              indexCount: 0,
+              outlineStart: 0,
+              outlineCount: contours,
+              outlinePointStart: 0,
+              bounds: Float32List.fromList([0, 0, span, span]),
+            ),
+          ]
+        : null,
+  );
+}
+
+FrameOut _infiniteFrame(List<core.VisibleTile> tiles) => FrameOut(
+      spaceKind: SpaceKind.infinite,
+      infinitePaper: const PaperSpecOut(
+        pattern: PaperPattern.blank,
+        paperColor: 0xffffffff,
+        basePattern: PaperPattern.grid,
+        spacingMm: 8,
+        marginEnabled: false,
+        marginMm: 20,
+        lineColor: 0xffe0e0e0,
+        imageCoverFit: true,
+      ),
+      infinitePattern: null,
+      pages: const [],
+      pageCount: 0,
+      activePageIndex: 0,
+      tiles: tiles,
+      activeMesh: Mesh(
+        vertices: Float32List(0),
+        indices: Uint32List(0),
+        outlinePoints: Float32List(0),
+        outlineCounts: Uint32List(0),
+      ),
+      activeStyle: null,
+      activeTransform: null,
+      activeTip: null,
+      activeLast: null,
+      selection: null,
+      pinnedEmbeds: const [],
+      floatingEmbeds: const [],
+    );
+
+void main() {
+  test('composed backdrop preserves cached _paintZoom fallback when Vello cannot cover', () async {
+    final compRaster = _AlwaysReadyCompositor();
+    final composer = VelloComposer(() {}, compositor: compRaster);
+    final vello = VelloTiles(() {}, preferGpu: false, rasterizer: _NeverReadyRasterizer());
+    final pictures = TilePictures(vello: vello, composer: composer)
+      ..viewport = const ui.Size(600, 500)
+      ..pixelRatio = 1.0;
+
+    final t0 = _densePenTile(1, scale: 1.0, tx: 100, ty: 100, span: 120);
+    final f0 = _infiniteFrame([t0]);
+    pictures.update(f0);
+
+    void paintFrame(FrameOut f) {
+      final rec = ui.PictureRecorder();
+      pictures.paint(ui.Canvas(rec), f, pixelRatio: 1.0);
+      rec.endRecording().dispose();
+    }
+
+    paintFrame(f0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    paintFrame(f0);
+    expect(compRaster.calls, greaterThan(0));
+
+    final t1 = _densePenTile(1, scale: 1.25, tx: 75, ty: 75, span: 120, includeMesh: false);
+    final f1 = _infiniteFrame([t1]);
+    pictures.update(f1);
+    paintFrame(f1);
+
+    expect(pictures.debugZoomFrames, greaterThan(0),
+        reason: 'composed backdrop must preserve cached _paintZoom when Vello does not cover');
+    expect(pictures.lastInkPath, InkPresentationPath.cachedFallback);
+    expect(pictures.lastCompositionPath, CompositionPresentationPath.velloComposed);
+
+    pictures.dispose();
+    vello.dispose();
+    composer.dispose();
+  });
+
+  test('honest path attribution: unknown before paint, transitions between cached fallback and direct', () async {
+    final coreDirect = _CountingDirectCore();
+    final transport = _NoopTransport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: coreDirect,
+      transport: transport,
+    )
+      ..viewport = const ui.Size(600, 500)
+      ..orderAllows = true;
+    await texture.open();
+    final direct = DirectVelloTiles(() {})..texture = texture;
+    final pictures = TilePictures(vello: direct)
+      ..viewport = const ui.Size(600, 500)
+      ..pixelRatio = 1.0;
+
+    final t0 = _densePenTile(1, contours: 300, scale: 1.0, tx: 100, ty: 100, span: 120);
+    final f0 = _infiniteFrame([t0]);
+    pictures.update(f0);
+    expect(pictures.lastInkPath, InkPresentationPath.unknown,
+        reason: 'before paint runs, ink path must be unknown, not vectorFallback');
+
+    void paintFrame(FrameOut f) {
+      final rec = ui.PictureRecorder();
+      pictures.paint(ui.Canvas(rec), f, pixelRatio: 1.0);
+      rec.endRecording().dispose();
+    }
+
+    paintFrame(f0);
+    paintFrame(f0);
+    expect(pictures.lastInkPath, InkPresentationPath.cachedFallback);
+
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final f0Settled = _infiniteFrame([
+      _densePenTile(1, contours: 300, scale: 1.0, tx: 100, ty: 100, span: 120, includeMesh: false),
+    ]);
+    pictures.update(f0Settled);
+    paintFrame(f0Settled);
+    expect(pictures.lastInkPath, InkPresentationPath.gpuDirect,
+        reason: 'once direct texture covers, ink path transitions to gpuDirect');
+
+    final fDeep = _infiniteFrame([
+      _densePenTile(1, contours: 300, scale: 2.5, tx: 20, ty: 20, span: 120, includeMesh: false),
+    ]);
+    pictures.update(fDeep);
+    paintFrame(fDeep);
+    expect(pictures.lastInkPath, isNot(InkPresentationPath.gpuDirect));
+
+    pictures.dispose();
+  });
+
+  test('VelloTexture handles fractional DPI pan, settle refinement, and selection/page order guards', () async {
+    final coreDirect = _CountingDirectCore();
+    final transport = _NoopTransport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: coreDirect,
+      transport: transport,
+      motionSettleDelay: const Duration(milliseconds: 40),
+    )
+      ..viewport = const ui.Size(800, 600)
+      ..orderAllows = true;
+    await texture.open();
+
+    final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 150, span: 100);
+    texture.update([t0], 1.25);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 150, span: 100, includeMesh: false)], 1.25);
+    expect(texture.exactCovering, isTrue);
+
+    final rendersBefore = coreDirect.renders;
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    expect(texture.covering, isTrue);
+    expect(texture.exactCovering, isFalse);
+    expect(coreDirect.renders, rendersBefore, reason: 'motion debounce avoids redundant immediate re-render');
+
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    expect(coreDirect.renders, greaterThan(rendersBefore));
+    expect(texture.exactCovering, isTrue);
+
+    texture.orderAllows = false;
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    expect(texture.covering, isFalse);
+
+    await texture.dispose();
+  });
+
+  test('composed backdrop + cached fallback matches pure vector pixels at 375, 800, and 1200 widths', () async {
+    for (final width in [375.0, 800.0, 1200.0]) {
+      const height = 400.0;
+      final size = ui.Size(width, height);
+      final comp = _AlwaysReadyCompositor();
+      final composer = VelloComposer(() {}, compositor: comp);
+      final vello = VelloTiles(() {}, preferGpu: false, rasterizer: _NeverReadyRasterizer());
+      final withCompose = TilePictures(vello: vello, composer: composer)
+        ..viewport = size
+        ..pixelRatio = 1.0;
+      final reference = TilePictures()
+        ..viewport = size
+        ..pixelRatio = 1.0;
+
+      final t0 = _densePenTile(1, contours: 300, scale: 1.0, tx: 60, ty: 60, span: 120);
+      final f0 = _infiniteFrame([t0]);
+      withCompose.update(f0);
+      reference.update(f0);
+
+      Future<ByteData> renderBytes(TilePictures p, FrameOut f, {double? ratio}) async {
+        final rec = ui.PictureRecorder();
+        p.paint(ui.Canvas(rec), f, pixelRatio: ratio);
+        final pic = rec.endRecording();
+        final img = await pic.toImage(width.toInt(), height.toInt());
+        final bytes = (await img.toByteData())!;
+        img.dispose();
+        pic.dispose();
+        return bytes;
+      }
+
+      await renderBytes(withCompose, f0, ratio: 1.0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await renderBytes(withCompose, f0, ratio: 1.0);
+
+      final tPan = _densePenTile(1, contours: 300, scale: 1.0, tx: 72, ty: 68, span: 120, includeMesh: false);
+      final fPan = _infiniteFrame([tPan]);
+      withCompose.update(fPan);
+      reference.update(fPan);
+
+      final actual = await renderBytes(withCompose, fPan, ratio: 1.0);
+      final expected = await renderBytes(reference, fPan, ratio: null);
+
+      var inkPixels = 0;
+      var diffPixels = 0;
+      for (var i = 0; i < expected.lengthInBytes; i += 4) {
+        final a = actual.getUint32(i);
+        final e = expected.getUint32(i);
+        if (e != 0xffffffff) inkPixels++;
+        if (a != e) diffPixels++;
+      }
+      expect(inkPixels, greaterThan(500), reason: 'ink visible at ${width.toInt()}px');
+      expect(diffPixels, 0, reason: 'composed cached pan must match vector pixels at ${width.toInt()}px');
+      expect(withCompose.lastInkPath, InkPresentationPath.cachedFallback);
+      expect(withCompose.lastCompositionPath, CompositionPresentationPath.velloComposed);
+
+      withCompose.dispose();
+      reference.dispose();
+      vello.dispose();
+      composer.dispose();
+    }
+  });
+
+  test('VelloTexture reuses current-content GPU texture during safe pan/zoom and refines on settle', () async {
+    final core = _CountingDirectCore();
+    final transport = _NoopTransport();
+    var changes = 0;
+    final texture = VelloTexture(
+      onChange: () => changes++,
+      core: core,
+      transport: transport,
+    )
+      ..viewport = const ui.Size(800, 700)
+      ..orderAllows = true;
+    await texture.open();
+
+    final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100);
+    texture.update([t0], 2.0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(core.renders, 1);
+
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue);
+
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 212, ty: 206, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue, reason: 'safe pan should reuse current-content GPU texture');
+    expect(texture.layer, isNotNull);
+
+    texture.update([_densePenTile(1, contours: 8, scale: 1.2, tx: 180, ty: 180, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue, reason: 'safe zoom should reuse current-content GPU texture');
+
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue);
+
+    texture.update([_densePenTile(1, contours: 8, scale: 2.5, tx: 50, ty: 50, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isFalse, reason: 'deep zoom beyond scale limit must not stretch old texture');
+
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue);
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, color: 0xffd93025, includeMesh: true)], 2.0);
+    expect(texture.covering, isFalse, reason: 'mid-motion edit must invalidate GPU transform reuse');
+
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue);
+    texture.update([
+      _densePenTile(1, contours: 8, scale: 1.0, tx: 210, ty: 205, span: 100, includeMesh: false),
+      _densePenTile(2, contours: 4, scale: 1.0, tx: 400, ty: 205, span: 50, includeMesh: true),
+    ], 2.0);
+    expect(texture.covering, isFalse, reason: 'newly exposed tile must not be omitted by reusing old texture');
+
+    final edgeTile = _densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: true);
+    texture.update([edgeTile], 2.0);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue);
+    texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: 10, ty: 200, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isFalse, reason: 'clipped edge tile must not reuse on pan that reveals clipped ink');
+
+    expect(changes, greaterThan(0));
+    await texture.dispose();
+  });
+
+  test('repeated identical post-pan updates faster than motionSettleDelay still refine to exact', () async {
+    final coreDirect = _CountingDirectCore();
+    final transport = _NoopTransport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: coreDirect,
+      transport: transport,
+      motionSettleDelay: const Duration(milliseconds: 50),
+    )
+      ..viewport = const ui.Size(800, 700)
+      ..orderAllows = true;
+    await texture.open();
+
+    final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100);
+    texture.update([t0], 2.0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    expect(texture.exactCovering, isTrue);
+
+    final panned = [_densePenTile(1, contours: 8, scale: 1.0, tx: 215, ty: 208, span: 100, includeMesh: false)];
+    final rendersBefore = coreDirect.renders;
+    texture.update(panned, 2.0);
+    expect(texture.covering, isTrue);
+    expect(texture.exactCovering, isFalse);
+
+    for (var i = 0; i < 12; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      texture.update(panned, 2.0);
+    }
+
+    expect(coreDirect.renders, greaterThan(rendersBefore),
+        reason: 'repeated unchanged updates must not starve exact settle refinement');
+    expect(texture.exactCovering, isTrue,
+        reason: 'texture must reach exactCovering after motion stops despite unrelated repaints');
+    await texture.dispose();
+  });
+
+  test('omitted tile moved to floating or edited refuses motion reuse', () async {
+    final coreDirect = _CountingDirectCore();
+    final transport = _NoopTransport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: coreDirect,
+      transport: transport,
+    )
+      ..viewport = const ui.Size(800, 700)
+      ..orderAllows = true;
+    await texture.open();
+
+    final t1 = _densePenTile(1, contours: 4, scale: 1.0, tx: 100, ty: 100, span: 80);
+    final t2 = _densePenTile(2, contours: 4, scale: 1.0, tx: 300, ty: 100, span: 80);
+    texture.update([t1, t2], 1.0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    texture.update([
+      _densePenTile(1, contours: 4, scale: 1.0, tx: 100, ty: 100, span: 80, includeMesh: false),
+      _densePenTile(2, contours: 4, scale: 1.0, tx: 300, ty: 100, span: 80, includeMesh: false),
+    ], 1.0);
+    expect(texture.exactCovering, isTrue);
+
+    texture.update(
+      [_densePenTile(1, contours: 4, scale: 1.0, tx: 110, ty: 100, span: 80, includeMesh: false)],
+      1.0,
+      floating: VelloFloating(
+        [_densePenTile(2, contours: 4, scale: 1.0, tx: 0, ty: 0, span: 80, includeMesh: false)],
+        at: const ui.Offset(300, 100),
+        angle: 0,
+        scale: 1,
+        box: const ui.Rect.fromLTWH(0, 0, 80, 80),
+      ),
+    );
+    expect(texture.covering, isFalse,
+        reason: 'omitted tile moved to floating must not reuse committed texture containing it');
+    await texture.dispose();
+  });
+}

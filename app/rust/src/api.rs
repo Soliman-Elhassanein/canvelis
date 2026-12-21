@@ -21,7 +21,7 @@ use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
 pub use canvas_editor::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::images::{AddOutcome, AddStatus, EmbedListItem, LayerStep};
-pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, ZoomGaugeOut};
+pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate, ZoomGaugeOut};
 pub use canvas_editor::pages::ImageAssetIn;
 pub use canvas_editor::{SelectMode, Tool};
 use crate::preview::{self, PreviewOut};
@@ -340,6 +340,21 @@ pub struct _MinimapSnapshot {
     pub page_rects: Vec<MinimapPageRect>,
 }
 
+#[flutter_rust_bridge::frb(mirror(MinimapUpdate))]
+pub struct _MinimapUpdate {
+    pub rev: u64,
+    pub ink_rev: u64,
+    pub vp_left: f32,
+    pub vp_top: f32,
+    pub vp_right: f32,
+    pub vp_bottom: f32,
+    pub can_view_back: bool,
+    pub ink_scale: f32,
+    pub ink_dx: f32,
+    pub ink_dy: f32,
+    pub snapshot: Option<MinimapSnapshot>,
+}
+
 /// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
 #[flutter_rust_bridge::frb(mirror(ZoomGaugeOut))]
 pub struct _ZoomGaugeOut {
@@ -619,6 +634,18 @@ pub fn delete_page(index: u32) -> Option<String> { session().delete_page(index) 
 #[flutter_rust_bridge::frb(sync)]
 pub fn jump_to_page(index: u32, fit_mode: u8) -> bool { session().jump_to_page(index, fit_mode) }
 #[flutter_rust_bridge::frb(sync)]
+pub struct RetainedTileAck {
+    pub id: u64,
+    pub generation: u64,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn acknowledge_retained_tiles(acks: Vec<RetainedTileAck>) {
+    let pairs: Vec<(u64, u64)> = acks.into_iter().map(|a| (a.id, a.generation)).collect();
+    on_frame_path(FrameRead::of, |frames, read| frames.acknowledge_retained_tiles(&read, &pairs));
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn invalidate_tiles() {
     on_frame_path(FrameRead::of, |frames, read| frames.invalidate_tiles(&read));
 }
@@ -670,6 +697,10 @@ pub fn navigation_revision() -> u64 { session().navigation_revision() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn minimap_snapshot(aspect: f64) -> MinimapSnapshot {
     session().minimap_snapshot(aspect)
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn minimap_update(aspect: f64, known_ink_rev: u64) -> MinimapUpdate {
+    session().minimap_update(aspect, known_ink_rev)
 }
 #[flutter_rust_bridge::frb(sync)]
 pub fn minimap_begin_navigation(aspect: f64) {
@@ -726,6 +757,66 @@ pub fn set_select_mode(mode: SelectMode) { session().set_select_mode(mode); }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn clear_selection() { session().clear_selection(); }
+
+#[derive(Clone, Debug)]
+pub struct DebugSessionStats {
+    pub tile_count: u64,
+    pub empty_tile_count: u64,
+    pub stroke_count: u64,
+    pub undo_len: u64,
+    pub redo_len: u64,
+    pub mesh_shared_bytes: u64,
+    pub mesh_tile_bytes: u64,
+    pub direct_reserved_bytes: u64,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn debug_session_stats() -> DebugSessionStats {
+    let (tile_count, empty_tile_count, stroke_count, undo_len, redo_len) = {
+        let s = session();
+        let (mut tiles, mut empty, mut strokes) = (0u64, 0u64, 0u64);
+        match &s.document.space {
+            canvas_model::document::Space::Infinite { scene, .. } => {
+                for t in scene.tiles() {
+                    tiles += 1;
+                    if t.strokes.is_empty() {
+                        empty += 1;
+                    } else {
+                        strokes += t.strokes.len() as u64;
+                    }
+                }
+            }
+            canvas_model::document::Space::Pages { pages, .. } => {
+                for p in pages {
+                    for t in p.scene.tiles() {
+                        tiles += 1;
+                        if t.strokes.is_empty() {
+                            empty += 1;
+                        } else {
+                            strokes += t.strokes.len() as u64;
+                        }
+                    }
+                }
+            }
+        }
+        (tiles, empty, strokes, s.history.undo.len() as u64, s.history.redo.len() as u64)
+    };
+    let (mesh_shared, mesh_tile) = frames().cached_mesh_bytes();
+    #[cfg(not(target_arch = "wasm32"))]
+    let direct_reserved_bytes = canvas_vello::direct::total_reserved_bytes();
+    #[cfg(target_arch = "wasm32")]
+    let direct_reserved_bytes = 0;
+    DebugSessionStats {
+        tile_count,
+        empty_tile_count,
+        stroke_count,
+        undo_len,
+        redo_len,
+        mesh_shared_bytes: mesh_shared as u64,
+        mesh_tile_bytes: mesh_tile as u64,
+        direct_reserved_bytes,
+    }
+}
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn selection_count() -> u32 { session().selection_count() }
@@ -2529,6 +2620,65 @@ mod selection_tests {
         core.paste(100.0, 600.0);
         assert_eq!(crate::scene::ink(core.infinite_scene()).len(), 4, "the clipboard survives opening a canvas and pastes twice");
         near(bounds(&core), [100.0, 600.0, 100.0 + original[2] - original[0], 600.0 + original[3] - original[1]]);
+    }
+
+    #[test]
+    fn clones_and_pastes_share_points_and_land_where_copies_did() {
+        use std::sync::Arc;
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        for y in [300.0, 400.0] {
+            let line: Vec<[f64; 2]> = (0..40).map(|i| [400.0 + 5.0 * f64::from(i), y + f64::from(i % 2) * 3.0]).collect();
+            gesture(&mut core, &line);
+        }
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 380.0, 280.0, 620.0, 420.0);
+        let view = |core: &Canvas| (core.view.camera.clone(), core.view.viewport);
+        let screen = |core: &Canvas| {
+            let (camera, viewport) = view(core);
+            core.infinite_scene().screen_strokes(&camera, viewport, &core.interaction.selection, [0.0; 2])
+        };
+        let points = |core: &Canvas| -> Vec<Arc<[canvas_model::stroke::Point]>> {
+            let tiles = core.infinite_scene().tiles();
+            core.interaction.selection.iter().map(|&(t, i)| tiles[t].strokes[i].shared_points().root().clone()).collect()
+        };
+        let (source, source_points) = (screen(&core), points(&core));
+        let close = |a: &[canvas_model::scene::ScreenStroke], b: &[canvas_model::scene::ScreenStroke], shift: f32| {
+            assert_eq!(a.len(), b.len());
+            for (a, b) in a.iter().zip(b) {
+                assert_eq!(a.points.len(), b.points.len());
+                for (p, q) in a.points.iter().zip(&b.points) {
+                    assert!((p.x + shift - q.x).abs() < 1e-3 && (p.y + shift - q.y).abs() < 1e-3 && (p.width - q.width).abs() < 1e-4,
+                        "{p:?} + {shift} != {q:?}");
+                }
+            }
+        };
+
+        core.clone_selection();
+        close(&source, &screen(&core), 24.0);
+        assert!(points(&core).iter().zip(&source_points).all(|(a, b)| Arc::ptr_eq(a, b)), "a clone shares its points");
+
+        core.copy_selection();
+        core.paste(380.0 + 50.0, 280.0);
+        let pasted = points(&core);
+        assert!(pasted.iter().zip(&source_points).all(|(a, b)| Arc::ptr_eq(a, b)), "a paste at the copied zoom shares them");
+
+        core.zoom_at(W / 2.0, H / 2.0, 2.0);
+        core.paste(100.0, 100.0);
+        assert!(points(&core).iter().zip(&source_points).all(|(a, b)| Arc::ptr_eq(a, b)), "a paste at another zoom shares them too");
+        let scaled = screen(&core);
+        assert_eq!(scaled.len(), source.len());
+        for (a, b) in source.iter().zip(&scaled) {
+            let [dx, dy] = [b.points[0].x - a.points[0].x, b.points[0].y - a.points[0].y];
+            for (p, q) in a.points.iter().zip(&b.points) {
+                assert!((p.x + dx - q.x).abs() < 1e-2 && (p.y + dy - q.y).abs() < 1e-2, "{p:?} moved unevenly to {q:?}");
+            }
+        }
+        core.zoom_at(W / 2.0, H / 2.0, 0.5);
+
+        core.set_tool(Tool::EraseStroke);
+        gesture(&mut core, &[[source[0].points[1].x as f64 + 24.0, source[0].points[1].y as f64 + 24.0]]);
+        assert!(source_points.iter().all(|p| Arc::strong_count(p) > 1), "erasing a clone leaves shared points alone");
     }
 
     #[test]
@@ -4478,6 +4628,480 @@ mod ink_load_tests {
 }
 
 #[cfg(test)]
+mod affine_duplicate_tests {
+    use std::sync::Arc;
+    use super::*;
+    use super::selection_tests::{gesture, H, W};
+
+    fn line_points(a: [f64; 2], b: [f64; 2], steps: usize) -> Vec<[f64; 2]> {
+        (0..steps)
+            .map(|i| {
+                let t = i as f64 / (steps - 1) as f64;
+                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+            })
+            .collect()
+    }
+
+    fn draw_stroke(core: &mut Canvas, pts: &[[f64; 2]]) {
+        core.set_tool(Tool::Draw);
+        gesture(core, pts);
+    }
+
+    fn all_strokes(scene: &canvas_model::scene::Scene) -> Vec<&canvas_model::scene::TileStroke> {
+        let mut out = Vec::new();
+        for tile in scene.tiles() {
+            for stroke in &tile.strokes {
+                out.push(stroke);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn persistent_affine_duplicate_preserves_shared_root_across_transforms_and_release() {
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        let s1 = line_points([200.0, 220.0], [320.0, 220.0], 16);
+        let s2 = line_points([220.0, 260.0], [300.0, 340.0], 16);
+        draw_stroke(&mut core, &s1);
+        draw_stroke(&mut core, &s2);
+        core.frame(W, H, 0);
+
+        let orig_roots: Vec<_> = all_strokes(core.infinite_scene())
+            .into_iter()
+            .map(|s| Arc::clone(s.shared_points().root()))
+            .collect();
+        assert_eq!(orig_roots.len(), 2);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[180.0, 200.0], [340.0, 360.0]]);
+        assert_eq!(core.selection_count(), 2);
+
+        core.clone_selection();
+        assert_eq!(core.selection_count(), 2);
+        let pivot = [400.0, 300.0];
+        let transforms: [([f64; 4], [f64; 2]); 6] = [
+            ([1.0, 0.0, 0.0, 1.0], [45.0, -20.0]),
+            ([0.4f64.cos(), -0.4f64.sin(), 0.4f64.sin(), 0.4f64.cos()], [0.0, 0.0]),
+            ([1.25, 0.0, 0.0, 1.25], [0.0, 0.0]),
+            ([0.6, 0.0, 0.0, 1.35], [0.0, 0.0]),
+            ([-1.0, 0.0, 0.0, 1.0], [0.0, 0.0]),
+            ([1.0, 0.3, -0.15, 1.0], [12.0, 8.0]),
+        ];
+        for (linear, d) in transforms {
+            core.transform_selection_affine(pivot, linear, d);
+        }
+        for _ in 0..8 {
+            core.transform_selection_affine(pivot, [1.02, 0.05, -0.02, 0.98], [3.0, -1.5]);
+        }
+        core.frame(W, H, 0);
+        core.clear_selection();
+        core.frame(W, H, 0);
+
+        let strokes = all_strokes(core.infinite_scene());
+        assert_eq!(strokes.len(), 4);
+        let copies: Vec<_> = strokes.iter().filter(|s| s.shared_points().is_lazy_shared()).collect();
+        assert_eq!(copies.len(), 2);
+        for (copy, orig_root) in copies.iter().zip(orig_roots.iter()) {
+            assert!(Arc::ptr_eq(copy.shared_points().root(), orig_root));
+        }
+    }
+
+    #[test]
+    fn left_edge_squeeze_with_right_edge_fixed_rotate_release_and_partial_edit() {
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        let s1 = line_points([140.0, 200.0], [260.0, 200.0], 16);
+        let s2 = line_points([140.0, 320.0], [260.0, 320.0], 16);
+        draw_stroke(&mut core, &s1);
+        draw_stroke(&mut core, &s2);
+        core.frame(W, H, 0);
+
+        let orig_ink_before = crate::scene::ink(core.infinite_scene());
+        let orig_roots: Vec<_> = all_strokes(core.infinite_scene())
+            .into_iter()
+            .map(|s| Arc::clone(s.shared_points().root()))
+            .collect();
+        assert_eq!(orig_roots.len(), 2);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[120.0, 180.0], [280.0, 340.0]]);
+        assert_eq!(core.selection_count(), 2);
+
+        core.clone_selection();
+        assert_eq!(core.selection_count(), 2);
+        core.transform_selection_affine([0.0, 0.0], [1.0, 0.0, 0.0, 1.0], [260.0, 0.0]);
+        let box_before_squeeze = core.infinite_scene().screen_bounds(
+            &core.view.camera,
+            [W, H],
+            &core.interaction.selection,
+        );
+
+        let right_edge = box_before_squeeze[2];
+        let mid_y = (box_before_squeeze[1] + box_before_squeeze[3]) * 0.5;
+        core.transform_selection_affine([right_edge, mid_y], [0.5, 0.0, 0.0, 1.0], [0.0, 0.0]);
+        let box_after_squeeze = core.infinite_scene().screen_bounds(
+            &core.view.camera,
+            [W, H],
+            &core.interaction.selection,
+        );
+        assert!(
+            (box_after_squeeze[2] - right_edge).abs() < 1.0,
+            "before={box_before_squeeze:?} after={box_after_squeeze:?} right_edge={right_edge}"
+        );
+        let expected_left = (box_before_squeeze[0] + right_edge) * 0.5;
+        assert!(
+            (box_after_squeeze[0] - expected_left).abs() < 1.0,
+            "before={box_before_squeeze:?} after={box_after_squeeze:?} expected_left={expected_left}"
+        );
+
+        let rot_pivot = [
+            (box_after_squeeze[0] + box_after_squeeze[2]) * 0.5,
+            (box_after_squeeze[1] + box_after_squeeze[3]) * 0.5,
+        ];
+        let theta = 0.45f64;
+        core.transform_selection_affine(
+            rot_pivot,
+            [theta.cos(), -theta.sin(), theta.sin(), theta.cos()],
+            [0.0, 0.0],
+        );
+        let (box_after_rot, _) = core.selection_box().expect("rotated box");
+        let after_rot_frame = core.frame(W, H, 0);
+        assert!(!after_rot_frame.tiles.is_empty());
+
+        core.clear_selection();
+        core.frame(W, H, 0);
+
+        let after_release_strokes = all_strokes(core.infinite_scene());
+        assert_eq!(after_release_strokes.len(), 4);
+        assert!(Arc::ptr_eq(after_release_strokes[2].shared_points().root(), &orig_roots[0]));
+        assert!(Arc::ptr_eq(after_release_strokes[3].shared_points().root(), &orig_roots[1]));
+        assert!(after_release_strokes[2].shared_points().is_lazy_shared());
+        assert!(after_release_strokes[3].shared_points().is_lazy_shared());
+
+        let cam = &core.view.camera;
+        let bounds = core
+            .infinite_scene()
+            .content_bounds(&cam.pos, cam.view_level, cam.zoom)
+            .expect("scene bounds");
+        assert!(bounds[2] > bounds[0] + 200.0);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(
+            &mut core,
+            &[[box_after_rot[0] - 4.0, box_after_rot[1] - 4.0], [box_after_rot[2] + 4.0, box_after_rot[3] + 4.0]],
+        );
+        assert_eq!(core.selection_count(), 2);
+        core.clear_selection();
+
+        let copy_a_pts: Vec<_> = {
+            let s = all_strokes(core.infinite_scene())[2];
+            let tile = &core.infinite_scene().tiles()[1];
+            let cam = &core.view.camera;
+            let [ox, oy] = cam.canvas_to_screen(&tile.origin, W, H);
+            let scale = cam.zoom * 2.0f64.powi((cam.view_level - tile.origin.level) as i32);
+            s.iter_points()
+                .map(|p| [ox + f64::from(s.offset[0] + p.x) * scale, oy + f64::from(s.offset[1] + p.y) * scale])
+                .collect()
+        };
+        let mid_pt = copy_a_pts[copy_a_pts.len() / 2];
+
+        core.set_tool(Tool::ErasePart);
+        gesture(
+            &mut core,
+            &[[mid_pt[0], mid_pt[1] - 25.0], [mid_pt[0], mid_pt[1] + 25.0]],
+        );
+        core.frame(W, H, 0);
+
+        let after_edit = all_strokes(core.infinite_scene());
+        assert!(after_edit.len() >= 4);
+        assert_eq!(crate::scene::ink(core.infinite_scene())[..2], orig_ink_before[..2]);
+        let shared_b_count = after_edit
+            .iter()
+            .filter(|s| s.shared_points().is_lazy_shared() && Arc::ptr_eq(s.shared_points().root(), &orig_roots[1]))
+            .count();
+        assert_eq!(shared_b_count, 1);
+        let shared_a_count = after_edit
+            .iter()
+            .filter(|s| s.shared_points().is_lazy_shared() && Arc::ptr_eq(s.shared_points().root(), &orig_roots[0]))
+            .count();
+        assert_eq!(shared_a_count, 0);
+
+        let edited_ink = crate::scene::ink(core.infinite_scene());
+        let saved = core.save_document(&[9; 16]).expect("save document");
+        let export_before = canvas_export::geometry(
+            &core.export_snapshot(W, H).0,
+            crate::export::ExportRange::Screen,
+            None,
+            None,
+            crate::export::ExportUnit::Px,
+        );
+        assert!(!export_before.pages.is_empty());
+
+        let mut reopened = Canvas::default();
+        reopened.open_document(&saved).expect("reopen document");
+        reopened.frame(W, H, 0);
+        let reopened_ink = crate::scene::ink(reopened.infinite_scene());
+        assert_eq!(reopened_ink.len(), edited_ink.len());
+        let export_after = canvas_export::geometry(
+            &reopened.export_snapshot(W, H).0,
+            crate::export::ExportRange::Screen,
+            None,
+            None,
+            crate::export::ExportUnit::Px,
+        );
+        assert_eq!(export_before.pages.len(), export_after.pages.len());
+        assert_eq!(export_before.pages[0].strokes.len(), export_after.pages[0].strokes.len());
+
+        core.undo();
+        let after_undo_edit = all_strokes(core.infinite_scene());
+        assert_eq!(after_undo_edit.len(), 4);
+        assert!(Arc::ptr_eq(after_undo_edit[2].shared_points().root(), &orig_roots[0]));
+        assert!(Arc::ptr_eq(after_undo_edit[3].shared_points().root(), &orig_roots[1]));
+
+        core.redo();
+        assert_eq!(crate::scene::ink(core.infinite_scene()).len(), edited_ink.len());
+    }
+
+    #[test]
+    fn short_strokes_and_read_duplicates_keep_shared_roots_through_affines_release_and_undo() {
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        draw_stroke(&mut core, &[[150.0, 150.0]]);
+        draw_stroke(&mut core, &[[170.0, 170.0], [210.0, 170.0]]);
+        draw_stroke(&mut core, &[[170.0, 210.0], [200.0, 220.0], [230.0, 210.0]]);
+        let long = line_points([170.0, 260.0], [310.0, 260.0], 24);
+        draw_stroke(&mut core, &long);
+        core.frame(W, H, 0);
+
+        let orig_roots: Vec<_> = all_strokes(core.infinite_scene())
+            .into_iter()
+            .map(|s| Arc::clone(s.shared_points().root()))
+            .collect();
+        assert_eq!(orig_roots.len(), 4);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[130.0, 130.0], [330.0, 290.0]]);
+        assert_eq!(core.selection_count(), 4);
+
+        core.clone_selection();
+        assert_eq!(core.selection_count(), 4);
+        for s in all_strokes(core.infinite_scene()).into_iter().skip(4) {
+            let _ = s.points();
+        }
+        core.transform_selection_affine([250.0, 220.0], [0.7, 0.2, -0.1, 1.3], [80.0, 20.0]);
+        core.clear_selection();
+        core.frame(W, H, 0);
+
+        let strokes = all_strokes(core.infinite_scene());
+        assert_eq!(strokes.len(), 8);
+        for (copy, orig_root) in strokes[4..8].iter().zip(orig_roots.iter()) {
+            assert!(Arc::ptr_eq(copy.shared_points().root(), orig_root));
+        }
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[180.0, 100.0], [520.0, 420.0]]);
+        let picked = core.selection_count();
+        assert!(picked >= 4);
+        core.transform_selection_affine([320.0, 240.0], [1.0, 0.0, 0.0, 1.0], [30.0, -15.0]);
+        core.clear_selection();
+
+        core.undo();
+        let after_undo = all_strokes(core.infinite_scene());
+        assert_eq!(after_undo.len(), 8);
+        for (copy, orig_root) in after_undo[4..8].iter().zip(orig_roots.iter()) {
+            assert!(Arc::ptr_eq(copy.shared_points().root(), orig_root));
+        }
+    }
+
+    #[test]
+    fn opt_in_retained_tile_handoff_skips_mesh_resend_when_acked_and_resends_on_any_invalidation() {
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        for i in 0..80 {
+            let y = 120.0 + (i as f64) * 3.0;
+            draw_stroke(&mut core, &[[140.0, y], [240.0, y]]);
+        }
+        core.frame(W, H, 0);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[120.0, 100.0], [260.0, 400.0]]);
+        assert_eq!(core.selection_count(), 80);
+
+        core.clone_selection();
+        let after_clone = core.frame(W, H, 0);
+        let acks: Vec<(u64, u64)> = after_clone
+            .tiles
+            .iter()
+            .filter_map(|t| t.content_generation.map(|g| (t.id, g)))
+            .collect();
+        assert!(!acks.is_empty());
+
+        let (b, _) = core.selection_box().expect("cloned box");
+        let c = [(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5];
+
+        core.acknowledge_retained_tiles(&acks);
+        gesture(&mut core, &[c, [c[0] + 60.0, c[1] + 20.0]]);
+        let retained_drop = core.frame(W, H, 0);
+        assert!(retained_drop.tiles.iter().all(|t| t.changed_mesh.is_none()));
+        assert!(retained_drop.tiles.iter().all(|t| t.content_generation.is_some()));
+
+        let stale: Vec<(u64, u64)> = acks.iter().map(|&(id, g)| (id, g + 9999)).collect();
+        core.acknowledge_retained_tiles(&stale);
+        gesture(&mut core, &[[c[0] + 60.0, c[1] + 20.0], [c[0] + 100.0, c[1] + 40.0]]);
+        let stale_drop = core.frame(W, H, 0);
+        assert!(stale_drop.tiles.iter().any(|t| t.changed_mesh.is_some()));
+
+        let fresh_acks: Vec<(u64, u64)> = stale_drop
+            .tiles
+            .iter()
+            .filter_map(|t| t.content_generation.map(|g| (t.id, g)))
+            .collect();
+        core.acknowledge_retained_tiles(&fresh_acks);
+        core.transform_selection_affine([c[0] + 100.0, c[1] + 40.0], [0.5, 0.0, 0.0, 1.0], [0.0, 0.0]);
+        let squeezed = core.frame(W, H, 0);
+        assert!(squeezed.tiles.iter().any(|t| t.changed_mesh.is_some()));
+
+        core.undo();
+        let undo_squeeze = core.frame(W, H, 0);
+        assert!(undo_squeeze.tiles.iter().any(|t| t.changed_mesh.is_some()));
+
+        let post_undo_acks: Vec<(u64, u64)> = undo_squeeze
+            .tiles
+            .iter()
+            .filter_map(|t| t.content_generation.map(|g| (t.id, g)))
+            .collect();
+        core.acknowledge_retained_tiles(&post_undo_acks);
+        core.undo();
+        let retained_undo = core.frame(W, H, 0);
+        assert!(retained_undo.tiles.iter().all(|t| t.changed_mesh.is_none()));
+
+        core.redo();
+        let retained_redo = core.frame(W, H, 0);
+        assert!(retained_redo.tiles.iter().all(|t| t.changed_mesh.is_none()));
+
+        core.acknowledge_retained_tiles(&[]);
+        core.invalidate_tiles();
+        let invalidated = core.frame(W, H, 0);
+        assert!(invalidated.tiles.iter().any(|t| t.changed_mesh.is_some()));
+    }
+
+    #[test]
+    fn retained_handoff_transfer_bytes_legacy_cancel_partial_and_export_parity() {
+        fn mesh_bytes(frame: &FrameOut) -> (usize, usize) {
+            let mut count = 0usize;
+            let mut bytes = 0usize;
+            for t in &frame.tiles {
+                if let Some(m) = &t.changed_mesh {
+                    count += 1;
+                    bytes += m.vertices.len() * 4
+                        + m.indices.len() * 4
+                        + m.outline_points.len() * 4
+                        + m.outline_counts.len() * 4;
+                }
+            }
+            (count, bytes)
+        }
+
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        for i in 0..80 {
+            let y = 120.0 + (i as f64) * 3.0;
+            draw_stroke(&mut core, &[[140.0, y], [240.0, y]]);
+        }
+        core.frame(W, H, 0);
+
+        core.set_tool(Tool::Select);
+        core.set_select_mode(SelectMode::Rectangle);
+        gesture(&mut core, &[[120.0, 100.0], [260.0, 400.0]]);
+        assert_eq!(core.selection_count(), 80);
+
+        core.clone_selection();
+        let after_clone = core.frame(W, H, 0);
+        let (clone_meshes, clone_bytes) = mesh_bytes(&after_clone);
+        assert!(clone_meshes > 0 && clone_bytes > 0);
+
+        let (b, _) = core.selection_box().expect("cloned box");
+        let c = [(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5];
+        gesture(&mut core, &[c, [c[0] + 40.0, c[1] + 10.0]]);
+        let legacy_drop = core.frame(W, H, 0);
+        let (legacy_meshes, legacy_bytes) = mesh_bytes(&legacy_drop);
+        assert!(legacy_meshes > 0 && legacy_bytes > 0);
+
+        let acks: Vec<(u64, u64)> = legacy_drop
+            .tiles
+            .iter()
+            .filter_map(|t| t.content_generation.map(|g| (t.id, g)))
+            .collect();
+        core.acknowledge_retained_tiles(&acks);
+        let (b2, _) = core.selection_box().expect("moved box");
+        let c2 = [(b2[0] + b2[2]) * 0.5, (b2[1] + b2[3]) * 0.5];
+        gesture(&mut core, &[c2, [c2[0] + 50.0, c2[1] + 25.0]]);
+        let fast_drop = core.frame(W, H, 0);
+        assert_eq!(mesh_bytes(&fast_drop), (0, 0));
+
+        let saved = core.save_document(&[9; 16]).expect("save");
+        let mut reopened = Canvas::default();
+        reopened.open_document(&saved).expect("reopen");
+        let reopened_frame = reopened.frame(W, H, 0);
+        assert_eq!(reopened_frame.tiles.len(), fast_drop.tiles.len());
+
+        let (b3, _) = core.selection_box().expect("box before resize");
+        core.pointer_down(90, b3[2], b3[3], None, 10_000_000);
+        core.pointer_move(90, b3[2] + 40.0, b3[3] + 40.0, None, 10_010_000);
+        core.pointer_up(90, 10_020_000);
+        let resized = core.frame(W, H, 0);
+        assert!(mesh_bytes(&resized).0 > 0);
+
+        let (b4, _) = core.selection_box().expect("box before rotate");
+        let top = [(b4[0] + b4[2]) * 0.5, b4[1] - 40.0];
+        let acks_rot: Vec<(u64, u64)> = resized
+            .tiles
+            .iter()
+            .filter_map(|t| t.content_generation.map(|g| (t.id, g)))
+            .collect();
+        core.acknowledge_retained_tiles(&acks_rot);
+        core.pointer_down(91, top[0], top[1], None, 10_030_000);
+        core.pointer_move(91, top[0] + 50.0, top[1] + 20.0, None, 10_040_000);
+        core.pointer_up(91, 10_050_000);
+        let rotated = core.frame(W, H, 0);
+        assert!(mesh_bytes(&rotated).0 > 0);
+
+        core.clear_selection();
+        gesture(&mut core, &[[120.0, 100.0], [260.0, 140.0]]);
+        assert!(core.selection_count() > 0 && core.selection_count() < 80);
+        let (bp, _) = core.selection_box().expect("partial box");
+        let cp = [(bp[0] + bp[2]) * 0.5, (bp[1] + bp[3]) * 0.5];
+        gesture(&mut core, &[cp, [cp[0] + 20.0, cp[1] + 10.0]]);
+        let partial_drop = core.frame(W, H, 0);
+        assert!(mesh_bytes(&partial_drop).0 > 0);
+
+        core.set_paper(
+            PaperSpecOut {
+                pattern: PaperPattern::Blank,
+                paper_color: 0xff111111,
+                base_pattern: PaperPattern::Blank,
+                spacing_mm: 8.0,
+                margin_enabled: false,
+                margin_mm: 20.0,
+                line_color: 0xff333333,
+                image_asset_id: None,
+                image_cover_fit: false,
+            },
+            true,
+        );
+        let paper_changed = core.frame(W, H, 0);
+        assert!(mesh_bytes(&paper_changed).0 > 0);
+    }
+}
+
+#[cfg(test)]
 mod snapshot_tests {
     use super::selection_tests::{gesture, lasso, H, W};
     use super::*;
@@ -4623,4 +5247,121 @@ mod snapshot_tests {
         reopened.open_document(&saved).unwrap();
         assert_eq!(*reopened.snapshot().assets[0].bytes, *live);
     }
+}
+
+pub struct VelloRaster {
+    pub pixels: Vec<u8>,
+    pub width: u16,
+    pub height: u16,
+    pub left: f64,
+    pub top: f64,
+    pub gpu: bool,
+}
+
+impl From<canvas_vello::Raster> for VelloRaster {
+    fn from(r: canvas_vello::Raster) -> Self {
+        Self { pixels: r.pixels, width: r.width, height: r.height, left: r.left, top: r.top, gpu: r.gpu }
+    }
+}
+
+pub fn rasterize_ink(points: Vec<f32>, counts: Vec<u32>, color: u32, scale: f64, prefer_gpu: bool) -> Option<VelloRaster> {
+    canvas_vello::rasterize(&points, &counts, color, scale, prefer_gpu).map(VelloRaster::from)
+}
+
+pub fn rasterize_ink_fills(points: Vec<f32>, counts: Vec<u32>, colors: Vec<u32>, fill_counts: Vec<u32>, scale: f64,
+    prefer_gpu: bool) -> Option<VelloRaster> {
+    if colors.len() != fill_counts.len() {
+        return None;
+    }
+    let fills: Vec<_> = colors.iter().zip(&fill_counts)
+        .map(|(&argb, &contours)| canvas_vello::Fill { argb, contours })
+        .collect();
+    canvas_vello::rasterize_fills(&points, &counts, &fills, scale, prefer_gpu).map(VelloRaster::from)
+}
+
+pub fn vello_compose(width: u16, height: u16, words: Vec<u32>, values: Vec<f64>, points: Vec<f32>, counts: Vec<u32>,
+    prefer_gpu: bool) -> Option<VelloRaster> {
+    crate::vello_compose::compose(width, height, &words, &values, &points, &counts, prefer_gpu).map(VelloRaster::from)
+}
+
+pub fn vello_image_put(id: i64, width: u16, height: u16, pixels: Vec<u8>) -> bool {
+    canvas_vello::compose::put_image(id as u64, width, height, pixels)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn vello_image_drop(id: i64) {
+    canvas_vello::compose::drop_image(id as u64);
+}
+
+pub fn vello_trim() {
+    canvas_vello::compose::trim();
+}
+
+pub struct VelloDirectTarget {
+    pub id: i64,
+    pub slots: u32,
+    pub adapter: String,
+    pub device_uuid: Vec<u8>,
+    pub driver_uuid: Vec<u8>,
+    pub entry: i64,
+    pub max_side: u32,
+    pub budget_bytes: u64,
+}
+
+pub struct VelloInkRun {
+    pub color: u32,
+    pub outline_start: u32,
+    pub outline_count: u32,
+    pub outline_point_start: u32,
+}
+
+pub struct VelloInkTile {
+    pub id: u64,
+    pub points: Vec<f32>,
+    pub counts: Vec<u32>,
+    pub runs: Vec<VelloInkRun>,
+}
+
+pub struct VelloPlacement {
+    pub tile: u64,
+    pub scale: f64,
+    pub angle: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VelloDirectStatus {
+    Ready,
+    Busy,
+    Lost,
+    Gone,
+    Stale,
+    Invalid,
+}
+
+pub struct VelloDirectFrame {
+    pub status: VelloDirectStatus,
+    pub slot: u32,
+    pub generation: i64,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn vello_direct_open() -> Result<VelloDirectTarget, String> {
+    crate::vello_direct::open()
+}
+
+pub fn vello_direct_close(target: i64) {
+    crate::vello_direct::close(target);
+}
+
+pub fn vello_direct_render(target: i64, generation: i64, width: u32, height: u32, changed: Vec<VelloInkTile>,
+    keep: Vec<u64>, placements: Vec<VelloPlacement>) -> VelloDirectFrame {
+    crate::vello_direct::render(target, generation, width, height, changed, keep, placements)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn vello_direct_discard(target: i64, slot: u32, generation: i64) -> VelloDirectStatus {
+    crate::vello_direct::discard(target, slot, generation)
 }

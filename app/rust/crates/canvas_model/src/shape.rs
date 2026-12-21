@@ -44,6 +44,55 @@ impl Mesh {
         }
     }
 
+    pub fn append_transformed(&mut self, src: &Mesh, linear: [f64; 4], translate: [f64; 2], flip_winding: bool) {
+        let base_vertex = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
+        let [m00, m01, m10, m11] = linear;
+        let [tx, ty] = translate;
+        self.vertices.reserve(src.vertices.len());
+        for pair in src.vertices.as_chunks::<2>().0 {
+            let x = f64::from(pair[0]);
+            let y = f64::from(pair[1]);
+            self.vertices.push((m00 * x + m01 * y + tx) as f32);
+            self.vertices.push((m10 * x + m11 * y + ty) as f32);
+        }
+        self.indices.reserve(src.indices.len());
+        if flip_winding {
+            for tri in src.indices.as_chunks::<3>().0 {
+                self.indices.push(base_vertex + tri[0]);
+                self.indices.push(base_vertex + tri[2]);
+                self.indices.push(base_vertex + tri[1]);
+            }
+        } else {
+            for &idx in &src.indices {
+                self.indices.push(base_vertex + idx);
+            }
+        }
+        self.outline_points.reserve(src.outline_points.len());
+        self.outline_counts.reserve(src.outline_counts.len());
+        let mut cursor = 0usize;
+        for &count in &src.outline_counts {
+            let n = count as usize;
+            self.outline_counts.push(count);
+            let slice = &src.outline_points[cursor..cursor + n * 2];
+            if flip_winding {
+                for pair in slice.as_chunks::<2>().0.iter().rev() {
+                    let x = f64::from(pair[0]);
+                    let y = f64::from(pair[1]);
+                    self.outline_points.push((m00 * x + m01 * y + tx) as f32);
+                    self.outline_points.push((m10 * x + m11 * y + ty) as f32);
+                }
+            } else {
+                for pair in slice.as_chunks::<2>().0 {
+                    let x = f64::from(pair[0]);
+                    let y = f64::from(pair[1]);
+                    self.outline_points.push((m00 * x + m01 * y + tx) as f32);
+                    self.outline_points.push((m10 * x + m11 * y + ty) as f32);
+                }
+            }
+            cursor += n * 2;
+        }
+    }
+
     fn vertex(&mut self, x: f32, y: f32) -> u32 {
         let index = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
         self.vertices.extend_from_slice(&[x, y]);
@@ -420,6 +469,13 @@ fn curved(points: &[Point]) -> Vec<Point> {
 
 pub fn curve_bounds(points: &[Point], offset: [f32; 2]) -> [f32; 4] {
     let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    if points.len() <= 2 {
+        let same_place = matches!(points, [a, b] if a.x == b.x && a.y == b.y);
+        for &p in &points[usize::from(same_place)..] {
+            union_point_bounds(&mut bounds, p, offset);
+        }
+        return bounds;
+    }
     for p in curved(points) {
         union_point_bounds(&mut bounds, p, offset);
     }
@@ -479,4 +535,40 @@ pub(crate) fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {
         union_point_bounds(&mut bounds, p, [0.0, 0.0]);
     }
     bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn through_curve(points: &[Point], offset: [f32; 2]) -> [f32; 4] {
+        let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for p in curved(points) {
+            union_point_bounds(&mut bounds, p, offset);
+        }
+        bounds
+    }
+
+    #[test]
+    fn short_strokes_have_the_bounds_their_curve_gives() {
+        let p = |x: f32, y: f32, width: f32| Point { x, y, width };
+        let cases: Vec<Vec<Point>> = vec![
+            vec![],
+            vec![p(1.5, -2.0, 3.0)],
+            vec![p(f32::NAN, 2.0, 1.0)],
+            vec![p(0.0, 0.0, 1.0), p(4.0, 3.0, 2.0)],
+            vec![p(5.0, 5.0, 8.0), p(5.0, 5.0, 2.0)],
+            vec![p(5.0, 5.0, 2.0), p(5.0, 5.0, 8.0)],
+            vec![p(0.0, 1.0, 6.0), p(-0.0, 1.0, 1.0)],
+            vec![p(f32::NAN, 1.0, 6.0), p(f32::NAN, 1.0, 1.0)],
+            vec![p(1.0e7, -1.0e7, 0.5), p(1.0e7, -1.0e7, 0.25)],
+            vec![p(3.0, 3.0, f32::INFINITY), p(3.0, 4.0, 1.0)],
+        ];
+        for points in &cases {
+            for offset in [[0.0, 0.0], [-7.25, 1.0e6]] {
+                assert_eq!(curve_bounds(points, offset).map(f32::to_bits), through_curve(points, offset).map(f32::to_bits),
+                    "{points:?} at {offset:?}");
+            }
+        }
+    }
 }

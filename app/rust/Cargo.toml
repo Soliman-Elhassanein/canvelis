@@ -17,6 +17,7 @@ canvas_export = { path = "crates/canvas_export" }
 canvas_mesh = { path = "crates/canvas_mesh" }
 canvas_model = { path = "crates/canvas_model" }
 canvas_render = { path = "crates/canvas_render" }
+canvas_vello = { path = "crates/canvas_vello" }
 flutter_rust_bridge = "=2.13.0"
 minisign-verify = "=0.3.0"
 num-bigint = "0.4"

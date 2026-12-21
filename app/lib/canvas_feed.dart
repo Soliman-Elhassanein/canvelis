@@ -57,10 +57,13 @@ class CanvasFeed {
 
   /// The last frame as the presenter recorded it, and its size.
   ui.Picture? recording;
+
+  ui.Picture? recordingAbove;
   FrameOut? lastFrame;
   Size? viewport;
   double pixelRatio = 1;
   bool _onDevicePixel = false;
+  bool get onDevicePixel => _onDevicePixel;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
   final _coreWatch = Stopwatch();
@@ -231,6 +234,13 @@ class CanvasFeed {
     final recorder = ui.PictureRecorder();
     presenter.paint(ui.Canvas(recorder), frame, pixelRatio: _onDevicePixel ? pixelRatio : null);
     recording = recorder.endRecording();
+    recordingAbove?.dispose();
+    recordingAbove = null;
+    if (presenter case final LayeredPresenter layered when layered.leftAbove) {
+      final above = ui.PictureRecorder();
+      layered.paintAbove(ui.Canvas(above));
+      recordingAbove = above.endRecording();
+    }
     lastFrame = frame;
     _drawWatch.stop();
   }
@@ -249,11 +259,14 @@ class CanvasFeed {
         samples.any((s) => s.device == InputDevice.touch && gestures[s.id] == 'zoom')) {
       firstStrokePointer = null;
     }
+    final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
     records.frame(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
       vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures,
       inputUs: taken.inputUs, coreUs: _coreWatch.elapsedMicroseconds,
-      drawUs: _drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
+      drawUs: _drawWatch.elapsedMicroseconds,
+      memoryBytes: records.recordFrameMemory ? residentBytes() : null,
       firstUse: firstStroke ? 'first_stroke' : null,
+      inkPath: inkPath,
       activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
   }
 
@@ -261,6 +274,7 @@ class CanvasFeed {
     _quietTimer?.cancel();
     quiet.dispose();
     recording?.dispose();
+    recordingAbove?.dispose();
   }
 }
 

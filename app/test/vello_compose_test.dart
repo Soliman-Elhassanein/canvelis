@@ -1,0 +1,685 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/render/embed_images.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/settings.dart' show HighlighterOverlap;
+import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/src/rust/scene.dart';
+import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'render_contract_test.dart' show f32, square, styled;
+
+final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
+
+Future<ui.Image> _image(int width, int height, void Function(ui.Canvas) draw) async {
+  final recorder = ui.PictureRecorder();
+  draw(ui.Canvas(recorder));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, height);
+  picture.dispose();
+  return image;
+}
+
+Future<Uint8List> _png(int width, int height, void Function(ui.Canvas) draw) async {
+  final image = await _image(width, height, draw);
+  final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+  image.dispose();
+  return png.buffer.asUint8List();
+}
+
+class _Job {
+  _Job(this.scene);
+
+  final VelloScene scene;
+  final done = Completer<Composed?>();
+}
+
+class _FakeCompositor implements VelloCompositor {
+  final jobs = <_Job>[];
+  final put_ = <int>[];
+  final dropped = <int>[];
+
+  Completer<bool>? putGate;
+
+  @override
+  Future<bool> put(int id, ui.Image image) async {
+    put_.add(id);
+    return putGate?.future ?? true;
+  }
+
+  @override
+  void drop(int id) => dropped.add(id);
+
+  int trims = 0;
+
+  @override
+  Future<void> trim() async => trims++;
+
+  @override
+  Future<Composed?> compose(VelloScene scene) {
+    final job = _Job(scene);
+    jobs.add(job);
+    return job.done.future;
+  }
+
+  Future<void> finish(int i, {bool fail = false}) async {
+    final scene = jobs[i].scene;
+    jobs[i].done.complete(fail ? null : (image: await _image(scene.width, scene.height, (_) {}), gpu: false));
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+VelloScene _record(void Function(VelloCanvas) paint, {double ratio = 1, int Function(ui.Image)? idOf}) {
+  final canvas = VelloCanvas(const ui.Size(10, 10), ratio, idOf ?? (_) => 7);
+  paint(canvas);
+  return canvas.finish()!;
+}
+
+PaperSpecOut _paper(PaperPattern pattern, {int color = 0xFFFFFFFF, PaperPattern base = PaperPattern.grid,
+        bool margin = false, int? image, bool cover = true}) =>
+    PaperSpecOut(pattern: pattern, paperColor: color, basePattern: base, spacingMm: 6, marginEnabled: margin,
+        marginMm: 20, lineColor: 0xFF3D7BD9, imageAssetId: image, imageCoverFit: cover);
+
+VisibleTile _tile(BigInt id, Mesh? mesh, int color, {bool highlighter = false, double x = 0, double y = 0,
+        double scale = 1}) =>
+    VisibleTile(id: id, transform: Transform(scale: scale, translateX: x, translateY: y), changedMesh: mesh,
+        changedStyles: mesh == null ? null : [styled(mesh, color, highlighter: highlighter)], bounds: Float32List(4));
+
+EmbedFrame _embed(int id, int asset, List<double> ltwh, {bool damaged = false}) =>
+    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), damaged: damaged, selected: false);
+
+FrameOut _infinite(PaperSpecOut paper, List<VisibleTile> tiles, List<EmbedFrame> images,
+        {InfinitePatternFrame? pattern}) =>
+    FrameOut(floatingEmbeds: const [], pinnedEmbeds: images, tiles: tiles, activeMesh: _none,
+        spaceKind: SpaceKind.infinite, infinitePaper: paper, infinitePattern: pattern ?? _pattern, pages: const [],
+        activePageIndex: 0, pageCount: 0);
+
+final _none = Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0),
+    outlineCounts: Uint32List(0));
+const _pattern = InfinitePatternFrame(coarseSpacingPx: 32, fineSpacingPx: 8, fineAlpha: 0.5, phaseXPx: 3.5,
+    phaseYPx: 5.25);
+
+PageFrameOut _page(int id, List<double> ltrb, PaperSpecOut paper, List<VisibleTile> tiles,
+        {List<EmbedFrame> images = const [], bool overflow = false}) =>
+    PageFrameOut(pinnedEmbeds: images, pageId: BigInt.from(id), pageNumber: id, rectScreen: f32(ltrb), paper: paper,
+        tiles: tiles, activeMesh: _none, hasOverflow: overflow);
+
+FrameOut _paged(List<PageFrameOut> pages) => FrameOut(floatingEmbeds: const [], pinnedEmbeds: const [],
+    tiles: const [], activeMesh: _none, spaceKind: SpaceKind.pages, pages: pages, activePageIndex: 0,
+    pageCount: pages.length);
+
+typedef _Diff = ({int far, int pixels, int worst});
+
+Future<_Diff> _compare(ui.Image a, ui.Image b, {int tolerance = 24}) async {
+  expect((a.width, a.height), (b.width, b.height));
+  final x = (await a.toByteData())!, y = (await b.toByteData())!;
+  var far = 0, worst = 0;
+  for (var i = 0; i < x.lengthInBytes; i += 4) {
+    var most = 0;
+    for (var c = 0; c < 4; c++) {
+      final d = (x.getUint8(i + c) - y.getUint8(i + c)).abs();
+      if (d > most) most = d;
+    }
+    if (most > worst) worst = most;
+    if (most > tolerance) far++;
+  }
+  return (far: far, pixels: x.lengthInBytes ~/ 4, worst: worst);
+}
+
+class _Rig {
+  _Rig({required bool gpu, EmbedImages? embeds}) {
+    vello = VelloTiles(() {}, preferGpu: gpu);
+    composer = VelloComposer(() {}, preferGpu: gpu);
+    presenter = TilePictures(vello: vello, composer: composer, embeds: embeds);
+  }
+
+  late final VelloTiles vello;
+  late final VelloComposer composer;
+  late final TilePictures presenter;
+
+  Future<ui.Image> paint(FrameOut frame, ui.Size size, double ratio, {double? pixelRatio}) =>
+      _image((size.width * ratio).ceil(), (size.height * ratio).ceil(), (canvas) {
+        presenter.paint(canvas..scale(ratio), frame, selectionChrome: false, pixelRatio: pixelRatio);
+      });
+
+  Future<ui.Image> composed(FrameOut frame, ui.Size size, double ratio) async {
+    for (var i = 0; i < 400; i++) {
+      final before = composer.composedFrames;
+      final image = await paint(frame, size, ratio, pixelRatio: ratio);
+      if (composer.composedFrames > before) return image;
+      image.dispose();
+      expect(composer.refusal, isNull, reason: 'Vello refused the view');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    fail('Vello never composed the view');
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late int photo, wide;
+  setUpAll(() async {
+    await RustLib.init();
+    newCanvas();
+    final quarters = await _png(8, 8, (c) {
+      c.drawRect(const ui.Rect.fromLTWH(0, 0, 4, 4), ui.Paint()..color = const ui.Color(0xFFE53935));
+      c.drawRect(const ui.Rect.fromLTWH(4, 0, 4, 4), ui.Paint()..color = const ui.Color(0xFF1E88E5));
+      c.drawRect(const ui.Rect.fromLTWH(0, 4, 4, 4), ui.Paint()..color = const ui.Color(0xFF43A047));
+      c.drawRect(const ui.Rect.fromLTWH(4, 4, 4, 4), ui.Paint()..color = const ui.Color(0x80FDD835));
+    });
+    photo = registerImageAsset(bytes: quarters, widthPx: 8, heightPx: 8, mimeIsJpeg: false);
+    final band = await _png(16, 4, (c) {
+      c.drawRect(const ui.Rect.fromLTWH(0, 0, 8, 4), ui.Paint()..color = const ui.Color(0xFF6D4C41));
+      c.drawRect(const ui.Rect.fromLTWH(8, 0, 8, 4), ui.Paint()..color = const ui.Color(0xFF00ACC1));
+    });
+    wide = registerImageAsset(bytes: band, widthPx: 16, heightPx: 4, mimeIsJpeg: false);
+  });
+
+  group('VelloCanvas', () {
+    test('records fills, strokes, lines, dots, clips, layers and images in device pixels', () async {
+      final image = await _image(4, 2, (_) {});
+      final scene = _record(ratio: 2, (c) {
+        c.drawRect(const ui.Rect.fromLTRB(1, 1, 3, 3), ui.Paint()..color = const ui.Color(0xFF102030));
+        c.save();
+        c.translate(1, 0);
+        c.clipRect(const ui.Rect.fromLTRB(0, 0, 4, 4));
+        c.saveLayer(null, ui.Paint()..color = const ui.Color(0x80FFFFFF));
+        c.drawRect(const ui.Rect.fromLTRB(0, 0, 4, 4), ui.Paint()
+          ..color = const ui.Color(0xFF000000)
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1);
+        c.restore();
+        c.saveLayer(const ui.Rect.fromLTRB(0, 0, 2, 2), ui.Paint()..blendMode = ui.BlendMode.multiply);
+        c.drawLine(ui.Offset.zero, const ui.Offset(4, 0), ui.Paint()..strokeWidth = 2);
+        c.restore();
+        c.restore();
+        c.drawPoints(ui.PointMode.points, const [ui.Offset(5, 5)], ui.Paint()
+          ..strokeWidth = 2
+          ..strokeCap = ui.StrokeCap.round);
+        c.drawImageRect(image, const ui.Rect.fromLTRB(0, 0, 4, 2), const ui.Rect.fromLTRB(2, 2, 6, 3), ui.Paint());
+      });
+      image.dispose();
+      expect(scene.words, [
+        0, 0xFF102030, 1,
+        2, 3, 0, 0xFF000000, 2, 6,
+        2, 5, 0, 0xFF000000, 1, 6, 6, 6,
+        0, 0xFF000000, 1,
+        1, 7, 0,
+      ]);
+      expect(scene.values.sublist(0, 6), [2, 0, 0, 2, 0, 0], reason: 'the fill maps logical to device pixels');
+      expect(scene.values.sublist(6, 10), [2, 0, 10, 8], reason: 'the clip is in device pixels');
+      expect(scene.values[10], closeTo(0.5, 0.01), reason: 'group opacity from the layer paint');
+      expect(scene.values.sublist(11, 17), [2, 0, 0, 2, 2, 0]);
+      expect(scene.values.sublist(17, 21), [2, 0, 6, 4], reason: 'the layer bounds clip it');
+      expect(scene.values.sublist(scene.values.length - 10),
+          [0, 0, 4, 2, 2, 0, 0, 1, 4, 4], reason: 'image source and its map onto the destination');
+      expect(scene.counts.sublist(0, 3), [4, 4, 4], reason: 'a stroked rectangle is a ring of two contours');
+      expect(scene.counts[4], greaterThanOrEqualTo(8), reason: 'a round dot is a polygon');
+      expect(scene.images.keys, [7]);
+    });
+
+    test('refuses what Vello cannot match', () async {
+      final image = await _image(2, 2, (_) {});
+      final paragraph = (ui.ParagraphBuilder(ui.ParagraphStyle())..addText('x')).build()
+        ..layout(const ui.ParagraphConstraints(width: 20));
+      for (final (name, paint) in <(String, void Function(VelloCanvas))>[
+        ('path', (c) => c.drawPath(ui.Path()..addOval(const ui.Rect.fromLTWH(0, 0, 4, 4)), ui.Paint())),
+        ('text', (c) => c.drawParagraph(paragraph, ui.Offset.zero)),
+        ('rounded rectangle', (c) => c.drawRRect(ui.RRect.fromLTRBR(0, 0, 4, 4, const ui.Radius.circular(1)), ui.Paint())),
+        ('translucent image', (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()..color = const ui.Color(0x80000000))),
+        ('turned clip', (c) => c..rotate(0.3)..clipRect(const ui.Rect.fromLTWH(0, 0, 4, 4))),
+        ('blend', (c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 4, 4), ui.Paint()..blendMode = ui.BlendMode.screen)),
+        ('hairline', (c) => c.drawLine(ui.Offset.zero, const ui.Offset(4, 4), ui.Paint())),
+        ('picture', (c) {
+          final recorder = ui.PictureRecorder();
+          ui.Canvas(recorder);
+          c.drawPicture(recorder.endRecording());
+        }),
+      ]) {
+        final canvas = VelloCanvas(const ui.Size(4, 4), 1, (_) => 1);
+        paint(canvas);
+        expect(canvas.refused, isNotNull, reason: name);
+        expect(canvas.finish(), isNull, reason: name);
+      }
+      image.dispose();
+      paragraph.dispose();
+    });
+
+    test('ink keeps its layers, colors and contours', () {
+      final mesh = square(0, 0, 4, 4, copies: 2);
+      final runs = [
+        StyleRun(color: 0xFF112233, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: 0,
+            outlineCount: 1, outlinePointStart: 0, bounds: f32([0, 0, 4, 4])),
+        StyleRun(color: 0xFFFFEE00, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: 1,
+            outlineCount: 1, outlinePointStart: 8, bounds: f32([0, 0, 4, 4])),
+      ];
+      for (final (overlap, group) in [(HighlighterOverlap.blend, 4), (HighlighterOverlap.darken, 5)]) {
+        final ink = VelloInk.of(mesh, runs, overlap: overlap)!;
+        final scene = _record((c) => c
+          ..translate(2, 3)
+          ..drawInk(ink));
+        expect(scene.words, [0, 0xFF112233, 1, group, 0, ink.colors[1], 1, 6]);
+        expect(scene.points, mesh.outlinePoints);
+        expect(scene.values.sublist(0, 6), [1, 0, 0, 1, 2, 3]);
+      }
+    });
+  });
+
+  group('VelloComposer', () {
+    test('shows only the exact view once it renders, and drops views the screen left', () async {
+      final fake = _FakeCompositor();
+      var ready = 0;
+      final composer = VelloComposer(() => ready++, compositor: fake);
+      VelloScene view(double x) => _record((c) => c.drawRect(ui.Rect.fromLTWH(x, 0, 2, 2), ui.Paint()));
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      expect(composer.show(canvas, view(0), 1), isFalse);
+      expect(composer.show(canvas, view(0), 1), isFalse, reason: 'still rendering');
+      expect(composer.show(canvas, view(1), 1), isFalse, reason: 'the view moved');
+      expect(fake.jobs, hasLength(1), reason: 'one view renders at a time');
+      await fake.finish(0);
+      expect(composer.stale, 1);
+      expect(ready, 0);
+      expect(composer.show(canvas, view(0), 1), isFalse, reason: 'a late view of an old place is never shown');
+      expect(fake.jobs, hasLength(2));
+      expect(fake.jobs[1].scene.same(view(1)), isTrue, reason: 'the latest view renders next');
+      await fake.finish(1);
+      expect(composer.show(canvas, view(0), 1), isFalse);
+      await fake.finish(2);
+      expect(ready, 1);
+      expect(composer.show(canvas, view(0), 1), isTrue);
+      expect(composer.show(canvas, view(1), 1), isFalse);
+      expect((composer.composedFrames, composer.gpuFrames), (1, 0));
+      composer.dispose();
+    });
+
+    test('a refused view falls back without asking again until it changes', () async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final scene = _record((c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint()));
+      composer.show(canvas, scene, 1);
+      await fake.finish(0, fail: true);
+      for (var i = 0; i < 3; i++) {
+        expect(composer.show(canvas, scene, 1), isFalse);
+      }
+      expect(fake.jobs, hasLength(1));
+      composer.show(canvas, _record((c) => c.drawRect(const ui.Rect.fromLTWH(1, 0, 2, 2), ui.Paint())), 1);
+      expect(fake.jobs, hasLength(2));
+      composer.dispose();
+    });
+
+    test('sends each image once, forgets unused ones and all on dispose', () async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake, keepFor: 2);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
+      VelloScene view(List<ui.Image> images, double x) => _record(idOf: composer.idOf, (c) {
+        for (final image in images) {
+          c.drawImage(image, ui.Offset(x, 0), ui.Paint());
+        }
+      });
+      final idA = composer.idOf(a), idB = composer.idOf(b);
+      var job = 0;
+      Future<void> render(VelloScene scene) async {
+        composer.show(canvas, scene, 1);
+        await Future<void>.delayed(Duration.zero);
+        await fake.finish(job++);
+      }
+      await render(view([a, b], 0));
+      await render(view([a], 1));
+      expect(fake.put_, [idA, idB], reason: 'an image held stays held');
+      await render(view([a], 2));
+      await render(view([a], 3));
+      expect(fake.dropped, [idB], reason: 'unused for more than two views');
+      expect(composer.heldImages, 1);
+      composer.dispose();
+      expect(fake.dropped, [idB, idA]);
+      a.dispose();
+      b.dispose();
+    });
+    test('disposed while an image uploads, it drops that image once and composes nothing', () async {
+      final fake = _FakeCompositor()..putGate = Completer<bool>();
+      var ready = 0;
+      final composer = VelloComposer(() => ready++, compositor: fake);
+      final image = await _image(2, 2, (_) {});
+      final scene = _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
+      composer.show(ui.Canvas(ui.PictureRecorder()), scene, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.put_, [composer.idOf(image)]);
+      composer.dispose();
+      fake.putGate!.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.dropped, [composer.idOf(image)], reason: 'the uploaded image is dropped exactly once');
+      expect(composer.heldImages, 0);
+      expect(fake.jobs, isEmpty, reason: 'nothing composes after dispose');
+      expect(ready, 0);
+      composer.dispose();
+      expect(fake.dropped, hasLength(1));
+      image.dispose();
+    });
+
+    test('an image disposed before its view renders fails that view quietly, sending nothing', () async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final first = await _image(2, 2, (_) {}), gone = await _image(2, 2, (_) {});
+      VelloScene of(ui.Image image) => _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
+      composer.show(canvas, of(first), 1);
+      await Future<void>.delayed(Duration.zero);
+      final later = of(gone);
+      composer.show(canvas, later, 1);
+      gone.dispose();
+      await fake.finish(0);
+      expect(fake.put_, [composer.idOf(first)], reason: 'the disposed image is never read');
+      expect(fake.jobs, hasLength(1));
+      expect(composer.pending, isFalse);
+      expect(composer.show(canvas, later, 1), isFalse);
+      expect(fake.jobs, hasLength(1), reason: 'the failed view is not tried again');
+      composer.dispose();
+      first.dispose();
+    });
+
+    VelloScene at(double x) => _record((c) => c.drawRect(ui.Rect.fromLTWH(x, 0, 2, 2), ui.Paint()));
+
+    Future<(VelloComposer, _FakeCompositor)> showingAWhileBRenders() async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      composer.show(canvas, at(0), 1);
+      await fake.finish(0);
+      expect(composer.show(canvas, at(0), 1), isTrue);
+      expect(composer.show(canvas, at(1), 1), isFalse);
+      expect(fake.jobs, hasLength(2));
+      return (composer, fake);
+    }
+
+    test('back on the view it shows, a late view of the place it left never replaces it', () async {
+      final (composer, fake) = await showingAWhileBRenders();
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      expect(composer.show(canvas, at(0), 1), isTrue);
+      await fake.finish(1);
+      expect(composer.stale, 1);
+      expect(composer.show(canvas, at(0), 1), isTrue, reason: 'the shown view stays');
+      expect(fake.jobs, hasLength(2), reason: 'nothing renders again');
+      composer.dispose();
+    });
+
+    test('after a refused paint, a late view never replaces the one shown', () async {
+      final (composer, fake) = await showingAWhileBRenders();
+      composer.refused('text');
+      await fake.finish(1);
+      expect(composer.stale, 1);
+      expect(composer.show(ui.Canvas(ui.PictureRecorder()), at(0), 1), isTrue);
+      expect(fake.jobs, hasLength(2));
+      composer.dispose();
+    });
+
+    test('a view its slot left while its images upload stops before composing and keeps what it sent', () async {
+      final fake = _FakeCompositor()..putGate = Completer<bool>();
+      final composer = VelloComposer(() {}, compositor: fake);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
+      final both = _record(idOf: composer.idOf, (c) {
+        c.drawImage(a, ui.Offset.zero, ui.Paint());
+        c.drawImage(b, const ui.Offset(4, 0), ui.Paint());
+      });
+      composer.show(canvas, both, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.put_, [composer.idOf(a)]);
+      final onlyA = _record(idOf: composer.idOf, (c) => c.drawImage(a, const ui.Offset(1, 0), ui.Paint()));
+      composer.show(canvas, onlyA, 1);
+      fake.putGate!.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(composer.cancelled, 1);
+      expect(fake.put_, [composer.idOf(a)], reason: 'the image only the left view needed is never sent');
+      expect(fake.jobs.single.scene.same(onlyA), isTrue, reason: 'the latest view renders, reusing the sent image');
+      await fake.finish(0);
+      expect(composer.show(canvas, onlyA, 1), isTrue);
+      expect(composer.show(canvas, both, 1), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.put_, [composer.idOf(a), composer.idOf(b)], reason: 'the cancelled view is not taken for failed');
+      expect(fake.jobs, hasLength(2));
+      composer.dispose();
+      a.dispose();
+      b.dispose();
+    });
+
+    test('floating slots share one image budget: held pixels never pass it and every view still renders',
+        () async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake, imageBudget: 2 * 4 * 4 * 4);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final images = [for (var i = 0; i < 6; i++) await _image(4, 4, (_) {})];
+      VelloScene pair(int i) => _record(idOf: composer.idOf, (c) {
+        c.drawImage(images[2 * i], ui.Offset.zero, ui.Paint());
+        c.drawImage(images[2 * i + 1], const ui.Offset(4, 0), ui.Paint());
+      });
+      final slots = [VelloComposer.screen, 'window 1', 'window 2'];
+      var job = 0;
+      for (var round = 0; round < 3; round++) {
+        for (final (i, slot) in slots.indexed) {
+          if (composer.show(canvas, pair(i), 1, slot: slot)) continue;
+          await Future<void>.delayed(Duration.zero);
+          expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget));
+          await fake.finish(job++);
+          expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget), reason: 'round $round slot $slot');
+          expect(composer.show(canvas, pair(i), 1, slot: slot), isTrue, reason: 'round $round slot $slot');
+        }
+      }
+      expect(fake.dropped, isNotEmpty, reason: 'images made room for other slots');
+      final tooMany = _record(idOf: composer.idOf, (c) {
+        for (final (i, image) in images.take(3).indexed) {
+          c.drawImage(image, ui.Offset(i * 4.0, 0), ui.Paint());
+        }
+      });
+      final sent = fake.put_.length;
+      expect(composer.show(canvas, tooMany, 1, slot: 'window 3'), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.put_, hasLength(sent), reason: 'a view over the budget alone is left to Flutter, sending nothing');
+      expect(fake.jobs, hasLength(job));
+      expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget));
+      composer.dispose();
+      expect(composer.heldBytes, 0);
+      for (final image in images) {
+        image.dispose();
+      }
+    });
+
+    test('while a stroke is drawn only the canvas renders, and windows catch up after', () async {
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(() {}, compositor: fake)..writing = true;
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      composer.show(canvas, at(0), 1, slot: 'window');
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.jobs, isEmpty, reason: 'windows wait while writing');
+      composer.show(canvas, at(1), 1);
+      expect(fake.jobs.single.scene.same(at(1)), isTrue, reason: 'the canvas renders');
+      await fake.finish(0);
+      expect(fake.jobs, hasLength(1));
+      composer.writing = false;
+      expect(fake.jobs.last.scene.same(at(0)), isTrue, reason: 'the window renders once writing ends');
+      await fake.finish(1);
+      expect(composer.show(canvas, at(0), 1, slot: 'window'), isTrue);
+      composer.dispose();
+    });
+
+    test('memory pressure frees windows and images the canvas does not need, then views render again', () async {
+      final fake = _FakeCompositor();
+      var ready = 0;
+      final composer = VelloComposer(() => ready++, compositor: fake);
+      final canvas = ui.Canvas(ui.PictureRecorder());
+      final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
+      VelloScene of(ui.Image image) => _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
+      composer.show(canvas, of(a), 1);
+      await Future<void>.delayed(Duration.zero);
+      await fake.finish(0);
+      composer.show(canvas, of(b), 1, slot: 'window');
+      await Future<void>.delayed(Duration.zero);
+      await fake.finish(1);
+      expect(composer.show(canvas, of(b), 1, slot: 'window'), isTrue);
+      final before = ready;
+      composer.relieve();
+      expect((composer.heldImages, fake.trims), (1, 1));
+      expect(fake.dropped, [composer.idOf(b)]);
+      expect(ready, before + 1, reason: 'the screen repaints');
+      expect(composer.show(canvas, of(a), 1), isTrue, reason: 'the canvas keeps its view');
+      expect(composer.show(canvas, of(b), 1, slot: 'window'), isFalse, reason: 'the window draws with Flutter');
+      await Future<void>.delayed(Duration.zero);
+      await fake.finish(2);
+      expect(composer.show(canvas, of(b), 1, slot: 'window'), isTrue, reason: 'and renders again');
+      composer.dispose();
+      a.dispose();
+      b.dispose();
+    });
+  });
+
+  for (final gpu in [false, true]) {
+    group(gpu ? 'Vello GPU view' : 'Vello CPU view', () {
+      late _Rig rig;
+      setUp(() => rig = _Rig(gpu: gpu));
+      tearDown(() => rig.presenter.dispose());
+
+      Future<void> parity(FrameOut frame, String name, {List<int> assets = const [], double ratio = 2,
+          ui.Size size = const ui.Size(160, 120), Map<int, ui.Image> paper = const {}, int allowed = 0}) async {
+        rig.presenter
+          ..viewport = size
+          ..pixelRatio = ratio
+          ..assets = paper;
+        rig.presenter.update(frame);
+        for (final asset in assets) {
+          while (rig.presenter.embeds.lookup(asset, 64, ratio) == null) {
+            await Future<void>.delayed(const Duration(milliseconds: 2));
+          }
+        }
+        final shown = await rig.composed(frame, size, ratio);
+        final vectors = await rig.paint(frame, size, ratio);
+        final diff = await _compare(shown, vectors);
+        shown.dispose();
+        vectors.dispose();
+        if (_requireGpu && gpu) expect(rig.composer.gpuFrames, greaterThan(0), reason: '$name: the GPU drew it');
+        if (!gpu) expect(rig.composer.gpuFrames, 0, reason: '$name: the CPU drew it');
+        expect(diff.far, lessThanOrEqualTo(allowed + diff.pixels ~/ 500),
+            reason: '$name: ${diff.far} of ${diff.pixels} pixels differ by more than 24, at most ${diff.worst}');
+      }
+
+      final ink = square(20, 20, 60, 44);
+      final bar = square(10, 30, 120, 40);
+      List<VisibleTile> inkTiles(int base) => [
+        _tile(BigInt.from(base), ink, 0xFF263238),
+        _tile(BigInt.from(base + 1), bar, 0xFFFFEB3B, highlighter: true),
+        _tile(BigInt.from(base + 2), square(0, 0, 10, 10), 0xFFC62828, x: 70, y: 70, scale: 2),
+      ];
+
+      test('paper rulings, images and ink on the infinite canvas', () async {
+        for (final (i, pattern) in [
+          PaperPattern.blank, PaperPattern.lined, PaperPattern.grid, PaperPattern.dotted, PaperPattern.music,
+          PaperPattern.customPattern,
+        ].indexed) {
+          await parity(
+            _infinite(_paper(pattern, base: PaperPattern.dotted), inkTiles(i * 10 + 1),
+                [_embed(1, photo, [30, 10, 40, 40]), _embed(2, wide, [50, 30, 64, 16])]),
+            'infinite $pattern', assets: [photo, wide]);
+        }
+        await parity(_infinite(_paper(PaperPattern.grid, color: 0xFF20242C), inkTiles(100), [_embed(1, photo, [4, 4, 20, 20])]),
+            'dark grid', assets: [photo]);
+      });
+
+      test('page sheets with rulings, images, clipped ink, overflow and borders', () async {
+        final sheet = _png(24, 32, (c) {
+          c.drawRect(const ui.Rect.fromLTWH(0, 0, 24, 32), ui.Paint()..color = const ui.Color(0xFFFFF3E0));
+          c.drawRect(const ui.Rect.fromLTWH(4, 4, 16, 8), ui.Paint()..color = const ui.Color(0xFF8E24AA));
+        });
+        final codec = await ui.instantiateImageCodec(await sheet);
+        final background = (await codec.getNextFrame()).image;
+        codec.dispose();
+        var n = 200;
+        for (final (name, paper) in [
+          ('blank', _paper(PaperPattern.blank)),
+          ('lined', _paper(PaperPattern.lined)),
+          ('grid', _paper(PaperPattern.grid)),
+          ('dotted', _paper(PaperPattern.dotted)),
+          ('cornell', _paper(PaperPattern.cornell)),
+          ('music', _paper(PaperPattern.music)),
+          ('custom with margin', _paper(PaperPattern.customPattern, base: PaperPattern.lined, margin: true)),
+          ('dark dotted', _paper(PaperPattern.dotted, color: 0xFF1E2128)),
+          ('image cover', _paper(PaperPattern.customImage, image: 1)),
+          ('image contain', _paper(PaperPattern.customImage, image: 1, cover: false)),
+        ]) {
+          BigInt id(int tile) => BigInt.from(n++) << 32 | BigInt.from(tile);
+          await parity(_paged([
+            _page(1, [8.5, 6.25, 78, 110], paper, [
+              _tile(id(1), ink, 0xFF263238, x: 10),
+              _tile(id(2), bar, 0xFF80DEEA, highlighter: true),
+            ], images: [_embed(1, photo, [50, 60, 40, 40])], overflow: true),
+            _page(2, [84, 6, 154, 110], paper, [_tile(id(3), square(-20, 50, 100, 70), 0xFF2E7D32, x: 84)],
+                images: [_embed(2, wide, [70, 20, 64, 16])]),
+          ]), 'page $name', assets: [photo, wide], paper: {1: background});
+        }
+        background.dispose();
+      });
+
+      test('ratios, zoomed ink and highlighter overlap modes', () async {
+        for (final ratio in [1.0, 1.5, 3.0]) {
+          await parity(_infinite(_paper(PaperPattern.grid), inkTiles(300 + (ratio * 10).round()),
+              [_embed(1, photo, [33.3, 12.7, 41.1, 39.9])]), 'ratio $ratio', assets: [photo], ratio: ratio);
+        }
+        rig.presenter.overlap = HighlighterOverlap.darken;
+        await parity(_paged([
+          _page(1, [8, 8, 150, 110], _paper(PaperPattern.lined), [
+            _tile(BigInt.from(9) << 32, bar, 0xFFFFEB3B, highlighter: true),
+            _tile(BigInt.from(9) << 32 | BigInt.one, square(60, 20, 70, 100), 0xFFE91E63, highlighter: true),
+          ]),
+        ]), 'darken highlighters on a page');
+      });
+
+      test('a damaged image is left to Flutter, and an image not decoded yet shows paper', () async {
+        const size = ui.Size(40, 40);
+        final frame = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30])]);
+        final damaged = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30], damaged: true)]);
+        rig.presenter
+          ..viewport = size
+          ..pixelRatio = 1;
+        rig.presenter.update(damaged);
+        (await rig.paint(damaged, size, 1, pixelRatio: 1)).dispose();
+        expect(rig.composer.refusal, 'text', reason: 'the placeholder label is text');
+        expect(rig.composer.jobs, 0);
+
+        final embeds = EmbedImages((id) => imageAssetBytes(assetId: id), budget: 0);
+        final never = _Rig(gpu: gpu, embeds: embeds);
+        addTearDown(() {
+          never.presenter.dispose();
+          embeds.dispose();
+        });
+        never.presenter
+          ..viewport = size
+          ..pixelRatio = 1
+          ..update(frame);
+        final early = await never.composed(frame, size, 1);
+        final vectors = await never.paint(frame, size, 1);
+        expect((await early.toByteData())!.getUint32((20 * 40 + 20) * 4), 0xFFFFFFFF,
+            reason: 'paper where the image is not decoded');
+        expect((await _compare(early, vectors)).worst, 0, reason: 'the vectors show the paper too');
+        early.dispose();
+        vectors.dispose();
+
+        rig.presenter.update(frame);
+        while (rig.presenter.embeds.lookup(photo, 30, 1) == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+        final decoded = await rig.composed(frame, size, 1);
+        expect((await decoded.toByteData())!.getUint32((8 * 40 + 8) * 4), 0xE53935FF,
+            reason: 'the decoded image once it arrives');
+        decoded.dispose();
+      });
+    });
+  }
+}

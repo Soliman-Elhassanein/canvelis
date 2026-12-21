@@ -1,0 +1,502 @@
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ash::vk;
+use vello_gpu::{RenderSize, RenderTargetConfig, Renderer, Resources};
+use wgpu::hal::api::Vulkan;
+use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+
+use super::ink::Tiles;
+use super::ring::Ring;
+use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_acquire(window: *mut c_void);
+    fn ANativeWindow_release(window: *mut c_void);
+}
+
+struct Image {
+    serial: u64,
+    width: u32,
+    height: u32,
+    view: wgpu::TextureView,
+    texture: wgpu::Texture,
+}
+
+struct Draw {
+    renderer: Renderer,
+    resources: Resources,
+    depth: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+struct SurfaceBinding {
+    window: *mut c_void,
+    surface: Option<wgpu::Surface<'static>>,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+}
+
+unsafe impl Send for SurfaceBinding {}
+
+impl SurfaceBinding {
+    fn new(
+        instance: &wgpu::Instance,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        window: NonNull<c_void>,
+        size: (u32, u32),
+    ) -> Result<Self, Refusal> {
+        unsafe { ANativeWindow_acquire(window.as_ptr()) };
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window)),
+            })
+        };
+        let Ok(surface) = surface else {
+            unsafe { ANativeWindow_release(window.as_ptr()) };
+            return Err(Refusal::Lost);
+        };
+        let mut binding = Self {
+            window: window.as_ptr(),
+            surface: Some(surface),
+            size,
+            format: FORMAT,
+        };
+        if let Err(refusal) = binding.configure(adapter, device, size) {
+            return Err(refusal);
+        }
+        Ok(binding)
+    }
+
+    fn configure(
+        &mut self,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        size: (u32, u32),
+    ) -> Result<(), Refusal> {
+        let surface = self.surface.as_ref().ok_or(Refusal::Lost)?;
+        let caps = surface.get_capabilities(adapter);
+        if !caps.formats.contains(&FORMAT)
+            || !caps.usages.contains(wgpu::TextureUsages::COPY_DST)
+            || !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+        {
+            return Err(Refusal::Lost);
+        }
+        surface.configure(
+            device,
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                width: size.0,
+                height: size.1,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+                view_formats: vec![],
+            },
+        );
+        self.size = size;
+        self.format = FORMAT;
+        Ok(())
+    }
+}
+
+impl Drop for SurfaceBinding {
+    fn drop(&mut self) {
+        self.surface = None;
+        if !self.window.is_null() {
+            unsafe { ANativeWindow_release(self.window) };
+            self.window = std::ptr::null_mut();
+        }
+    }
+}
+
+struct Gpu {
+    tiles: Tiles,
+    images: Vec<Option<Image>>,
+    surfaces: Vec<Option<SurfaceBinding>>,
+    draw: Option<Draw>,
+    residency: TargetResidency,
+    next_serial: u64,
+}
+
+impl Gpu {
+    fn live_bytes(&self) -> ([u64; SLOTS], u64) {
+        let mut slots = [0u64; SLOTS];
+        for (dst, image) in slots.iter_mut().zip(&self.images) {
+            if let Some(img) = image {
+                *dst = image_bytes(img.texture.width(), img.texture.height()).unwrap_or(0);
+            }
+        }
+        let depth = self
+            .draw
+            .as_ref()
+            .and_then(|d| image_bytes(d.size.0, d.size.1))
+            .unwrap_or(0);
+        (slots, depth)
+    }
+}
+
+struct Shares {
+    ring: Ring,
+}
+
+pub struct Target {
+    pub info: TargetInfo,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    gpu: Mutex<Gpu>,
+    shares: Mutex<Shares>,
+    lost: Arc<AtomicBool>,
+    reserved_bytes: AtomicU64,
+}
+
+impl Target {
+    pub fn open(id: u64) -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("no Vulkan adapter: {e}"))?;
+        let adapter_info = adapter.get_info();
+        if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!("{} is a software adapter", adapter_info.name));
+        }
+        let (device_uuid, driver_uuid, device_local_bytes) = unsafe {
+            let hal = adapter.as_hal::<Vulkan>().ok_or("the adapter is not Vulkan")?;
+            let caps = hal.physical_device_capabilities();
+            if !caps.supports_extension(ash::khr::swapchain::NAME) {
+                return Err(format!("{} lacks VK_KHR_swapchain", adapter_info.name));
+            }
+            let raw_instance = hal.shared_instance().raw_instance();
+            let physical = hal.raw_physical_device();
+            let mut id_props = vk::PhysicalDeviceIDProperties::default();
+            let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id_props);
+            raw_instance.get_physical_device_properties2(physical, &mut props);
+            let memory = raw_instance.get_physical_device_memory_properties(physical);
+            let device_local: u64 = memory
+                .memory_heaps_as_slice()
+                .iter()
+                .filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+                .map(|heap| heap.size)
+                .sum();
+            (id_props.device_uuid, id_props.driver_uuid, device_local)
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .map_err(|e| format!("cannot create Vulkan device: {e}"))?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+        let flag = lost.clone();
+        device.on_uncaptured_error(Arc::new(move |_| flag.store(true, Ordering::Release)));
+        let limits = Limits::of(
+            adapter_info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+            device_local_bytes,
+        );
+        Ok(Self {
+            info: TargetInfo { id, adapter: adapter_info.name, device_uuid, driver_uuid, limits },
+            instance,
+            adapter,
+            device,
+            queue,
+            gpu: Mutex::new(Gpu {
+                tiles: Tiles::default(),
+                images: (0..SLOTS).map(|_| None).collect(),
+                surfaces: (0..SLOTS).map(|_| None).collect(),
+                draw: None,
+                residency: TargetResidency::default(),
+                next_serial: 1,
+            }),
+            shares: Mutex::new(Shares { ring: Ring::new(SLOTS) }),
+            lost,
+            reserved_bytes: AtomicU64::new(0),
+        })
+    }
+
+    pub fn lose(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
+    fn live(&self) -> Result<(), Refusal> {
+        if self.lost.load(Ordering::Acquire) { Err(Refusal::Lost) } else { Ok(()) }
+    }
+
+    pub fn ring<T>(&self, change: impl FnOnce(&mut Ring) -> Result<T, Refusal>) -> Result<T, Refusal> {
+        self.live()?;
+        change(&mut self.shares.lock().map_err(|_| Refusal::Lost)?.ring)
+    }
+
+    pub fn acquire(&self, slot: usize, generation: u64, _known_serial: u64) -> Result<Shared, Refusal> {
+        self.live()?;
+        let gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        let image = gpu.images.get(slot).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
+        self.shares.lock().map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
+        Ok(Shared {
+            serial: image.serial,
+            width: image.width,
+            height: image.height,
+            memory_size: image_bytes(image.width, image.height).unwrap_or(0),
+        })
+    }
+
+    pub fn render(&self, frame: &Frame) -> Result<Rendered, Refusal> {
+        self.live()?;
+        if frame.width > self.info.limits.max_side || frame.height > self.info.limits.max_side {
+            return Err(Refusal::Invalid);
+        }
+        let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        for tile in frame.changed {
+            gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
+        }
+        gpu.tiles.keep(frame.keep);
+        let scene = gpu.tiles.fill_scene(frame.width, frame.height, frame.placements)?;
+        let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
+            Ok(pair) => pair,
+            Err(refusal) => {
+                gpu.tiles.recycle_scene(scene);
+                return Err(refusal);
+            }
+        };
+        let size = (frame.width, frame.height);
+        let slot_matches = gpu.images[slot]
+            .as_ref()
+            .is_some_and(|img| (img.width, img.height) == size);
+        let depth_matches = gpu.draw.as_ref().is_some_and(|d| d.size == size);
+        let reserved = {
+            let mut global = residency().lock().map_err(|_| Refusal::Lost)?;
+            gpu.residency.begin_draw(
+                &mut global,
+                slot,
+                size,
+                slot_matches,
+                depth_matches,
+                self.info.limits.budget_bytes,
+            )
+        };
+        if let Err(refusal) = reserved {
+            gpu.tiles.recycle_scene(scene);
+            self.shares.lock().map_err(|_| Refusal::Lost)?.ring.finish(slot, frame.generation, Err(owed));
+            return Err(refusal);
+        }
+        self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        let done = self.draw(&mut gpu, slot, size, &scene);
+        gpu.tiles.recycle_scene(scene);
+        {
+            let (live_slots, live_depth) = gpu.live_bytes();
+            if let Ok(mut global) = residency().lock() {
+                gpu.residency.sync_after_draw(&mut global, live_slots, live_depth);
+            }
+            self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        }
+        let mut shares = self.shares.lock().map_err(|_| Refusal::Lost)?;
+        match done {
+            Ok(()) => {
+                shares.ring.finish(slot, frame.generation, Ok(()));
+                Ok(Rendered { slot: slot as u32, generation: frame.generation, width: frame.width, height: frame.height })
+            }
+            Err(refusal) => {
+                shares.ring.finish(slot, frame.generation, Err(owed));
+                if refusal == Refusal::Lost {
+                    self.lose();
+                }
+                Err(refusal)
+            }
+        }
+    }
+
+    fn draw(&self, gpu: &mut Gpu, slot: usize, size: (u32, u32), scene: &vello_gpu::Scene) -> Result<(), Refusal> {
+        let old = gpu.images[slot].take_if(|img| (img.width, img.height) != size);
+        if gpu.images[slot].is_none() {
+            let serial = gpu.next_serial;
+            gpu.next_serial += 1;
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("canvelis android direct ink"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            gpu.images[slot] = Some(Image { serial, width: size.0, height: size.1, view, texture });
+        }
+        if gpu.draw.as_ref().is_none_or(|d| d.size != size) {
+            let config = RenderTargetConfig { format: FORMAT, width: size.0 as u16, height: size.1 as u16 };
+            let (renderer, resources) = Renderer::new(&self.device, &self.queue, &config);
+            let depth = renderer.create_depth_texture_view(&RenderSize { width: config.width, height: config.height });
+            gpu.draw = Some(Draw { renderer, resources, depth, size });
+        }
+        let image = gpu.images[slot].as_ref().expect("made above");
+        let draw = gpu.draw.as_mut().expect("made above");
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        draw.renderer
+            .render(
+                scene,
+                &mut draw.resources,
+                &mut encoder,
+                vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) },
+                &vello_gpu::TextureBindings::new(),
+                Default::default(),
+            )
+            .map_err(|_| Refusal::Lost)?;
+        let index = self.queue.submit([encoder.finish()]);
+        let waited = self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        drop(old);
+        if waited.is_err() || self.lost.load(Ordering::Acquire) {
+            return Err(Refusal::Lost);
+        }
+        Ok(())
+    }
+
+    pub fn present_window(&self, slot: usize, generation: u64, window: *mut c_void) -> Result<(u32, u32, bool), Refusal> {
+        self.live()?;
+        if slot >= SLOTS {
+            return Err(Refusal::Invalid);
+        }
+        let Some(window_nn) = NonNull::new(window) else {
+            return Err(Refusal::Invalid);
+        };
+        let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        let (width, height) = {
+            let image = gpu.images.get(slot).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
+            (image.width, image.height)
+        };
+        self.shares.lock().map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
+        let mut imported = false;
+        let result = (|| -> Result<(), Refusal> {
+            let needs_surface = gpu.surfaces[slot]
+                .as_ref()
+                .is_none_or(|s| s.window != window_nn.as_ptr());
+            if needs_surface {
+                gpu.surfaces[slot] = None;
+                let binding = SurfaceBinding::new(
+                    &self.instance,
+                    &self.adapter,
+                    &self.device,
+                    window_nn,
+                    (width, height),
+                )?;
+                gpu.surfaces[slot] = Some(binding);
+                imported = true;
+            } else if let Some(binding) = gpu.surfaces[slot].as_mut() {
+                if binding.size != (width, height) {
+                    binding.configure(&self.adapter, &self.device, (width, height))?;
+                    imported = true;
+                }
+            }
+            let output = {
+                let binding = gpu.surfaces[slot].as_mut().ok_or(Refusal::Lost)?;
+                let surface = binding.surface.as_ref().ok_or(Refusal::Lost)?;
+                match surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(frame)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+                    wgpu::CurrentSurfaceTexture::Outdated => {
+                        binding.configure(&self.adapter, &self.device, (width, height))?;
+                        let surface = binding.surface.as_ref().ok_or(Refusal::Lost)?;
+                        match surface.get_current_texture() {
+                            wgpu::CurrentSurfaceTexture::Success(frame)
+                            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+                            _ => return Err(Refusal::Lost),
+                        }
+                    }
+                    _ => return Err(Refusal::Lost),
+                }
+            };
+            let src = &gpu.images[slot].as_ref().ok_or(Refusal::Invalid)?.texture;
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_texture(
+                src.as_image_copy(),
+                output.texture.as_image_copy(),
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+            let index = self.queue.submit([encoder.finish()]);
+            self.queue.present(output);
+            let waited = self.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(index),
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+            if waited.is_err() || self.lost.load(Ordering::Acquire) {
+                return Err(Refusal::Lost);
+            }
+            Ok(())
+        })();
+        if let Err(refusal) = result {
+            let _ = self.shares.lock().map(|mut s| s.ring.release(slot, generation));
+            if refusal == Refusal::Lost {
+                self.lose();
+            }
+            return Err(refusal);
+        }
+        Ok((width, height, imported))
+    }
+
+    pub fn detach_slot(&self, slot: usize) {
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(2)),
+        });
+        if let Ok(mut gpu) = self.gpu.lock() {
+            if let Some(entry) = gpu.surfaces.get_mut(slot) {
+                *entry = None;
+            }
+        }
+    }
+
+    pub fn detach_window(&self) {
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(2)),
+        });
+        if let Ok(mut gpu) = self.gpu.lock() {
+            for entry in &mut gpu.surfaces {
+                *entry = None;
+            }
+        }
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        if let Ok(mut gpu) = self.gpu.lock() {
+            for entry in &mut gpu.surfaces {
+                *entry = None;
+            }
+            if let Ok(mut global) = residency().lock() {
+                gpu.residency.release_all(&mut global);
+            }
+            self.reserved_bytes.store(0, Ordering::Release);
+        } else {
+            let old = self.reserved_bytes.swap(0, Ordering::AcqRel);
+            if old > 0 {
+                if let Ok(mut global) = residency().lock() {
+                    global.release(old);
+                }
+            }
+        }
+    }
+}

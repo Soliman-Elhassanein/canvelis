@@ -147,6 +147,17 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
+    pub(crate) fn cached_mesh_bytes(&self) -> (usize, usize) {
+        #[cfg(not(feature = "lock-hooks"))]
+        {
+            self.scheduler.producer().cached_mesh_bytes()
+        }
+        #[cfg(feature = "lock-hooks")]
+        {
+            self.scheduler.producer().inner().cached_mesh_bytes()
+        }
+    }
+
     /// Drops or repaints the caches the session's scene events name.
     fn catch_up(&mut self, events: &[SceneEvent]) {
         for event in events {
@@ -161,6 +172,11 @@ impl Frames {
     pub(crate) fn invalidate_tiles(&mut self, read: &FrameRead) {
         self.catch_up(&read.events);
         self.scheduler.invalidate(&read.input());
+    }
+
+    pub(crate) fn acknowledge_retained_tiles(&mut self, read: &FrameRead, acks: &[(u64, u64)]) {
+        self.catch_up(&read.events);
+        self.scheduler.acknowledge_retained_tiles(acks);
     }
 
     pub(crate) fn defer_meshes(&mut self, read: &FrameRead, tiles: Vec<u64>) {
@@ -417,6 +433,11 @@ impl Canvas {
     pub(crate) fn invalidate_tiles(&mut self) {
         let read = FrameRead::of(&mut self.session);
         self.frames.invalidate_tiles(&read);
+    }
+
+    pub(crate) fn acknowledge_retained_tiles(&mut self, acks: &[(u64, u64)]) {
+        let read = FrameRead::of(&mut self.session);
+        self.frames.acknowledge_retained_tiles(&read, acks);
     }
 
     pub(crate) fn tile_caches(&mut self) -> &std::collections::HashMap<u64, canvas_render::TileCache> {

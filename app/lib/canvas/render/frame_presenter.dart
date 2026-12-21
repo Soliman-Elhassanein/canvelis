@@ -23,6 +23,16 @@ abstract interface class FramePresenter {
   void dispose();
 }
 
+abstract interface class LayeredPresenter {
+  bool get leftAbove;
+
+  void paintAbove(ui.Canvas canvas);
+}
+
+abstract interface class InkPathReporter {
+  String get lastInkPathName;
+}
+
 /// What a presenter that paints with Flutter takes from the screen besides frames. The screen
 /// sets these only on a presenter that has them.
 abstract interface class ScreenStyle {

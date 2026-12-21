@@ -14,3 +14,5 @@ mod frb_generated;
 pub mod scene;
 pub mod stroke;
 pub mod update;
+mod vello_compose;
+mod vello_direct;

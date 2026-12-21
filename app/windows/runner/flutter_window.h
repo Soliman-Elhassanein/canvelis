@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "vello_texture.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -40,6 +41,7 @@ class FlutterWindow : public Win32Window {
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       cursor_channel_;
+  std::unique_ptr<VelloTextureChannel> vello_texture_channel_;
   HCURSOR custom_cursor_ = nullptr;
   HWND flutter_view_hwnd_ = nullptr;
   WNDPROC original_flutter_view_proc_ = nullptr;
