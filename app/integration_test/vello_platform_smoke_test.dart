@@ -23,7 +23,8 @@ void main() {
     final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
     expect(target, findsOneWidget);
     final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-    final direct = (painter.presenter as TilePictures).vello! as DirectVelloTiles;
+    final pictures = painter.presenter as TilePictures;
+    final direct = pictures.vello! as DirectVelloTiles;
 
     for (var n = 0; n < 16; n++) {
       final id = BigInt.from(n + 1);
@@ -53,11 +54,16 @@ void main() {
       expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect),
           reason: 'fallback must never be labeled gpuDirect');
       core.pan(dx: 6, dy: -3);
-      await tester.pump(const Duration(milliseconds: 25));
+      for (var i = 0; i < 120 && pictures.lastInkPath != InkPresentationPath.cpuReadback; i++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      expect(direct.ready, greaterThan(0), reason: 'Vello CPU fallback rasterizes the synthetic strokes');
+      expect(direct.gpuTiles, 0, reason: 'automatic fallback uses software Vello');
+      expect(pictures.lastInkPath, InkPresentationPath.cpuReadback);
       debugPrint('vello platform smoke: degraded safely path=${direct.activePath.name}, failure=${texture.failure}');
     }
 
-    await texture.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
+    await texture.flushCloses();
   });
 }

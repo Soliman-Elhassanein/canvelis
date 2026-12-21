@@ -96,7 +96,7 @@ void main() {
         expect(cache.ready, 0);
       }
     },
-    skip: !_policy.readbackEnabled || _policy.directMode != DirectMode.off,
+    skip: _policy.directMode != DirectMode.off,
   );
 
   testWidgets(
@@ -189,6 +189,6 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: !_policy.readbackEnabled || _policy.directMode != DirectMode.off,
+    skip: _policy.directMode != DirectMode.off,
   );
 }

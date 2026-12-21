@@ -66,6 +66,7 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
     for (final paint in _above) {
       paint(canvas);
     }
+    if (_lastInkPath != InkPresentationPath.unknown) _recordInkPath(hasInk: true);
   }
   final Map<BigInt, int> _stamps = {};
   final Set<BigInt> _penOnly = {};
@@ -152,7 +153,7 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
   InkPresentationPath _lastInkPath = InkPresentationPath.unknown;
   CompositionPresentationPath _lastCompositionPath = CompositionPresentationPath.unknown;
   bool _usedCachedStill = false;
-  bool _drewVectorTile = false;
+  bool _drewVectorInk = false;
 
   InkPresentationPath get lastInkPath => _lastInkPath;
 
@@ -372,7 +373,7 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
       if (_rasterizing) _tilesDrawnToImages++;
       _withTransform(canvas, tile.transform, () {
         if (ratio != null && vello?.paint(canvas, tile, ratio, interim: interim) == true) return;
-        _drewVectorTile = true;
+        _drewVectorInk = true;
         canvas.drawPicture(picture.picture);
       });
     }
@@ -394,6 +395,7 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
     _withTransform(canvas, transform, () {
       final live = core.VisibleTile(id: VelloTiles.liveId, transform: transform, bounds: _noBounds);
       if (ratio != null && vello?.paint(canvas, live, ratio) == true) return;
+      if (mesh.indices.isNotEmpty || mesh.outlineCounts.isNotEmpty) _drewVectorInk = true;
       drawMesh(
         canvas,
         mesh,
@@ -563,7 +565,7 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
     _alive();
     _above.clear();
     _usedCachedStill = false;
-    _drewVectorTile = false;
+    _drewVectorInk = false;
     if (frame.spaceKind == SpaceKind.infinite) {
       final paper = frame.infinitePaper;
       final dark = paper != null && isDarkPaper(paper.paperColor);
@@ -634,12 +636,13 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
         }
       }
       _clearReleaseHandoff();
-      _recordInkPath(hasInk: frame.tiles.isNotEmpty || frame.activeTransform != null);
+      _recordInkPath(hasInk: frame.tiles.isNotEmpty || frame.activeTransform != null || _hasFloatingInk(frame));
       return;
     }
 
     final still = frame.pages.every((page) => page.activeTransform == null) &&
         (frame.selection?.pivot.isEmpty ?? true);
+    final gpuFrames = composer?.gpuFrames;
     final composed = pixelRatio != null && still &&
         _composed(canvas, pixelRatio, (canvas) => _paintPages(canvas, frame, pixelRatio));
     _lastCompositionPath = composed
@@ -649,30 +652,40 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
       _paintPages(canvas, frame, pixelRatio);
     }
     _clearReleaseHandoff();
-    _recordInkPath(hasInk: frame.pages.any((p) => p.tiles.isNotEmpty || p.activeTransform != null));
-
     if (frame.selection case final selection?) {
       _paintSelection(canvas, selection, selectionChrome, darkPaper: _isFloatingDarkPaper(frame));
     }
+    _recordInkPath(
+      hasInk: frame.pages.any((p) => p.tiles.isNotEmpty || p.activeTransform != null) || _hasFloatingInk(frame),
+      composedPath: composed
+          ? (gpuFrames != composer?.gpuFrames ? VelloPresentationPath.gpuReadback : VelloPresentationPath.cpuReadback)
+          : null,
+    );
   }
 
-  void _recordInkPath({required bool hasInk}) {
+  static bool _hasFloatingInk(FrameOut frame) =>
+      (frame.selection?.pivot.isNotEmpty ?? false) && (frame.selection?.hasInk ?? false);
+
+  void _recordInkPath({required bool hasInk, VelloPresentationPath? composedPath}) {
     if (!hasInk) {
       _lastInkPath = InkPresentationPath.unknown;
       return;
     }
-    final v = vello;
-    if (v == null) {
+    final path = composedPath ?? vello?.activePath;
+    if (path == null) {
       _lastInkPath = _usedCachedStill
           ? InkPresentationPath.cachedFallback
-          : (_drewVectorTile ? InkPresentationPath.vectorFallback : InkPresentationPath.unknown);
+          : (_drewVectorInk ? InkPresentationPath.vectorFallback : InkPresentationPath.unknown);
       return;
     }
-    final path = v.activePath;
     if (_usedCachedStill) {
       _lastInkPath = path == VelloPresentationPath.vectorFallback
           ? InkPresentationPath.cachedFallback
           : InkPresentationPath.mixed;
+      return;
+    }
+    if (_drewVectorInk && path != VelloPresentationPath.vectorFallback) {
+      _lastInkPath = InkPresentationPath.mixed;
       return;
     }
     _lastInkPath = switch (path) {
@@ -1313,13 +1326,15 @@ class TilePictures implements FramePresenter, ScreenStyle, LayeredPresenter, Ink
     canvas.save();
     if (selection.pivot case [final px, final py]) {
       final moved = selection.moved;
-      final reused = !floating ||
-          (pixelRatio != null && _paintMovedImage(canvas, selection, pixelRatio, px, py, darkPaper: darkPaper));
+      final movedImage = floating && pixelRatio != null &&
+          _paintMovedImage(canvas, selection, pixelRatio, px, py, darkPaper: darkPaper);
+      if (movedImage) _usedCachedStill = true;
       canvas.translate(px + moved[0], py + moved[1]);
       canvas.rotate(selection.angle);
       canvas.scale(selection.scale);
-      if (!reused) {
-        if (_floating case final picture?) canvas.drawPicture(picture);
+      if (_floating case final picture? when floating && !movedImage) {
+        _drewVectorInk = true;
+        canvas.drawPicture(picture);
       }
       canvas.translate(-px, -py);
     }

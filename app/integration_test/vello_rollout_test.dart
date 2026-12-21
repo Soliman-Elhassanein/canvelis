@@ -133,9 +133,7 @@ void main() {
 
   final report = <String, Object?>{
     'policy': {
-      'vello_enabled': policy.velloEnabled,
       'direct_mode': policy.directMode.name,
-      'readback_enabled': policy.readbackEnabled,
       'readback_prefer_gpu': policy.readbackPreferGpu,
       'compose_enabled': policy.composeEnabled,
       'compose_prefer_gpu': policy.composePreferGpu,
@@ -188,16 +186,32 @@ void main() {
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
         final pictures = painter().presenter as TilePictures;
 
-        if (!policy.velloEnabled) {
-          expect(pictures.vello, isNull);
-          expect(pictures.composer, isNull);
-          await tester.pump(const Duration(milliseconds: 50));
+        if (policy.directMode == DirectMode.off) {
+          final vello = pictures.vello!;
+          expect(vello, isNot(isA<DirectVelloTiles>()));
+          for (var i = 0; i < 120 && (vello.ready == 0 || vello.moving || vello.debugPending > 0); i++) {
+            await tester.pump(const Duration(milliseconds: 25));
+          }
+          await tester.pump();
+          expect(vello.ready, greaterThan(0), reason: 'Vello readback renders tiles at $size');
+          if (!policy.readbackPreferGpu) {
+            expect(vello.gpuTiles, 0, reason: 'explicit CPU mode stays on Vello CPU at $size');
+            expect(vello.activePath, VelloPresentationPath.cpuReadback);
+          } else {
+            expect(vello.activePath, anyOf(VelloPresentationPath.gpuReadback, VelloPresentationPath.cpuReadback));
+          }
           final px = await _compareRegion(tester, pictures, painter().frame, size);
-          expect(px.inkPixels, greaterThan(500), reason: 'legacy rollback renders visible ink at $size');
-          expect(px.farPixels, lessThan((px.inkPixels * 0.05).ceil() + 32));
+          expect(px.inkPixels, greaterThan(500), reason: 'Vello readback renders visible ink at $size');
+          expect(px.insideFarPixels, 0,
+              reason: 'Vello readback interior pixels match vectors at $size: inside=${px.insideFarPixels} far=${px.farPixels}');
+          expect(px.strayPixels, 0, reason: 'Vello readback has no stray interior ink at $size');
           viewports['${size.width.toInt()}x${size.height.toInt()}'] = {
-            'path': pictures.lastInkPath.name,
+            'path': vello.activePath.name,
+            'ink_path': pictures.lastInkPath.name,
+            'ready': vello.ready,
+            'gpu_tiles': vello.gpuTiles,
             'ink_pixels': px.inkPixels,
+            'inside_far_pixels': px.insideFarPixels,
             'far_pixels': px.farPixels,
             'stray_pixels': px.strayPixels,
           };
@@ -212,10 +226,14 @@ void main() {
           for (var i = 0; i < 60 && texture.failure == null && !direct.usedInLastPaint; i++) {
             await tester.pump(const Duration(milliseconds: 25));
           }
-          await tester.pump(const Duration(milliseconds: 300));
+          for (var i = 0; i < 80 && direct.ready == 0; i++) {
+            await tester.pump(const Duration(milliseconds: 25));
+          }
+          await tester.pump(const Duration(milliseconds: 100));
           expect(texture.opened, isFalse, reason: 'fallback env must not open direct');
           expect(texture.failure, isNotNull);
           expect(texture.recoveries, 0, reason: 'permanent fallback must not enter recovery retry loop');
+          expect(direct.ready, greaterThan(0), reason: 'software Vello CPU fallback renders tiles at $size');
           expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect));
           final px = await _compareRegion(tester, pictures, painter().frame, size);
           expect(px.inkPixels, greaterThan(500), reason: 'fallback keeps visible ink at $size');
@@ -224,8 +242,10 @@ void main() {
           expect(px.strayPixels, 0, reason: 'fallback has no stray interior ink at $size');
           viewports['${size.width.toInt()}x${size.height.toInt()}'] = {
             'path': direct.activePath.name,
+            'ink_path': pictures.lastInkPath.name,
             'failure': texture.failure,
             'recoveries': texture.recoveries,
+            'ready': direct.ready,
             'ink_pixels': px.inkPixels,
             'inside_far_pixels': px.insideFarPixels,
             'far_pixels': px.farPixels,

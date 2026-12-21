@@ -9,33 +9,30 @@ const appDir = path.join(repoRoot, 'app');
 
 const SUPPORTED_SUITES = new Set(['full', 'soak', 'mixed', 'perf_focus']);
 
-const MODES = {
-  default: {
-    label: 'default (Flutter vector)',
-    defines: [
-      'CANVELIS_VELLO=false',
-      'CANVELIS_VELLO_DIRECT=off',
-      'CANVELIS_VELLO_GPU=false',
-    ],
-  },
+export const MODES = {
   vello_direct: {
     label: 'Vello GPU direct',
     defines: [
-      'CANVELIS_VELLO=true',
       'CANVELIS_VELLO_DIRECT=force',
+      'CANVELIS_VELLO_GPU=true',
+    ],
+  },
+  vello_gpu_readback: {
+    label: 'Vello GPU readback',
+    defines: [
+      'CANVELIS_VELLO_DIRECT=off',
       'CANVELIS_VELLO_GPU=true',
     ],
   },
   vello_cpu: {
     label: 'Vello CPU',
     defines: [
-      'CANVELIS_VELLO=true',
       'CANVELIS_VELLO_DIRECT=off',
       'CANVELIS_VELLO_GPU=false',
     ],
   },
-  linux_default: {
-    label: 'Linux default (no defines)',
+  native_default: {
+    label: 'Native default (no defines)',
     defines: [],
   },
 };
@@ -63,7 +60,7 @@ function parseArgs(argv) {
     out: null,
     flutter: process.env.FLUTTER_BIN || 'flutter',
     targets: [],
-    modes: ['default', 'vello_direct', 'vello_cpu'],
+    modes: ['vello_direct', 'vello_cpu'],
     suite: 'full',
     soakMinutes: 30,
     soakWorkload: process.env.CANVELIS_SOAK_WORKLOAD || 'growing',
@@ -269,7 +266,7 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
   let data = null;
   if (fs.existsSync(jsonOut)) {
     data = JSON.parse(fs.readFileSync(jsonOut, 'utf8'));
-    if (modeName === 'vello_direct' || modeName === 'linux_default') {
+    if (modeName === 'vello_direct' || modeName === 'native_default') {
       const adapter = data.hardware?.adapter;
       if (!adapter || String(adapter).trim() === '') runErrors.push('missing_adapter');
       if (data.hardware?.software_adapter) runErrors.push('software_adapter');
@@ -372,7 +369,7 @@ function checkExportParity(runs) {
   }
   const parity = {};
   for (const [targetName, modes] of Object.entries(byTarget)) {
-    const baseline = modes.default ?? Object.values(modes)[0];
+    const baseline = modes.vello_direct ?? Object.values(modes)[0];
     const mismatches = [];
     for (const [modeName, exp] of Object.entries(modes)) {
       for (const key of ['cnvl_fnv1a64', 'pdf_fnv1a64', 'svg_fnv1a64', 'png_rgba_fnv1a64', 'png_width', 'png_height']) {

@@ -282,7 +282,6 @@ void main() {
   final report = <String, Object?>{
     'suite': suite,
     'renderer_mode': _rendererMode(),
-    'vello_enabled': _rendererPolicy.velloEnabled,
     'vello_direct_mode': _rendererPolicy.directMode.name,
     'vello_direct_define': _velloDirectDefine,
     'vello_gpu_define': _velloGpu,
@@ -1359,7 +1358,6 @@ void main() {
         await tester.pump(window.cadence);
         final afterIdleMem = _linuxMemory();
         final platformStatsBeforeRelieve = await window.direct?.texture?.platformStats();
-        window.direct?.relieve();
         window.vello?.relieve();
         window.pictures.composer?.relieve();
         await tester.runAsync(() async {

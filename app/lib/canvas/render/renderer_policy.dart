@@ -2,41 +2,46 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, VoidCallback, defaultTargetPlatform, kIsWeb;
 
+import '../../src/rust/api.dart' show RetainedTileAck;
+import 'embed_images.dart';
+import 'flutter_presenter.dart';
 import 'vello_compose.dart';
 import 'vello_texture.dart';
 import 'vello_tiles.dart';
 
 class RendererPolicy {
   const RendererPolicy({
-    required this.velloEnabled,
     required this.directMode,
-    required this.readbackEnabled,
     required this.readbackPreferGpu,
     required this.composeEnabled,
     required this.composePreferGpu,
   });
 
-  final bool velloEnabled;
   final DirectMode directMode;
-  final bool readbackEnabled;
   final bool readbackPreferGpu;
   final bool composeEnabled;
   final bool composePreferGpu;
 
   String get modeName {
     if (directMode != DirectMode.off) return 'vello_direct';
-    if (!velloEnabled) return 'default';
     return readbackPreferGpu ? 'vello_gpu_readback' : 'vello_cpu';
   }
 
-  static const bool? _envVello =
-      bool.hasEnvironment('CANVELIS_VELLO') ? bool.fromEnvironment('CANVELIS_VELLO') : null;
   static const String? _envDirect =
       bool.hasEnvironment('CANVELIS_VELLO_DIRECT') ? String.fromEnvironment('CANVELIS_VELLO_DIRECT') : null;
   static const bool? _envGpu =
       bool.hasEnvironment('CANVELIS_VELLO_GPU') ? bool.fromEnvironment('CANVELIS_VELLO_GPU') : null;
   static const bool? _envCompose =
       bool.hasEnvironment('CANVELIS_VELLO_COMPOSE') ? bool.fromEnvironment('CANVELIS_VELLO_COMPOSE') : null;
+
+  static bool _supportsDirect(TargetPlatform platform) => switch (platform) {
+    TargetPlatform.linux ||
+    TargetPlatform.windows ||
+    TargetPlatform.macOS ||
+    TargetPlatform.android ||
+    TargetPlatform.iOS => true,
+    TargetPlatform.fuchsia => false,
+  };
 
   static TargetPlatform resolveHostPlatform({required bool isWeb}) {
     if (isWeb) return defaultTargetPlatform;
@@ -48,14 +53,11 @@ class RendererPolicy {
     return TargetPlatform.fuchsia;
   }
 
-  static TargetPlatform get hostPlatform => resolveHostPlatform(isWeb: kIsWeb);
-
   static RendererPolicy fromEnvironment({TargetPlatform? platform, bool? isWeb}) {
     final web = isWeb ?? kIsWeb;
     return resolve(
       platform: platform ?? resolveHostPlatform(isWeb: web),
       isWeb: web,
-      velloDefine: _envVello,
       directDefine: _envDirect,
       gpuDefine: _envGpu,
       composeDefine: _envCompose,
@@ -65,83 +67,52 @@ class RendererPolicy {
   static RendererPolicy resolve({
     required TargetPlatform platform,
     required bool isWeb,
-    bool? velloDefine,
     String? directDefine,
     bool? gpuDefine,
     bool? composeDefine,
   }) {
-    if (velloDefine == false) {
-      return const RendererPolicy(
-        velloEnabled: false,
+    final composeEnabled = composeDefine ?? true;
+    if (isWeb) {
+      return RendererPolicy(
         directMode: DirectMode.off,
-        readbackEnabled: false,
         readbackPreferGpu: false,
-        composeEnabled: false,
+        composeEnabled: composeEnabled,
         composePreferGpu: false,
       );
     }
 
-    final linuxDefault = !isWeb && platform == TargetPlatform.linux;
-    final velloEnabled = velloDefine ?? linuxDefault;
     final preferGpu = gpuDefine ?? true;
-    final composeEnabled = velloEnabled && (composeDefine ?? true);
+    final directSupported = _supportsDirect(platform);
     final explicitDirect = directDefine != null && directDefine.isNotEmpty;
-    final directMode = explicitDirect
-        ? DirectMode.fromDefine(directDefine)
-        : (linuxDefault && preferGpu ? DirectMode.on : DirectMode.off);
+    final directMode = directSupported
+        ? (explicitDirect
+            ? DirectMode.fromDefine(directDefine)
+            : (preferGpu ? DirectMode.on : DirectMode.off))
+        : DirectMode.off;
 
     return RendererPolicy(
-      velloEnabled: velloEnabled,
       directMode: directMode,
-      readbackEnabled: velloEnabled,
       readbackPreferGpu: directMode == DirectMode.off && preferGpu,
       composeEnabled: composeEnabled,
       composePreferGpu: preferGpu,
     );
   }
-}
 
-class CanvasRendererWiring {
-  CanvasRendererWiring._({
-    required this.policy,
-    required this.readback,
-    required this.direct,
-    required this.composer,
-  });
-
-  factory CanvasRendererWiring.create(RendererPolicy policy, {required VoidCallback onChange}) {
-    final readback = policy.readbackEnabled
-        ? VelloTiles(onChange, preferGpu: policy.readbackPreferGpu)
-        : null;
-    final direct = policy.directMode == DirectMode.off
-        ? null
+  TilePictures createPresenter({
+    required VoidCallback onChange,
+    EmbedImages? embeds,
+    void Function(List<RetainedTileAck>)? onRetainedAcks,
+  }) {
+    final readback = VelloTiles(onChange, preferGpu: readbackPreferGpu);
+    final tiles = directMode == DirectMode.off
+        ? readback
         : (DirectVelloTiles(onChange, fallback: readback)
-          ..texture = VelloTexture(onChange: onChange, mode: policy.directMode));
-    final composer = policy.composeEnabled
-        ? VelloComposer(onChange, preferGpu: policy.composePreferGpu)
-        : null;
-    return CanvasRendererWiring._(
-      policy: policy,
-      readback: readback,
-      direct: direct,
-      composer: composer,
+          ..texture = VelloTexture(onChange: onChange, mode: directMode));
+    return TilePictures(
+      embeds: embeds,
+      vello: tiles,
+      composer: composeEnabled ? VelloComposer(onChange, preferGpu: composePreferGpu) : null,
+      onRetainedAcks: onRetainedAcks,
     );
-  }
-
-  final RendererPolicy policy;
-  final VelloTiles? readback;
-  final DirectVelloTiles? direct;
-  final VelloComposer? composer;
-
-  VelloTiles? get vello => direct ?? readback;
-
-  void relieve() {
-    vello?.relieve();
-    composer?.relieve();
-  }
-
-  void dispose() {
-    vello?.dispose();
-    composer?.dispose();
   }
 }

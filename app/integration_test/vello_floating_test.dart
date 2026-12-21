@@ -253,6 +253,5 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: !_policy.velloEnabled,
   );
 }

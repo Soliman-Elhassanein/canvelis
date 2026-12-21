@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/renderer_policy.dart';
+import 'package:canvelis/canvas/render/vello_texture.dart' show VelloGlCollector;
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
@@ -101,8 +103,11 @@ class _Window with WidgetsBindingObserver {
       },
     );
     final pinned = canvasSize;
-    await tester.pumpWidget(MaterialApp(home: pinned == null ? screen
-      : Align(alignment: Alignment.topLeft, child: SizedBox.fromSize(size: pinned, child: screen))));
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) => VelloGlCollector(child: child ?? const SizedBox.shrink()),
+      home: pinned == null ? screen
+          : Align(alignment: Alignment.topLeft, child: SizedBox.fromSize(size: pinned, child: screen)),
+    ));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
     await tester.pump();
     _geometry = _readGeometry();
@@ -1373,7 +1378,7 @@ void main() {
           'device_pixel_ratio': tester.view.devicePixelRatio,
           'cadence_us': window.cadence.inMicroseconds,
           'warmup_actions': operation == Operation.draw ? 3 : 2,
-          'renderer_mode': rasterMode ? 'raster_regions' : 'vectors',
+          'renderer_mode': rasterMode ? 'raster_regions' : RendererPolicy.fromEnvironment().modeName,
           if (rasterMode) ...{
             'raster_region_size_px': regionSize,
             'raster_regions': rasterCache.regions,

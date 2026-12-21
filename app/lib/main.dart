@@ -83,6 +83,11 @@ String? launchCanvasPath(List<String> args) =>
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    await RustLib.init();
+    startCanvasSession();
+    return;
+  }
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
   if (failUpdateTestStart) exit(1);
@@ -842,16 +847,21 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final CanvasFeed _feed;
   late final _images = EmbedImages((id) => _rust.imageAssetBytes(id));
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
-  late final _renderer = CanvasRendererWiring.create(_rendererPolicy, onChange: () {
-    if (mounted) setState(() {});
-  });
-  DirectVelloTiles? get _direct => _renderer.direct;
-  late final FramePresenter _presenter = widget.presenter?.call(_images) ?? TilePictures(
+  late final FramePresenter _presenter = widget.presenter?.call(_images) ?? _rendererPolicy.createPresenter(
+    onChange: () {
+      if (mounted) setState(() {});
+    },
     embeds: _images,
-    vello: _renderer.vello,
-    composer: _renderer.composer,
     onRetainedAcks: (acks) => core.acknowledgeRetainedTiles(acks: acks),
   );
+  TilePictures? get _pictures => switch (_presenter) {
+    final TilePictures pictures => pictures,
+    _ => null,
+  };
+  DirectVelloTiles? get _direct => switch (_pictures?.vello) {
+    final DirectVelloTiles direct => direct,
+    _ => null,
+  };
   late final RunRecords _records;
   late final InkLayer _ink;
   late final _prefs = CanvasPrefs(
@@ -1068,7 +1078,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _openDirect() {
     final texture = _direct?.texture;
-    if (texture == null || widget.presenter != null) return;
+    if (texture == null) return;
     unawaited(texture.open().catchError((Object error, StackTrace stack) {
       FlutterError.reportError(FlutterErrorDetails(exception: error, stack: stack, library: 'vello texture'));
     }));
@@ -1792,8 +1802,11 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   @override
   void didHaveMemoryPressure() {
-    _renderer.relieve();
-    if (_presenter case final TilePictures pictures) pictures.relieve();
+    if (_pictures case final pictures?) {
+      pictures.vello?.relieve();
+      pictures.composer?.relieve();
+      pictures.relieve();
+    }
   }
 
   @override
@@ -2096,7 +2109,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                   ? _rectInStack(_paletteSurface.currentContext)
                   : null,
               onLayer: _imageUi.toggleLayerMenu,
-              composer: _renderer.composer,
+              composer: _pictures?.composer,
             ),
           ),
           if (layout.showMinimized)
