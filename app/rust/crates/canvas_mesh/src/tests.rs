@@ -126,7 +126,7 @@ fn drawn(tiles: &[Tile], cache: &mut HashMap<u64, Mesh>) -> Vec<[[f64; 2]; 3]> {
 
 fn ink(scene: &Scene) -> Vec<(usize, [f32; 2], Vec<Point>, StrokeStyle)> {
     scene.tiles().iter().enumerate().flat_map(|(id, tile)| tile.strokes.iter()
-        .map(move |stroke| (id, stroke.offset, stroke.points.to_vec(), stroke.style))).collect()
+        .map(move |stroke| (id, stroke.offset, stroke.points().to_vec(), stroke.style))).collect()
 }
 
 fn line(anchor: CanvasPos, length: f32, width: f32) -> Stroke {
@@ -155,7 +155,7 @@ fn drawn_on_screen(camera: &Camera, at: [f64; 2], length_px: f64) -> Stroke {
 fn assert_strokes_drawn(scene: &Scene, camera: &Camera, triangles: &[[[f64; 2]; 3]], step: usize) {
     for tile in scene.tiles() {
         for stroke in &tile.strokes {
-            let (first, last) = (stroke.points[0], stroke.points[stroke.points.len() - 1]);
+            let (first, last) = (stroke.points()[0], stroke.points()[stroke.points().len() - 1]);
             let middle = [0, 1].map(|axis| f64::from(stroke.offset[axis]) + f64::from([first.x + last.x, first.y + last.y][axis]) / 2.0);
             let [x, y] = camera.canvas_to_screen(&tile.origin.shifted_from_level(middle, tile.origin.level), SCREEN[0], SCREEN[1]);
             if x < 1.0 || y < 1.0 || x > SCREEN[0] - 1.0 || y > SCREEN[1] - 1.0 { continue; }
@@ -607,4 +607,34 @@ fn hidden_strokes_draw_nothing_but_still_save() {
     assert_eq!(ink(&scene), saved, "hiding leaves the document as it was");
     frame(&scene, &mut meshes, &[], &camera, VIEW[0], VIEW[1], &mut output);
     assert_eq!(output[0].changed_mesh().unwrap().indices.len(), full);
+}
+
+#[test]
+fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
+    let mut producer = MeshProducer::default();
+    let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+    let mut huge_points = Vec::with_capacity(8_000);
+    for i in 0..8_000 {
+        huge_points.push(Point { x: i as f32 * 2.0, y: ((i % 7) as f32) * 3.0, width: 3.0 });
+    }
+    let huge_shared = canvas_model::scene::SharedPoints::from(std::sync::Arc::<[Point]>::from(huge_points))
+        .mapped(canvas_model::scene::PointMap::Paste { scale: 1.0, base: [10.0, 0.0], zoom: 1.0 });
+    let mut scratch = Vec::new();
+    let huge_stroke = canvas_model::scene::TileStroke::shared(style, 1, huge_shared, [0.0, 0.0], 1.0, &mut scratch);
+    let mut scene = Scene::default();
+    scene.insert_shared(&CanvasPos::default(), style, 1, 1.0, huge_stroke.shared_points().clone(), &mut scratch);
+    let tile = &scene.tiles()[0];
+    let job = TileJob {
+        id: 0,
+        revision: tile.revision,
+        tile,
+        placement: Placement::Centered { center: [0.0, 0.0] },
+        scale: 1.0,
+        strokes: &[0],
+    };
+    let produced = producer.produce(&job);
+    assert!(!produced.mesh.indices.is_empty());
+    let (stroke_bytes, tile_bytes) = producer.cached_mesh_bytes();
+    assert_eq!(stroke_bytes, 0);
+    assert!(tile_bytes <= MAX_CACHED_TILE_MESH_BYTES);
 }

@@ -1,0 +1,2144 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_texture.dart';
+import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/src/rust/scene.dart' show StyleRun, VisibleTile;
+import 'package:canvelis/src/rust/stroke.dart' show Mesh;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'render_contract_test.dart' show infinite, paged, selected, square, tile, triangles;
+
+class _Render {
+  _Render(this.target, this.generation, this.width, this.height, this.changed, this.keep, this.placements);
+
+  final int target;
+  final int generation;
+  final int width;
+  final int height;
+  final List<VelloInkTile> changed;
+  final List<BigInt> keep;
+  final List<VelloPlacement> placements;
+  final done = Completer<VelloDirectFrame>();
+}
+
+class _Core implements DirectCore {
+  _Core({this.fails = false, this.openError = 'no Vulkan device', this.maxSide = 8192, this.budgetBytes = 256 << 20});
+
+  bool fails;
+  String openError;
+  int maxSide;
+  int budgetBytes;
+  var opens = 0;
+  final renders = <_Render>[];
+  final discarded = <(int, int)>[];
+  final closed = <int>[];
+  final pendingOpens = <Completer<void>>[];
+  bool holdOpens = false;
+  VelloDirectStatus? Function(_Render)? answer = (_) => VelloDirectStatus.ready;
+  var _slot = 0;
+  var _opened = 0;
+
+  List<_Render> of(int n) => [for (final render in renders) if (render.target == 7 + n) render];
+
+  @override
+  Future<VelloDirectTarget> open() async {
+    opens++;
+    if (holdOpens) {
+      final gate = Completer<void>();
+      pendingOpens.add(gate);
+      await gate.future;
+    }
+    if (fails) throw StateError(openError);
+    return VelloDirectTarget(id: 7 + _opened++, slots: 3, adapter: 'fake', deviceUuid: Uint8List(16), driverUuid: Uint8List(16),
+        entry: 1, maxSide: maxSide, budgetBytes: BigInt.from(budgetBytes));
+  }
+
+  @override
+  Future<VelloDirectFrame> render(int target, int generation, int width, int height, List<VelloInkTile> changed,
+      List<BigInt> keep, List<VelloPlacement> placements) {
+    final call = _Render(target, generation, width, height, changed, keep, placements);
+    renders.add(call);
+    final status = answer?.call(call);
+    if (status != null) finish(call, status);
+    return call.done.future;
+  }
+
+  void finish(_Render call, [VelloDirectStatus status = VelloDirectStatus.ready, int? reusedSlot]) {
+    final slot = reusedSlot ?? (status == VelloDirectStatus.ready ? _slot++ % 3 : 0);
+    call.done.complete(VelloDirectFrame(
+        status: status, slot: slot, generation: call.generation, width: call.width, height: call.height));
+  }
+
+  @override
+  VelloDirectStatus discard(int target, int slot, int generation) {
+    discarded.add((slot, generation));
+    return VelloDirectStatus.ready;
+  }
+
+  final closeGates = <int, Completer<void>>{};
+
+  @override
+  Future<void> close(int target) async {
+    closed.add(target);
+    final gate = closeGates[target];
+    if (gate != null) await gate.future;
+  }
+}
+
+class _Present {
+  _Present(this.slot, this.generation, this.retire, this.drop, this.width, this.height);
+
+  final int slot;
+  final int generation;
+  final List<(int, int)> retire;
+  final List<(int, int)> drop;
+  final int? width;
+  final int? height;
+}
+
+class _Transport implements InkTextureTransport {
+  _Transport({this.refuse});
+
+  String? refuse;
+  final presented = <_Present>[];
+  final dropped = <(int, int)>[];
+  final closed = <int>[];
+  final opened = <int>[];
+  final pendingOpens = <Completer<void>>[];
+  bool holdOpens = false;
+  void Function(int target, String reason)? failed;
+
+  @override
+  set onFailed(void Function(int target, String reason)? callback) => failed = callback;
+
+  @override
+  Future<List<int>> open(VelloDirectTarget target) async {
+    if (holdOpens) {
+      final gate = Completer<void>();
+      pendingOpens.add(gate);
+      await gate.future;
+    }
+    if (refuse case final reason?) throw DirectUnavailable(reason);
+    opened.add(target.id);
+    return [for (var i = 0; i < target.slots; i++) 10 + i];
+  }
+
+  @override
+  Future<void> present(int target, int slot, int generation,
+      {required List<(int, int)> retire, required List<(int, int)> drop, int? width, int? height}) async {
+    presented.add(_Present(slot, generation, retire, drop, width, height));
+  }
+
+  @override
+  Future<void> dropUnused(int target, int slot, int generation) async => dropped.add((slot, generation));
+
+  @override
+  Future<void> close(int target) async => closed.add(target);
+
+  @override
+  Future<Map<String, Object?>> stats(int target) async => {'presented': presented.length};
+}
+
+class _Fallback extends VelloTiles {
+  _Fallback() : super(() {});
+
+  final updates = <List<VisibleTile>>[];
+  ui.Size? size;
+  bool? checkedInterim;
+  bool? paintedInterim;
+  var relieved = 0;
+
+  @override
+  void relieve() => relieved++;
+
+  @override
+  set viewport(ui.Size value) => size = value;
+
+  @override
+  bool get moving => true;
+
+  @override
+  void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle()}) =>
+      updates.add(visible);
+
+  @override
+  bool canPaint(VisibleTile tile, double ratio, {bool interim = false}) {
+    checkedInterim = interim;
+    return true;
+  }
+
+  @override
+  bool paint(ui.Canvas canvas, VisibleTile tile, double ratio, {bool interim = false}) {
+    paintedInterim = interim;
+    return true;
+  }
+}
+
+VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlighter = false}) {
+  final base = tile(id, mesh: square(0, 0, 10, 10), x: x, y: y, highlighter: highlighter);
+  if (color == null) return base;
+  final run = base.changedStyles!.single;
+  return VisibleTile(
+    id: base.id,
+    transform: base.transform,
+    changedMesh: base.changedMesh,
+    changedStyles: [
+      StyleRun(color: color, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: 0,
+          outlineCount: run.outlineCount, outlinePointStart: 0, bounds: run.bounds),
+    ],
+    bounds: base.bounds,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+  late _Core core;
+  late _Transport transport;
+  late int changes;
+
+  Future<VelloTexture> opened({DirectMode mode = DirectMode.on, _Core? withCore, _Transport? withTransport,
+      Duration recoveryDelay = const Duration(milliseconds: 250)}) async {
+    core = withCore ?? _Core();
+    transport = withTransport ?? _Transport();
+    changes = 0;
+    final texture = VelloTexture(onChange: () => changes++, mode: mode, core: core, transport: transport,
+        recoveryDelay: recoveryDelay)
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 50);
+    try {
+      await texture.open();
+      return texture;
+    } on Object {
+      await texture.dispose();
+      rethrow;
+    }
+  }
+
+  test('the define picks the mode and anything unknown is off', () {
+    expect(DirectMode.fromDefine('on'), DirectMode.on);
+    expect(DirectMode.fromDefine('force'), DirectMode.force);
+    expect(DirectMode.fromDefine(''), DirectMode.off);
+    expect(DirectMode.fromDefine('yes'), DirectMode.off);
+  });
+
+  test('off never opens the GPU', () async {
+    final texture = await opened(mode: DirectMode.off);
+    expect(texture.opened, isFalse);
+    expect(texture.failure, isNotNull);
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, isEmpty);
+  });
+
+  test('when the platform refuses, on falls back quietly and closes the GPU target', () async {
+    final texture = await opened(withTransport: _Transport(refuse: 'Flutter renders in software'));
+    expect(texture.opened, isFalse);
+    expect(texture.failure, 'Flutter renders in software');
+    expect(core.closed, [7]);
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, isEmpty);
+    expect(texture.layer, isNull);
+  });
+
+  testWidgets('force turns any fallback into an error', (tester) async {
+    await expectLater(opened(mode: DirectMode.force, withTransport: _Transport(refuse: 'no GL import')),
+        throwsA(isA<DirectUnavailable>().having((e) => e.reason, 'reason', 'no GL import')));
+    expect(core.closed, [7]);
+    await expectLater(opened(mode: DirectMode.force, withCore: _Core(fails: true)), throwsA(isA<DirectUnavailable>()));
+  });
+
+  test('a still frame renders once at physical size and then covers the ink', () async {
+    final texture = await opened();
+    texture.update([_ink(1, x: 3, y: 4), _ink(2, x: 20)], 2);
+    expect(texture.covering, isFalse, reason: 'nothing is rendered yet');
+    await pumpEventQueue();
+    final render = core.renders.single;
+    expect((render.width, render.height), (200, 100));
+    expect(render.changed.map((t) => t.id), [BigInt.one, BigInt.two]);
+    expect(render.keep, [BigInt.one, BigInt.two]);
+    expect([for (final p in render.placements) (p.tile, p.scale, p.dx, p.dy)],
+        [(BigInt.one, 2.0, 6.0, 8.0), (BigInt.two, 2.0, 40.0, 0.0)]);
+    expect(transport.presented.single.slot, 0);
+    expect(transport.presented.single.retire, isEmpty);
+    expect(changes, 2, reason: 'once opened and once the frame is ready');
+
+    texture.update([tile(1, x: 3, y: 4), tile(2, x: 20)], 2);
+    expect(texture.covering, isTrue);
+    expect(texture.shownFrames, 1);
+    final layer = texture.layer!;
+    expect(layer, isA<IgnorePointer>());
+    expect(((layer as IgnorePointer).child! as Texture).textureId, 10);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(1), reason: 'a covered frame needs no new render');
+  });
+
+  test('a pan reuses sent tiles and retires the image the screen used', () async {
+    final texture = await opened();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    texture.update([tile(1)], 1);
+    expect(texture.covering, isTrue);
+
+    texture.update([tile(1, x: 5)], 1);
+    expect(texture.covering, isFalse, reason: 'the old image is at the old placement');
+    await pumpEventQueue();
+    expect(core.renders.last.changed, isEmpty, reason: 'Rust already holds the tile');
+    expect(core.renders.last.placements.single.dx, 5);
+    final present = transport.presented.last;
+    expect((present.slot, present.generation), (1, 2));
+    expect(present.retire, [(0, 1)]);
+    expect(present.drop, isEmpty);
+  });
+
+  test('a presented image no screen frame used goes back at once', () async {
+    final texture = await opened();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    texture.update([tile(1, x: 5)], 1);
+    await pumpEventQueue();
+    expect(transport.presented.last.drop, [(0, 1)]);
+    expect(transport.presented.last.retire, isEmpty);
+  });
+
+  test('a frame finished after the screen moved on is discarded, never shown', () async {
+    final texture = await opened();
+    core.answer = null;
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    texture.update([tile(1, x: 9)], 1);
+    core.finish(core.renders.single);
+    await pumpEventQueue();
+    expect(core.discarded, [(0, 1)]);
+    expect(texture.lateFrames, 1);
+    expect(transport.presented, isEmpty);
+    expect(core.renders, hasLength(2), reason: 'the wanted frame renders next');
+    expect(core.renders.last.placements.single.dx, 9);
+    core.finish(core.renders.last);
+    await pumpEventQueue();
+    expect(transport.presented.single.generation, 2);
+    texture.update([tile(1, x: 9)], 1);
+    expect(texture.covering, isTrue);
+  });
+
+  test('new ink in a tile is sent again', () async {
+    final texture = await opened();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    texture.update([_ink(1)], 1);
+    expect(texture.covering, isFalse);
+    await pumpEventQueue();
+    expect(core.renders.last.changed, hasLength(1));
+  });
+
+  test('frames the texture cannot draw in order stay with the painter', () async {
+    final texture = await opened();
+    texture.orderAllows = false;
+    texture.update([_ink(1)], 1);
+    texture.orderAllows = true;
+    texture.update([_ink(2, highlighter: true)], 1);
+    texture.update([_ink(3, color: 0x80112233)], 1);
+    texture.viewport = const ui.Size(100.5, 50);
+    texture.update([_ink(4)], 1);
+    texture.viewport = const ui.Size(100, 50);
+    texture.update([tile(5)], 1);
+    texture.update([], 1);
+    await pumpEventQueue();
+    expect(core.renders, isEmpty);
+    expect(texture.covering, isFalse);
+
+    texture.viewport = const ui.Size(100.5, 50);
+    texture.update([_ink(6)], 2);
+    await pumpEventQueue();
+    expect((core.renders.single.width, core.renders.single.height), (201, 100),
+        reason: 'a fractional logical size is fine when the physical size is whole');
+  });
+
+  test('mixed pen colors and triangle-only pen ink go to the texture as contiguous runs', () async {
+    final texture = await opened();
+    final fan = triangles([0, 0, 10, 0, 0, 10, 10, 10, 10, 0, 0, 10]);
+    final mixed = Mesh(
+      vertices: fan.vertices,
+      indices: fan.indices,
+      outlinePoints: square(0, 0, 4, 4, copies: 2).outlinePoints,
+      outlineCounts: square(0, 0, 4, 4, copies: 2).outlineCounts,
+    );
+    StyleRun run(int color, {int outlines = 0, int start = 0, int points = 0, bool highlighter = false}) => StyleRun(
+        color: color, isHighlighter: highlighter, indexStart: 0, indexCount: 6, outlineStart: start,
+        outlineCount: outlines, outlinePointStart: points, bounds: Float32List(0));
+    VisibleTile tileOf(List<StyleRun> runs) => VisibleTile(id: BigInt.one, transform: tile(1).transform,
+        changedMesh: mixed, changedStyles: runs, bounds: Float32List(4));
+    texture.update([tileOf([run(0xff1565c0, outlines: 1), run(0xffc62828, outlines: 1, start: 1, points: 8)])], 1);
+    await pumpEventQueue();
+    final sent = core.renders.single.changed.single;
+    expect([for (final r in sent.runs) (r.color, r.outlineStart, r.outlineCount, r.outlinePointStart)],
+        [(0xff1565c0, 0, 1, 0), (0xffc62828, 1, 1, 8)]);
+    final triangleOnly = Mesh(vertices: fan.vertices, indices: fan.indices, outlinePoints: Float32List(0),
+        outlineCounts: Uint32List(0));
+    texture.update([VisibleTile(id: BigInt.two, transform: tile(2).transform, changedMesh: triangleOnly,
+        changedStyles: [run(0xff202020)], bounds: Float32List(4))], 1);
+    await pumpEventQueue();
+    final triangle = core.renders.last.changed.single;
+    expect(triangle.counts, [3, 3], reason: 'each triangle becomes a contour');
+    expect([for (final r in triangle.runs) (r.outlineStart, r.outlineCount)], [(0, 2)]);
+    for (final ineligible in [
+      [run(0x80202020, outlines: 2)],
+      [run(0xfff5c518, outlines: 2, highlighter: true)],
+    ]) {
+      texture.update([tileOf(ineligible)], 1);
+      expect(texture.eligible, isFalse, reason: 'translucent and highlighter ink stay with the painter');
+    }
+  });
+
+  test('order holds only on the infinite canvas without live ink or a selection', () {
+    final still = infinite([tile(1)]);
+    expect(VelloTexture.keepsOrder(still), isTrue);
+    expect(VelloTexture.keepsOrder(infinite([tile(1)], live: triangles([0, 0, 1, 0, 0, 1]))), isFalse);
+    expect(VelloTexture.keepsOrder(infinite([tile(1)], selection: selected(bounds: [0, 0, 1, 1], pivot: [0, 0]))),
+        isFalse);
+    expect(VelloTexture.keepsOrder(paged(const [])), isFalse);
+  });
+
+  test('a busy GPU is retried and the tiles are not sent twice', () async {
+    final texture = await opened();
+    var first = true;
+    core.answer = (_) {
+      final status = first ? VelloDirectStatus.busy : VelloDirectStatus.ready;
+      first = false;
+      return status;
+    };
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(1));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(core.renders, hasLength(2));
+    expect(core.renders.last.changed, isEmpty);
+    expect(transport.presented, hasLength(1));
+  });
+
+  test('a full ring reclaims the bound image that never entered a layer tree', () async {
+    final texture = await opened();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    for (var i = 0; i < 2; i++) {
+      texture.update([tile(1, x: i.toDouble())], 1);
+      expect(texture.layer, isNotNull);
+      texture.update([tile(1, x: i + 1.0)], 1);
+      await pumpEventQueue();
+    }
+
+    expect(transport.presented, hasLength(3));
+    expect(texture.layer, isNull);
+    core.answer = (_) => transport.dropped.isEmpty ? VelloDirectStatus.busy : null;
+    texture.update([tile(1, x: 3)], 1);
+    await pumpEventQueue();
+    expect(transport.dropped, [(2, 3)]);
+    expect(core.renders.last.placements.single.dx, 3);
+    core.finish(core.renders.last, VelloDirectStatus.ready, 2);
+    await pumpEventQueue();
+    texture.update([tile(1, x: 3)], 1);
+    expect(texture.covering, isTrue);
+    expect(transport.presented.last.slot, 2);
+    expect(texture.failure, isNull);
+    await texture.dispose();
+  });
+
+  testWidgets('skipped raster trees can fill the ring without reusing a referenced slot', (tester) async {
+    final texture = await opened();
+    texture.update([_ink(1)], 1);
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      texture.update([tile(1, x: i.toDouble())], 1);
+      expect(texture.layer, isNotNull);
+      if (i == 2) core.answer = (_) => VelloDirectStatus.busy;
+      texture.update([tile(1, x: i + 1.0)], 1);
+      expect(texture.covering, isFalse);
+      await tester.pump();
+    }
+
+    expect(transport.presented, hasLength(3));
+    expect(transport.presented.skip(1).map((frame) => frame.retire), [[(0, 1)], [(1, 2)]]);
+    expect(transport.presented.every((frame) => frame.drop.isEmpty), isTrue);
+    for (var i = 0; i < 40 && texture.opened; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(texture.failure, contains('did not retire'));
+    expect(texture.layer, isNull);
+    expect(core.discarded, isEmpty);
+    expect(transport.closed, [7]);
+    expect(core.closed, [7]);
+    final renders = core.renders.length;
+    await tester.pump(const Duration(seconds: 2));
+    expect(core.renders, hasLength(renders));
+  });
+
+  test('the live stroke goes to the fallback and never into the texture', () async {
+    final texture = await opened();
+    final fallback = _Fallback();
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    texture.orderAllows = false;
+    final live = VisibleTile(id: VelloTiles.liveId, transform: tile(1).transform,
+        changedMesh: square(0, 0, 4, 4), changedStyles: _ink(1).changedStyles, bounds: Float32List(4));
+    hook.update([_ink(1), live], 1);
+    expect(fallback.updates.single.map((t) => t.id), [BigInt.one, VelloTiles.liveId]);
+    texture.orderAllows = true;
+    hook.update([_ink(1), live], 1);
+    await pumpEventQueue();
+    expect(core.renders.single.changed.map((t) => t.id), [BigInt.one]);
+    expect(core.renders.single.keep, [BigInt.one]);
+  });
+
+  test('on pages, where the texture never draws, the composed view gets its ink from the fallback', () {
+    final fallback = VelloTiles(() {}, rasterizer: _Rasterizer((_) => Completer<VelloResult?>().future));
+    addTearDown(fallback.dispose);
+    final hook = DirectVelloTiles(() {}, fallback: fallback);
+    hook.update([_ink(1)], 1);
+    expect(hook.inkOf(BigInt.one), isNotNull);
+    expect(hook.inkOf(BigInt.one), same(fallback.inkOf(BigInt.one)));
+  });
+
+  test('while the texture covers committed ink, the live stroke is not claimed by it', () async {
+    final texture = await opened();
+    final pending = Completer<VelloResult?>();
+    final fallback = VelloTiles(() {}, rasterizer: _Rasterizer((_) => pending.future));
+    addTearDown(fallback.dispose);
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final live = VisibleTile(id: VelloTiles.liveId, transform: tile(1).transform,
+        changedMesh: square(0, 0, 4, 4), changedStyles: _ink(1).changedStyles, bounds: Float32List(4));
+    hook.update([_ink(1)], 1);
+    await pumpEventQueue();
+    hook.update([tile(1), live], 1);
+    expect(texture.covering, isTrue);
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    expect(hook.canPaint(live, 1), isFalse, reason: 'the texture holds no live ink');
+    expect(hook.paint(canvas, live, 1), isFalse);
+    expect(hook.usedInLastPaint, isFalse, reason: 'painting live ink leaves nothing to the texture');
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.usedInLastPaint, isTrue);
+    hook.update([tile(1), live], 1);
+    expect(fallback.debugPending, 1, reason: 'a held live stroke is rasterized beside the texture');
+    recorder.endRecording().dispose();
+  });
+
+  test('live pen ink goes to the layer above a covering texture exactly once', () async {
+    final texture = await opened();
+    final hook = DirectVelloTiles(() {})..texture = texture;
+    final presenter = TilePictures(vello: hook)..viewport = const ui.Size(100, 50);
+    addTearDown(presenter.dispose);
+    final stroke = square(40, 10, 60, 30);
+    presenter.update(infinite([_ink(1)]));
+    await pumpEventQueue();
+    Future<(int, int)> colors(void Function(ui.Canvas) paint) async {
+      final recorder = ui.PictureRecorder();
+      paint(ui.Canvas(recorder));
+      final image = await recorder.endRecording().toImage(100, 50);
+      final bytes = (await image.toByteData())!;
+      image.dispose();
+      return (bytes.getUint32((5 * 100 + 5) * 4), bytes.getUint32((20 * 100 + 50) * 4));
+    }
+
+    const paper = 0xffffffff, live = 0x00897bff, ink = 0xc62828ff, clear = 0;
+    final moving = infinite([tile(1)], live: stroke);
+    expect(VelloTexture.keepsOrder(moving), isFalse, reason: 'without a layer above, live ink breaks order');
+    expect(VelloTexture.keepsOrder(moving, liveAbove: true), isTrue);
+    presenter.update(moving);
+    expect(texture.covering, isTrue, reason: 'committed ink stays on the texture while the pen moves');
+    expect(await colors((c) => presenter.paint(c, moving, pixelRatio: 1)), (paper, paper),
+        reason: 'the screen paint leaves committed ink to the texture and live ink above it');
+    expect(presenter.leftAbove, isTrue);
+    expect(await colors(presenter.paintAbove), (clear, live), reason: 'the layer above holds only live ink');
+    expect(await colors((c) => presenter.paint(c, moving)), (ink, live), reason: 'the CPU reference contains both ink layers');
+    expect(presenter.leftAbove, isFalse);
+
+    final released = infinite([tile(1)]);
+    presenter.update(released);
+    expect(await colors((c) => presenter.paint(c, released, pixelRatio: 1)), (paper, paper));
+    expect(presenter.leftAbove, isFalse, reason: 'no live ink, no layer above');
+
+    texture.orderAllows = false;
+    presenter.update(moving);
+    expect(await colors((c) => presenter.paint(c, moving, pixelRatio: 1)), (ink, live),
+        reason: 'without the texture the painter draws everything in order');
+    expect(presenter.leftAbove, isFalse);
+
+    final highlight = FrameOut(floatingEmbeds: const [], pinnedEmbeds: const [], tiles: [tile(1)],
+        activeMesh: stroke, activeStyle: StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0,
+            indexCount: 0, outlineStart: 0, outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([40, 10, 60, 30])),
+        activeTransform: tile(1).transform, infinitePaper: moving.infinitePaper, spaceKind: SpaceKind.infinite,
+        pages: const [], activePageIndex: 0, pageCount: 0);
+    expect(VelloTexture.keepsOrder(highlight, liveAbove: true), isFalse,
+        reason: 'a live highlighter blends with what is below and cannot sit above the texture');
+  });
+
+  group('selection drags', () {
+    const paper = 0xffffffff, clear = 0;
+    late VelloTexture texture;
+    late TilePictures presenter;
+
+    Future<List<int>> colors(void Function(ui.Canvas) paint, List<(int, int)> at) async {
+      final recorder = ui.PictureRecorder();
+      paint(ui.Canvas(recorder));
+      final image = await recorder.endRecording().toImage(100, 50);
+      final bytes = (await image.toByteData())!;
+      image.dispose();
+      return [for (final (x, y) in at) bytes.getUint32((y * 100 + x) * 4)];
+    }
+
+    List<(int, double, double, double, double)> placed(_Render render) => [
+      for (final p in render.placements) (p.tile.toInt(), p.scale, p.angle, p.dx, p.dy),
+    ];
+
+    FrameOut drag({List<VisibleTile>? lifted, Mesh? mesh, double angle = 0, double dx = 20, double scale = 1,
+            List<VisibleTile>? tiles}) =>
+        infinite(tiles ?? [tile(1)], selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
+            pivot: [45, 15], dx: dx, angle: angle, scale: scale));
+
+    setUp(() async {
+      texture = await opened();
+      presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)..viewport = const ui.Size(100, 50);
+      presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+    });
+
+    tearDown(() => presenter.dispose());
+
+    test('keep order only with a layer above and no live ink between', () {
+      final selection = drag();
+      expect(VelloTexture.keepsOrder(selection), isFalse);
+      expect(VelloTexture.keepsOrder(selection, liveAbove: true), isTrue);
+      final lasso = infinite([tile(1)], selection: selected(bounds: [0, 0, 1, 1], pivot: []),
+          live: triangles([0, 0, 1, 0, 0, 1]));
+      expect(VelloTexture.keepsOrder(lasso, liveAbove: true), isTrue, reason: 'a box without floating ink');
+      final both = infinite([tile(1)], selection: drag().selection, live: triangles([0, 0, 1, 0, 0, 1]));
+      expect(VelloTexture.keepsOrder(both, liveAbove: true), isFalse,
+          reason: 'live ink would have to sit between committed and floating ink');
+    });
+
+    ui.Offset shownAt(Widget layer, ui.Offset p) {
+      Widget? child = layer;
+      while (child is IgnorePointer || child is ClipRect) {
+        child = child is IgnorePointer ? child.child : (child as ClipRect).child;
+      }
+      if (child is! Transform) return p;
+      final m = child.transform;
+      return ui.Offset(m.entry(0, 0) * p.dx + m.entry(0, 1) * p.dy + m.entry(0, 3),
+          m.entry(1, 0) * p.dx + m.entry(1, 1) * p.dy + m.entry(1, 3));
+    }
+
+    test('moving floating ink renders on its own target and shows at every frame\'s pose', () async {
+      final lifting = drag(lifted: [tile(2, x: 40, y: 10)]);
+      presenter.update(lifting);
+      expect(texture.covering, isFalse, reason: 'the lifted tile left committed ink, so the old image is stale');
+      final at = [(5, 5), (65, 15), (45, 15)];
+      final first = await colors((c) => presenter.paint(c, lifting, pixelRatio: 1, selectionChrome: false), at);
+      expect([first[0] != paper, first[1] != paper, first[2]], [true, true, paper],
+          reason: 'the painter draws the frame a drag starts');
+      await pumpEventQueue();
+      expect(core.of(0).last.changed, isEmpty);
+      expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)], reason: 'the lifted tile left committed ink');
+      expect(core.of(0).last.keep, [BigInt.one, BigInt.two], reason: 'the committed target keeps the lifted ink');
+      expect(core.of(1), isEmpty, reason: 'the floating target opened during the first frame');
+
+      final moving = drag(dx: 20);
+      presenter.update(moving);
+      expect((texture.covering, texture.coversFloating), (true, false),
+          reason: 'committed ink is on the texture while the floating ink waits for its first render');
+      expect(texture.floatingLayer, isNull);
+      expect(await colors((c) => presenter.paint(c, moving, pixelRatio: 1, selectionChrome: false), at), [paper, paper, paper]);
+      final above = await colors(presenter.paintAbove, at);
+      expect([above[0], above[1] != clear, above[2]], [clear, true, clear],
+          reason: 'until then the painter draws the floating ink once, above the texture');
+      await pumpEventQueue();
+      expect(core.of(1).single.changed.map((t) => t.id), [BigInt.two], reason: 'the floating target gets the ink once');
+      expect(placed(core.of(1).single), [(2, 1.0, 0.0, 60.0, 10.0)], reason: 'only floating ink, at the frame\'s pose');
+      expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)], reason: 'committed ink renders without it');
+
+      final draws = texture.floatingFrames;
+      var drawnAt = 20.0;
+      for (final (step, dx) in [(1, 23.0), (2, 26.5), (3, 30.0)]) {
+        final pose = drag(dx: dx);
+        presenter.update(pose);
+        expect((texture.covering, texture.coversFloating, texture.floatingExact), (true, true, false),
+            reason: 'step $step shows the last floating image moved to this frame\'s pose');
+        final shown = shownAt(texture.floatingLayer!, ui.Offset(40 + drawnAt, 10));
+        expect(shown.dx, closeTo(40 + dx, 0.5), reason: 'step $step places the ink where the drag holds it now');
+        final shift = shown.dx - (40 + drawnAt);
+        expect(shift, shift.roundToDouble(), reason: 'by whole pixels, so the shift needs no filtering');
+        expect(shown.dy, closeTo(10, 1e-9));
+        drawnAt = dx;
+        expect(await colors((c) => presenter.paint(c, pose, pixelRatio: 1, selectionChrome: false), at), [paper, paper, paper],
+            reason: 'the screen paint leaves committed and floating ink to the textures');
+        expect(await colors(presenter.paintAbove, at), [clear, clear, clear], reason: 'only chrome goes above');
+        await pumpEventQueue();
+        expect(placed(core.of(1).last), [(2, 1.0, 0.0, 40 + dx, 10.0)], reason: 'the next image renders at this pose');
+        expect(core.of(1).last.changed, isEmpty, reason: 'and reuses the ink the floating target holds');
+      }
+      expect(texture.floatingFrames - draws, 3);
+      presenter.update(drag(dx: 30));
+      expect(texture.floatingExact, isTrue, reason: 'a held pose shows its own image, untransformed');
+      final export = await colors((c) => presenter.paint(c, drag(dx: 30), selectionChrome: false), [(5, 5), (75, 15), (45, 15)]);
+      expect([export[0] != paper, export[1] != paper, export[2]], [true, true, paper],
+          reason: 'the CPU reference includes every stroke where the drag holds it');
+
+      final turning = drag(angle: math.pi / 2, dx: 30);
+      presenter.update(turning);
+      expect((texture.covering, texture.coversFloating), (true, true), reason: 'a turn reuses the image too');
+      final corner = shownAt(texture.floatingLayer!, const ui.Offset(70, 10));
+      expect([corner.dx, corner.dy], [closeTo(80, 1e-9), closeTo(10, 1e-9)],
+          reason: 'the image turns about the pivot to this frame\'s angle');
+      await pumpEventQueue();
+      final turned = placed(core.of(1).last).single;
+      expect(turned.$3, math.pi / 2);
+      expect([turned.$4, turned.$5], [closeTo(80, 1e-9), closeTo(10, 1e-9)]);
+      presenter.update(turning);
+      expect(texture.floatingExact, isTrue);
+
+      presenter.update(drag(dx: 30, scale: 2));
+      expect(texture.coversFloating, isFalse, reason: 'an image scaled that far would blur, so the painter draws it');
+      await pumpEventQueue();
+      presenter.update(drag(dx: 30, scale: 2));
+      expect(texture.floatingExact, isTrue, reason: 'until the image at that scale is ready');
+    });
+
+    test('a frame never shows a floating image of other ink, nor one the ink did not fit in', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      presenter.update(drag(dx: 21));
+      expect(texture.coversFloating, isTrue);
+      presenter.update(drag(dx: 50));
+      expect(texture.coversFloating, isTrue, reason: 'moved to the edge, the image drawn inside it still holds the ink');
+      await pumpEventQueue();
+      final cutOff = drag(dx: 51);
+      presenter.update(cutOff);
+      expect(texture.coversFloating, isFalse, reason: 'an image drawn with the ink cut off is never shown');
+      await colors((c) => presenter.paint(c, cutOff, pixelRatio: 1, selectionChrome: false), const []);
+      final cut = await colors(presenter.paintAbove, [(95, 15)]);
+      expect(cut.single != clear, isTrue, reason: 'the painter draws the floating ink instead');
+
+      final other = drag(mesh: square(-5, -5, 5, 5), tiles: [tile(1), tile(2, x: 40, y: 10)]);
+      presenter.update(other);
+      expect(texture.coversFloating, isFalse, reason: 'another drag\'s ink never shows an older drag\'s image');
+    });
+
+    test('a release shows vectors until the texture holds the dropped ink, never both', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      presenter.update(drag(dx: 22));
+      expect(texture.coversFloating, isTrue);
+      final dropped = infinite([tile(1), _ink(2, x: 62, y: 10)], selection: selected(bounds: [62, 10, 72, 20], pivot: []));
+      presenter.update(dropped);
+      expect((texture.covering, texture.coversFloating), (false, false));
+      expect(texture.floatingLayer, isNull, reason: 'the floating image goes the frame the drag ends');
+      final at = [(5, 5), (67, 15), (45, 15)];
+      final vectors = await colors((c) => presenter.paint(c, dropped, pixelRatio: 1, selectionChrome: false), at);
+      expect([vectors[0] != paper, vectors[1] != paper, vectors[2]], [true, true, paper],
+          reason: 'no frame misses the dropped ink');
+      expect(presenter.leftAbove, isFalse);
+      await pumpEventQueue();
+      expect(core.of(0).last.changed.map((t) => t.id), [BigInt.two]);
+      expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 62.0, 10.0)]);
+      final settled = infinite([tile(1), tile(2, x: 62, y: 10)], selection: dropped.selection);
+      presenter.update(settled);
+      expect((texture.covering, texture.coversFloating), (true, false));
+      expect(await colors((c) => presenter.paint(c, settled, pixelRatio: 1, selectionChrome: false), at), [paper, paper, paper]);
+    });
+
+    test('a cancelled drag shows the ink where it was, with no floating frame', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      presenter.update(drag(dx: 24));
+      expect(texture.coversFloating, isTrue);
+      final cancelled = infinite([tile(1), _ink(2, x: 40, y: 10)], selection: selected(bounds: [40, 10, 50, 20], pivot: []));
+      presenter.update(cancelled);
+      expect((texture.covering, texture.coversFloating, texture.floatingLayer), (false, false, null));
+      final at = [(5, 5), (45, 15), (65, 15)];
+      final vectors = await colors((c) => presenter.paint(c, cancelled, pixelRatio: 1, selectionChrome: false), at);
+      expect([vectors[0] != paper, vectors[1] != paper, vectors[2]], [true, true, paper],
+          reason: 'the ink shows where it was, and nowhere else');
+      await pumpEventQueue();
+      expect(core.of(0).last.changed.map((t) => t.id), [BigInt.two]);
+      expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 40.0, 10.0)]);
+      presenter.update(infinite([tile(1), tile(2, x: 40, y: 10)], selection: cancelled.selection));
+      expect((texture.covering, texture.coversFloating), (true, false));
+    });
+
+    test('a floating mesh is sent once, and highlighter ink keeps the painter', () async {
+      final mesh = square(-5, -5, 5, 5);
+      final tiles = [tile(1), tile(2, x: 40, y: 10)];
+      presenter.update(drag(mesh: mesh, tiles: tiles));
+      await pumpEventQueue();
+      presenter.update(drag(tiles: tiles));
+      await pumpEventQueue();
+      expect(core.of(1).single.changed.map((t) => t.id), [VelloTiles.floatingId]);
+      expect(placed(core.of(1).single), [(-2, 1.0, 0.0, 65.0, 15.0)]);
+      presenter.update(drag(tiles: tiles));
+      expect(texture.floatingExact, isTrue);
+      presenter.update(drag(angle: 0.25, tiles: tiles));
+      expect(texture.coversFloating, isTrue);
+      await pumpEventQueue();
+      expect(core.of(1).last.changed, isEmpty);
+      expect(placed(core.of(1).last).single.$3, 0.25);
+
+      final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: Float32List(0),
+          bounds: Float32List.fromList([40, 10, 50, 20]), mesh: mesh,
+          styles: [StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: 0,
+              outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([-5, -5, 5, 5]))],
+          pivot: Float32List.fromList([45, 15]), scale: 1, angle: 0, moved: Float32List.fromList([20, 0]));
+      final highlighted = infinite(tiles, selection: glow);
+      presenter.update(highlighted);
+      expect((texture.covering, texture.coversFloating), (false, false),
+          reason: 'a highlighter blends with what is below, so nothing is left above');
+      final painted = await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]);
+      expect(painted.every((color) => color != paper), isTrue);
+      expect(presenter.leftAbove, isFalse);
+    });
+
+    test('a floating target that fails leaves floating ink to the painter and committed ink on the texture', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      core.answer = (render) => render.target == 8 ? VelloDirectStatus.lost : VelloDirectStatus.ready;
+      presenter.update(drag());
+      await pumpEventQueue();
+      expect(texture.floatingFailure, contains('lost'));
+      expect(texture.failure, isNull);
+      expect(transport.closed, [8]);
+      presenter.update(drag(dx: 25));
+      await pumpEventQueue();
+      presenter.update(drag(dx: 25));
+      expect((texture.covering, texture.coversFloating), (true, false));
+      await colors((c) => presenter.paint(c, drag(dx: 25), pixelRatio: 1, selectionChrome: false), const []);
+      final above = await colors(presenter.paintAbove, [(70, 15)]);
+      expect(above.single != clear, isTrue, reason: 'the painter draws the floating ink above the texture');
+    });
+  });
+
+  test('coverage and paint use the same path and fallback receives missed deltas', () async {
+    final texture = await opened();
+    final fallback = _Fallback();
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final one = _ink(1);
+    final two = _ink(2);
+    hook.viewport = const ui.Size(73, 47);
+    hook.update([one, two], 2);
+    expect(fallback.size, const ui.Size(73, 47));
+    expect(hook.canPaint(one, 2, interim: true), isFalse);
+    expect(fallback.updates, isEmpty);
+    await pumpEventQueue();
+    expect((core.renders.single.width, core.renders.single.height), (146, 94));
+
+    hook.update([tile(1), tile(2)], 2);
+    expect(hook.ready, 2);
+    expect(hook.canPaint(one, 2, interim: true), isTrue);
+    expect(hook.canPaint(two, 2, interim: true), isTrue);
+    expect(hook.paint(canvas, one, 2, interim: true), isTrue);
+    expect(hook.paint(canvas, two, 2, interim: true), isTrue);
+    expect(fallback.updates, isEmpty);
+
+    texture.orderAllows = false;
+    hook.update([tile(1, x: 5), tile(2)], 2);
+    expect(hook.usedInLastPaint, isFalse);
+    expect(texture.layer, isNull);
+    expect(fallback.updates.single.first.changedMesh, same(one.changedMesh));
+    expect(fallback.updates.single.first.transform.translateX, 5);
+    expect(fallback.updates.single.last.changedStyles, same(two.changedStyles));
+    expect(hook.moving, isTrue);
+    expect(hook.canPaint(one, 2, interim: true), isTrue);
+    expect(hook.paint(canvas, one, 2, interim: true), isTrue);
+    expect(fallback.checkedInterim, isTrue);
+    expect(fallback.paintedInterim, isTrue);
+    expect(hook.usedInLastPaint, isFalse);
+
+    recorder.endRecording().dispose();
+    hook.dispose();
+    await pumpEventQueue();
+  });
+
+  for (final status in [VelloDirectStatus.lost, VelloDirectStatus.gone, VelloDirectStatus.invalid]) {
+    test('a ${status.name} frame frees the target, and a new one starts from the latest ink', () async {
+      final texture = await opened(recoveryDelay: Duration.zero);
+      texture.update([_ink(1), _ink(2, x: 20)], 1);
+      await pumpEventQueue(times: 1);
+      texture.update([tile(1), tile(2, x: 20)], 1);
+      expect(texture.covering, isTrue);
+      core.answer = (_) => status;
+      texture.update([tile(1, x: 1), tile(2, x: 20)], 1);
+      await pumpEventQueue(times: 1);
+      expect(texture.failure, contains(status.name));
+      expect(texture.opened, isFalse);
+      expect(texture.covering, isFalse);
+      expect(texture.layer, isNull);
+      expect(transport.closed, [7]);
+      expect(core.closed, [7]);
+      final edited = _ink(1, color: 0xff445566);
+      texture.update([edited, tile(2, x: 20)], 1);
+      expect(core.renders, hasLength(2), reason: 'a failed texture renders nothing');
+
+      core.answer = (_) => VelloDirectStatus.ready;
+      await pumpEventQueue();
+      expect((texture.recoveries, texture.failure, texture.opened), (1, null, true));
+      texture.update([tile(1), tile(2, x: 20)], 1);
+      await pumpEventQueue();
+      final fresh = core.of(1).single;
+      expect(fresh.changed.map((t) => t.id), [BigInt.one, BigInt.two], reason: 'the new target is sent every tile');
+      expect(fresh.changed.first.runs.single.color, 0xff445566, reason: 'ink edited while failed is not lost');
+      expect(transport.presented.last.retire, isEmpty, reason: 'nothing of the old target is retired on the new');
+      texture.update([tile(1), tile(2, x: 20)], 1);
+      expect(texture.covering, isTrue);
+      await texture.dispose();
+      expect(transport.closed, [7, 8]);
+    });
+  }
+
+  test('recovery is bounded: targets that will not open leave the ink to the painter for good', () async {
+    final texture = await opened(recoveryDelay: Duration.zero);
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    core
+      ..fails = true
+      ..answer = (_) => VelloDirectStatus.lost;
+    texture.update([_ink(1, x: 2)], 1);
+    await pumpEventQueue(times: 200);
+    expect(texture.recoveries, VelloTexture.maxRecoveries);
+    expect(core.opens, 1 + VelloTexture.maxRecoveries);
+    expect(texture.failure, contains('no Vulkan device'));
+    expect(texture.opened, isFalse);
+    core.fails = false;
+    await pumpEventQueue(times: 200);
+    expect(core.opens, 1 + VelloTexture.maxRecoveries, reason: 'no more attempts');
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(2));
+    await texture.dispose();
+  });
+
+  test('a GPU that will not open at first is tried again, a platform that cannot show images is not', () async {
+    final retried = await opened(withCore: _Core(fails: true), recoveryDelay: Duration.zero);
+    expect(retried.failure, contains('no Vulkan device'));
+    core.fails = false;
+    await pumpEventQueue();
+    expect((retried.opened, retried.recoveries), (true, 1));
+    await retried.dispose();
+
+    final refused = await opened(withTransport: _Transport(refuse: 'Flutter renders in software'),
+        recoveryDelay: Duration.zero);
+    await pumpEventQueue();
+    expect((refused.opened, refused.recoveries, core.opens), (false, 0, 1));
+    await refused.dispose();
+  });
+
+  testWidgets('recovery waits while a stroke is drawn and backs off between attempts', (tester) async {
+    final texture = await opened();
+    final hook = DirectVelloTiles(() {}, fallback: _Fallback())..texture = texture;
+    hook.update([_ink(1)], 1);
+    await tester.pump();
+    core
+      ..fails = true
+      ..answer = (_) => VelloDirectStatus.lost;
+    hook.update([_ink(1, x: 1)], 1);
+    await tester.pump();
+    expect(texture.failure, contains('lost'));
+    final live = tile(-1, mesh: square(0, 0, 4, 4));
+    hook.update([tile(1, x: 1), live], 1);
+    expect(texture.writing, isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    expect(core.opens, 1, reason: 'no new target while writing');
+    hook.update([tile(1, x: 1)], 1);
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(core.opens, 2, reason: 'the first attempt follows the stroke');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(core.opens, 2, reason: 'the second waits twice as long');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(core.opens, 3);
+    core.fails = false;
+    await tester.pump(const Duration(seconds: 1));
+    expect((core.opens, texture.opened), (4, true));
+    hook.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('a platform failure stops the texture, and force reports it', (tester) async {
+    final reported = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = reported.add;
+    addTearDown(() => FlutterError.onError = previous);
+    final texture = await opened(mode: DirectMode.force);
+    texture.update([_ink(1)], 1);
+    await tester.pump();
+    transport.failed!(8, 'another target');
+    expect(texture.failure, isNull);
+    transport.failed!(7, 'GL import failed');
+    await tester.pump();
+    expect(texture.failure, 'GL import failed');
+    expect(reported.single.exception, isA<DirectUnavailable>());
+    expect(transport.closed, [7]);
+    await texture.dispose();
+  });
+
+  testWidgets('a platform failure mid-render hands the latest ink to the fallback, and the late frame never shows',
+      (tester) async {
+    final texture = await opened(recoveryDelay: const Duration(seconds: 10));
+    final fallback = _Fallback();
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final first = _ink(1);
+    final second = _ink(2);
+    hook.update([first, second], 1);
+    await tester.pump();
+    hook.update([tile(1), tile(2)], 1);
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.skippedTiles, 1);
+
+    core.answer = null;
+    final newer = _ink(1, color: 0xff445566);
+    hook.update([newer, tile(2)], 1);
+    await tester.pump();
+    expect(core.renders, hasLength(2), reason: 'the new ink is rendering');
+    transport.failed!(7, 'GL import failed');
+    expect(texture.layer, isNull);
+
+    hook.update([tile(1), tile(2)], 1);
+    expect(texture.layer, isNull);
+    expect(fallback.updates, hasLength(2));
+    expect(fallback.updates.last, hasLength(2));
+    final styleBatch = fallback.updates.lastWhere(
+      (batch) => batch.any((tile) => tile.changedStyles != null),
+    );
+    expect(styleBatch, hasLength(2));
+    expect(styleBatch[0].changedStyles, same(newer.changedStyles));
+    expect(styleBatch[1].changedStyles, same(second.changedStyles));
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.usedInLastPaint, isFalse);
+    expect(hook.skippedTiles, 1, reason: 'the painter draws the ink again');
+
+    core.finish(core.renders.last);
+    await tester.pump(const Duration(seconds: 2));
+    expect(transport.presented, hasLength(1), reason: 'the late frame is never shown');
+    expect(core.renders, hasLength(2), reason: 'no retries before the recovery');
+    expect(transport.closed, [7]);
+    expect(core.closed, [7]);
+    transport.failed!(7, 'the old target fails again');
+    expect(texture.failure, 'GL import failed');
+
+    core.answer = (_) => VelloDirectStatus.ready;
+    await tester.pump(const Duration(seconds: 10));
+    expect(texture.opened, isTrue);
+    hook.update([tile(1), tile(2)], 1);
+    await tester.pump();
+    expect(core.of(1).single.changed.first.runs.single.color, 0xff445566, reason: 'the new target gets the edit');
+    hook.update([tile(1), tile(2)], 1);
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.usedInLastPaint, isTrue, reason: 'the texture covers again');
+    recorder.endRecording().dispose();
+    hook.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('a busy give-up hands the ink to the fallback without reusing a slot', (tester) async {
+    final texture = await opened(recoveryDelay: const Duration(seconds: 10));
+    final fallback = _Fallback();
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final canvas = ui.Canvas(ui.PictureRecorder());
+    final one = _ink(1);
+    hook.update([one], 1);
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      hook.update([tile(1, x: i.toDouble())], 1);
+      expect(hook.paint(canvas, tile(1), 1), isTrue);
+      if (i == 2) core.answer = (_) => VelloDirectStatus.busy;
+      hook.update([tile(1, x: i + 1.0)], 1);
+      await tester.pump();
+    }
+    final skipped = hook.skippedTiles;
+    for (var i = 0; i < 40 && texture.opened; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(texture.failure, contains('did not retire'));
+
+    hook.update([tile(1, x: 3)], 1);
+    expect(fallback.updates, hasLength(6));
+    expect(fallback.updates.last, hasLength(1));
+    final meshBatch = fallback.updates.lastWhere(
+      (batch) => batch.any((tile) => tile.changedMesh != null),
+    );
+    expect(meshBatch, hasLength(1));
+    expect(meshBatch.single.changedMesh, same(one.changedMesh));
+    expect(meshBatch.single.transform.translateX, 3);
+    expect(hook.paint(canvas, tile(1, x: 3), 1), isTrue);
+    expect((hook.usedInLastPaint, hook.skippedTiles), (false, skipped));
+    expect(texture.layer, isNull);
+    final renders = core.renders.length;
+    await tester.pump(const Duration(seconds: 2));
+    expect(core.renders, hasLength(renders), reason: 'no retries on the stalled target');
+    expect(transport.presented, hasLength(3));
+    expect(core.discarded, isEmpty);
+    expect(transport.dropped, isEmpty);
+    expect(core.closed, [7]);
+    core.answer = (_) => VelloDirectStatus.ready;
+    await tester.pump(const Duration(seconds: 10));
+    hook.update([tile(1, x: 3)], 1);
+    await tester.pump();
+    expect(core.of(1), hasLength(1), reason: 'a new target recovers from the stall');
+    hook.update([tile(1, x: 3)], 1);
+    expect(texture.covering, isTrue);
+    hook.dispose();
+    await tester.pump();
+  });
+
+  test('dispose while opening closes the new target', () async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(onChange: () {}, core: core, transport: transport);
+    final opening = texture.open();
+    await texture.dispose();
+    await opening;
+    expect(texture.opened, isFalse);
+    expect(transport.opened, isEmpty);
+    expect(transport.closed, isEmpty);
+    expect(core.closed, [7]);
+
+    core = _Core();
+    transport = _Transport()..holdOpens = true;
+    final second = VelloTexture(onChange: () {}, core: core, transport: transport);
+    final openingTransport = second.open();
+    await pumpEventQueue();
+    expect(transport.pendingOpens, hasLength(1));
+    final disposing = second.dispose();
+    transport.holdOpens = false;
+    transport.pendingOpens.removeAt(0).complete();
+    await Future.wait([openingTransport, disposing]);
+    expect(second.opened, isFalse);
+    expect(transport.closed, [7]);
+    expect(core.closed, [7]);
+  });
+
+  test('the presenter hook leaves ink to the texture only while it covers', () async {
+    final texture = await opened();
+    final hook = DirectVelloTiles(() {})..texture = texture;
+    final canvas = ui.Canvas(ui.PictureRecorder());
+    final one = _ink(1);
+    hook.update([one], 1);
+    expect(hook.paint(canvas, one, 1), isFalse, reason: 'no fallback: the painter draws vectors');
+    expect(hook.ready, 0);
+    await pumpEventQueue();
+    hook.update([tile(1)], 1);
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.usedInLastPaint, isTrue);
+    expect(hook.skippedTiles, 1);
+    expect(hook.ready, 1);
+    hook.update([tile(1, x: 2)], 1);
+    expect(hook.usedInLastPaint, isFalse);
+    expect(hook.paint(canvas, tile(1, x: 2), 1), isFalse);
+    hook.dispose();
+    await pumpEventQueue();
+    expect(hook.texture, isNull);
+    expect(transport.closed, [7]);
+  });
+
+  test('constrained device limits bound both targets before allocating', () async {
+    core = _Core(maxSide: 120, budgetBytes: 100 * 100 * 16 + 1024);
+    transport = _Transport();
+    final texture = VelloTexture(onChange: () {}, core: core, transport: transport)
+      ..orderAllows = true
+      ..viewport = const ui.Size(150, 100);
+    await texture.open();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, isEmpty, reason: 'exceeds device maxSide before rendering');
+    expect(texture.covering, isFalse);
+
+    texture.viewport = const ui.Size(100, 100);
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.of(0), hasLength(1), reason: 'main target fits in the budget');
+
+    final floating = VelloFloating(
+      [_ink(2, x: 40, y: 10)],
+      box: const ui.Rect.fromLTWH(40, 10, 10, 10),
+      at: const ui.Offset(45, 15),
+      scale: 1,
+      angle: 0,
+    );
+    texture.update([tile(1)], 1, floating: floating);
+    await pumpEventQueue();
+    expect(core.opens, 1, reason: 'floating target is not opened when main + floating would exceed budget');
+    expect(texture.covering, isTrue);
+    expect(texture.coversFloating, isFalse);
+    await texture.dispose();
+  });
+
+  testWidgets('idle selection target is released after drag ends and reopens for a later drag', (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      floatingIdleDelay: const Duration(milliseconds: 200),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    final floating = VelloFloating(
+      [_ink(2, x: 40, y: 10)],
+      box: const ui.Rect.fromLTWH(40, 10, 10, 10),
+      at: const ui.Offset(45, 15),
+      scale: 1,
+      angle: 0,
+    );
+    texture.update([_ink(1)], 1, floating: floating);
+    await tester.pump();
+    expect(core.opens, 2, reason: 'floating target opened for drag');
+
+    texture.update([tile(1), tile(2, x: 40, y: 10)], 1);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(transport.closed, isEmpty, reason: 'still within idle grace window');
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(transport.closed, [8], reason: 'idle floating target released');
+    expect(core.closed, [8]);
+    expect(texture.floatingFailure, isNull);
+
+    texture.update([tile(1)], 1, floating: floating);
+    await tester.pump();
+    expect(core.opens, 3, reason: 'a later drag opens a fresh floating target');
+    await texture.dispose();
+  });
+
+  testWidgets('direct-only memory pressure frees both targets, avoids allocation loops, preserves edits and recovers',
+      (tester) async {
+    final reported = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = reported.add;
+    addTearDown(() => FlutterError.onError = previous);
+
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      mode: DirectMode.force,
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 50),
+      pressureCooldown: const Duration(milliseconds: 300),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    final hook = DirectVelloTiles(() {})..texture = texture;
+    final floating = VelloFloating(
+      [_ink(2, x: 40, y: 10)],
+      box: const ui.Rect.fromLTWH(40, 10, 10, 10),
+      at: const ui.Offset(45, 15),
+      scale: 1,
+      angle: 0,
+    );
+    hook
+      ..floating = floating
+      ..update([_ink(1)], 1);
+    await tester.pump();
+    hook.update([tile(1)], 1);
+    expect(core.opens, 2);
+    expect(texture.covering, isTrue);
+
+    hook.relieve();
+    await tester.pump();
+    expect(reported, isEmpty, reason: 'memory pressure is not a transport failure');
+    expect(texture.failure, isNull);
+    expect(texture.opened, isFalse);
+    expect(texture.covering, isFalse);
+    expect(texture.layer, isNull);
+    expect(texture.floatingLayer, isNull);
+    expect(transport.closed, containsAll([7, 8]));
+    expect(core.closed, containsAll([7, 8]));
+
+    final edited = _ink(1, color: 0xff334455);
+    hook
+      ..floating = null
+      ..update([edited, tile(2, x: 40, y: 10)], 1);
+    expect(hook.canPaint(edited, 1), isFalse, reason: 'direct-only falls back to painter vectors');
+
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(core.opens, 2, reason: 'no immediate allocation loop during cooldown');
+
+    hook.relieve();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(core.opens, 2, reason: 'repeated pressure backs off the cooldown');
+
+    hook.update([tile(1), tile(2, x: 40, y: 10), tile(-1, mesh: square(0, 0, 4, 4))], 1);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(core.opens, 2, reason: 'recovery waits while writing');
+
+    hook.update([tile(1), tile(2, x: 40, y: 10)], 1);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, texture.opened), (3, true));
+    hook.update([tile(1), tile(2, x: 40, y: 10)], 1);
+    await tester.pump();
+    expect(core.of(2).single.changed.first.runs.single.color, 0xff334455,
+        reason: 'unsaved edits drawn during pressure reach the recovered target');
+    hook.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('combined mode memory pressure relieves both direct texture and readback fallback', (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      pressureCooldown: const Duration(seconds: 5),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    final fallback = _Fallback();
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    hook.update([_ink(1)], 1);
+    await tester.pump();
+    hook.relieve();
+    await tester.pump();
+    expect(fallback.relieved, 1);
+    expect(transport.closed, [7]);
+    expect(texture.opened, isFalse);
+    hook.dispose();
+    await tester.pump();
+  });
+
+  test('floating target opening while main fails is closed and never leaked', () async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(seconds: 10),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    core.holdOpens = true;
+    texture.prepareFloating();
+    await pumpEventQueue();
+    expect(core.pendingOpens, hasLength(1));
+
+    transport.failed!(7, 'main lost while floating opened');
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await pumpEventQueue();
+    expect(core.closed, containsAll([7, 8]), reason: 'late floating target is closed immediately');
+    expect(texture.opened, isFalse);
+    await texture.dispose();
+  });
+
+  test('memory pressure during async open closes the late target without installing it', () async {
+    core = _Core()..holdOpens = true;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      pressureCooldown: const Duration(seconds: 10),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    final opening = texture.open();
+    await pumpEventQueue();
+    expect(core.pendingOpens, hasLength(1));
+
+    texture.relieve();
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await opening;
+    await pumpEventQueue();
+    expect(texture.opened, isFalse);
+    expect(core.closed, [7], reason: 'target opened during pressure is closed immediately');
+    await texture.dispose();
+  });
+
+  test('memory pressure mid-render drops the late frame and never presents it', () async {
+    core = _Core()..answer = null;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      pressureCooldown: const Duration(seconds: 10),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    texture.update([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(1));
+
+    texture.relieve();
+    core.finish(core.renders.single);
+    await pumpEventQueue();
+    expect(transport.presented, isEmpty, reason: 'late frame after pressure is never presented');
+    expect(transport.closed, [7]);
+    expect(core.closed, [7]);
+    expect(texture.covering, isFalse);
+    await texture.dispose();
+  });
+
+  testWidgets('stale collector acknowledgement with pending 0 does not clear a newer close request', (tester) async {
+    const channel = MethodChannel('canvelis/vello_texture_test_collector');
+    final transport = ChannelInkTransport(channel);
+    var nextSeq = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'close') {
+        nextSeq += 3;
+        return {'collector': 99, 'seq': nextSeq};
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> deliverCollected(int pending, int seq) async {
+      final data = const StandardMethodCodec().encodeMethodCall(
+        MethodCall('collected', {'pending': pending, 'seq': seq}),
+      );
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(channel.name, data, (_) {});
+    }
+
+    await transport.close(1);
+    expect(transport.collectorTextureId.value, 99);
+
+    await transport.close(2);
+    expect(transport.collectorTextureId.value, 99);
+
+    await deliverCollected(0, 3);
+    expect(transport.collectorTextureId.value, 99, reason: 'stale pending=0 for seq 3 must not clear seq 6');
+
+    await deliverCollected(1, 6);
+    expect(transport.collectorTextureId.value, 99, reason: 'non-zero pending keeps collector active');
+
+    await deliverCollected(0, 6);
+    expect(transport.collectorTextureId.value, isNull, reason: 'matching seq with pending=0 clears collector');
+
+    await deliverCollected(0, 9);
+    await transport.close(3);
+    expect(transport.collectorTextureId.value, isNull, reason: 'already-collected seq does not re-arm collector');
+  });
+
+  test('dispose awaits in-flight close initiated by relieve', () async {
+    final core = _Core();
+    final transport = _Transport();
+    final texture = VelloTexture(onChange: () {}, transport: transport, core: core);
+    texture.open();
+    await Future<void>.delayed(Duration.zero);
+    expect(texture.opened, isTrue);
+
+    final id = texture.targetId!;
+    final gate = Completer<void>();
+    core.closeGates[id] = gate;
+    texture.relieve();
+    await Future<void>.delayed(Duration.zero);
+    expect(core.closed, [id]);
+
+    var disposed = false;
+    final disposeFuture = texture.dispose().then((_) => disposed = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(disposed, isFalse);
+
+    gate.complete();
+    await disposeFuture;
+    expect(disposed, isTrue);
+  });
+
+  test('dispose awaits floating idle close, delayed open, and concurrent dispose joins completion', () async {
+    final core = _Core();
+    final transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      transport: transport,
+      core: core,
+      floatingIdleDelay: const Duration(milliseconds: 10),
+    );
+    texture.open();
+    await Future<void>.delayed(Duration.zero);
+    final mainId = texture.targetId!;
+
+    texture.prepareFloating();
+    await Future<void>.delayed(Duration.zero);
+    final floatId = mainId + 1;
+    final floatGate = Completer<void>();
+    core.closeGates[floatId] = floatGate;
+
+    texture.update(const [], 1.0);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(core.closed, contains(floatId));
+
+    var firstDone = false;
+    var secondDone = false;
+    final d1 = texture.dispose().then((_) => firstDone = true);
+    final d2 = texture.dispose().then((_) => secondDone = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(firstDone, isFalse);
+    expect(secondDone, isFalse);
+
+    floatGate.complete();
+    await Future.wait([d1, d2]);
+    expect(firstDone, isTrue);
+    expect(secondDone, isTrue);
+    expect(core.closed, containsAll([mainId, floatId]));
+  });
+
+  test('dispose awaits in-flight delayed core open and its late close before resolving', () async {
+    final core = _Core()..holdOpens = true;
+    final transport = _Transport();
+    final texture = VelloTexture(onChange: () {}, transport: transport, core: core);
+
+    final openFuture = texture.open();
+    await Future<void>.delayed(Duration.zero);
+
+    final closeGate = Completer<void>();
+    core.closeGates[7] = closeGate;
+    var disposed = false;
+    final disposeFuture = texture.dispose().then((_) => disposed = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(disposed, isFalse);
+
+    core.pendingOpens.single.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(core.closed, [7]);
+    expect(disposed, isFalse);
+
+    closeGate.complete();
+    await Future.wait([openFuture, disposeFuture]);
+    expect(disposed, isTrue);
+  });
+
+  testWidgets('channel transport smoke: forwards physical size, retires, handles non-Linux close and platform refusals',
+      (tester) async {
+    const channel = MethodChannel('canvelis/vello_texture_test_cross_platform');
+    final transport = ChannelInkTransport(channel);
+    final calls = <MethodCall>[];
+    String? refuseOpen;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'open':
+          if (refuseOpen case final why?) throw PlatformException(code: 'unsupported', message: why);
+          final slots = (call.arguments as Map)['slots'] as int;
+          return List<int>.filled(slots, 42);
+        case 'present':
+        case 'dropUnused':
+        case 'close':
+          return null;
+        case 'stats':
+          return {'presented': 1, 'acquired': 1, 'imported': 1, 'released': 1, 'discarded': 0, 'failure': ''};
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    Future<VelloTexture> openChannel({DirectMode mode = DirectMode.on}) async {
+      final texture = VelloTexture(onChange: () {}, mode: mode, core: _Core(), transport: transport)
+        ..viewport = const ui.Size(100, 80)
+        ..orderAllows = true;
+      await texture.open();
+      return texture;
+    }
+
+    final texture = await openChannel();
+    final t1 = _ink(1);
+    texture.update([t1], 2);
+    await tester.pump();
+    final presentCall = calls.firstWhere((c) => c.method == 'present');
+    final args = presentCall.arguments as Map;
+    expect(args['width'], 200);
+    expect(args['height'], 160);
+    expect(args['slot'], 0);
+    expect(args['generation'], 1);
+
+    await texture.dispose();
+    expect(transport.collectorTextureId.value, isNull, reason: 'non-Linux null close reply does not arm GL collector');
+
+    for (final refusal in [
+      'Android API 29+ is required for direct Vulkan SurfaceProducer textures',
+      'Metal runs on a different GPU than Vello',
+      'D3D11 runs on another GPU than the D3D12 renderer',
+    ]) {
+      refuseOpen = refusal;
+      final auto = await openChannel(mode: DirectMode.on);
+      expect(auto.opened, isFalse);
+      expect(auto.failure, refusal);
+      await auto.dispose();
+
+      await expectLater(
+        openChannel(mode: DirectMode.force),
+        throwsA(isA<DirectUnavailable>().having((e) => e.reason, 'reason', refusal)),
+      );
+    }
+  });
+
+  test('DirectVelloTiles activePath tracks actual per-frame draws, mixed frames and populated-cache vector fallback',
+      () async {
+    final fallback = _CountingFallback();
+    final texture = await opened(withCore: _Core(maxSide: 4096, budgetBytes: 64 << 20));
+    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final t1 = _ink(1);
+    final t2 = _ink(2, x: 20);
+
+      expect(hook.activePath, VelloPresentationPath.unavailable);
+
+    hook.update([t1], 1);
+    await pumpEventQueue();
+    hook.update([tile(1)], 1);
+    var recorder = ui.PictureRecorder();
+    expect(hook.paint(ui.Canvas(recorder), tile(1), 1), isTrue);
+    expect(hook.activePath, VelloPresentationPath.gpuDirect);
+    recorder.endRecording().dispose();
+
+    hook.update([tile(1), tile(VelloTiles.liveId.toInt())], 1);
+    fallback.paintDraws = false;
+    recorder = ui.PictureRecorder();
+    var canvas = ui.Canvas(recorder);
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    expect(hook.paint(canvas, tile(VelloTiles.liveId.toInt()), 1), isFalse);
+    expect(hook.activePath, VelloPresentationPath.mixed);
+    recorder.endRecording().dispose();
+
+    transport.failed?.call(texture.targetId!, 'Android SurfaceProducer destroyed');
+    hook.update([t1, t2], 1);
+    fallback
+      ..readyCount = 2
+      ..gpuCount = 2
+      ..paintDraws = false;
+    recorder = ui.PictureRecorder();
+    expect(hook.paint(ui.Canvas(recorder), tile(1), 1), isFalse);
+    expect(hook.activePath, VelloPresentationPath.unavailable,
+        reason: 'populated cache must not report readback when vectors painted');
+    recorder.endRecording().dispose();
+
+    hook.update([tile(1)], 1);
+    fallback
+      ..paintDraws = true
+      ..paintGpu = true;
+    recorder = ui.PictureRecorder();
+    expect(hook.paint(ui.Canvas(recorder), tile(1), 1), isTrue);
+    expect(hook.activePath, VelloPresentationPath.gpuReadback, reason: 'readback is never labeled gpuDirect');
+    recorder.endRecording().dispose();
+
+    hook.update([tile(1)], 1);
+    fallback
+      ..paintDraws = true
+      ..paintGpu = false;
+    recorder = ui.PictureRecorder();
+    expect(hook.paint(ui.Canvas(recorder), tile(1), 1), isTrue);
+    expect(hook.activePath, VelloPresentationPath.cpuReadback);
+    recorder.endRecording().dispose();
+
+    hook.update([tile(1), tile(2)], 1);
+    fallback
+      ..paintDraws = true
+      ..paintGpu = true;
+    recorder = ui.PictureRecorder();
+    canvas = ui.Canvas(recorder);
+    expect(hook.paint(canvas, tile(1), 1), isTrue);
+    fallback.paintDraws = false;
+    expect(hook.paint(canvas, tile(2), 1), isFalse);
+    expect(hook.activePath, VelloPresentationPath.mixed);
+    recorder.endRecording().dispose();
+
+    hook.dispose();
+  });
+
+  testWidgets('repeated poses, drops and per-slot texture ids cycle cleanly over channel transport', (tester) async {
+    const channel = MethodChannel('canvelis/vello_texture_test_poses');
+    final transport = ChannelInkTransport(channel);
+    final presentedSlots = <int>[];
+    final dropped = <(int, int)>[];
+    final retired = <(int, int)>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      switch (call.method) {
+        case 'open':
+          final slots = args['slots'] as int;
+          return [for (var i = 0; i < slots; i++) 100 + i];
+        case 'present':
+          presentedSlots.add(args['slot'] as int);
+          final drop = args['drop'] as Int64List;
+          for (var i = 0; i + 1 < drop.length; i += 2) {
+            dropped.add((drop[i], drop[i + 1]));
+          }
+          final retire = args['retire'] as Int64List;
+          for (var i = 0; i + 1 < retire.length; i += 2) {
+            retired.add((retire[i], retire[i + 1]));
+          }
+          return null;
+        case 'dropUnused':
+          dropped.add((args['slot'] as int, args['generation'] as int));
+          return null;
+        case 'close':
+          return null;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final texture = VelloTexture(onChange: () {}, mode: DirectMode.on, core: _Core(), transport: transport)
+      ..viewport = const ui.Size(100, 80)
+      ..orderAllows = true;
+    await texture.open();
+
+    texture.update([_ink(1, x: 0)], 1);
+    await tester.pump();
+    texture.update([tile(1, x: 0)], 1);
+    expect(texture.covering, isTrue);
+
+    texture.update([tile(1, x: 5)], 1);
+    await tester.pump();
+    texture.update([tile(1, x: 10)], 1);
+    await tester.pump();
+
+    expect(presentedSlots, [0, 1, 2], reason: 'distinct slots cycle without overwriting an active texture id');
+    expect(retired, contains((0, 1)), reason: 'used frame is retired');
+    expect(dropped, contains((1, 2)), reason: 'unused intermediate pose is dropped');
+    await texture.dispose();
+  });
+
+  test('permanent capability refusals stop direct without recovery retry loops', () async {
+    for (final error in [
+      'llvmpipe (LLVM 19.1.7, 256 bits) is a software adapter',
+      'no Vulkan adapter: failed to find an appropriate adapter',
+      'Adapter lacks VK_KHR_external_memory_fd',
+      'no direct transport on the web',
+    ]) {
+      final permanentCore = _Core(fails: true, openError: error);
+      final texture = await opened(withCore: permanentCore, recoveryDelay: Duration.zero);
+      await pumpEventQueue(times: 20);
+      expect(texture.opened, isFalse, reason: error);
+      expect(texture.failure, contains(error));
+      expect(texture.recoveries, 0, reason: '$error must not retry');
+      expect(permanentCore.opens, 1, reason: '$error must open once');
+      await texture.dispose();
+    }
+  });
+
+  test('permanent GL interop failures stop direct without recovery retry loops', () async {
+    for (final reason in [
+      'OpenGL lacks GL_EXT_memory_object',
+      'OpenGL runs on another GPU or driver than the Vulkan renderer',
+    ]) {
+      final texture = await opened(recoveryDelay: Duration.zero);
+      transport.failed!(7, reason);
+      await pumpEventQueue(times: 20);
+      expect(texture.opened, isFalse, reason: reason);
+      expect(texture.failure, reason);
+      expect(texture.recoveries, 0, reason: '$reason must not retry');
+      expect(core.opens, 1, reason: '$reason must not reopen');
+      await texture.dispose();
+    }
+  });
+
+  testWidgets('ChannelInkTransport converts MissingPluginException into permanent DirectUnavailable', (tester) async {
+    const channel = MethodChannel('canvelis/vello_texture_missing_test');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw MissingPluginException('No implementation found'),
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    final channelTransport = ChannelInkTransport(channel);
+    final localCore = _Core();
+    final texture = VelloTexture(
+      onChange: () {},
+      mode: DirectMode.on,
+      core: localCore,
+      transport: channelTransport,
+      recoveryDelay: const Duration(milliseconds: 10),
+    );
+    await texture.open();
+    expect(texture.opened, isFalse);
+    expect(texture.failure, isNotNull);
+    expect(texture.recoveries, 0);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(localCore.opens, 1);
+    expect(texture.recoveries, 0);
+    await texture.dispose();
+  });
+
+  testWidgets('relieve during scheduled transient loss recovery still recovers and replays latest ink', (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 200),
+      pressureCooldown: const Duration(milliseconds: 300),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    texture.update([_ink(1, color: 0xff112233)], 1);
+    await tester.pump();
+    expect(texture.opened, isTrue);
+
+    transport.failed!(7, 'the Vulkan renderer is gone');
+    await tester.pump();
+    expect(texture.opened, isFalse);
+    expect(texture.failure, 'the Vulkan renderer is gone');
+
+    texture.relieve();
+    texture.update([_ink(1, color: 0xff445566)], 1);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(texture.opened, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((texture.opened, texture.failure, texture.recoveries), (true, null, 1));
+    texture.update([tile(1)], 1);
+    await tester.pump();
+    expect(core.of(1).single.changed.single.runs.single.color, 0xff445566);
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('pressure cooldown expiring during a delayed stale open retries once stale open resolves', (tester) async {
+    core = _Core()..holdOpens = true;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 50),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    final firstOpen = texture.open();
+    await tester.pump();
+    expect(core.pendingOpens, hasLength(1));
+
+    texture.relieve();
+    texture.update([_ink(1, color: 0xff778899)], 1);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(core.opens, 1);
+
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await firstOpen;
+    await tester.pump();
+    expect(core.closed, [7]);
+    expect((texture.opened, texture.failure, core.opens), (true, null, 2));
+
+    texture.update([tile(1)], 1);
+    await tester.pump();
+    expect(core.of(1).single.changed.single.runs.single.color, 0xff778899);
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('repeated relieve during overlapping pending opens backs off without storms and recovers once calm',
+      (tester) async {
+    core = _Core()..holdOpens = true;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 50),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    final initial = texture.open();
+    await tester.pump();
+
+    texture.relieve();
+    await tester.pump(const Duration(milliseconds: 120));
+    texture.relieve();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(core.opens, 1);
+
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await initial;
+    await tester.pump();
+    expect(core.opens, 1);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(core.closed, [7]);
+    expect((texture.opened, core.opens), (true, 2));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('deferred pressure recovery after stale open still waits while writing', (tester) async {
+    core = _Core()..holdOpens = true;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 50),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    final initial = texture.open();
+    await tester.pump();
+
+    texture.relieve();
+    await tester.pump(const Duration(milliseconds: 120));
+    texture.writing = true;
+
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await initial;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect((texture.opened, core.opens), (false, 1));
+
+    texture.writing = false;
+    await tester.pump(const Duration(milliseconds: 60));
+    expect((texture.opened, core.opens), (true, 2));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('dispose during pending stale open and deferred pressure recovery never resurrects target',
+      (tester) async {
+    core = _Core()..holdOpens = true;
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 50),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    final initial = texture.open();
+    await tester.pump();
+
+    texture.relieve();
+    await tester.pump(const Duration(milliseconds: 120));
+    final disposing = texture.dispose();
+    core.holdOpens = false;
+    core.pendingOpens.removeAt(0).complete();
+    await initial;
+    await disposing;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((texture.opened, core.opens), (false, 1));
+    expect(core.closed, [7]);
+  });
+
+  testWidgets('relieve never retries permanent failure or exhausted transient recovery attempts', (tester) async {
+    final permCore = _Core(fails: true, openError: 'llvmpipe is a software adapter');
+    final permTransport = _Transport();
+    final perm = VelloTexture(
+      onChange: () {},
+      core: permCore,
+      transport: permTransport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 50),
+    );
+    await perm.open();
+    expect(perm.failure, isNotNull);
+    perm.relieve();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect((perm.opened, perm.recoveries, permCore.opens), (false, 0, 1));
+    await perm.dispose();
+
+    final transientCore = _Core(fails: true, openError: 'device lost');
+    final transientTransport = _Transport();
+    final exhausted = VelloTexture(
+      onChange: () {},
+      core: transientCore,
+      transport: transientTransport,
+      recoveryDelay: const Duration(milliseconds: 10),
+      pressureCooldown: const Duration(milliseconds: 50),
+    );
+    await exhausted.open();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(exhausted.recoveries, VelloTexture.maxRecoveries);
+    final opensAfterExhaustion = transientCore.opens;
+    exhausted.relieve();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((exhausted.opened, exhausted.recoveries, transientCore.opens),
+        (false, VelloTexture.maxRecoveries, opensAfterExhaustion));
+    await exhausted.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('delayed transient error after second pressure preserves newer cooldown and recovers', (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    core
+      ..holdOpens = true
+      ..fails = true
+      ..openError = 'device lost';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, core.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    core.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+
+    core
+      ..holdOpens = false
+      ..fails = false;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((texture.opened, core.opens), (false, 2));
+
+    await tester.pump(const Duration(milliseconds: 60));
+    expect((texture.opened, texture.failure, texture.recoveries, core.opens), (true, null, 0, 3));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('delayed permanent error after second pressure cleans up, preserves newer cooldown and recovers',
+      (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    transport
+      ..holdOpens = true
+      ..refuse = 'OpenGL lacks GL_EXT_memory_object';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, transport.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    transport.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+    expect(core.closed, [7, 8]);
+
+    transport
+      ..holdOpens = false
+      ..refuse = null;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((texture.opened, core.opens), (false, 2));
+
+    await tester.pump(const Duration(milliseconds: 60));
+    expect((texture.opened, texture.failure, texture.recoveries, core.opens), (true, null, 0, 3));
+    await texture.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('delayed core permanent error after second pressure and disposal never resurrects target',
+      (tester) async {
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(
+      onChange: () {},
+      core: core,
+      transport: transport,
+      recoveryDelay: const Duration(milliseconds: 20),
+      pressureCooldown: const Duration(milliseconds: 100),
+    )
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 100);
+    await texture.open();
+    expect((texture.opened, core.opens), (true, 1));
+
+    texture.relieve();
+    core
+      ..holdOpens = true
+      ..fails = true
+      ..openError = 'llvmpipe is a software adapter';
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((core.opens, core.pendingOpens.length), (2, 1));
+
+    texture.relieve();
+    core.pendingOpens.removeAt(0).complete();
+    await tester.pump();
+    expect((texture.opened, texture.failure, texture.recoveries), (false, null, 0));
+
+    core
+      ..holdOpens = false
+      ..fails = false;
+    await texture.dispose();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((texture.opened, texture.failure, core.opens), (false, null, 2));
+    expect(core.closed, [7]);
+  });
+}
+
+class _CountingFallback extends _Fallback {
+  int readyCount = 0;
+  int gpuCount = 0;
+  bool paintDraws = true;
+  bool paintGpu = true;
+  int _gpuDraws = 0;
+  int _cpuDraws = 0;
+
+  @override
+  int get ready => readyCount;
+
+  @override
+  int get gpuTiles => gpuCount;
+
+  @override
+  int get debugGpuDraws => _gpuDraws;
+
+  @override
+  int get debugCpuDraws => _cpuDraws;
+
+  @override
+  bool paint(ui.Canvas canvas, VisibleTile tile, double ratio, {bool interim = false}) {
+    if (!paintDraws) return false;
+    if (paintGpu) {
+      _gpuDraws++;
+    } else {
+      _cpuDraws++;
+    }
+    return true;
+  }
+}
+
+class _Rasterizer implements VelloRasterizer {
+  _Rasterizer(this._raster);
+
+  final Future<VelloResult?> Function(VelloRequest) _raster;
+
+  @override
+  Future<VelloResult?> raster(VelloRequest request) => _raster(request);
+}

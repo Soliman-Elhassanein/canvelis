@@ -1,4 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_CONTENT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
@@ -39,20 +42,46 @@ pub struct TileCache {
     deferred_at: TileRevision,
 }
 
+const MAX_BUILT_IDENTITIES: usize = 4;
+
+struct BuiltIdentity {
+    revision: TileRevision,
+    all_strokes: bool,
+    visible: Vec<usize>,
+    center: [f32; 2],
+    scale: f64,
+    generation: u64,
+}
+
 #[derive(Default)]
 struct CachedTile {
     revision: TileRevision,
+    geometry_revision: TileRevision,
+    content_generation: u64,
     visible: Vec<usize>,
     /// The scale the cached content was built at.
     scale: f64,
+    min_stroke_extent: f64,
+    all_strokes: bool,
     cached: bool,
+    lifted_retained: bool,
+    last_built: Vec<BuiltIdentity>,
 }
 
 impl CachedTile {
     /// The renderer no longer holds this tile's content, so nothing about it is kept.
     fn release(&mut self) {
         self.cached = false;
+        self.lifted_retained = false;
+        self.all_strokes = false;
+        self.min_stroke_extent = 0.0;
+        self.content_generation = 0;
         self.visible = Vec::new();
+    }
+
+    fn invalidate(&mut self) {
+        self.release();
+        self.last_built.clear();
     }
 }
 
@@ -63,7 +92,7 @@ impl TileCache {
     }
 
     fn invalidate(&mut self) {
-        self.tiles.iter_mut().for_each(CachedTile::release);
+        self.tiles.iter_mut().for_each(CachedTile::invalidate);
     }
 
     /// The scene left the plan and the renderer dropped all it got for it; deferral still holds.
@@ -111,6 +140,7 @@ struct Lift<C> {
 /// the renderer last got, and asks its producer only for tiles that need new content.
 pub struct Scheduler<P: TileProducer> {
     caches: HashMap<u64, TileCache>,
+    retained_acks: HashMap<u64, u64>,
     producer: P,
     lift: Option<Lift<P::Content>>,
 }
@@ -123,7 +153,16 @@ impl<P: TileProducer + Default> Default for Scheduler<P> {
 
 impl<P: TileProducer> Scheduler<P> {
     pub fn new(producer: P) -> Self {
-        Self { caches: HashMap::new(), producer, lift: None }
+        Self { caches: HashMap::new(), retained_acks: HashMap::new(), producer, lift: None }
+    }
+
+    pub fn acknowledge_retained_tiles(&mut self, acks: &[(u64, u64)]) {
+        self.retained_acks.clear();
+        for &(id, generation) in acks {
+            if generation != 0 {
+                self.retained_acks.insert(id, generation);
+            }
+        }
     }
 
     pub fn producer(&self) -> &P {
@@ -138,16 +177,26 @@ impl<P: TileProducer> Scheduler<P> {
     /// The document was replaced: page ids may repeat in the new one.
     pub fn clear(&mut self) {
         self.caches.clear();
+        self.retained_acks.clear();
+        self.producer.clear();
     }
 
     /// A page left the document.
     pub fn forget(&mut self, page: u64) {
         self.caches.remove(&page);
+        let page_prefix = (page & 0xFFFF_FFFF) << 32;
+        self.retained_acks.retain(|&id, _| (id & 0xFFFF_FFFF_0000_0000) != page_prefix);
     }
 
     /// Every tile of `page` is sent again, as after its paper changed.
     pub fn invalidate_page(&mut self, page: u64) {
         self.caches.entry(page).or_default().invalidate();
+        if page == 0 {
+            self.retained_acks.clear();
+        } else {
+            let page_prefix = (page & 0xFFFF_FFFF) << 32;
+            self.retained_acks.retain(|&id, _| (id & 0xFFFF_FFFF_0000_0000) != page_prefix);
+        }
     }
 
     /// Every tile of every scene is sent again.
@@ -156,6 +205,7 @@ impl<P: TileProducer> Scheduler<P> {
         for cache in self.caches.values_mut() {
             cache.invalidate();
         }
+        self.retained_acks.clear();
     }
 
     /// Content for these tiles is not built until they leave the set; page tiles by composite id.
@@ -293,8 +343,21 @@ impl<P: TileProducer> Scheduler<P> {
         };
         let prefix = composite.map_or(0, |page| (page & 0xFFFF_FFFF) << 32);
         let cache = self.caches.entry(page).or_default();
-        plan_tiles(&mut self.producer, cache, hidden, scene, camera, input.view.viewport, prefix)
+        plan_tiles(
+            &mut self.producer,
+            cache,
+            &self.retained_acks,
+            hidden,
+            PlanView { scene, camera, viewport: input.view.viewport, prefix },
+        )
     }
+}
+
+struct PlanView<'a> {
+    scene: &'a Scene,
+    camera: &'a Camera,
+    viewport: [f64; 2],
+    prefix: u64,
 }
 
 /// The scene a selection belongs to and the camera it is seen with.
@@ -358,28 +421,41 @@ fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCa
             transform: Transform::new(scale, offset)?,
             bounds: std::array::from_fn(|i| (ink[i] * scale + offset[i % 2]) as f32),
             content: None,
+            content_generation: sent.content_generation,
+            cloned_from: None,
         })
     }).collect()
 }
 
 /// The tiles of `scene` to draw at `camera`, with new content for each one whose cached content
 /// is missing or stale. Strokes flagged in `hidden` are left out. Ids are tile indices under `prefix`.
-fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, hidden: &Hidden, scene: &Scene,
-    camera: &Camera, [width, height]: [f64; 2], prefix: u64) -> Vec<PlannedTile<P::Content>> {
+fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained_acks: &HashMap<u64, u64>,
+    hidden: &Hidden, view: PlanView<'_>) -> Vec<PlannedTile<P::Content>> {
+    let PlanView { scene, camera, viewport: [width, height], prefix } = view;
     let mut output = Vec::new();
     cache.tiles.resize_with(scene.tiles().len(), CachedTile::default);
     let TileCache { tiles: entries, deferred, deferred_at, .. } = cache;
-    for (id, (tile, entry)) in scene.tiles().iter().zip(entries.iter_mut()).enumerate() {
+    for id in 0..scene.tiles().len() {
+        let tile = &scene.tiles()[id];
         let tile_id = prefix | (id as u64 & 0xFFFF_FFFF);
-        if entry.revision != tile.revision {
-            entry.revision = tile.revision;
-            entry.release();
+        let consumer_holds = entries[id].cached
+            && entries[id].content_generation != 0
+            && retained_acks.get(&tile_id) == Some(&entries[id].content_generation);
+        if entries[id].lifted_retained && !consumer_holds {
+            entries[id].invalidate();
+        }
+        if entries[id].revision != tile.revision {
+            entries[id].revision = tile.revision;
+            if !(consumer_holds && entries[id].geometry_revision == tile.geometry_revision) {
+                entries[id].geometry_revision = tile.geometry_revision;
+                entries[id].release();
+            }
         }
         let hidden = hidden.of(id);
         let is_hidden = |i: usize| hidden.get(i).copied().unwrap_or(false);
         let (scale, center, exact) = placement(tile, camera);
         if exact {
-            entry.release();
+            entries[id].release();
             let view = ExactView::new(camera, &tile.origin, width, height);
             if !view.overlaps(tile.bounds) {
                 continue;
@@ -392,7 +468,14 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, hidden: 
             }
             let screen = [0.0, 0.0, width as f32, height as f32];
             if tile.revision <= *deferred_at && deferred.contains(&(id as u64)) {
-                output.push(PlannedTile { id: tile_id, transform: Transform::IDENTITY, bounds: screen, content: None });
+                output.push(PlannedTile {
+                    id: tile_id,
+                    transform: Transform::IDENTITY,
+                    bounds: screen,
+                    content: None,
+                    content_generation: 0,
+                    cloned_from: None,
+                });
                 continue;
             }
             let job = TileJob {
@@ -407,11 +490,13 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, hidden: 
                 transform: Transform::IDENTITY,
                 bounds: screen,
                 content: Some(content),
+                content_generation: 0,
+                cloned_from: None,
             });
             continue;
         }
         if !large_enough(tile.bounds, scale) {
-            entry.release();
+            entries[id].release();
             continue;
         }
         let offset = screen_center(tile, center, camera, width, height);
@@ -423,30 +508,103 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, hidden: 
         };
         let shown = |b: [f32; 4]| within(b, 0.0);
         if !shown(tile.bounds) {
-            entry.release();
+            entries[id].release();
             continue;
         }
         let Some(transform) = Transform::new(scale, offset) else {
-            entry.release();
+            entries[id].release();
             continue;
         };
+        let ink: [f64; 4] = centered(tile.bounds);
+        let screen_ink: [f64; 4] = std::array::from_fn(|i| ink[i] * scale + offset[i % 2]);
+        let bounds = screen_ink.map(|v| v as f32);
+        let fully_inside = screen_ink[0] >= 0.0
+            && screen_ink[1] >= 0.0
+            && screen_ink[2] <= width
+            && screen_ink[3] <= height;
+        if entries[id].cached
+            && entries[id].all_strokes
+            && hidden.is_empty()
+            && fully_inside
+            && entries[id].min_stroke_extent * scale >= 1.0
+            && !producer.rebuilds_for_scale(entries[id].scale, scale)
+        {
+            entries[id].lifted_retained = false;
+            output.push(PlannedTile {
+                id: tile_id,
+                transform,
+                bounds,
+                content: None,
+                content_generation: entries[id].content_generation,
+                cloned_from: None,
+            });
+            continue;
+        }
         let drawable = |i: usize| !is_hidden(i) && large_enough(tile.strokes[i].bounds, scale);
         let needed: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, stroke)| {
             (drawable(i) && shown(stroke.bounds)).then_some(i)
         }).collect();
         if needed.is_empty() {
-            entry.release();
+            let all_hidden = !tile.strokes.is_empty() && (0..tile.strokes.len()).all(is_hidden);
+            if consumer_holds && entries[id].all_strokes && all_hidden {
+                entries[id].lifted_retained = true;
+            } else {
+                entries[id].release();
+            }
             continue;
         }
-        let ink: [f64; 4] = centered(tile.bounds);
-        let bounds = std::array::from_fn(|i| (ink[i] * scale + offset[i % 2]) as f32);
-        let changed = !(entry.cached && within_budget(entry.visible.len(), needed.len())
-            && holds(&entry.visible, &needed) && entry.visible.iter().all(|&i| drawable(i))
-            && !producer.rebuilds_for_scale(entry.scale, scale));
+        entries[id].lifted_retained = false;
+        let changed = !(entries[id].cached && within_budget(entries[id].visible.len(), needed.len())
+            && holds(&entries[id].visible, &needed) && entries[id].visible.iter().all(|&i| drawable(i))
+            && !producer.rebuilds_for_scale(entries[id].scale, scale));
         if changed && tile.revision <= *deferred_at && deferred.contains(&(id as u64)) {
-            entry.release();
-            output.push(PlannedTile { id: tile_id, transform, bounds, content: None });
+            entries[id].release();
+            output.push(PlannedTile {
+                id: tile_id,
+                transform,
+                bounds,
+                content: None,
+                content_generation: 0,
+                cloned_from: None,
+            });
             continue;
+        }
+        if changed && hidden.is_empty() {
+            if let Some((src_idx, src_geom_rev)) = tile.clone_source {
+                if src_idx != id && src_idx < scene.tiles().len() {
+                    let src_tile = &scene.tiles()[src_idx];
+                    let src_tile_id = prefix | (src_idx as u64 & 0xFFFF_FFFF);
+                    let src_ok = src_tile.geometry_revision == src_geom_rev
+                        && src_tile.strokes.len() == tile.strokes.len()
+                        && entries[src_idx].cached
+                        && entries[src_idx].all_strokes
+                        && entries[src_idx].content_generation != 0
+                        && retained_acks.get(&src_tile_id) == Some(&entries[src_idx].content_generation)
+                        && entries[src_idx].min_stroke_extent * scale >= 1.0
+                        && !producer.rebuilds_for_scale(entries[src_idx].scale, scale);
+                    if src_ok {
+                        let min_ext = entries[src_idx].min_stroke_extent;
+                        let src_scale = entries[src_idx].scale;
+                        let gen = NEXT_CONTENT_GENERATION.fetch_add(1, Ordering::Relaxed);
+                        entries[id].all_strokes = true;
+                        entries[id].min_stroke_extent = min_ext;
+                        entries[id].visible = (0..tile.strokes.len()).collect();
+                        entries[id].scale = src_scale;
+                        entries[id].content_generation = gen;
+                        entries[id].cached = true;
+                        entries[id].lifted_retained = false;
+                        output.push(PlannedTile {
+                            id: tile_id,
+                            transform,
+                            bounds,
+                            content: None,
+                            content_generation: gen,
+                            cloned_from: Some(src_tile_id),
+                        });
+                        continue;
+                    }
+                }
+            }
         }
         let content = changed.then(|| {
             let roomy: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, stroke)| {
@@ -457,12 +615,57 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, hidden: 
                 id: tile_id, revision: tile.revision, tile, placement: Placement::Centered { center }, scale, strokes: &visible,
             };
             let content = producer.produce(&job);
-            entry.visible = visible;
-            entry.scale = scale;
-            entry.cached = true;
+            let all_strokes = hidden.is_empty() && visible.len() == tile.strokes.len();
+            entries[id].all_strokes = all_strokes;
+            entries[id].min_stroke_extent = if all_strokes {
+                tile.strokes
+                    .iter()
+                    .map(|s| {
+                        (f64::from(s.bounds[2]) - f64::from(s.bounds[0]))
+                            .max(f64::from(s.bounds[3]) - f64::from(s.bounds[1]))
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            } else {
+                0.0
+            };
+            entries[id].last_built.retain(|prev| prev.revision == tile.revision);
+            let reused_gen = entries[id].last_built.iter().find_map(|prev| {
+                let same_subset = prev.all_strokes == all_strokes
+                    && (all_strokes || prev.visible == visible);
+                (prev.center == center
+                    && same_subset
+                    && !producer.rebuilds_for_scale(prev.scale, scale))
+                    .then_some(prev.generation)
+            });
+            let generation = reused_gen
+                .unwrap_or_else(|| NEXT_CONTENT_GENERATION.fetch_add(1, Ordering::Relaxed));
+            if reused_gen.is_none() {
+                if entries[id].last_built.len() >= MAX_BUILT_IDENTITIES {
+                    entries[id].last_built.remove(0);
+                }
+                entries[id].last_built.push(BuiltIdentity {
+                    revision: tile.revision,
+                    all_strokes,
+                    visible: if all_strokes { Vec::new() } else { visible.clone() },
+                    center,
+                    scale,
+                    generation,
+                });
+            }
+            entries[id].visible = visible;
+            entries[id].scale = scale;
+            entries[id].content_generation = generation;
+            entries[id].cached = true;
             content
         });
-        output.push(PlannedTile { id: tile_id, transform, bounds, content });
+        output.push(PlannedTile {
+            id: tile_id,
+            transform,
+            bounds,
+            content,
+            content_generation: entries[id].content_generation,
+            cloned_from: None,
+        });
     }
     output
 }

@@ -14,7 +14,7 @@ use canvas_model::view::ViewState;
 use crate::history::UndoAction;
 use crate::images::IntakeItem;
 use crate::input::Erasing;
-use crate::navigation::MinimapSnapshot;
+use crate::navigation::{MinimapInkCache, MinimapSnapshot};
 use crate::selection::{corners, Clip, Selecting};
 use crate::{SelectMode, Tool};
 
@@ -47,7 +47,10 @@ pub struct View {
     pub framed_embed_view: Option<Camera>,
     pub minimap_frozen: Option<(CanvasPos, i64, f64, [f64; 4])>,
     pub nav_rev: u64,
+    pub minimap_content_rev: u64,
+    pub minimap_ink_rev: u64,
     pub minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
+    pub minimap_ink_cache: Option<MinimapInkCache>,
     pub active_page_idx: usize,
     pub needs_initial_fit: bool,
 }
@@ -114,7 +117,10 @@ impl Default for Session {
                 framed_embed_view: None,
                 minimap_frozen: None,
                 nav_rev: 0,
+                minimap_content_rev: 0,
+                minimap_ink_rev: 0,
                 minimap_cache: None,
+                minimap_ink_cache: None,
                 active_page_idx: 0,
                 needs_initial_fit: false,
             },
@@ -215,6 +221,13 @@ pub(crate) fn collect_referenced_asset_ids(space: &Space, floating: &[Embed]) ->
 
 impl Session {
     pub fn bump_nav(&mut self) {
+        self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
+        self.view.minimap_content_rev = self.view.minimap_content_rev.wrapping_add(1);
+        self.view.minimap_cache = None;
+        self.view.minimap_ink_cache = None;
+    }
+
+    pub(crate) fn bump_camera_nav(&mut self) {
         self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
         self.view.minimap_cache = None;
     }

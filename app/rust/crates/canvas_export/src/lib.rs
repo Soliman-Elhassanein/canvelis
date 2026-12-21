@@ -216,7 +216,7 @@ struct Placed<'a> {
 
 fn local_bounds(stroke: &TileStroke) -> [f32; 4] {
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-    for p in stroke.points.iter() {
+    for p in stroke.iter_points() {
         b[0] = b[0].min(p.x - p.width / 2.0 + stroke.offset[0]);
         b[1] = b[1].min(p.y - p.width / 2.0 + stroke.offset[1]);
         b[2] = b[2].max(p.x + p.width / 2.0 + stroke.offset[0]);
@@ -405,7 +405,7 @@ fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
             let offset = source.camera.canvas_to_screen(&tile.origin, plan.size[0], plan.size[1]);
             let exact = (scale > MAGNIFIED).then(|| ExactView::new(&source.camera, &tile.origin, plan.size[0], plan.size[1]));
             for stroke in &tile.strokes {
-                if stroke.points.is_empty() { continue; }
+                if stroke.point_count() == 0 { continue; }
                 let local = local_bounds(stroke);
                 let b = [
                     f64::from(local[0]) * scale + offset[0],
@@ -419,7 +419,7 @@ fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
                     None => finite && overlaps(b, frame),
                 };
                 if !in_range { continue; }
-                let width = stroke.points.iter().map(|p| f64::from(p.width)).fold(0.0, f64::max) * scale;
+                let width = stroke.iter_points().map(|p| f64::from(p.width)).fold(0.0, f64::max) * scale;
                 let deep = width.is_nan() || width < DEEP_INK_UNITS;
                 let overflow = clip.is_some_and(|c| !inside(if finite { b } else { frame }, c));
                 visit(Placed { stroke, scale, offset, exact: exact.as_ref(), sheet: source.sheet, overflow, deep });
@@ -552,6 +552,7 @@ pub fn geometry(
     let mut dropped_deep_ink = 0u32;
     let mut pages = Vec::with_capacity(layout.pages.len());
     let mut stroke_mesh = Mesh::default();
+    let mut points = Vec::new();
     for plan in &layout.pages {
         let mut mesh = Mesh::default();
         let mut strokes = Vec::new();
@@ -562,7 +563,7 @@ pub fn geometry(
                 return;
             }
             stroke_mesh.clear();
-            stroke_mesh.append_points(&placed.stroke.points, placed.stroke.offset);
+            stroke_mesh.append_points(placed.stroke.points_in(&mut points), placed.stroke.offset);
             let mark = mesh.mark();
             if let Some(view) = placed.exact {
                 view.append_clipped(&stroke_mesh, &mut mesh);

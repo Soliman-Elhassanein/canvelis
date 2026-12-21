@@ -18,6 +18,8 @@ import 'canvas/app/values.dart';
 import 'canvas/render/embed_images.dart';
 import 'canvas/render/flutter_presenter.dart';
 import 'canvas/render/frame_presenter.dart';
+import 'canvas/render/renderer_policy.dart';
+import 'canvas/render/vello_texture.dart';
 import 'canvas_feed.dart';
 import 'canvas_prefs.dart';
 import 'canvas_folder.dart';
@@ -81,6 +83,11 @@ String? launchCanvasPath(List<String> args) =>
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    await RustLib.init();
+    startCanvasSession();
+    return;
+  }
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
   if (failUpdateTestStart) exit(1);
@@ -728,9 +735,11 @@ class _CanvelisAppState extends State<CanvelisApp> {
         ThemeChoice.light => ThemeMode.light,
         ThemeChoice.dark => ThemeMode.dark,
       },
-      builder: (context, child) => AppScaleWrapper(
-        scale: _settings.uiScale,
-        child: child ?? const SizedBox.shrink(),
+      builder: (context, child) => VelloGlCollector(
+        child: AppScaleWrapper(
+          scale: _settings.uiScale,
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
       home: ZoomSwitcher(
         origin: _zoomOrigin,
@@ -762,6 +771,7 @@ class SpikeApp extends StatelessWidget {
     scaffoldMessengerKey: messenger,
     theme: CanvelisTheme.light(),
     darkTheme: CanvelisTheme.dark(),
+    builder: (context, child) => VelloGlCollector(child: child ?? const SizedBox.shrink()),
     home: CanvasScreen(
       autosave: autosave,
       title: title,
@@ -836,7 +846,22 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final CanvasInput _input;
   late final CanvasFeed _feed;
   late final _images = EmbedImages((id) => _rust.imageAssetBytes(id));
-  late final FramePresenter _presenter = widget.presenter?.call(_images) ?? TilePictures(embeds: _images);
+  static final _rendererPolicy = RendererPolicy.fromEnvironment();
+  late final FramePresenter _presenter = widget.presenter?.call(_images) ?? _rendererPolicy.createPresenter(
+    onChange: () {
+      if (mounted) setState(() {});
+    },
+    embeds: _images,
+    onRetainedAcks: (acks) => core.acknowledgeRetainedTiles(acks: acks),
+  );
+  TilePictures? get _pictures => switch (_presenter) {
+    final TilePictures pictures => pictures,
+    _ => null,
+  };
+  DirectVelloTiles? get _direct => switch (_pictures?.vello) {
+    final DirectVelloTiles direct => direct,
+    _ => null,
+  };
   late final RunRecords _records;
   late final InkLayer _ink;
   late final _prefs = CanvasPrefs(
@@ -867,6 +892,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     overlapChanged: (overlap) {
       _presenter.overlap = overlap;
       _rust.invalidateTiles();
+      _feed.invalidatePresentation();
     },
   )..addListener(() {
       if (mounted) setState(() {});
@@ -993,7 +1019,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     _rust.invalidateTiles();
     final spaceInfo = _rust.canvasSpaceInfo();
     _syncSpaceFields(spaceInfo);
-    _records = widget.records ?? RunRecords();
+    _records = widget.records ?? RunRecords(
+      maxLines: const bool.fromEnvironment('CANVELIS_FULL_RUN_RECORDS')
+          ? null
+          : 4096,
+    );
     _ink = InkLayer(_records.nativeSamples);
     _input = CanvasInput(
       _CanvasInputSink(
@@ -1044,6 +1074,15 @@ class _CanvasScreenState extends State<CanvasScreen>
       _feed.tick(elapsed);
       setState(() {});
     })..start();
+    _openDirect();
+  }
+
+  void _openDirect() {
+    final texture = _direct?.texture;
+    if (texture == null) return;
+    unawaited(texture.open().catchError((Object error, StackTrace stack) {
+      FlutterError.reportError(FlutterErrorDetails(exception: error, stack: stack, library: 'vello texture'));
+    }));
   }
 
   @override
@@ -1059,6 +1098,10 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void didUpdateWidget(CanvasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.canvasPath != widget.canvasPath || oldWidget.autosave != widget.autosave) {
+      _feed.invalidatePresentation();
+      _rust.invalidateTiles();
+    }
     if (oldWidget.onRegisterQuitFlush != widget.onRegisterQuitFlush) {
       oldWidget.onRegisterQuitFlush?.call(null);
       widget.onRegisterQuitFlush?.call(_flushForQuit);
@@ -1306,6 +1349,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _deleteSelection() {
     final name = _imageUi.selected == null ? null : _imageUi.item(_imageUi.selected!)?.name;
     final before = _controller.deleteSelection();
+    if (before > 0) _feed.invalidatePresentation();
     _selectionChanged(before > 0);
     if (_selectionHasEmbed && _controller.selectionCount < before) {
       _announce(name == null ? 'Selection deleted.' : '$name deleted.');
@@ -1535,6 +1579,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
+    _feed.invalidatePresentation();
     _pagePull.reset();
     setState(() {
       _spaceRevision++;
@@ -1563,6 +1608,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _cutSelection() {
     final selected = _controller.cutSelection();
+    if (selected > 0) _feed.invalidatePresentation();
     _selectionChanged(selected > 0);
     if (_controller.selectionCount < selected) {
       if (_intake.external) unawaited(EmbedClipboard.system.copied());
@@ -1710,13 +1756,19 @@ class _CanvasScreenState extends State<CanvasScreen>
     } else if (_tools.anyOpen) {
       _tools.close();
     } else if (_selectionHasEmbed && _controller.selectionCount > 0) {
-      setState(_controller.clearSelection);
+      setState(() {
+        _controller.clearSelection();
+        _feed.invalidatePresentation();
+      });
     } else if (_inspector != null) {
       _closeInspector();
     } else if (_minimapExpanded) {
       setState(() => _minimapExpanded = false);
     } else {
-      setState(_controller.clearSelection);
+      setState(() {
+        _controller.clearSelection();
+        _feed.invalidatePresentation();
+      });
     }
   }
 
@@ -1760,6 +1812,15 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _drainQueue({bool keepPenContact = false}) {
     _pointers.dropMiddle();
     _feed.drain(keepPenContact: keepPenContact);
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    if (_pictures case final pictures?) {
+      pictures.vello?.relieve();
+      pictures.composer?.relieve();
+      pictures.relieve();
+    }
   }
 
   @override
@@ -1877,24 +1938,30 @@ class _CanvasScreenState extends State<CanvasScreen>
         _feed.alignTo(_stackKey, View.of(context).devicePixelRatio);
         _finishPinchExit(taken.samples);
         final phone = _imageUi.phone = viewport.width < 600;
-        final frame = _feed.core(() {
-          final frame = _rust.frame(viewport.width, viewport.height, taken.intervalUs);
-          final open = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
-          final keep = _imageUi.keptOnPhone(open);
-          if (keep == null) return frame;
+        final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
+        final open = first.floatingEmbeds.where((embed) => embed.state == core.FloatingState.open).toList();
+        final keep = _imageUi.keptOnPhone(open);
+        if (keep != null) _feed.ingest(first);
+        final frame = keep == null ? first : _feed.core(() {
           _controller.keepOneFloatingOpen(keep, open.map((embed) => embed.id));
           return _rust.frame(viewport.width, viewport.height, 0);
         });
-        final minimized = frame.floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
+        if (frame.spaceKind != _spaceKind || frame.pageCount != _pageCount) {
+          _feed.invalidatePresentation();
+        }
         if (frame.activePageIndex != _activePageIndex || frame.pageCount != _pageCount) _spaceRevision++;
         _spaceKind = frame.spaceKind;
         _activePageIndex = frame.activePageIndex;
         _pageCount = frame.pageCount;
         _pagePull.track(frame);
         _paperImages.need(frame);
+        _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
         _feed
           ..present(frame, viewport, assets: _paperImages.images, deskColor: BrandTokens.of(context).desk)
           ..record(frame, taken, refreshHz: refreshRate, prediction: _prefs.prediction);
+        final visible = _feed.visibleFrame;
+        final floatingEmbeds = frame.floatingEmbeds;
+        final minimized = floatingEmbeds.where((embed) => embed.state == core.FloatingState.minimized).toList();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _measureToolbar();
@@ -1940,8 +2007,8 @@ class _CanvasScreenState extends State<CanvasScreen>
           expanded: _minimapExpanded,
         );
         final minimapSnapshot = _settings.minimapVisible
-            ? _minimapSnapshots.take((_controller.navigationRevision, minimapAspect, viewport.width, viewport.height),
-                () => _rust.minimapSnapshot(minimapAspect))
+            ? _minimapSnapshots.takeUpdate((_controller.navigationRevision, minimapAspect, viewport.width, viewport.height),
+                (knownInkRev) => _rust.minimapUpdate(minimapAspect, knownInkRev))
             : null;
         final gauge = _rust.zoomGauge();
         final selected = _controller.selectionCount;
@@ -1970,7 +2037,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         ];
         final oneImage = selected == 1 && selectedEmbeds.length == 1 ? selectedEmbeds.first : null;
         final floatingArea = layout.floatingArea;
-        _imageUi.showFrame(frame.floatingEmbeds, area: floatingArea, withoutInspector: layout.areaWithoutInspector,
+        _imageUi.showFrame(floatingEmbeds, area: floatingArea, withoutInspector: layout.areaWithoutInspector,
             selected: oneImage?.id,
             selectedRect: oneImage == null
                 ? null
@@ -1996,10 +2063,16 @@ class _CanvasScreenState extends State<CanvasScreen>
               }
             },
             child: CustomPaint(painter: CanvasPainter(
-              frame, _presenter, recording: _feed.recording,
+              frame, _presenter, recording: _feed.recording, presentedFrame: visible,
               onGoToEmbed: _imageUi.goTo, textDirection: Directionality.of(context),
             )),
           )),
+          if (_direct case final direct? when direct.usedInLastPaint) ...[
+            if (direct.texture?.layer case final layer?) Positioned.fill(child: layer),
+            if (direct.texture?.floatingLayer case final layer?) Positioned.fill(child: layer),
+            if (_feed.recordingAbove case final above?)
+              Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: RecordingPainter(above)))),
+          ],
           if (_intake.external)
             Positioned.fill(
               child: CanvasImageDropRegion(
@@ -2029,7 +2102,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           Positioned.fill(
             child: FloatingLayer(
               key: _imageUi.layerKey,
-              embeds: frame.floatingEmbeds,
+              embeds: floatingEmbeds,
               area: floatingArea,
               phone: phone,
               images: _images,
@@ -2055,6 +2128,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                   ? _rectInStack(_paletteSurface.currentContext)
                   : null,
               onLayer: _imageUi.toggleLayerMenu,
+              composer: _pictures?.composer,
             ),
           ),
           if (layout.showMinimized)
@@ -2169,6 +2243,13 @@ class _CanvasScreenState extends State<CanvasScreen>
               corner: layout.minimapCorner,
               insets: layout.minimapInsets,
               snapshot: snap,
+              inkScale: _minimapSnapshots.inkScale,
+              inkDx: _minimapSnapshots.inkDx,
+              inkDy: _minimapSnapshots.inkDy,
+              onRefineInk: () {
+                _minimapSnapshots.invalidateInk();
+                setState(() {});
+              },
               infinitePaperColor: frame.infinitePaper?.paperColor,
               highlighterOverlap: _settings.highlighterOverlap,
               expanded: _minimapExpanded,

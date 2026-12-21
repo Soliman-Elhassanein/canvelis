@@ -11,6 +11,11 @@ const TABLE: &[(&str, &[&str], &[&str])] = &[
     ("canvas_render", &["canvas_model"], &[]),
     ("canvas_mesh", &["canvas_model", "canvas_render"], &[]),
     ("canvas_export", &["canvas_model", "canvas_format"], &["jpeg-encoder"]),
+    ("canvas_vello", &[], &[
+        "vello_cpu", "vello_gpu", "wgpu", "pollster", "ash",
+        "objc2", "objc2-core-foundation", "objc2-io-surface", "objc2-metal",
+        "windows", "windows-core",
+    ]),
 ];
 
 const PURE: &[&str] = &["canvas_model", "canvas_format", "canvas_editor", "canvas_render"];
@@ -200,8 +205,8 @@ fn renamed_target_and_table_dependencies_are_edges_too() {
 fn allowed_edges_and_an_unknown_crate() {
     let manifest = "[dependencies]\ncanvas_model = { path = \"../canvas_model\" }\ncanvas_format.path = \"../canvas_format\"\njpeg-encoder = \"=0.6.1\"\n";
     assert!(edge_errors("canvas_export", "Cargo.toml", manifest).is_empty());
-    let errors = edge_errors("canvas_vello", "crates/canvas_vello/Cargo.toml", "");
-    assert!(errors[0].contains("`canvas_vello` is not in the module boundary table"), "{errors:?}");
+    let errors = edge_errors("canvas_unknown", "crates/canvas_unknown/Cargo.toml", "");
+    assert!(errors[0].contains("`canvas_unknown` is not in the module boundary table"), "{errors:?}");
 }
 
 #[test]

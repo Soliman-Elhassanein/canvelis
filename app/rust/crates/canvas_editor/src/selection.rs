@@ -5,8 +5,7 @@ use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::Space;
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
 use canvas_model::paper::page_camera_for;
-use canvas_model::scene::{Change, Scene, StrokeEdit, TileStroke};
-use canvas_model::select::transformed;
+use canvas_model::scene::{Change, Scene, ScreenInstance, StrokeEdit, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
 use crate::history::{EmbedChange, UndoAction};
@@ -59,9 +58,8 @@ fn moved_place(
         .then(|| EmbedPlace::Pinned { origin: origin.shifted(delta), size })
 }
 
-/// A clipboard entry: ink at screen offsets from the copied box, or an image.
 pub enum Clip {
-    Ink { style: StrokeStyle, group: u32, points: Vec<Point> },
+    Ink(ScreenInstance),
     Embed { source_id: u32, name: String, rect: [f64; 4], asset: Option<IntakeItem> },
 }
 
@@ -238,9 +236,27 @@ impl Session {
     }
 
     pub fn transform_selection(&mut self, pivot: [f64; 2], k: f64, theta: f64, d: [f64; 2]) {
-        if !k.is_finite() || k <= 0.0 || (theta != 0.0 && !self.interaction.selected_embeds.is_empty())
-            || (k == 1.0 && theta == 0.0 && d == [0.0; 2])
+        if !k.is_finite() || k <= 0.0 || !theta.is_finite() {
+            return;
+        }
+        let (sin, cos) = theta.sin_cos();
+        self.transform_selection_affine(pivot, [k * cos, -k * sin, k * sin, k * cos], d);
+    }
+
+    pub fn transform_selection_affine(&mut self, pivot: [f64; 2], linear: [f64; 4], d: [f64; 2]) {
+        let [m00, m01, m10, m11] = linear;
+        let det = m00 * m11 - m01 * m10;
+        if !linear.iter().all(|v| v.is_finite())
+            || !d.iter().all(|v| v.is_finite())
+            || !pivot.iter().all(|v| v.is_finite())
+            || !det.is_finite()
+            || det == 0.0
+            || (linear == [1.0, 0.0, 0.0, 1.0] && d == [0.0; 2])
         {
+            return;
+        }
+        let is_uniform_unrotated = m01 == 0.0 && m10 == 0.0 && m00 > 0.0 && (m00 - m11).abs() <= 1e-9;
+        if !is_uniform_unrotated && !self.interaction.selected_embeds.is_empty() {
             return;
         }
         let pid = self.interaction.selection_page_id;
@@ -250,42 +266,23 @@ impl Session {
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
         let mut placed = Vec::new();
-        for (index, e) in scene.embeds.iter_mut().enumerate() {
-            let EmbedPlace::Pinned { origin, size } = &e.place else { continue; };
-            if !ids.contains(&e.id) {
-                continue;
-            }
-            if let Some(after) = moved_place(origin, *size, &cam, vp, pivot, k, d) {
-                let before = std::mem::replace(&mut e.place, after.clone());
-                placed.push(EmbedChange::Placed {
-                    id: e.id, before, after, before_scene: Some(pid), after_scene: Some(pid),
-                    before_index: index, after_index: index,
-                });
+        if is_uniform_unrotated {
+            let k = m00;
+            for (index, e) in scene.embeds.iter_mut().enumerate() {
+                let EmbedPlace::Pinned { origin, size } = &e.place else { continue; };
+                if !ids.contains(&e.id) {
+                    continue;
+                }
+                if let Some(after) = moved_place(origin, *size, &cam, vp, pivot, k, d) {
+                    let before = std::mem::replace(&mut e.place, after.clone());
+                    placed.push(EmbedChange::Placed {
+                        id: e.id, before, after, before_scene: Some(pid), after_scene: Some(pid),
+                        before_index: index, after_index: index,
+                    });
+                }
             }
         }
-        let changes = scene.edit(&cam, vp, &sel, pivot, |s, scale, pu| {
-            let (offset, points) = transformed(s.offset, &s.points, pu, k, theta, [d[0] / scale, d[1] / scale]);
-            if !offset.iter().all(|v| v.is_finite())
-                || points
-                    .as_ref()
-                    .is_some_and(|ps| ps.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.width.is_finite()))
-            {
-                return StrokeEdit::Keep;
-            }
-            let drawn_zoom = if s.drawn_zoom > 0.0 && k.is_finite() && k > 0.0 {
-                let scaled = (f64::from(s.drawn_zoom) / k) as f32;
-                if scaled.is_finite() && scaled > 0.0 { scaled } else { s.drawn_zoom }
-            } else {
-                s.drawn_zoom
-            };
-            StrokeEdit::Replace(TileStroke::new(
-                s.style,
-                s.group,
-                points.unwrap_or_else(|| s.points.clone()),
-                offset,
-                drawn_zoom,
-            ))
-        });
+        let changes = scene.transform_affine(&cam, vp, &sel, pivot, linear, d);
         let strokes: Vec<_> = changes.into_iter().map(|c| (pid, c)).collect();
         self.record_edit(strokes, placed);
     }
@@ -344,9 +341,9 @@ impl Session {
         let Some((b, [w, h])) = self.selection_box() else { return (vec![], vec![], [0.0; 2]); };
         let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
         let (copied, mut clips): (Vec<_>, Vec<_>) = scene
-            .screen_strokes(&cam, self.view.viewport, &self.interaction.selection, at)
+            .screen_instances(&cam, self.view.viewport, &self.interaction.selection, at)
             .into_iter()
-            .map(|s| (s.tile_index, Clip::Ink { style: s.style, group: s.group, points: s.points }))
+            .map(|s| (s.tile_index, Clip::Ink(s)))
             .unzip();
         clips.extend(scene.embed_rects(&cam, self.view.viewport)
             .filter(|(e, [_, _, w, h])| self.interaction.selected_embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
@@ -409,6 +406,28 @@ impl Session {
             return;
         }
         let pid = self.interaction.selection_page_id;
+        if self.interaction.selected_embeds.is_empty() && !self.interaction.selection.is_empty() {
+            if let (Some(cam), Some((b, [w, h]))) = (self.page_camera_for_id(pid), self.selection_box()) {
+                let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
+                let viewport = self.view.viewport;
+                let selection = self.interaction.selection.clone();
+                if let Some(scene) = self.scene_by_id_mut(pid) {
+                    let has_hidden = scene.selection_has_hidden(&cam, viewport, &selection, at);
+                    if selection.len() >= 64 || has_hidden {
+                        let (tile_changes, new_sel) =
+                            scene.clone_selected_strokes(&selection, &cam, [CLONE_SHIFT_PX, CLONE_SHIFT_PX]);
+                        if !tile_changes.is_empty() {
+                            let changes = tile_changes.into_iter().map(|c| (pid, c)).collect();
+                            self.clear_selection();
+                            self.interaction.selection = new_sel.into();
+                            self.interaction.selection_page_id = pid;
+                            self.record_edit(changes, Vec::new());
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         let (clips, _, at) = self.copied();
         self.paste_clips(&clips, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
     }
@@ -478,14 +497,12 @@ impl Session {
         let mut groups = HashMap::new();
         let mut changes = Vec::new();
         let mut sel = Vec::new();
+        let mut scratch = Vec::new();
         scene.start_fresh_tile();
         for clip in clips {
-            let Clip::Ink { style, group, points } = clip else { continue; };
-            let group = *groups.entry(*group).or_insert_with(|| scene.new_group());
-            let points = points.iter()
-                .map(|p| Point { x: p.x / zoom, y: p.y / zoom, width: p.width / zoom })
-                .collect();
-            let change = scene.insert(&anchor, *style, group, zoom, points);
+            let Clip::Ink(ink) = clip else { continue; };
+            let group = *groups.entry(ink.group).or_insert_with(|| scene.new_group());
+            let change = scene.insert_shared(&anchor, ink.style, group, zoom, ink.pasted_at(zoom), &mut scratch);
             sel.push(change.tile_index());
             changes.push((pid, change));
         }
@@ -513,17 +530,16 @@ impl Session {
                 return StrokeEdit::Keep;
             }
             let style = StrokeStyle { kind, color: color.unwrap_or(s.style.color) };
-            let widest = s.points.iter().map(|p| p.width).fold(0.0f32, f32::max);
+            let widest = s.iter_points().map(|p| p.width).fold(0.0f32, f32::max);
             let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
             let resize = factor.is_finite() && factor != 1.0;
             if style == s.style && !resize {
                 return StrokeEdit::Keep;
             }
-            let points = if resize {
-                s.points.iter().map(|p| Point { width: p.width * factor, ..*p }).collect()
-            } else {
-                s.points.clone()
-            };
+            if !resize {
+                return StrokeEdit::Replace(s.restyled(style));
+            }
+            let points = s.iter_points().map(|p| Point { width: p.width * factor, ..p }).collect();
             StrokeEdit::Replace(TileStroke::new(style, s.group, points, s.offset, s.drawn_zoom))
         });
         if changes.is_empty() {
@@ -542,4 +558,99 @@ impl Session {
         self.history.restyled = true;
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tool;
+    use canvas_model::document::Space;
+
+    fn total_strokes(session: &Session) -> usize {
+        match &session.document.space {
+            Space::Infinite { scene, .. } => scene.tiles().iter().map(|t| t.strokes.len()).sum(),
+            Space::Pages { pages, .. } => pages.iter().flat_map(|p| p.scene.tiles()).map(|t| t.strokes.len()).sum(),
+        }
+    }
+
+    fn draw_strokes(session: &mut Session, count: usize, start_id: u64, x0: f64, y0: f64) {
+        session.set_tool(Tool::Draw);
+        for i in 0..count {
+            let id = start_id + i as u64;
+            let x = x0 + (i % 10) as f64 * 4.0;
+            let y = y0 + (i / 10) as f64 * 4.0;
+            let t = id * 1000;
+            session.pointer_down(id, x, y, None, t);
+            session.pointer_move(id, x + 2.0, y + 2.0, None, t + 100);
+            session.pointer_up(id, t + 200);
+        }
+    }
+
+    #[test]
+    fn hidden_1000x_and_mixed_selection_clone_copy_paste_cut_across_thresholds() {
+        for count in [1usize, 63, 64, 65] {
+            let mut session = Session::default();
+            session.set_viewport(800.0, 600.0);
+            session.set_zoom_log10(3.0, false);
+            draw_strokes(&mut session, count, 1, 380.0, 280.0);
+            assert_eq!(total_strokes(&session), count);
+
+            session.set_zoom_log10(0.0, false);
+            session.set_tool(Tool::Select);
+            session.set_select_mode(SelectMode::Rectangle);
+            session.pointer_down(10_000, 300.0, 200.0, None, 900_000);
+            session.pointer_move(10_000, 500.0, 400.0, None, 900_100);
+            session.pointer_up(10_000, 900_200);
+            assert_eq!(session.selection_count() as usize, count);
+
+            session.clone_selection();
+            assert_eq!(
+                total_strokes(&session),
+                count * 2,
+                "clone_selection lost hidden 1000x strokes at count={count}"
+            );
+            assert_eq!(session.selection_count() as usize, count);
+
+            session.undo();
+            assert_eq!(total_strokes(&session), count);
+            session.redo();
+            assert_eq!(total_strokes(&session), count * 2);
+
+            session.undo();
+            session.pointer_down(10_001, 300.0, 200.0, None, 910_000);
+            session.pointer_move(10_001, 500.0, 400.0, None, 910_100);
+            session.pointer_up(10_001, 910_200);
+            assert!(!session.copy_selection());
+            session.cut_selection();
+            assert_eq!(total_strokes(&session), count);
+        }
+    }
+
+    #[test]
+    fn mixed_depth_partial_and_whole_clone_preserves_unselected_and_reopen_precision() {
+        let mut session = Session::default();
+        session.set_viewport(800.0, 600.0);
+        draw_strokes(&mut session, 20, 1, 360.0, 260.0);
+        draw_strokes(&mut session, 10, 100, 50.0, 50.0);
+
+        session.set_zoom_log10(3.0, false);
+        draw_strokes(&mut session, 70, 200, 380.0, 280.0);
+
+        session.set_zoom_log10(0.0, false);
+        session.set_tool(Tool::Select);
+        session.set_select_mode(SelectMode::Rectangle);
+        session.pointer_down(20_000, 340.0, 240.0, None, 950_000);
+        session.pointer_move(20_000, 460.0, 360.0, None, 950_100);
+        session.pointer_up(20_000, 950_200);
+        assert_eq!(session.selection_count(), 90);
+
+        session.clone_selection();
+        assert_eq!(total_strokes(&session), 190);
+        assert_eq!(session.selection_count(), 90);
+
+        session.set_zoom_log10(3.0, false);
+        let snap = session.snapshot();
+        let reloaded = snap.scene.reloaded();
+        assert_eq!(reloaded.tiles().iter().map(|t| t.strokes.len()).sum::<usize>(), 190);
+    }
 }

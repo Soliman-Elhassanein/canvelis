@@ -200,6 +200,8 @@ class RustEngine implements CanvasEngine {
       core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs));
   void invalidateTiles() => core.invalidateTiles();
   core.MinimapSnapshot minimapSnapshot(double aspect) => core.minimapSnapshot(aspect: aspect);
+  core.MinimapUpdate minimapUpdate(double aspect, BigInt knownInkRev) =>
+      core.minimapUpdate(aspect: aspect, knownInkRev: knownInkRev);
   core.ZoomGaugeOut zoomGauge() => core.zoomGauge();
   String zoomReadout() => core.zoomReadout();
   ExportSnapshotHandle exportSnapshot(double viewportW, double viewportH) =>

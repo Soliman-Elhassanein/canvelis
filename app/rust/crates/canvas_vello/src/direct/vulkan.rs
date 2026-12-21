@@ -1,0 +1,977 @@
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ash::vk;
+use vello_gpu::{RenderSize, RenderTargetConfig, Renderer, Resources};
+use wgpu::hal::api::Vulkan;
+
+use super::ink::Tiles;
+use super::ring::{Owed, Ring};
+use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const OPAQUE_FD: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+const SEMAPHORE_FD: vk::ExternalSemaphoreHandleTypeFlags = vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD;
+
+#[derive(Clone, Copy)]
+struct Handles {
+    serial: u64,
+    image: vk::Image,
+    width: u32,
+    height: u32,
+    memory: vk::DeviceMemory,
+    memory_size: u64,
+    acquire: vk::Semaphore,
+    release: vk::Semaphore,
+}
+
+struct Image {
+    handles: Handles,
+    view: wgpu::TextureView,
+    texture: wgpu::Texture,
+}
+
+struct Draw {
+    renderer: Renderer,
+    resources: Resources,
+    depth: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+struct Gpu {
+    tiles: Tiles,
+    images: Vec<Option<Image>>,
+    draw: Option<Draw>,
+    residency: TargetResidency,
+    next_serial: u64,
+}
+
+impl Gpu {
+    fn live_bytes(&self) -> ([u64; SLOTS], u64) {
+        let mut slots = [0u64; SLOTS];
+        for (dst, image) in slots.iter_mut().zip(&self.images) {
+            if let Some(img) = image {
+                *dst = image_bytes(img.texture.width(), img.texture.height()).unwrap_or(0);
+            }
+        }
+        let depth = self
+            .draw
+            .as_ref()
+            .and_then(|d| image_bytes(d.size.0, d.size.1))
+            .unwrap_or(0);
+        (slots, depth)
+    }
+}
+
+struct Shares {
+    ring: Ring,
+    handles: [Option<Handles>; SLOTS],
+}
+
+pub struct Target {
+    pub info: TargetInfo,
+    gpu: Mutex<Gpu>,
+    shares: Mutex<Shares>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    raw: ash::Device,
+    family: u32,
+    memory_fd: ash::khr::external_memory_fd::Device,
+    semaphore_fd: ash::khr::external_semaphore_fd::Device,
+    memory_type: Box<dyn Fn(u32) -> Option<u32> + Send + Sync>,
+    lost: Arc<AtomicBool>,
+    reserved_bytes: AtomicU64,
+}
+
+impl Target {
+    pub fn open(id: u64) -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("no Vulkan adapter: {e}"))?;
+        let adapter_info = adapter.get_info();
+        if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!("{} is a software adapter", adapter_info.name));
+        }
+        let opened = unsafe {
+            let hal = adapter.as_hal::<Vulkan>().ok_or("the adapter is not Vulkan")?;
+            let caps = hal.physical_device_capabilities();
+            for needed in [ash::khr::external_memory_fd::NAME, ash::khr::external_semaphore_fd::NAME] {
+                if !caps.supports_extension(needed) {
+                    return Err(format!("{} lacks {}", adapter_info.name, needed.to_string_lossy()));
+                }
+            }
+            let instance = hal.shared_instance().raw_instance();
+            let physical = hal.raw_physical_device();
+            exportable(instance, physical)?;
+            let (device_uuid, driver_uuid) = uuids(instance, physical);
+            let memory = instance.get_physical_device_memory_properties(physical);
+            let open = hal
+                .open_with_callback(
+                    wgpu::Features::empty(),
+                    &wgpu::Limits::default(),
+                    &wgpu::MemoryHints::Performance,
+                    Some(Box::new(|args| args.extensions.push(ash::khr::external_semaphore_fd::NAME))),
+                )
+                .map_err(|e| format!("cannot open the device: {e}"))?;
+            (open, device_uuid, driver_uuid, memory)
+        };
+        let (open, device_uuid, driver_uuid, memory) = opened;
+        let (device, queue) = unsafe {
+            adapter.create_device_from_hal(open, &wgpu::DeviceDescriptor::default())
+        }
+        .map_err(|e| format!("cannot create the device: {e}"))?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+        let flag = lost.clone();
+        device.on_uncaptured_error(Arc::new(move |_| flag.store(true, Ordering::Release)));
+        let (raw, instance, family) = unsafe {
+            let hal = device.as_hal::<Vulkan>().ok_or("the device is not Vulkan")?;
+            (hal.raw_device().clone(), hal.shared_instance().raw_instance().clone(), hal.queue_family_index())
+        };
+        let memory_fd = ash::khr::external_memory_fd::Device::new(&instance, &raw);
+        let semaphore_fd = ash::khr::external_semaphore_fd::Device::new(&instance, &raw);
+        let device_local_bytes: u64 = memory
+            .memory_heaps_as_slice()
+            .iter()
+            .filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .map(|heap| heap.size)
+            .sum();
+        let limits = Limits::of(
+            adapter_info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+            device_local_bytes,
+        );
+        let types: Vec<vk::MemoryPropertyFlags> =
+            memory.memory_types_as_slice().iter().map(|t| t.property_flags).collect();
+        let memory_type = Box::new(move |bits: u32| {
+            (0..types.len() as u32).find(|&i| {
+                bits & (1 << i) != 0 && types[i as usize].contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            })
+        });
+        Ok(Self {
+            info: TargetInfo { id, adapter: adapter_info.name, device_uuid, driver_uuid, limits },
+            device,
+            queue,
+            raw,
+            family,
+            memory_fd,
+            semaphore_fd,
+            memory_type,
+            lost,
+            reserved_bytes: AtomicU64::new(0),
+            gpu: Mutex::new(Gpu {
+                tiles: Tiles::default(),
+                images: (0..SLOTS).map(|_| None).collect(),
+                draw: None,
+                residency: TargetResidency::default(),
+                next_serial: 1,
+            }),
+            shares: Mutex::new(Shares { ring: Ring::new(SLOTS), handles: [None; SLOTS] }),
+        })
+    }
+
+    pub fn lose(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
+    fn live(&self) -> Result<(), Refusal> {
+        if self.lost.load(Ordering::Acquire) { Err(Refusal::Lost) } else { Ok(()) }
+    }
+
+    pub fn ring<T>(&self, change: impl FnOnce(&mut Ring) -> Result<T, Refusal>) -> Result<T, Refusal> {
+        self.live()?;
+        change(&mut self.shares.lock().map_err(|_| Refusal::Lost)?.ring)
+    }
+
+    pub fn acquire(&self, slot: usize, generation: u64, known_serial: u64) -> Result<Shared, Refusal> {
+        self.live()?;
+        let mut shares = self.shares.lock().map_err(|_| Refusal::Lost)?;
+        let handles = shares.handles.get(slot).copied().flatten().ok_or(Refusal::Invalid)?;
+        shares.ring.acquire(slot, generation)?;
+        let fds = if handles.serial == known_serial {
+            None
+        } else {
+            Some(self.export(&handles).inspect_err(|_| self.lose())?)
+        };
+        Ok(Shared {
+            serial: handles.serial,
+            width: handles.width,
+            height: handles.height,
+            memory_size: handles.memory_size,
+            fds,
+        })
+    }
+
+    fn export(&self, handles: &Handles) -> Result<[i32; 3], Refusal> {
+        unsafe {
+            let memory = self.memory_fd
+                .get_memory_fd(&vk::MemoryGetFdInfoKHR::default().memory(handles.memory).handle_type(OPAQUE_FD))
+                .map_err(|_| Refusal::Lost)?;
+            let semaphore = |s| self.semaphore_fd
+                .get_semaphore_fd(&vk::SemaphoreGetFdInfoKHR::default().semaphore(s).handle_type(SEMAPHORE_FD));
+            let Ok(acquire) = semaphore(handles.acquire) else {
+                libc_close(memory);
+                return Err(Refusal::Lost);
+            };
+            let Ok(release) = semaphore(handles.release) else {
+                libc_close(memory);
+                libc_close(acquire);
+                return Err(Refusal::Lost);
+            };
+            Ok([memory, acquire, release])
+        }
+    }
+
+    pub fn render(&self, frame: &Frame) -> Result<Rendered, Refusal> {
+        self.live()?;
+        if frame.width > self.info.limits.max_side || frame.height > self.info.limits.max_side {
+            return Err(Refusal::Invalid);
+        }
+        let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        for tile in frame.changed {
+            gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
+        }
+        gpu.tiles.keep(frame.keep);
+        let scene = gpu.tiles.fill_scene(frame.width, frame.height, frame.placements)?;
+        let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
+            Ok(pair) => pair,
+            Err(refusal) => {
+                gpu.tiles.recycle_scene(scene);
+                return Err(refusal);
+            }
+        };
+        let size = (frame.width, frame.height);
+        let slot_matches = gpu.images[slot]
+            .as_ref()
+            .is_some_and(|img| (img.texture.width(), img.texture.height()) == size);
+        let depth_matches = gpu.draw.as_ref().is_some_and(|d| d.size == size);
+        let reserved = {
+            let mut global = residency().lock().map_err(|_| Refusal::Lost)?;
+            gpu.residency.begin_draw(
+                &mut global,
+                slot,
+                size,
+                slot_matches,
+                depth_matches,
+                self.info.limits.budget_bytes,
+            )
+        };
+        if let Err(refusal) = reserved {
+            gpu.tiles.recycle_scene(scene);
+            self.shares.lock().map_err(|_| Refusal::Lost)?.ring.finish(slot, frame.generation, Err(owed));
+            return Err(refusal);
+        }
+        self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        let done = self.draw(&mut gpu, slot, owed, frame, &scene);
+        gpu.tiles.recycle_scene(scene);
+        {
+            let (live_slots, live_depth) = gpu.live_bytes();
+            if let Ok(mut global) = residency().lock() {
+                gpu.residency.sync_after_draw(&mut global, live_slots, live_depth);
+            }
+            self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        }
+        let mut shares = self.shares.lock().map_err(|_| Refusal::Lost)?;
+        match done {
+            Ok(handles) => {
+                shares.handles[slot] = Some(handles);
+                shares.ring.finish(slot, frame.generation, Ok(()));
+                Ok(Rendered { slot: slot as u32, generation: frame.generation, width: frame.width, height: frame.height })
+            }
+            Err((refusal, owed)) => {
+                shares.ring.finish(slot, frame.generation, Err(owed));
+                if refusal == Refusal::Lost {
+                    self.lose();
+                }
+                Err(refusal)
+            }
+        }
+    }
+
+    fn draw(&self, gpu: &mut Gpu, slot: usize, owed: Owed, frame: &Frame, scene: &vello_gpu::Scene)
+        -> Result<Handles, (Refusal, Owed)> {
+        let size = (frame.width, frame.height);
+        let old = gpu.images[slot].take_if(|image| (image.texture.width(), image.texture.height()) != size);
+        let fresh = gpu.images[slot].is_none();
+        if fresh {
+            let serial = gpu.next_serial;
+            gpu.next_serial += 1;
+            match self.image(serial, size) {
+                Ok(image) => gpu.images[slot] = Some(image),
+                Err(refusal) => {
+                    gpu.images[slot] = old;
+                    return Err((refusal, owed));
+                }
+            }
+        }
+        let owed_on = old.as_ref().or(gpu.images[slot].as_ref()).map(|image| image.handles);
+        if gpu.draw.as_ref().is_none_or(|d| d.size != size) {
+            let config = RenderTargetConfig { format: FORMAT, width: size.0 as u16, height: size.1 as u16 };
+            let (renderer, resources) = Renderer::new(&self.device, &self.queue, &config);
+            let depth = renderer.create_depth_texture_view(&RenderSize { width: config.width, height: config.height });
+            gpu.draw = Some(Draw { renderer, resources, depth, size });
+        }
+        let image = gpu.images[slot].as_ref().expect("made above");
+        let handles = image.handles;
+        let draw = gpu.draw.as_mut().expect("made above");
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        draw.renderer
+            .render(
+                scene,
+                &mut draw.resources,
+                &mut encoder,
+                vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) },
+                &vello_gpu::TextureBindings::new(),
+                Default::default(),
+            )
+            .map_err(|_| (Refusal::Lost, owed))?;
+        let mut take = (!fresh).then(|| self.device.create_command_encoder(&Default::default()));
+        let mut give = self.device.create_command_encoder(&Default::default());
+        if let Some(take) = take.as_mut() {
+            self.transfer(take, handles.image, false).map_err(|refusal| (refusal, owed))?;
+        }
+        self.transfer(&mut give, handles.image, true).map_err(|refusal| (refusal, owed))?;
+        let commands = [take.map(|take| take.finish()), Some(encoder.finish()), Some(give.finish())];
+        {
+            let hal = unsafe { self.queue.as_hal::<Vulkan>() }.ok_or((Refusal::Lost, owed))?;
+            if let Some(debt) = owed_on {
+                match owed {
+                    Owed::Nothing => {}
+                    Owed::Acquire => hal.add_wait_semaphore(debt.acquire, None, vk::PipelineStageFlags::ALL_COMMANDS),
+                    Owed::Release => hal.add_wait_semaphore(debt.release, None, vk::PipelineStageFlags::ALL_COMMANDS),
+                }
+            }
+            hal.add_signal_semaphore(handles.acquire, None);
+        }
+        let index = self.queue.submit(commands.into_iter().flatten());
+        let waited = self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        drop(old);
+        if waited.is_err() || self.lost.load(Ordering::Acquire) {
+            return Err((Refusal::Lost, Owed::Acquire));
+        }
+        Ok(handles)
+    }
+
+    fn transfer(&self, encoder: &mut wgpu::CommandEncoder, image: vk::Image, to_external: bool)
+        -> Result<(), Refusal> {
+        let (from, to, src_access, dst_access, src_stage, dst_stage) = if to_external {
+            (self.family, vk::QUEUE_FAMILY_EXTERNAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::AccessFlags::empty(),
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::BOTTOM_OF_PIPE)
+        } else {
+            (vk::QUEUE_FAMILY_EXTERNAL, self.family, vk::AccessFlags::empty(),
+                vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+        };
+        let barrier = vk::ImageMemoryBarrier::default()
+            .src_access_mask(src_access)
+            .dst_access_mask(dst_access)
+            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .src_queue_family_index(from)
+            .dst_queue_family_index(to)
+            .image(image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            });
+        unsafe {
+            encoder.as_hal_mut::<Vulkan, _, _>(|hal| {
+                let hal = hal.ok_or(Refusal::Lost)?;
+                self.raw.cmd_pipeline_barrier(hal.raw_handle(), src_stage, dst_stage, vk::DependencyFlags::empty(),
+                    &[], &[], &[barrier]);
+                Ok(())
+            })
+        }
+    }
+
+    fn image(&self, serial: u64, (width, height): (u32, u32)) -> Result<Image, Refusal> {
+        let raw = self.raw.clone();
+        unsafe {
+            let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(OPAQUE_FD);
+            let info = vk::ImageCreateInfo::default()
+                .image_type(vk::ImageType::TYPE_2D)
+                .format(vk::Format::R8G8B8A8_UNORM)
+                .extent(vk::Extent3D { width, height, depth: 1 })
+                .mip_levels(1)
+                .array_layers(1)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED
+                    | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .push_next(&mut external);
+            let image = raw.create_image(&info, None).map_err(|_| Refusal::Lost)?;
+            let needs = raw.get_image_memory_requirements(image);
+            let Some(memory_type) = (self.memory_type)(needs.memory_type_bits) else {
+                raw.destroy_image(image, None);
+                return Err(Refusal::Lost);
+            };
+            let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(OPAQUE_FD);
+            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+            let allocate = vk::MemoryAllocateInfo::default()
+                .allocation_size(needs.size)
+                .memory_type_index(memory_type)
+                .push_next(&mut export)
+                .push_next(&mut dedicated);
+            let memory = match raw.allocate_memory(&allocate, None) {
+                Ok(memory) => memory,
+                Err(_) => {
+                    raw.destroy_image(image, None);
+                    return Err(Refusal::Lost);
+                }
+            };
+            let semaphore = || {
+                let mut export = vk::ExportSemaphoreCreateInfo::default().handle_types(SEMAPHORE_FD);
+                raw.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut export), None)
+            };
+            let made = raw.bind_image_memory(image, memory, 0).and_then(|()| Ok((semaphore()?, semaphore()?)));
+            let (acquire, release) = match made {
+                Ok(pair) => pair,
+                Err(_) => {
+                    raw.destroy_image(image, None);
+                    raw.free_memory(memory, None);
+                    return Err(Refusal::Lost);
+                }
+            };
+            let destroy = raw.clone();
+            let desc = wgpu::hal::TextureDescriptor {
+                label: Some("canvelis direct ink"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::RESOURCE
+                    | wgpu::TextureUses::COPY_SRC | wgpu::TextureUses::COPY_DST,
+                memory_flags: wgpu::hal::MemoryFlags::empty(),
+                view_formats: vec![],
+            };
+            let hal = self.device.as_hal::<Vulkan>().ok_or(Refusal::Lost)?;
+            let texture = hal.texture_from_raw(
+                image,
+                &desc,
+                Some(Box::new(move || {
+                    destroy.destroy_semaphore(acquire, None);
+                    destroy.destroy_semaphore(release, None);
+                    destroy.destroy_image(image, None);
+                    destroy.free_memory(memory, None);
+                })),
+                wgpu::hal::vulkan::TextureMemory::External,
+            );
+            drop(hal);
+            let texture = self.device.create_texture_from_hal::<Vulkan>(
+                texture,
+                &wgpu::TextureDescriptor {
+                    label: desc.label,
+                    size: desc.size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::TextureUses::UNINITIALIZED,
+            );
+            let view = texture.create_view(&Default::default());
+            let handles = Handles { serial, image, width, height, memory, memory_size: needs.size, acquire, release };
+            Ok(Image { handles, view, texture })
+        }
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        if let Ok(mut gpu) = self.gpu.lock() {
+            if let Ok(mut global) = residency().lock() {
+                gpu.residency.release_all(&mut global);
+            }
+            self.reserved_bytes.store(0, Ordering::Release);
+        } else {
+            let old = self.reserved_bytes.swap(0, Ordering::AcqRel);
+            if old > 0 {
+                if let Ok(mut global) = residency().lock() {
+                    global.release(old);
+                }
+            }
+        }
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+    }
+}
+
+unsafe fn exportable(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Result<(), String> {
+    let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(OPAQUE_FD);
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .ty(vk::ImageType::TYPE_2D)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
+        .push_next(&mut external);
+    let mut properties = vk::ExternalImageFormatProperties::default();
+    let mut out = vk::ImageFormatProperties2::default().push_next(&mut properties);
+    unsafe { instance.get_physical_device_image_format_properties2(physical, &info, &mut out) }
+        .map_err(|e| format!("no exportable RGBA8 images: {e}"))?;
+    let features = properties.external_memory_properties.external_memory_features;
+    if !features.contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE) {
+        return Err("RGBA8 images cannot be exported as file descriptors".into());
+    }
+    Ok(())
+}
+
+unsafe fn uuids(instance: &ash::Instance, physical: vk::PhysicalDevice) -> ([u8; 16], [u8; 16]) {
+    let mut id = vk::PhysicalDeviceIDProperties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
+    unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+    (id.device_uuid, id.driver_uuid)
+}
+
+unsafe fn libc_close(fd: i32) {
+    unsafe extern "C" {
+        fn close(fd: i32) -> i32;
+    }
+    unsafe { close(fd) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ring::State, InkRun, Placement, TileInk};
+    use super::*;
+
+    fn boxed(id: u64) -> TileInk {
+        TileInk {
+            id,
+            points: vec![0., 0., 6., 0., 6., 8., 0., 8., 2., 2., 2., 6., 4., 6., 4., 2.],
+            counts: vec![4, 4],
+            runs: vec![InkRun { argb: 0xff1234ab, outline_start: 0, outline_count: 2, point_start: 0 }],
+        }
+    }
+
+    fn open() -> Option<Target> {
+        match Target::open(0) {
+            Ok(target) => Some(target),
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU: {why}"),
+            Err(why) => {
+                eprintln!("skipped, no direct GPU: {why}");
+                None
+            }
+        }
+    }
+
+    impl Target {
+        fn consume(&self, slot: u32, generation: u64) -> Vec<u8> {
+            let gpu = self.gpu.lock().unwrap();
+            let handles = self.shares.lock().unwrap().handles[slot as usize].unwrap();
+            assert_eq!(gpu.images[slot as usize].as_ref().unwrap().handles.serial, handles.serial);
+            let (width, height) = (handles.width, handles.height);
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(width * height * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: true,
+            });
+            buffer.unmap();
+            let raw_buffer = unsafe { buffer.as_hal::<Vulkan>().unwrap().raw_handle() };
+            let color = vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            };
+            let take = vk::ImageMemoryBarrier::default()
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                .dst_queue_family_index(self.family)
+                .image(handles.image)
+                .subresource_range(color);
+            let give = vk::ImageMemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::TRANSFER_READ)
+                .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .src_queue_family_index(self.family)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                .image(handles.image)
+                .subresource_range(color);
+            let host = vk::BufferMemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                .dst_access_mask(vk::AccessFlags::HOST_READ)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .buffer(raw_buffer)
+                .size(vk::WHOLE_SIZE);
+            let copy = vk::BufferImageCopy::default()
+                .image_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .image_extent(vk::Extent3D { width, height, depth: 1 });
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            unsafe {
+                encoder.as_hal_mut::<Vulkan, _, _>(|hal| {
+                    let cmd = hal.unwrap().raw_handle();
+                    self.raw.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::TOP_OF_PIPE,
+                        vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &[take]);
+                    self.raw.cmd_copy_image_to_buffer(cmd, handles.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        raw_buffer, &[copy]);
+                    self.raw.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::TRANSFER,
+                        vk::PipelineStageFlags::BOTTOM_OF_PIPE | vk::PipelineStageFlags::HOST,
+                        vk::DependencyFlags::empty(), &[], &[host], &[give]);
+                });
+                let hal = self.queue.as_hal::<Vulkan>().unwrap();
+                hal.add_wait_semaphore(handles.acquire, None, vk::PipelineStageFlags::ALL_COMMANDS);
+                hal.add_signal_semaphore(handles.release, None);
+            }
+            let index = self.queue.submit([encoder.finish()]);
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+            self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None }).unwrap();
+            let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+            drop(gpu);
+            self.ring(|r| r.release(slot as usize, generation)).unwrap();
+            data
+        }
+
+        fn take(&self, slot: u32, generation: u64, known: u64) -> u64 {
+            let shared = self.acquire(slot as usize, generation, known).unwrap();
+            for fd in shared.fds.into_iter().flatten() {
+                unsafe { libc_close(fd) };
+            }
+            shared.serial
+        }
+
+        fn state(&self, slot: u32) -> State {
+            self.shares.lock().unwrap().ring.state(slot as usize).unwrap()
+        }
+    }
+
+    fn frame<'a>(generation: u64, size: (u32, u32), changed: &'a [TileInk], keep: &'a [u64], at: &'a [Placement])
+        -> Frame<'a> {
+        Frame { generation, width: size.0, height: size.1, changed, keep, placements: at }
+    }
+
+    #[test]
+    fn ink_lands_upright_in_shared_images() {
+        let Some(target) = open() else { return };
+        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. }];
+        let done = target.render(&frame(1, (40, 30), &[boxed(7)], &[7], &at)).unwrap();
+        assert_eq!((done.width, done.height, done.generation), (40, 30, 1));
+        target.take(done.slot, 1, 0);
+        let data = target.consume(done.slot, 1);
+        let px = |x: u32, y: u32| {
+            let i = ((y * 40 + x) * 4) as usize;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
+        };
+        assert_eq!(px(5, 3), [0x12, 0x34, 0xab, 0xff], "box ink near the top");
+        assert_eq!(px(10, 10), [0; 4], "the hole");
+        assert_eq!(px(1, 1), [0; 4], "outside, top left");
+        assert_eq!(px(5, 28), [0; 4], "outside, bottom: rows run top down");
+        let cpu = crate::rasterize(&[0., 0., 6., 0., 6., 8., 0., 8., 2., 2., 2., 6., 4., 6., 4., 2.], &[4, 4],
+            0xff1234ab, 2., false).unwrap();
+        for y in 0..u32::from(cpu.height) {
+            for x in 0..u32::from(cpu.width) {
+                let (sx, sy) = ((cpu.left + 4.) as i64 + i64::from(x), (cpu.top + 2.) as i64 + i64::from(y));
+                if !(0..40).contains(&sx) || !(0..30).contains(&sy) {
+                    continue;
+                }
+                let i = ((y * u32::from(cpu.width) + x) * 4) as usize;
+                assert_eq!(px(sx as u32, sy as u32), cpu.pixels[i..i + 4], "GPU and CPU agree at {sx},{sy}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tile_placed_twice_draws_both_instances_in_order_and_turned() {
+        let Some(target) = open() else { return };
+        let mut red = boxed(2);
+        red.runs[0].argb = 0xffff0000;
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let at = [
+            Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. },
+            Placement { tile: 7, scale: 2., angle: quarter, dx: 40., dy: 2. },
+            Placement { tile: 2, scale: 1., angle: 0., dx: 4., dy: 2. },
+        ];
+        let done = target.render(&frame(1, (48, 24), &[boxed(7), red], &[7, 2], &at)).unwrap();
+        target.take(done.slot, 1, 0);
+        let data = target.consume(done.slot, 1);
+        let px = |x: u32, y: u32| {
+            let i = ((y * 48 + x) * 4) as usize;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
+        };
+        let blue = [0x12, 0x34, 0xab, 0xff];
+        assert_eq!(px(5, 3), [0xff, 0, 0, 0xff], "the later tile covers the first instance");
+        assert_eq!(px(13, 15), blue, "the first instance outside the later tile");
+        assert_eq!(px(38, 3), blue, "turned a quarter clockwise about (40, 2), tile x runs down");
+        assert_eq!(px(30, 7), [0; 4], "the turned instance keeps its hole");
+        assert_eq!(px(24, 13), blue, "the turned instance's far corner");
+        assert_eq!(px(42, 8), [0; 4], "nothing right of the turned origin");
+    }
+
+    #[test]
+    fn frames_cycle_through_acquire_release_discard_and_resize() {
+        let Some(target) = open() else { return };
+        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let first = target.render(&frame(1, (16, 16), &[boxed(1)], &[1], &at)).unwrap();
+        let shared = target.acquire(first.slot as usize, 1, 0).unwrap();
+        let fds = shared.fds.expect("a new image comes with its descriptors");
+        assert!(fds.iter().all(|&fd| fd >= 0));
+        for fd in fds {
+            unsafe { libc_close(fd) };
+        }
+        assert_eq!(target.acquire(first.slot as usize, 1, shared.serial), Err(Refusal::Stale), "taken twice");
+        target.consume(first.slot, 1);
+        assert_eq!(target.state(first.slot), State::Free(Owed::Release));
+
+        let mut serials = vec![shared.serial];
+        for generation in 2..12 {
+            let done = target.render(&frame(generation, (16, 16), &[], &[1], &at)).unwrap();
+            if generation % 2 == 0 {
+                target.ring(|r| r.discard(done.slot as usize, generation)).unwrap();
+            } else {
+                serials.push(target.take(done.slot, generation, *serials.last().unwrap()));
+                target.consume(done.slot, generation);
+            }
+        }
+        let late = target.render(&frame(20, (16, 16), &[], &[1], &at)).unwrap();
+        let later = target.render(&frame(21, (16, 16), &[], &[1], &at)).unwrap();
+        let _ = target.acquire(later.slot as usize, 21, 0).unwrap();
+        assert_eq!(target.acquire(late.slot as usize, 20, 0), Err(Refusal::Stale), "late frames are refused");
+        let _ = target.render(&frame(22, (16, 16), &[], &[1], &at)).unwrap();
+        assert_eq!(target.render(&frame(23, (16, 16), &[], &[1], &at)), Err(Refusal::Busy));
+        target.ring(|r| r.discard(late.slot as usize, 20)).unwrap();
+
+        let resized = target.render(&frame(24, (32, 8), &[], &[1], &at)).unwrap();
+        let shared = target.acquire(resized.slot as usize, 24, 0).unwrap();
+        assert_eq!((shared.width, shared.height), (32, 8));
+        assert!(!serials.contains(&shared.serial), "a resized image is a new image");
+        for fd in shared.fds.into_iter().flatten() {
+            unsafe { libc_close(fd) };
+        }
+        assert_eq!(target.render(&frame(25, (32, 8), &[], &[2], &at)), Err(Refusal::Invalid), "dropped tile");
+        target.lose();
+        assert_eq!(target.render(&frame(26, (32, 8), &[], &[1], &at)), Err(Refusal::Lost));
+        assert_eq!(target.acquire(resized.slot as usize, 24, 0), Err(Refusal::Lost));
+    }
+
+    #[test]
+    fn a_lost_device_refuses_every_call_and_a_new_target_draws_again() {
+        use super::super::{acquire, close, discard, render};
+        let opened = |what| match super::super::open() {
+            Ok(info) => Some(info.id),
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU {what}: {why}"),
+            Err(_) => None,
+        };
+        let Some(id) = opened("at first") else { return };
+        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. }];
+        let shown = render(id, &frame(1, (40, 30), &[boxed(7)], &[7], &at)).unwrap();
+        super::super::target(id).unwrap().device.destroy();
+        assert_eq!(render(id, &frame(2, (40, 30), &[], &[7], &at)), Err(Refusal::Lost));
+        assert_eq!(acquire(id, shown.slot, 1, 0).err(), Some(Refusal::Lost));
+        assert_eq!(discard(id, shown.slot, 1), Err(Refusal::Lost));
+        close(id);
+        assert_eq!(render(id, &frame(3, (40, 30), &[], &[7], &at)), Err(Refusal::Gone));
+
+        let fresh = opened("after the loss").expect("a new device opens after the loss");
+        let done = render(fresh, &frame(1, (40, 30), &[boxed(7)], &[7], &at)).unwrap();
+        let target = super::super::target(fresh).unwrap();
+        target.take(done.slot, 1, 0);
+        let data = target.consume(done.slot, 1);
+        let i = ((3 * 40 + 5) * 4) as usize;
+        assert_eq!(data[i..i + 4], [0x12, 0x34, 0xab, 0xff], "the new target draws the ink it was sent");
+        drop(target);
+        close(fresh);
+    }
+
+    #[test]
+    fn oversized_frame_is_refused_before_allocating_and_drop_releases_residency() {
+        let Some(target) = open() else { return };
+        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let too_wide = target.info.limits.max_side + 1;
+        assert_eq!(target.render(&frame(1, (too_wide, 16), &[boxed(1)], &[1], &at)), Err(Refusal::Invalid));
+        assert_eq!(target.reserved_bytes.load(Ordering::Acquire), 0);
+        assert!(target.gpu.lock().unwrap().images.iter().all(Option::is_none));
+
+        let done = target.render(&frame(2, (32, 32), &[boxed(1)], &[1], &at)).unwrap();
+        assert_eq!(done.width, 32);
+        let expected = image_bytes(32, 32).unwrap() * 2;
+        assert_eq!(target.reserved_bytes.load(Ordering::Acquire), expected);
+        assert!(residency().lock().unwrap().bytes() >= expected);
+        drop(target);
+    }
+
+    #[test]
+    fn mixed_slot_shrink_and_busy_do_not_prematurely_credit_residency() {
+        let Some(target) = open() else { return };
+        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let large = (128u32, 128u32);
+        let small = (16u32, 16u32);
+        let large_img = u64::from(large.0 * large.1 * 4);
+        let small_img = u64::from(small.0 * small.1 * 4);
+
+        let a = target.render(&frame(1, large, &[boxed(1)], &[1], &at)).unwrap();
+        let b = target.render(&frame(2, large, &[], &[1], &at)).unwrap();
+        let c = target.render(&frame(3, large, &[], &[1], &at)).unwrap();
+        assert_eq!(target.reserved_bytes.load(Ordering::Acquire), large_img * 4);
+
+        assert_eq!(target.render(&frame(4, small, &[], &[1], &at)), Err(Refusal::Busy));
+        assert_eq!(target.reserved_bytes.load(Ordering::Acquire), large_img * 4);
+
+        target.ring(|r| r.discard(a.slot as usize, 1)).unwrap();
+        let shrunk = target.render(&frame(5, small, &[], &[1], &at)).unwrap();
+        assert_eq!(shrunk.slot, a.slot);
+        let expected_mixed = small_img + large_img * 2 + small_img;
+        assert_eq!(target.reserved_bytes.load(Ordering::Acquire), expected_mixed);
+
+        let _ = (b, c);
+        drop(target);
+    }
+
+    #[test]
+    fn multithreaded_render_owned_reuses_scene_and_bounds_rss() {
+        use super::super::{close, discard, open as open_global, render_owned};
+        let _gpu = crate::gpu::testing::exclusive();
+        let info = match open_global() {
+            Ok(info) => info,
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU: {why}"),
+            Err(_) => return,
+        };
+        let rss_kb = || -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find_map(|l| l.strip_prefix("VmRSS:"))
+                        .and_then(|v| v.split_whitespace().next())
+                        .and_then(|n| n.parse::<u64>().ok())
+                })
+                .unwrap_or(0)
+        };
+        let mut pts = Vec::new();
+        let mut counts = Vec::new();
+        for i in 0..350 {
+            let x = (i % 25) as f32 * 20.0;
+            let y = (i / 25) as f32 * 20.0;
+            pts.extend_from_slice(&[x, y, x + 18.0, y, x + 18.0, y + 6.0, x, y + 6.0]);
+            counts.push(4u32);
+        }
+        let mut changed = Vec::new();
+        let mut keep = Vec::new();
+        let mut places = Vec::new();
+        for id in 1..=51u64 {
+            changed.push(TileInk {
+                id,
+                points: pts.clone(),
+                counts: counts.clone(),
+                runs: vec![InkRun {
+                    argb: 0xff112233,
+                    outline_start: 0,
+                    outline_count: counts.len() as u32,
+                    point_start: 0,
+                }],
+            });
+            keep.push(id);
+            places.push(Placement {
+                tile: id,
+                scale: 1.0,
+                angle: 0.0,
+                dx: (id % 10) as f64 * 40.0,
+                dy: (id / 10) as f64 * 40.0,
+            });
+        }
+        let first = render_owned(info.id, 1, 1200, 800, changed, keep.clone(), places.clone()).unwrap();
+        discard(info.id, first.slot, 1).unwrap();
+        let before = rss_kb();
+
+        let keep = Arc::new(keep);
+        let places = Arc::new(places);
+        let mut handles = Vec::new();
+        for t in 0..16u64 {
+            let keep = keep.clone();
+            let places = places.clone();
+            let id = info.id;
+            handles.push(std::thread::spawn(move || {
+                for k in 0..3u64 {
+                    let g = 10 + t * 10 + k;
+                    let done = render_owned(id, g, 1200, 800, Vec::new(), (*keep).clone(), (*places).clone()).unwrap();
+                    discard(id, done.slot, g).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let after = rss_kb();
+        let delta_mb = after.saturating_sub(before) as f64 / 1024.0;
+        close(info.id);
+        assert!(delta_mb < 12.0, "expected bounded RSS across 16 threads, delta={delta_mb:.1} MiB");
+    }
+
+    #[test]
+    fn close_completes_drop_before_returning_and_handles_concurrent_lifecycle() {
+        use super::super::{close, discard, open as open_global, render_owned};
+        let _gpu = crate::gpu::testing::exclusive();
+        let info = match open_global() {
+            Ok(info) => info,
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU: {why}"),
+            Err(_) => return,
+        };
+        let weak = Arc::downgrade(&super::super::target(info.id).unwrap());
+        let at = vec![Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let done = render_owned(info.id, 1, 64, 64, vec![boxed(1)], vec![1], at.clone()).unwrap();
+        discard(info.id, done.slot, 1).unwrap();
+        assert_eq!(weak.strong_count(), 1);
+        assert!(weak.upgrade().unwrap().reserved_bytes.load(Ordering::Acquire) > 0);
+
+        close(info.id);
+        assert_eq!(weak.strong_count(), 0);
+        assert_eq!(render_owned(info.id, 2, 64, 64, vec![], vec![1], at.clone()), Err(Refusal::Gone));
+
+        for round in 0..4u64 {
+            let opened = open_global().unwrap();
+            let id = opened.id;
+            let round_weak = Arc::downgrade(&super::super::target(id).unwrap());
+            let done = render_owned(id, 1, 64, 64, vec![boxed(1)], vec![1], at.clone()).unwrap();
+            discard(id, done.slot, 1).unwrap();
+            let at_t = at.clone();
+            let h = std::thread::spawn(move || {
+                for g in 2..=6u64 {
+                    match render_owned(id, g, 64, 64, vec![], vec![1], at_t.clone()) {
+                        Ok(d) => {
+                            let _ = discard(id, d.slot, g);
+                        }
+                        Err(Refusal::Gone | Refusal::Lost | Refusal::Busy) => break,
+                        Err(other) => panic!("unexpected refusal in round {round}: {other:?}"),
+                    }
+                }
+            });
+            if round % 2 == 1 {
+                if let Ok(t) = super::super::target(id) {
+                    t.lose();
+                }
+            }
+            close(id);
+            h.join().unwrap();
+            assert_eq!(round_weak.strong_count(), 0);
+        }
+    }
+}

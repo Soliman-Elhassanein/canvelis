@@ -1,0 +1,175 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import '../../src/rust/api.dart' show velloScreenRuns;
+import 'vello_tiles.dart' show VelloInk, clipPolygon;
+
+typedef InkPlacement = ({double a, double b, double c, double d, double x, double y});
+
+class ScreenInkBudgetExceeded implements Exception {
+  const ScreenInkBudgetExceeded();
+}
+
+class ScreenInk {
+  ScreenInk(this.viewport, this.ratio, {this.maxPixels = 1 << 21, this.maxRuns = 1 << 20});
+
+  final ui.Size viewport;
+  final double ratio;
+  final int maxPixels;
+  final int maxRuns;
+  final _words = <int>[];
+  final _points = <double>[];
+  final _counts = <int>[];
+  double _left = double.infinity;
+  double _top = double.infinity;
+  double _right = double.negativeInfinity;
+  double _bottom = double.negativeInfinity;
+  int _pixels = 0;
+  int _runs = 0;
+  bool rendered = false;
+
+  void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement) {
+    final (a: a, b: b, c: c, d: d, x: tx, y: ty) = placement;
+    for (final layer in ink.layers) {
+      final blend = layer.blend;
+      if (blend != ui.BlendMode.srcOver) flush(canvas);
+      final offsets = ink.contourOffsets;
+      double xAt(int i) => (a * ink.points[i] + c * ink.points[i + 1] + tx) * ratio;
+      double yAt(int i) => (b * ink.points[i] + d * ink.points[i + 1] + ty) * ratio;
+      var contour = layer.contourStart;
+      final viewportRect = ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio);
+      for (var f = layer.fillStart; f < layer.fillEnd; f++) {
+        final endContour = contour + ink.fillCounts[f];
+        final startCount = _counts.length;
+        for (; contour < endContour; contour++) {
+          final first = offsets[contour], end = offsets[contour + 1];
+          var left = double.infinity, top = double.infinity;
+          var right = double.negativeInfinity, bottom = double.negativeInfinity;
+          for (var i = first; i < end; i += 2) {
+            final x = xAt(i), y = yAt(i);
+            left = math.min(left, x);
+            top = math.min(top, y);
+            right = math.max(right, x);
+            bottom = math.max(bottom, y);
+          }
+          if (right < -1 || bottom < -1 || left > viewport.width * ratio + 1 || top > viewport.height * ratio + 1) {
+            continue;
+          }
+          if (_points.length + end - first > 1 << 24) {
+            throw const ScreenInkBudgetExceeded();
+          }
+          if (left >= 0 && top >= 0 && right <= viewportRect.right && bottom <= viewportRect.bottom) {
+            for (var i = first; i < end; i += 2) {
+              _points.add(xAt(i));
+              _points.add(yAt(i));
+            }
+            _counts.add((end - first) ~/ 2);
+            _left = math.min(_left, left);
+            _top = math.min(_top, top);
+            _right = math.max(_right, right);
+            _bottom = math.max(_bottom, bottom);
+            continue;
+          }
+          final polygon = <double>[];
+          for (var i = first; i < end; i += 2) {
+            polygon
+              ..add(xAt(i))
+              ..add(yAt(i));
+          }
+          final clipped = clipPolygon(polygon, <double>[], viewportRect);
+          if (clipped.length < 6) continue;
+          for (var i = 0; i < clipped.length; i += 2) {
+            _points.add(clipped[i]);
+            _points.add(clipped[i + 1]);
+            _left = math.min(_left, clipped[i]);
+            _top = math.min(_top, clipped[i + 1]);
+            _right = math.max(_right, clipped[i]);
+            _bottom = math.max(_bottom, clipped[i + 1]);
+          }
+          _counts.add(clipped.length ~/ 2);
+        }
+        if (_counts.length != startCount) {
+          _words.addAll([0, ink.colors[f], _counts.length - startCount]);
+        }
+      }
+      if (blend != ui.BlendMode.srcOver) flush(canvas, blend: blend);
+    }
+  }
+
+  void flush(ui.Canvas canvas, {ui.BlendMode blend = ui.BlendMode.srcOver}) {
+    if (_points.isEmpty) return;
+    final rect = ui.Rect.fromLTRB(_left, _top, _right, _bottom).inflate(1);
+    if (!rect.isFinite) throw const ScreenInkBudgetExceeded();
+    final box = rect.intersect(ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio));
+    if (!box.isEmpty) {
+      final left = box.left.floor(), top = box.top.floor();
+      final width = box.right.ceil() - left, height = box.bottom.ceil() - top;
+      _pixels += width * height;
+      if (_pixels > maxPixels) throw const ScreenInkBudgetExceeded();
+      final values = Float64List(_words.length * 2);
+      for (var i = 0; i < values.length; i += 6) {
+        values[i] = 1;
+        values[i + 3] = 1;
+      }
+      final words = Uint32List.fromList(_words);
+      final counts = Uint32List.fromList(_counts);
+      for (var y = 0; y < height; y += 1024) {
+        for (var x = 0; x < width; x += 1024) {
+          final points = Float32List(_points.length);
+          for (var i = 0; i < points.length; i += 2) {
+            points[i] = _points[i] - (left + x);
+            points[i + 1] = _points[i + 1] - (top + y);
+          }
+          final runs = velloScreenRuns(
+            width: math.min(1024, width - x),
+            height: math.min(1024, height - y),
+            words: words,
+            values: values,
+            points: points,
+            counts: counts,
+          );
+          if (runs == null) throw const ScreenInkBudgetExceeded();
+          _runs += runs.length ~/ 4;
+          if (_runs > maxRuns) throw const ScreenInkBudgetExceeded();
+          if (runs.isNotEmpty) rendered = true;
+          drawRuns(canvas, runs, left + x, top + y, blend, ratio);
+        }
+      }
+    }
+    _words.clear();
+    _points.clear();
+    _counts.clear();
+    _left = _top = double.infinity;
+    _right = _bottom = double.negativeInfinity;
+  }
+
+  static void drawRuns(ui.Canvas canvas, Uint32List runs, int x, int y, ui.BlendMode blend, double ratio) {
+    if (runs.isEmpty) return;
+    final paint = ui.Paint()
+      ..blendMode = blend
+      ..isAntiAlias = false;
+    canvas.save();
+    canvas.scale(1 / ratio);
+    canvas.translate(x.toDouble(), y.toDouble());
+    const batch = 4096;
+    for (var first = 0; first < runs.length; first += batch * 4) {
+      final n = math.min(batch, (runs.length - first) ~/ 4);
+      final positions = Float32List(n * 8);
+      final colors = Int32List(n * 4);
+      final indices = Uint16List(n * 6);
+      for (var i = 0; i < n; i++) {
+        final at = first + i * 4;
+        final left = runs[at].toDouble(), right = runs[at + 1].toDouble(), top = runs[at + 2].toDouble();
+        final p = i * 8, v = i * 4, k = i * 6;
+        positions.setAll(p, [left, top, right, top, right, top + 1, left, top + 1]);
+        colors.fillRange(v, v + 4, runs[at + 3].toSigned(32));
+        indices.setAll(k, [v, v + 1, v + 2, v, v + 2, v + 3]);
+      }
+      final vertices = ui.Vertices.raw(ui.VertexMode.triangles, positions, colors: colors, indices: indices);
+      canvas.drawVertices(vertices, ui.BlendMode.dst, paint);
+      vertices.dispose();
+    }
+    canvas.restore();
+  }
+}

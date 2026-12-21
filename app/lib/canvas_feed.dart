@@ -57,10 +57,17 @@ class CanvasFeed {
 
   /// The last frame as the presenter recorded it, and its size.
   ui.Picture? recording;
+
+  ui.Picture? recordingAbove;
   FrameOut? lastFrame;
+  FrameOut? visibleFrame;
   Size? viewport;
   double pixelRatio = 1;
+  double? _recordingRatio;
+  Size? _recordingSize;
+  BigInt? _presentationEpoch;
   bool _onDevicePixel = false;
+  bool get onDevicePixel => _onDevicePixel;
   Duration? _previousTick;
   int _tickIntervalUs = 0;
   final _coreWatch = Stopwatch();
@@ -177,9 +184,7 @@ class CanvasFeed {
     _drawWatch.reset();
     if (viewport != size) {
       final initial = core(() => frameOf(size.width, size.height, intervalUs));
-      _drawWatch.start();
-      presenter.update(initial);
-      _drawWatch.stop();
+      ingest(initial);
       viewport = size;
     }
     final inputWatch = Stopwatch()..start();
@@ -192,6 +197,15 @@ class CanvasFeed {
     _trackQuiet(samples, gestures);
     return (samples: samples, gestures: gestures, cutoffUs: cutoffUs, vsyncUs: vsyncUs, intervalUs: intervalUs,
         inputUs: inputWatch.elapsedMicroseconds);
+  }
+
+  void ingest(FrameOut frame) {
+    _drawWatch.start();
+    try {
+      presenter.update(frame);
+    } finally {
+      _drawWatch.stop();
+    }
   }
 
   /// After this frame, notes whether the canvas at [key] starts on a whole device pixel of a window
@@ -219,6 +233,13 @@ class CanvasFeed {
   /// [deskColor] around the pages, and records it into [recording].
   void present(FrameOut frame, Size size, {required Map<int, ui.Image> assets, required Color deskColor}) {
     _drawWatch.start();
+    if (size != _recordingSize || pixelRatio != _recordingRatio ||
+        frame.presentationEpoch != _presentationEpoch) {
+      invalidatePresentation();
+      _recordingSize = size;
+      _recordingRatio = pixelRatio;
+      _presentationEpoch = frame.presentationEpoch;
+    }
     if (presenter case final ScreenStyle style) {
       style
         ..pixelRatio = pixelRatio
@@ -229,10 +250,29 @@ class CanvasFeed {
     presenter.update(frame);
     recording?.dispose();
     final recorder = ui.PictureRecorder();
-    presenter.paint(ui.Canvas(recorder), frame, pixelRatio: _onDevicePixel ? pixelRatio : null);
+    final canvas = ui.Canvas(recorder);
+    if (presenter case final ScreenFramePresenter screen) {
+      screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel);
+      visibleFrame = screen.screenFrame;
+    } else {
+      presenter.paint(canvas, frame, pixelRatio: _onDevicePixel ? pixelRatio : null);
+      visibleFrame = frame;
+    }
     recording = recorder.endRecording();
+    recordingAbove?.dispose();
+    recordingAbove = null;
+    if (presenter case final LayeredPresenter layered when layered.leftAbove) {
+      final above = ui.PictureRecorder();
+      layered.paintAbove(ui.Canvas(above));
+      recordingAbove = above.endRecording();
+    }
     lastFrame = frame;
     _drawWatch.stop();
+  }
+
+  void invalidatePresentation() {
+    if (presenter case final ScreenFramePresenter screen) screen.invalidateScreen();
+    visibleFrame = null;
   }
 
   /// Notes [frame] and the [taken] input in the records, marking the session's first stroke.
@@ -249,11 +289,14 @@ class CanvasFeed {
         samples.any((s) => s.device == InputDevice.touch && gestures[s.id] == 'zoom')) {
       firstStrokePointer = null;
     }
+    final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
     records.frame(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
       vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures,
       inputUs: taken.inputUs, coreUs: _coreWatch.elapsedMicroseconds,
-      drawUs: _drawWatch.elapsedMicroseconds, memoryBytes: residentBytes(),
+      drawUs: _drawWatch.elapsedMicroseconds,
+      memoryBytes: records.recordFrameMemory ? residentBytes() : null,
       firstUse: firstStroke ? 'first_stroke' : null,
+      inkPath: inkPath,
       activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
   }
 
@@ -261,6 +304,7 @@ class CanvasFeed {
     _quietTimer?.cancel();
     quiet.dispose();
     recording?.dispose();
+    recordingAbove?.dispose();
   }
 }
 

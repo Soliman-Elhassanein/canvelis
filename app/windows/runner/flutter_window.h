@@ -5,9 +5,11 @@
 #include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
+#include <flutter/plugin_registrar.h>
 
 #include <memory>
 
+#include "vello_texture.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -37,9 +39,11 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<flutter::PluginRegistrar> vello_plugin_registrar_;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       cursor_channel_;
+  std::unique_ptr<VelloTextureChannel> vello_texture_channel_;
   HCURSOR custom_cursor_ = nullptr;
   HWND flutter_view_hwnd_ = nullptr;
   WNDPROC original_flutter_view_proc_ = nullptr;

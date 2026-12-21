@@ -3,6 +3,16 @@ import 'dart:ui' as ui;
 import '../../settings.dart' show HighlighterOverlap;
 import '../../src/rust/api.dart' show FrameOut;
 
+enum InkPresentationPath {
+  gpuDirect,
+  gpuReadback,
+  cpuReadback,
+  mixed,
+  unknown,
+}
+
+enum CompositionPresentationPath { velloComposed, flutterPaper, unknown }
+
 /// Puts frames on screen. Bottom to top: desk, paper, pinned images in list order, committed ink
 /// in tile order, live stroke, selection floating content, selection chrome.
 abstract interface class FramePresenter {
@@ -15,12 +25,39 @@ abstract interface class FramePresenter {
   /// Takes the frame's new tile content and drops tiles the frame no longer lists.
   void update(FrameOut frame);
 
-  /// [pixelRatio] marks a paint of the screen, which may reuse kept images. Without it the paint
-  /// draws vectors only.
-  void paint(ui.Canvas canvas, FrameOut frame, {bool selectionChrome = true, double? pixelRatio});
+  void paint(
+    ui.Canvas canvas,
+    FrameOut frame, {
+    bool selectionChrome = true,
+    double? pixelRatio,
+  });
 
   /// Releases every image and picture. The presenter is not painted again.
   void dispose();
+}
+
+abstract interface class LayeredPresenter {
+  bool get leftAbove;
+
+  void paintAbove(ui.Canvas canvas);
+}
+
+abstract interface class ScreenFramePresenter {
+  void paintScreen(
+    ui.Canvas canvas,
+    FrameOut frame, {
+    required double pixelRatio,
+    required bool deviceAligned,
+    bool selectionChrome = true,
+  });
+
+  FrameOut? get screenFrame;
+
+  void invalidateScreen();
+}
+
+abstract interface class InkPathReporter {
+  String get lastInkPathName;
 }
 
 /// What a presenter that paints with Flutter takes from the screen besides frames. The screen

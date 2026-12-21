@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' show Colors;
 
-import 'canvas/render/flutter_presenter.dart' show highlighterInk;
+import 'canvas/render/preview_ink.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas_folder.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
@@ -13,7 +13,7 @@ import 'screens/image_import.dart';
 import 'canvas/render/paper_painter.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' show PaperPattern, SpaceKind;
-import 'src/rust/preview.dart' show PreviewOut, PreviewStroke;
+import 'src/rust/preview.dart' show PreviewOut;
 import 'src/rust/scene.dart' show InfinitePatternFrame;
 
 enum PreviewStatus { ready, blank, corrupt, cantAccess, newerVersion }
@@ -90,7 +90,7 @@ class PreviewCache {
     final resolvedTitle =
         title ?? CanvasFolder.stripCanvasExtension(canvasPath.split(Platform.pathSeparator).last);
     final key =
-        'v4_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
+        'v5_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
     final cacheFile = cacheDir == null ? null : File('$cacheDir/$key.png');
     final metaFile = cacheDir == null ? null : File('$cacheDir/$key.meta');
@@ -245,13 +245,19 @@ class PreviewCache {
             }
           }
         }
-        _paintPreviewStrokes(
+        paintPreviewInk(
           canvas,
-          preview.strokes,
-          widthPx: widthPx,
-          heightPx: heightPx,
+          rect.size,
+          preview.strokes.map((stroke) => (
+            points: stroke.points,
+            width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
+            color: stroke.color,
+            highlighter: stroke.isHighlighter,
+            group: stroke.group,
+          )),
+          ratio: 1,
           overlap: overlap,
-          darkPaper: isDarkPaper(preview.paper.paperColor),
+          darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
         );
       } finally {
         paperImg?.dispose();
@@ -266,65 +272,4 @@ class PreviewCache {
     return byteData!.buffer.asUint8List();
   }
 
-  void _paintPreviewStrokes(
-    ui.Canvas canvas,
-    List<PreviewStroke> strokes, {
-    required int widthPx,
-    required int heightPx,
-    required HighlighterOverlap overlap,
-    required bool darkPaper,
-  }) {
-    int? layerGroup;
-    void closeLayer() {
-      if (layerGroup != null) canvas.restore();
-      layerGroup = null;
-    }
-
-    for (final stroke in strokes) {
-      final pts = stroke.points;
-      if (pts.length < 2) continue;
-      final width = (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble());
-      final path = ui.Path()..moveTo(pts[0] * widthPx, pts[1] * heightPx);
-      for (var i = 2; i + 1 < pts.length; i += 2) {
-        path.lineTo(pts[i] * widthPx, pts[i + 1] * heightPx);
-      }
-      if (pts.length == 2) path.lineTo(pts[0] * widthPx, pts[1] * heightPx);
-      void draw(ui.Paint paint) => canvas.drawPath(
-        path,
-        paint
-          ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = width
-          ..strokeCap = ui.StrokeCap.round
-          ..strokeJoin = ui.StrokeJoin.round,
-      );
-
-      if (stroke.isHighlighter && darkPaper) {
-        closeLayer();
-        canvas.saveLayer(
-          ui.Rect.fromLTWH(0, 0, widthPx.toDouble(), heightPx.toDouble()),
-          ui.Paint()..color = ui.Color.fromARGB(overlap == HighlighterOverlap.blend ? 96 : 112, 255, 255, 255),
-        );
-        draw(ui.Paint()..color = ui.Color(stroke.color));
-        canvas.restore();
-        continue;
-      }
-
-      final stacks = stroke.isHighlighter && overlap == HighlighterOverlap.darken;
-      if (!stacks || layerGroup != stroke.group) closeLayer();
-      if (stacks && layerGroup == null) {
-        canvas.saveLayer(null, ui.Paint()..blendMode = ui.BlendMode.multiply);
-        layerGroup = stroke.group;
-      }
-      if (stroke.isHighlighter) {
-        draw(
-          ui.Paint()
-            ..color = highlighterInk(stroke.color)
-            ..blendMode = stacks ? ui.BlendMode.srcOver : ui.BlendMode.darken,
-        );
-      } else {
-        draw(ui.Paint()..color = ui.Color(stroke.color));
-      }
-    }
-    closeLayer();
-  }
 }

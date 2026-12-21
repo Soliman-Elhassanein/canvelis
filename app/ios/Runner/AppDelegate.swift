@@ -15,5 +15,8 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "InkLayer") {
       InkLayer.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "VelloTexturePlugin") {
+      VelloTexturePlugin.register(with: registrar)
+    }
   }
 }

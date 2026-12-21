@@ -11,8 +11,8 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `export_snapshot_of`, `frames`, `rename_out`, `session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -182,6 +182,9 @@ String? deletePage({required int index}) =>
 bool jumpToPage({required int index, required int fitMode}) =>
     RustLib.instance.api.crateApiJumpToPage(index: index, fitMode: fitMode);
 
+void acknowledgeRetainedTiles({required List<RetainedTileAck> acks}) =>
+    RustLib.instance.api.crateApiAcknowledgeRetainedTiles(acks: acks);
+
 void invalidateTiles() => RustLib.instance.api.crateApiInvalidateTiles();
 
 /// Committed meshes for these tiles are not built until they leave the set.
@@ -255,6 +258,14 @@ BigInt navigationRevision() =>
 MinimapSnapshot minimapSnapshot({required double aspect}) =>
     RustLib.instance.api.crateApiMinimapSnapshot(aspect: aspect);
 
+MinimapUpdate minimapUpdate({
+  required double aspect,
+  required BigInt knownInkRev,
+}) => RustLib.instance.api.crateApiMinimapUpdate(
+  aspect: aspect,
+  knownInkRev: knownInkRev,
+);
+
 void minimapBeginNavigation({required double aspect}) =>
     RustLib.instance.api.crateApiMinimapBeginNavigation(aspect: aspect);
 
@@ -314,6 +325,9 @@ void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
 void clearSelection() => RustLib.instance.api.crateApiClearSelection();
+
+DebugSessionStats debugSessionStats() =>
+    RustLib.instance.api.crateApiDebugSessionStats();
 
 int selectionCount() => RustLib.instance.api.crateApiSelectionCount();
 
@@ -534,6 +548,121 @@ Future<PreviewOut> previewStrokes({
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
 
+Future<VelloRaster?> rasterizeInk({
+  required List<double> points,
+  required List<int> counts,
+  required int color,
+  required double scale,
+  required bool preferGpu,
+}) => RustLib.instance.api.crateApiRasterizeInk(
+  points: points,
+  counts: counts,
+  color: color,
+  scale: scale,
+  preferGpu: preferGpu,
+);
+
+Future<VelloRaster?> rasterizeInkFills({
+  required List<double> points,
+  required List<int> counts,
+  required List<int> colors,
+  required List<int> fillCounts,
+  required double scale,
+  required bool preferGpu,
+}) => RustLib.instance.api.crateApiRasterizeInkFills(
+  points: points,
+  counts: counts,
+  colors: colors,
+  fillCounts: fillCounts,
+  scale: scale,
+  preferGpu: preferGpu,
+);
+
+Future<VelloRaster?> velloCompose({
+  required int width,
+  required int height,
+  required List<int> words,
+  required List<double> values,
+  required List<double> points,
+  required List<int> counts,
+  required bool preferGpu,
+}) => RustLib.instance.api.crateApiVelloCompose(
+  width: width,
+  height: height,
+  words: words,
+  values: values,
+  points: points,
+  counts: counts,
+  preferGpu: preferGpu,
+);
+
+Uint32List? velloScreenRuns({
+  required int width,
+  required int height,
+  required List<int> words,
+  required List<double> values,
+  required List<double> points,
+  required List<int> counts,
+}) => RustLib.instance.api.crateApiVelloScreenRuns(
+  width: width,
+  height: height,
+  words: words,
+  values: values,
+  points: points,
+  counts: counts,
+);
+
+Future<bool> velloImagePut({
+  required PlatformInt64 id,
+  required int width,
+  required int height,
+  required List<int> pixels,
+}) => RustLib.instance.api.crateApiVelloImagePut(
+  id: id,
+  width: width,
+  height: height,
+  pixels: pixels,
+);
+
+void velloImageDrop({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiVelloImageDrop(id: id);
+
+Future<void> velloTrim() => RustLib.instance.api.crateApiVelloTrim();
+
+Future<VelloDirectTarget> velloDirectOpen() =>
+    RustLib.instance.api.crateApiVelloDirectOpen();
+
+Future<void> velloDirectClose({required PlatformInt64 target}) =>
+    RustLib.instance.api.crateApiVelloDirectClose(target: target);
+
+Future<VelloDirectFrame> velloDirectRender({
+  required PlatformInt64 target,
+  required PlatformInt64 generation,
+  required int width,
+  required int height,
+  required List<VelloInkTile> changed,
+  required Uint64List keep,
+  required List<VelloPlacement> placements,
+}) => RustLib.instance.api.crateApiVelloDirectRender(
+  target: target,
+  generation: generation,
+  width: width,
+  height: height,
+  changed: changed,
+  keep: keep,
+  placements: placements,
+);
+
+VelloDirectStatus velloDirectDiscard({
+  required PlatformInt64 target,
+  required int slot,
+  required PlatformInt64 generation,
+}) => RustLib.instance.api.crateApiVelloDirectDiscard(
+  target: target,
+  slot: slot,
+  generation: generation,
+);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
 
@@ -749,6 +878,53 @@ class CreateFileOut {
 
 enum CreateStatus { ok, exists, unsupported, failed }
 
+class DebugSessionStats {
+  final BigInt tileCount;
+  final BigInt emptyTileCount;
+  final BigInt strokeCount;
+  final BigInt undoLen;
+  final BigInt redoLen;
+  final BigInt meshSharedBytes;
+  final BigInt meshTileBytes;
+  final BigInt directReservedBytes;
+
+  const DebugSessionStats({
+    required this.tileCount,
+    required this.emptyTileCount,
+    required this.strokeCount,
+    required this.undoLen,
+    required this.redoLen,
+    required this.meshSharedBytes,
+    required this.meshTileBytes,
+    required this.directReservedBytes,
+  });
+
+  @override
+  int get hashCode =>
+      tileCount.hashCode ^
+      emptyTileCount.hashCode ^
+      strokeCount.hashCode ^
+      undoLen.hashCode ^
+      redoLen.hashCode ^
+      meshSharedBytes.hashCode ^
+      meshTileBytes.hashCode ^
+      directReservedBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DebugSessionStats &&
+          runtimeType == other.runtimeType &&
+          tileCount == other.tileCount &&
+          emptyTileCount == other.emptyTileCount &&
+          strokeCount == other.strokeCount &&
+          undoLen == other.undoLen &&
+          redoLen == other.redoLen &&
+          meshSharedBytes == other.meshSharedBytes &&
+          meshTileBytes == other.meshTileBytes &&
+          directReservedBytes == other.directReservedBytes;
+}
+
 /// Clean image without orientation tags. Composite partial frames at the offset
 /// on the given transparent canvas before applying the EXIF orientation once.
 class DecodeImage {
@@ -932,6 +1108,7 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? presentationEpoch;
   final List<EmbedFrame> pinnedEmbeds;
 
   /// Every floating embed in draw order, open or not.
@@ -954,6 +1131,7 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.presentationEpoch,
     required this.pinnedEmbeds,
     required this.floatingEmbeds,
     required this.tiles,
@@ -974,6 +1152,7 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      presentationEpoch.hashCode ^
       pinnedEmbeds.hashCode ^
       floatingEmbeds.hashCode ^
       tiles.hashCode ^
@@ -996,6 +1175,7 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          presentationEpoch == other.presentationEpoch &&
           pinnedEmbeds == other.pinnedEmbeds &&
           floatingEmbeds == other.floatingEmbeds &&
           tiles == other.tiles &&
@@ -1207,6 +1387,65 @@ class MinimapSnapshot {
           hasInk == other.hasInk &&
           canViewBack == other.canViewBack &&
           pageRects == other.pageRects;
+}
+
+class MinimapUpdate {
+  final BigInt rev;
+  final BigInt inkRev;
+  final double vpLeft;
+  final double vpTop;
+  final double vpRight;
+  final double vpBottom;
+  final bool canViewBack;
+  final double inkScale;
+  final double inkDx;
+  final double inkDy;
+  final MinimapSnapshot? snapshot;
+
+  const MinimapUpdate({
+    required this.rev,
+    required this.inkRev,
+    required this.vpLeft,
+    required this.vpTop,
+    required this.vpRight,
+    required this.vpBottom,
+    required this.canViewBack,
+    required this.inkScale,
+    required this.inkDx,
+    required this.inkDy,
+    this.snapshot,
+  });
+
+  @override
+  int get hashCode =>
+      rev.hashCode ^
+      inkRev.hashCode ^
+      vpLeft.hashCode ^
+      vpTop.hashCode ^
+      vpRight.hashCode ^
+      vpBottom.hashCode ^
+      canViewBack.hashCode ^
+      inkScale.hashCode ^
+      inkDx.hashCode ^
+      inkDy.hashCode ^
+      snapshot.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MinimapUpdate &&
+          runtimeType == other.runtimeType &&
+          rev == other.rev &&
+          inkRev == other.inkRev &&
+          vpLeft == other.vpLeft &&
+          vpTop == other.vpTop &&
+          vpRight == other.vpRight &&
+          vpBottom == other.vpBottom &&
+          canViewBack == other.canViewBack &&
+          inkScale == other.inkScale &&
+          inkDx == other.inkDx &&
+          inkDy == other.inkDy &&
+          snapshot == other.snapshot;
 }
 
 class MovePathOut {
@@ -1483,6 +1722,24 @@ class RenameFileOut {
 
 enum RenameStatus { ok, taken, invalid, unsupported, failed }
 
+class RetainedTileAck {
+  final BigInt id;
+  final BigInt generation;
+
+  const RetainedTileAck({required this.id, required this.generation});
+
+  @override
+  int get hashCode => id.hashCode ^ generation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RetainedTileAck &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          generation == other.generation;
+}
+
 class SaveFileOut {
   final SaveStatus status;
   final CanvasHandle? handle;
@@ -1623,6 +1880,223 @@ enum SkipReason {
 enum SpaceKind { infinite, pages }
 
 enum Tool { draw, highlight, erasePart, eraseStroke, select }
+
+class VelloDirectFrame {
+  final VelloDirectStatus status;
+  final int slot;
+  final PlatformInt64 generation;
+  final int width;
+  final int height;
+
+  const VelloDirectFrame({
+    required this.status,
+    required this.slot,
+    required this.generation,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  int get hashCode =>
+      status.hashCode ^
+      slot.hashCode ^
+      generation.hashCode ^
+      width.hashCode ^
+      height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloDirectFrame &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          slot == other.slot &&
+          generation == other.generation &&
+          width == other.width &&
+          height == other.height;
+}
+
+enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid }
+
+class VelloDirectTarget {
+  final PlatformInt64 id;
+  final int slots;
+  final String adapter;
+  final Uint8List deviceUuid;
+  final Uint8List driverUuid;
+  final PlatformInt64 entry;
+  final int maxSide;
+  final BigInt budgetBytes;
+
+  const VelloDirectTarget({
+    required this.id,
+    required this.slots,
+    required this.adapter,
+    required this.deviceUuid,
+    required this.driverUuid,
+    required this.entry,
+    required this.maxSide,
+    required this.budgetBytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      slots.hashCode ^
+      adapter.hashCode ^
+      deviceUuid.hashCode ^
+      driverUuid.hashCode ^
+      entry.hashCode ^
+      maxSide.hashCode ^
+      budgetBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloDirectTarget &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          slots == other.slots &&
+          adapter == other.adapter &&
+          deviceUuid == other.deviceUuid &&
+          driverUuid == other.driverUuid &&
+          entry == other.entry &&
+          maxSide == other.maxSide &&
+          budgetBytes == other.budgetBytes;
+}
+
+class VelloInkRun {
+  final int color;
+  final int outlineStart;
+  final int outlineCount;
+  final int outlinePointStart;
+
+  const VelloInkRun({
+    required this.color,
+    required this.outlineStart,
+    required this.outlineCount,
+    required this.outlinePointStart,
+  });
+
+  @override
+  int get hashCode =>
+      color.hashCode ^
+      outlineStart.hashCode ^
+      outlineCount.hashCode ^
+      outlinePointStart.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloInkRun &&
+          runtimeType == other.runtimeType &&
+          color == other.color &&
+          outlineStart == other.outlineStart &&
+          outlineCount == other.outlineCount &&
+          outlinePointStart == other.outlinePointStart;
+}
+
+class VelloInkTile {
+  final BigInt id;
+  final Float32List points;
+  final Uint32List counts;
+  final List<VelloInkRun> runs;
+
+  const VelloInkTile({
+    required this.id,
+    required this.points,
+    required this.counts,
+    required this.runs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ points.hashCode ^ counts.hashCode ^ runs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloInkTile &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          points == other.points &&
+          counts == other.counts &&
+          runs == other.runs;
+}
+
+class VelloPlacement {
+  final BigInt tile;
+  final double scale;
+  final double angle;
+  final double dx;
+  final double dy;
+
+  const VelloPlacement({
+    required this.tile,
+    required this.scale,
+    required this.angle,
+    required this.dx,
+    required this.dy,
+  });
+
+  @override
+  int get hashCode =>
+      tile.hashCode ^
+      scale.hashCode ^
+      angle.hashCode ^
+      dx.hashCode ^
+      dy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloPlacement &&
+          runtimeType == other.runtimeType &&
+          tile == other.tile &&
+          scale == other.scale &&
+          angle == other.angle &&
+          dx == other.dx &&
+          dy == other.dy;
+}
+
+class VelloRaster {
+  final Uint8List pixels;
+  final int width;
+  final int height;
+  final double left;
+  final double top;
+  final bool gpu;
+
+  const VelloRaster({
+    required this.pixels,
+    required this.width,
+    required this.height,
+    required this.left,
+    required this.top,
+    required this.gpu,
+  });
+
+  @override
+  int get hashCode =>
+      pixels.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      left.hashCode ^
+      top.hashCode ^
+      gpu.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloRaster &&
+          runtimeType == other.runtimeType &&
+          pixels == other.pixels &&
+          width == other.width &&
+          height == other.height &&
+          left == other.left &&
+          top == other.top &&
+          gpu == other.gpu;
+}
 
 /// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
 class ZoomGaugeOut {

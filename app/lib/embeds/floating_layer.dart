@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
+import '../canvas/render/vello_compose.dart';
 
 /// The grip's tab sits this far above the picture, joined to its top edge.
 const floatingGripHeight = 24.0;
@@ -78,6 +79,7 @@ class FloatingLayer extends StatefulWidget {
     required this.onClose,
     required this.controls,
     this.paletteBounds,
+    this.composer,
   });
 
   /// Every floating embed in draw order; only open ones show.
@@ -107,6 +109,8 @@ class FloatingLayer extends StatefulWidget {
   final ValueChanged<int> onClose;
   final Widget Function(Widget child, double quietOpacity) controls;
   final Rect? paletteBounds;
+
+  final VelloComposer? composer;
 
   @override
   State<FloatingLayer> createState() => FloatingLayerState();
@@ -155,6 +159,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       node.dispose();
     }
     _firstAction.dispose();
+    widget.composer?.keepOnly(const {});
     super.dispose();
   }
 
@@ -207,6 +212,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     for (final id in _pictureFocus.keys.where((id) => !open.contains(id)).toList()) {
       _pictureFocus.remove(id)!.dispose();
     }
+    widget.composer?.keepOnly({for (final id in open) floatingSlot(id)});
     final drag = _drag;
     if (drag != null && !open.contains(drag.id)) {
       _drag = null;
@@ -322,7 +328,8 @@ class FloatingLayerState extends State<FloatingLayer> {
                         color: Colors.white,
                         child: CustomPaint(
                           size: Size.infinite,
-                          painter: _EmbedPainter(widget.images, embed.assetId, embed.damaged, widget.pixelRatio),
+                          painter: _EmbedPainter(widget.images, embed.assetId, embed.damaged, widget.pixelRatio,
+                              widget.composer, floatingSlot(embed.id)),
                         ),
                       ),
                     ),
@@ -483,17 +490,33 @@ class FloatingLayerState extends State<FloatingLayer> {
   }
 }
 
+Object floatingSlot(int id) => (#floating, id);
+
 class _EmbedPainter extends CustomPainter {
-  _EmbedPainter(this.images, this.assetId, this.damaged, this.pixelRatio);
+  _EmbedPainter(this.images, this.assetId, this.damaged, this.pixelRatio, this.composer, this.slot);
 
   final EmbedImages images;
   final int assetId;
   final bool damaged;
   final double pixelRatio;
+  final VelloComposer? composer;
+  final Object slot;
 
   @override
-  void paint(Canvas canvas, Size size) =>
-      images.paint(canvas, Offset.zero & size, assetId, damaged: damaged, pixelRatio: pixelRatio);
+  void paint(Canvas canvas, Size size) {
+    final composer = this.composer;
+    if (composer != null && !size.isEmpty) {
+      final recording = VelloCanvas(size, pixelRatio, composer.idOf);
+      images.paint(recording, Offset.zero & size, assetId, damaged: damaged, pixelRatio: pixelRatio);
+      final scene = recording.finish();
+      if (scene == null || scene.images.isEmpty) {
+        composer.refused(recording.refused ?? 'no image yet', slot: slot);
+      } else if (composer.show(canvas, scene, pixelRatio, slot: slot)) {
+        return;
+      }
+    }
+    images.paint(canvas, Offset.zero & size, assetId, damaged: damaged, pixelRatio: pixelRatio);
+  }
 
   @override
   bool shouldRepaint(_EmbedPainter old) => true;

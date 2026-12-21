@@ -87,6 +87,18 @@ bool FlutterWindow::OnCreate() {
             reinterpret_cast<LONG_PTR>(&FlutterWindow::FlutterViewCursorProc)));
   }
   RegisterCursorChannel();
+  FlutterDesktopPluginRegistrarRef plugin_registrar =
+      flutter_controller_->engine()->GetRegistrarForPlugin(
+          "CanvelisVelloTexture");
+  if (plugin_registrar != nullptr &&
+      FlutterDesktopPluginRegistrarGetMessenger(plugin_registrar) != nullptr &&
+      FlutterDesktopRegistrarGetTextureRegistrar(plugin_registrar) != nullptr) {
+    vello_plugin_registrar_ =
+        std::make_unique<flutter::PluginRegistrar>(plugin_registrar);
+    vello_texture_channel_ = std::make_unique<VelloTextureChannel>(
+        vello_plugin_registrar_->messenger(),
+        vello_plugin_registrar_->texture_registrar());
+  }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -105,6 +117,8 @@ void FlutterWindow::OnDestroy() {
     cursor_channel_->SetMethodCallHandler(nullptr);
     cursor_channel_.reset();
   }
+  vello_texture_channel_.reset();
+  vello_plugin_registrar_.reset();
   if (flutter_view_hwnd_ != nullptr && ::IsWindow(flutter_view_hwnd_)) {
     if (original_flutter_view_proc_ != nullptr) {
       ::SetWindowLongPtrW(

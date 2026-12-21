@@ -223,7 +223,7 @@ void main() {
   }, skip: !_write);
 
   for (final name in _canvases.keys) {
-    test('$name opens, re-saves and exports as the earlier build did', () async {
+    test('$name opens, re-saves and matches Vello PNG and vector export references', () async {
       final file = File('$_dir/$name.cnvl');
       expect(file.existsSync(), isTrue, reason: '${file.path} is missing; the corpus is recorded with CORPUS_WRITE=1');
       final original = file.readAsBytesSync();

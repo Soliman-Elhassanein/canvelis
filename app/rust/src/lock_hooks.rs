@@ -53,6 +53,12 @@ pub(crate) fn pause(stage: Stage) {
 #[derive(Default)]
 pub(crate) struct Paused<P>(P);
 
+impl<P> Paused<P> {
+    pub(crate) fn inner(&self) -> &P {
+        &self.0
+    }
+}
+
 impl<P: TileProducer> TileProducer for Paused<P> {
     type Content = P::Content;
 
@@ -71,5 +77,9 @@ impl<P: TileProducer> TileProducer for Paused<P> {
 
     fn rebuilds_for_scale(&self, built: f64, now: f64) -> bool {
         self.0.rebuilds_for_scale(built, now)
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
     }
 }

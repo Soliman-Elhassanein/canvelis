@@ -310,7 +310,8 @@ impl Writer {
         for tile in tiles {
             self.pos(&tile.origin);
             self.u32(tile.strokes.len() as u32);
-            for TileStroke { style, group, offset, drawn_zoom, points, .. } in &tile.strokes {
+            for stroke in &tile.strokes {
+                let TileStroke { style, group, offset, drawn_zoom, .. } = stroke;
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
                 }
@@ -325,8 +326,8 @@ impl Writer {
                 self.u32(*group);
                 self.f32(offset[0]);
                 self.f32(offset[1]);
-                self.u32(points.len() as u32);
-                for point in points.iter() {
+                self.u32(stroke.point_count() as u32);
+                for point in stroke.iter_points() {
                     self.f32(point.x);
                     self.f32(point.y);
                     self.f32(point.width);

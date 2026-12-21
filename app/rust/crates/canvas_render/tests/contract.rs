@@ -73,7 +73,7 @@ impl TileProducer for CoverageProducer {
                 Placement::Centered { center } => [0, 1].map(|axis| stroke.offset[axis] - center[axis]),
                 Placement::Exact(_) => stroke.offset,
             };
-            (stroke.points.to_vec(), shift)
+            (stroke.points().to_vec(), shift)
         }).collect(), job.scale)
     }
 
@@ -275,7 +275,7 @@ fn find<C>(tiles: &[PlannedTile<C>], id: TileId) -> Option<&PlannedTile<C>> {
 /// The strokes of tile `id` as a centered job at `center` shifts them.
 fn candidates(document: &DocumentSnapshot, id: usize, center: [f32; 2]) -> Vec<(&[Point], [f32; 2])> {
     document.scene.tiles()[id].strokes.iter()
-        .map(|stroke| (&stroke.points[..], [0, 1].map(|axis| stroke.offset[axis] - center[axis])))
+        .map(|stroke| (&stroke.points()[..], [0, 1].map(|axis| stroke.offset[axis] - center[axis])))
         .collect()
 }
 

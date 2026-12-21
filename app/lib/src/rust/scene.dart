@@ -167,6 +167,8 @@ class VisibleTile {
 
   /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
   final Float32List bounds;
+  final BigInt? contentGeneration;
+  final BigInt? clonedFrom;
 
   const VisibleTile({
     required this.id,
@@ -174,6 +176,8 @@ class VisibleTile {
     this.changedMesh,
     this.changedStyles,
     required this.bounds,
+    this.contentGeneration,
+    this.clonedFrom,
   });
 
   @override
@@ -182,7 +186,9 @@ class VisibleTile {
       transform.hashCode ^
       changedMesh.hashCode ^
       changedStyles.hashCode ^
-      bounds.hashCode;
+      bounds.hashCode ^
+      contentGeneration.hashCode ^
+      clonedFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -193,5 +199,7 @@ class VisibleTile {
           transform == other.transform &&
           changedMesh == other.changedMesh &&
           changedStyles == other.changedStyles &&
-          bounds == other.bounds;
+          bounds == other.bounds &&
+          contentGeneration == other.contentGeneration &&
+          clonedFrom == other.clonedFrom;
 }

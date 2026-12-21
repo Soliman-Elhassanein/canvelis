@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -9,22 +10,83 @@ import 'records_web.dart' if (dart.library.io) 'records_io.dart' as platform;
 
 class RunRecords {
   RunRecords({int Function()? clock,
-      void Function(void Function(int))? webHandoff})
+      void Function(void Function(int))? webHandoff, int? maxLines,
+      this.onMatchedFrame, this.onAmbiguousFrame, this.recordFrameMemory = true})
       : nowUs = clock ?? platform.nowUs,
-        _webHandoff = webHandoff ?? platform.frameHandoff;
+        _webHandoff = webHandoff ?? platform.frameHandoff,
+        _recent = maxLines == null ? null : _RecentRows(maxLines);
 
   final int Function() nowUs;
+  final void Function(Map<String, Object?>)? onMatchedFrame;
+  final void Function(Map<String, Object?>)? onAmbiguousFrame;
+  final bool recordFrameMemory;
   final void Function(void Function(int))? _webHandoff;
-  final List<Map<String, Object?>> lines = [];
+  final _RecentRows? _recent;
+  final List<Map<String, Object?>> _full = [];
+  List<Map<String, Object?>> get lines => _recent ?? _full;
   final Map<int, Map<String, Object?>> _inputs = {};
   final Map<int, List<Map<String, Object?>>> _frames = {};
   int _nextFrame = 0;
-  Map<String, Object?>? _liveStart;
-  final Map<int, Map<String, Object?>> _frameStrokes = {};
-  final Map<int, List<Map<String, Object?>>> _strokeInputs = {};
-  final Map<int, List<Map<String, Object?>>> _pointerInputs = {};
+  int _totalFrames = 0;
+  int _matchedFrames = 0;
+  int _ambiguousFrames = 0;
+  int get totalFrames => _totalFrames;
+  int get matchedFrames => _matchedFrames;
+  int get ambiguousFrames => _ambiguousFrames;
+  int? _lastEvictedPendingCutoff;
+  _RecordedStroke? _liveStroke;
+  final Map<int, _RecordedStroke> _frameStrokes = {};
+  final Map<int, _RecordedStroke> _startingStrokes = {};
+  final Map<int, _RecordedStroke> _pointerStrokes = {};
+  final Map<int, _StrokeSample> _recentStrokeSamples = {};
   final Map<String, Map<String, Object?>> _nativeInputs = {};
   final Map<String, Map<Object?, Object?>> _nativeTimings = {};
+
+  Map<String, int> get retainedCounts => {
+    'rows': lines.length,
+    'pending_frames': _frames.length,
+    'pending_inputs': _inputs.length,
+    'pending_native_inputs': _nativeInputs.length,
+    'pending_native_timings': _nativeTimings.length,
+    'live_pointers': _pointerStrokes.length,
+    if (_recent != null) 'stroke_samples': _recentStrokeSamples.length,
+  };
+
+  void _append(Map<String, Object?> row) {
+    final recent = _recent;
+    if (recent == null) {
+      _full.add(row);
+      return;
+    }
+    final expired = recent.append(row);
+    if (expired == null) return;
+    switch (expired['kind']) {
+      case 'input':
+        final id = expired['input_id'] as int;
+        _inputs.remove(id);
+        _startingStrokes.remove(id);
+        if (_recentStrokeSamples.remove(id) case final sample?) {
+          sample.stroke.truncated = true;
+          sample.unlink();
+          if (sample.stroke.samples.isEmpty) {
+            final pointer = expired['pointer'] as int?;
+            if (pointer != null && identical(_pointerStrokes[pointer], sample.stroke)) {
+              _pointerStrokes.remove(pointer);
+            }
+          }
+        }
+        if (expired['phase'] case final String phase) {
+          final key = _nativeKey(expired['os_event_us'] as int, phase);
+          if (identical(_nativeInputs[key], expired)) _nativeInputs.remove(key);
+        }
+      case 'frame':
+        final id = expired['frame_id'] as int;
+        if (_frames.remove(id) != null) {
+          _lastEvictedPendingCutoff = expired['cutoff_us'] as int;
+        }
+        _frameStrokes.remove(id);
+    }
+  }
 
   String _nativeKey(int timeUs, String phase) => '$timeUs:$phase';
 
@@ -33,6 +95,11 @@ class RunRecords {
       final key = _nativeKey(sample['time_us'] as int, sample['phase'] as String);
       final input = _nativeInputs.remove(key);
       if (input == null) {
+        final capacity = _recent?.capacity;
+        if (capacity != null && _nativeTimings.length == capacity &&
+            !_nativeTimings.containsKey(key)) {
+          _nativeTimings.remove(_nativeTimings.keys.first);
+        }
         _nativeTimings[key] = sample;
       } else {
         _applyNative(input, sample);
@@ -80,10 +147,17 @@ class RunRecords {
       'os_event_us': osEventUs, 'handoff_us': commitUs, 'wait_us': null,
       'pointer': pointer, 'phase': phase, 'x': x, 'y': y,
     };
+    _append(line);
     _inputs[id] = line;
-    lines.add(line);
-    if (phase == 'down') _pointerInputs[pointer] = _strokeInputs[id] = [];
-    _pointerInputs[pointer]?.add(line);
+    if (phase == 'down') {
+      _pointerStrokes[pointer] = _startingStrokes[id] = _RecordedStroke(line);
+    }
+    if (_pointerStrokes[pointer] case final stroke?) {
+      final sample = _StrokeSample(line, stroke);
+      stroke.samples.add(sample);
+      if (_recent != null) _recentStrokeSamples[id] = sample;
+      if (phase == 'up' || phase == 'cancel') _pointerStrokes.remove(pointer);
+    }
     if (const ['front_buffer', 'metal'].contains(common['ink_layer']) && phase != null) {
       final key = _nativeKey(osEventUs, phase);
       final native = _nativeTimings.remove(key);
@@ -98,21 +172,23 @@ class RunRecords {
   int frame({required Map<String, Object?> common, required int vsyncUs,
       required int cutoffUs, required Map<int, String> inputs,
       required int inputUs, required int coreUs, required int drawUs,
-      required int? memoryBytes, String? firstUse,
+      required int? memoryBytes, String? firstUse, String? inkPath,
       List<double>? activeTip, List<double>? activeLast}) {
     final id = _nextFrame++;
+    _totalFrames++;
     final joined = <Map<String, Object?>>[];
     for (final entry in inputs.entries) {
       final input = _inputs.remove(entry.key);
+      final stroke = _startingStrokes.remove(entry.key);
       if (input == null) continue;
       input.addAll({'frame_id': id, 'gesture': entry.value,
         'wait_us': cutoffUs - (input['arrival_us'] as int)});
       if (entry.value == 'draw' && input['phase'] == 'down') {
-        _liveStart = input;
-      } else if ((_liveStart?['pointer'] == input['pointer'] &&
+        _liveStroke = stroke;
+      } else if ((_liveStroke?.start['pointer'] == input['pointer'] &&
           const ['up', 'cancel'].contains(input['phase'])) ||
-          (entry.value == 'zoom' && _liveStart?['input_type'] == 'finger')) {
-        _liveStart = null;
+          (entry.value == 'zoom' && _liveStroke?.start['input_type'] == 'finger')) {
+        _liveStroke = null;
       }
       joined.add(input);
     }
@@ -129,18 +205,22 @@ class RunRecords {
       'tip_x': activeTip?[0], 'tip_y': activeTip?[1],
       'last_x': activeLast?[0], 'last_y': activeLast?[1],
       'tip_lag_px': null, 'overshoot_px': null,
+      'ink_path': ?inkPath,
     };
-    lines.add(line);
+    _append(line);
     _frames[id] = [line, ...joined];
-    if (_liveStart != null && activeTip != null) {
-      _frameStrokes[id] = _liveStart!;
+    if (_liveStroke case final stroke? when activeTip != null) {
+      _frameStrokes[id] = stroke;
     }
     _webHandoff?.call((handoffUs) {
-      final completed = _frames.remove(id)!;
+      final completed = _frames.remove(id);
+      if (completed == null) return;
+      _matchedFrames++;
       _tipLag(completed.first, handoffUs);
       for (final input in completed.skip(1)) {
         input['handoff_us'] = handoffUs;
       }
+      onMatchedFrame?.call(completed.first);
     });
     return id;
   }
@@ -156,7 +236,11 @@ class RunRecords {
         final cutoff = _frames[id]!.first['cutoff_us'] as int;
         return buildStart <= cutoff && cutoff <= buildFinish;
       }).toList();
-      if (ids.length > 1) shared.addAll(ids);
+      final evicted = _lastEvictedPendingCutoff;
+      if (ids.length > 1 ||
+          (evicted != null && buildStart <= evicted && evicted <= buildFinish)) {
+        shared.addAll(ids);
+      }
       for (final id in ids) {
         (candidates[id] ??= []).add(timing);
       }
@@ -165,12 +249,15 @@ class RunRecords {
       final joined = _frames.remove(id)!;
       final frame = joined.first;
       if (shared.contains(id) || matches.length != 1) {
+        _ambiguousFrames++;
         for (final row in joined) {
           row['timing_status'] = 'ambiguous';
         }
         _frameStrokes.remove(id);
+        onAmbiguousFrame?.call(frame);
         continue;
       }
+      _matchedFrames++;
       final timing = matches.single;
       final buildStart = timing.timestampInMicroseconds(FramePhase.buildStart);
       final buildFinish = timing.timestampInMicroseconds(FramePhase.buildFinish);
@@ -194,20 +281,22 @@ class RunRecords {
           input['handoff_us'] = rasterFinish;
         }
       }
+      onMatchedFrame?.call(frame);
     }
   }
 
   void _tipLag(Map<String, Object?> frame, int handoffUs) {
-    final start = _frameStrokes.remove(frame['frame_id']);
-    if (start == null || frame['tip_x'] == null || frame['tip_y'] == null ||
+    final stroke = _frameStrokes.remove(frame['frame_id']);
+    if (stroke == null || stroke.samples.isEmpty ||
+        frame['tip_x'] == null || frame['tip_y'] == null ||
         const ['front_buffer', 'metal'].contains(frame['ink_layer'])) {
       return;
     }
     Map<String, Object?>? newest;
     Map<String, Object?>? previous;
-    final inputs = _strokeInputs[start['input_id']] ?? const <Map<String, Object?>>[];
-    for (final input in inputs.reversed) {
-      if ((input['input_id'] as int) < (start['input_id'] as int)) break;
+    for (_StrokeSample? sample = stroke.samples.last;
+        sample != null; sample = sample.previous) {
+      final input = sample.row;
       if ((input['arrival_us'] as int) > handoffUs || input['phase'] == 'cancel' ||
           (input['gesture'] != null && input['gesture'] != 'draw') ||
           input['x'] == null || input['y'] == null) {
@@ -224,6 +313,7 @@ class RunRecords {
     final dx = (frame['tip_x'] as double) - (newest['x'] as double);
     final dy = (frame['tip_y'] as double) - (newest['y'] as double);
     frame['tip_lag_px'] = math.sqrt(dx * dx + dy * dy);
+    if (previous == null && stroke.truncated) return;
     var overshoot = 0.0;
     if (previous != null) {
       final vx = (newest['x'] as double) - (previous['x'] as double);
@@ -236,7 +326,7 @@ class RunRecords {
 
   void check({required Map<String, Object?> common, required String name,
       required String depth, double? errorPx, double? predictionErrorPx}) {
-    lines.add({...common, 'kind': 'check', 'name': name, 'depth': depth,
+    _append({...common, 'kind': 'check', 'name': name, 'depth': depth,
       'error_px': errorPx != null && errorPx.isFinite ? errorPx : null,
       'prediction_error_px': predictionErrorPx,
       if (errorPx != null) 'result': errorPx.isFinite && errorPx <= 0.5 ? 'pass' : 'fail'});
@@ -266,7 +356,7 @@ class RunRecords {
           const ['front_buffer', 'metal'].contains(line['ink_layer'])
             ? 'native ink tip not measured' : 'no live stroke or matching draw input at handoff',
         'gpu_us' => 'not reported',
-        'memory_bytes' => 'not reported on web',
+        'memory_bytes' => recordFrameMemory ? 'not reported on web' : 'per-frame RSS disabled',
         'first_use' => 'not first use',
         'predictor' => 'prediction off',
         'browser' => kIsWeb ? 'BROWSER not supplied' : 'not web',
@@ -309,6 +399,58 @@ class RunRecords {
     await drainTimings(timeout: timeout, pump: pump);
     return platform.writeRecords(await _jsonLinesYielding(runLines));
   }
+}
+
+class _RecordedStroke {
+  _RecordedStroke(this.start);
+
+  final Map<String, Object?> start;
+  final samples = LinkedList<_StrokeSample>();
+  bool truncated = false;
+}
+
+final class _StrokeSample extends LinkedListEntry<_StrokeSample> {
+  _StrokeSample(this.row, this.stroke);
+
+  final Map<String, Object?> row;
+  final _RecordedStroke stroke;
+}
+
+class _RecentRows extends ListBase<Map<String, Object?>> {
+  _RecentRows(this.capacity) {
+    if (capacity < 1) throw ArgumentError.value(capacity, 'capacity');
+  }
+
+  final int capacity;
+  final List<Map<String, Object?>> _rows = [];
+  int _oldest = 0;
+
+  Map<String, Object?>? append(Map<String, Object?> row) {
+    if (_rows.length < capacity) {
+      _rows.add(row);
+      return null;
+    }
+    final expired = _rows[_oldest];
+    _rows[_oldest] = row;
+    _oldest = (_oldest + 1) % capacity;
+    return expired;
+  }
+
+  @override
+  int get length => _rows.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('Read-only record window');
+
+  @override
+  Map<String, Object?> operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    return _rows[(_oldest + index) % capacity];
+  }
+
+  @override
+  void operator []=(int index, Map<String, Object?> value) =>
+      throw UnsupportedError('Read-only record window');
 }
 
 int? residentBytes() => platform.residentBytes();

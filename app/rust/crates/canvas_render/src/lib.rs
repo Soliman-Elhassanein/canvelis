@@ -85,6 +85,7 @@ pub trait TileProducer {
     fn rebuilds_for_scale(&self, _built: f64, _now: f64) -> bool {
         false
     }
+    fn clear(&mut self) {}
 }
 
 /// Everything a plan reads: copies taken from the session, no lock and no reference into it.
@@ -103,6 +104,8 @@ pub struct PlannedTile<C> {
     /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
     pub bounds: [f32; 4],
     pub content: Option<C>,
+    pub content_generation: u64,
+    pub cloned_from: Option<TileId>,
 }
 
 /// The tiles of one scene: the infinite canvas (page 0), or one page on screen.
