@@ -71,6 +71,12 @@ class _Fake implements VelloRasterizer {
   }
 }
 
+class _CommittedOnlyRasterizer extends _Fake {
+  @override
+  Future<VelloResult?> raster(VelloRequest request) =>
+      request.points.any((point) => point > 100) ? Future.value(null) : super.raster(request);
+}
+
 class _DelayedCompositor implements VelloCompositor {
   final releases = <Completer<void>>[];
   final bridge = const BridgeCompositor(preferGpu: false);
@@ -91,6 +97,71 @@ class _DelayedCompositor implements VelloCompositor {
 
   @override
   Future<void> trim() => bridge.trim();
+}
+
+class _FailOnceCompositor implements VelloCompositor {
+  final bridge = const BridgeCompositor(preferGpu: false);
+  var attempts = 0;
+
+  @override
+  Future<Composed?> compose(VelloScene scene) async {
+    attempts++;
+    if (attempts == 1) return null;
+    return bridge.compose(scene);
+  }
+
+  @override
+  Future<bool> put(int id, ui.Image image) => bridge.put(id, image);
+
+  @override
+  void drop(int id) => bridge.drop(id);
+
+  @override
+  Future<void> trim() => bridge.trim();
+}
+
+class _RetryDelayedCompositor implements VelloCompositor {
+  final bridge = const BridgeCompositor(preferGpu: false);
+  final releases = <Completer<void>>[];
+  var attempts = 0;
+
+  @override
+  Future<Composed?> compose(VelloScene scene) async {
+    attempts++;
+    if (attempts == 1) return null;
+    final release = Completer<void>();
+    releases.add(release);
+    await release.future;
+    return bridge.compose(scene);
+  }
+
+  @override
+  Future<bool> put(int id, ui.Image image) => bridge.put(id, image);
+
+  @override
+  void drop(int id) => bridge.drop(id);
+
+  @override
+  Future<void> trim() => bridge.trim();
+}
+
+class _AlwaysFailCompositor implements VelloCompositor {
+  var attempts = 0;
+
+  @override
+  Future<Composed?> compose(VelloScene scene) async {
+    attempts++;
+    return null;
+  }
+
+  @override
+  Future<bool> put(int id, ui.Image image) async => true;
+
+  @override
+  void drop(int id) {}
+
+  @override
+  Future<void> trim() async {}
 }
 
 Future<void> _until(bool Function() done, {Duration timeout = const Duration(seconds: 15)}) async {
@@ -131,6 +202,101 @@ const _white = 0xffffffff;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  test('live ink remains visible when the full CPU raster exceeds its pixel budget', () async {
+    final cache = VelloTiles(() {}, rasterizer: _CommittedOnlyRasterizer());
+    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    addTearDown(presenter.dispose);
+    final frame = infinite([tile(1, mesh: square(5, 5, 15, 15))], live: square(0, 0, 1280, 720));
+    presenter.update(frame);
+    await _until(() => cache.ready == 1);
+    expect(await _pixel(presenter, frame, 100, 100, ratio: 2), 0x00897bff);
+    expect(await _pixel(presenter, frame, 1270, 710, ratio: 2), 0x00897bff);
+    expect(presenter.screenFrame, same(frame));
+    expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+
+    final released = infinite([
+      tile(1),
+      tile(2, mesh: square(0, 0, 1280, 720)),
+    ]);
+    presenter.update(released);
+    expect(await _pixel(presenter, released, 100, 100, ratio: 2), 0x2e7d32ff);
+    expect(await _pixel(presenter, released, 1270, 710, ratio: 2), 0x2e7d32ff);
+    expect(presenter.screenFrame, same(released));
+    expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+  });
+
+  test('unchanged screen upload retries a transient composition failure', () async {
+    final compositor = _FailOnceCompositor();
+    final upload = ScreenUpload(compositor, () {});
+    final frame = infinite([tile(1, mesh: square(5, 5, 15, 15))]);
+    final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
+    sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
+    final scene = sceneCanvas.finish()!;
+    final key = Object();
+    ScreenUploadRequest request() => ScreenUploadRequest(scene, frame, 1, key, const []);
+    upload.submit(request());
+    await _until(() => compositor.attempts == 1);
+    await _settle();
+    upload.submit(request());
+    await _until(() => compositor.attempts == 2 && upload.shownFrame == frame);
+    upload.dispose();
+  });
+
+  test('duplicate submits during a delayed retry do not spend failure attempts', () async {
+    final compositor = _RetryDelayedCompositor();
+    final upload = ScreenUpload(compositor, () {});
+    final frame = infinite(const []);
+    final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
+    sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
+    final scene = sceneCanvas.finish()!;
+    final key = Object();
+    ScreenUploadRequest request() => ScreenUploadRequest(scene, frame, 1, key, const []);
+    upload.submit(request());
+    await _until(() => compositor.attempts == 1);
+    await _settle();
+    upload.submit(request());
+    await _until(() => compositor.releases.length == 1);
+    for (var i = 0; i < 10; i++) {
+      upload.submit(request());
+    }
+    expect(compositor.attempts, 2);
+    compositor.releases.single.complete();
+    await _until(() => upload.shownFrame == frame);
+    expect(compositor.attempts, 2);
+    upload.dispose();
+  });
+
+  test('persistent upload failure is bounded and disposal cancels a pending result', () async {
+    final failing = _AlwaysFailCompositor();
+    final upload = ScreenUpload(failing, () {});
+    final frame = infinite(const []);
+    final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
+    sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
+    final scene = sceneCanvas.finish()!;
+    final key = Object();
+    ScreenUploadRequest request() => ScreenUploadRequest(scene, frame, 1, key, const []);
+    upload.submit(request());
+    for (var failure = 1; failure <= 4; failure++) {
+      await _until(() => failing.attempts == failure);
+      await _settle();
+      if (failure < 4) upload.submit(request());
+    }
+    for (var i = 0; i < 10; i++) {
+      upload.submit(request());
+    }
+    expect(failing.attempts, 4);
+    upload.dispose();
+
+    final delayed = _DelayedCompositor();
+    final cancelled = ScreenUpload(delayed, () => fail('disposed upload published'));
+    cancelled.submit(request());
+    await _until(() => delayed.releases.length == 1);
+    cancelled.dispose();
+    delayed.releases.single.complete();
+    await _settle();
+    expect(cancelled.shownFrame, isNull);
+  });
   final dense = square(-5, 0, 5, 10, copies: 64);
 
   test('readback cannot acknowledge a generation it has not received', () {

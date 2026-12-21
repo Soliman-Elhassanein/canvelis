@@ -21,11 +21,12 @@ class ScreenUpload {
     releaseRequest: (request) => request.dispose(),
     releaseResult: (result) => result.image.dispose(),
     equivalent: (a, b) => a.same(b),
-    failed: (request) => _failed = request,
+    failed: _markFailed,
   );
   ScreenUploadRequest? _shown;
   Composed? _pixels;
   ScreenUploadRequest? _failed;
+  int _failedAttempts = 0;
   ({FrameOut frame, ui.Picture picture, InkPresentationPath ink, CompositionPresentationPath composition})? held;
 
   bool show(ui.Canvas canvas) {
@@ -44,6 +45,8 @@ class ScreenUpload {
   }
 
   FrameOut? get shownFrame => held?.frame ?? _shown?.frame;
+  bool get pending => _queue.pending;
+  Future<void> get whenIdle => _queue.whenIdle;
   bool get gpu => _pixels?.gpu ?? false;
   int get imageBytes {
     final image = _pixels?.image;
@@ -52,18 +55,34 @@ class ScreenUpload {
 
   bool submit(ScreenUploadRequest request) {
     if (request.same(_shown)) {
+      final previous = _shown!;
+      _shown = request;
       _queue.invalidate();
-      request.dispose();
+      previous.dispose();
       return true;
     }
     if (request.same(_failed)) {
+      if (_failedAttempts < 4) {
+        _queue.submit(request);
+        return false;
+      }
       _queue.invalidate();
       request.dispose();
       return false;
     }
     _failed = null;
+    _failedAttempts = 0;
     _queue.submit(request);
     return false;
+  }
+
+  void _markFailed(ScreenUploadRequest request) {
+    if (request.same(_failed)) {
+      _failedAttempts++;
+    } else {
+      _failed = request;
+      _failedAttempts = 1;
+    }
   }
 
   static Future<Composed?> _render(VelloCompositor compositor, ScreenUploadRequest request) async {
@@ -85,6 +104,7 @@ class ScreenUpload {
     _pixels?.image.dispose();
     _shown = request;
     _failed = null;
+    _failedAttempts = 0;
     _pixels = result;
     onReady();
   }
@@ -95,6 +115,7 @@ class ScreenUpload {
     _pixels = null;
     _shown = null;
     _failed = null;
+    _failedAttempts = 0;
     releaseHeld();
   }
 
