@@ -4663,6 +4663,7 @@ const _: fn() = || {
     {
         let ExportEmbed = None::<crate::export::ExportEmbed>.unwrap();
         let _: u32 = ExportEmbed.asset_id;
+        let _: Option<u32> = ExportEmbed.pdf;
         let _: f64 = ExportEmbed.left;
         let _: f64 = ExportEmbed.top;
         let _: f64 = ExportEmbed.right;
@@ -5151,6 +5152,7 @@ impl SseDecode for crate::export::ExportEmbed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_assetId = <u32>::sse_decode(deserializer);
+        let mut var_pdf = <Option<u32>>::sse_decode(deserializer);
         let mut var_left = <f64>::sse_decode(deserializer);
         let mut var_top = <f64>::sse_decode(deserializer);
         let mut var_right = <f64>::sse_decode(deserializer);
@@ -5160,6 +5162,7 @@ impl SseDecode for crate::export::ExportEmbed {
         let mut var_damaged = <bool>::sse_decode(deserializer);
         return crate::export::ExportEmbed {
             asset_id: var_assetId,
+            pdf: var_pdf,
             left: var_left,
             top: var_top,
             right: var_right,
@@ -7752,6 +7755,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportEmbed> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.0.asset_id.into_into_dart().into_dart(),
+            self.0.pdf.into_into_dart().into_dart(),
             self.0.left.into_into_dart().into_dart(),
             self.0.top.into_into_dart().into_dart(),
             self.0.right.into_into_dart().into_dart(),
@@ -9450,6 +9454,7 @@ impl SseEncode for crate::export::ExportEmbed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.asset_id, serializer);
+        <Option<u32>>::sse_encode(self.pdf, serializer);
         <f64>::sse_encode(self.left, serializer);
         <f64>::sse_encode(self.top, serializer);
         <f64>::sse_encode(self.right, serializer);

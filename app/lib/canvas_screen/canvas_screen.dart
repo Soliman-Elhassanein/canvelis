@@ -383,6 +383,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         prefs: _prefs,
         title: widget.title,
         canvasPath: widget.canvasPath,
+        drawPdf: _host.images.drawPdf,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
         onPrefsChanged: () => setState(() {}));

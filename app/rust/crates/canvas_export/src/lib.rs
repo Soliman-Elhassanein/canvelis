@@ -129,6 +129,7 @@ pub struct ExportPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportEmbed {
     pub asset_id: u32,
+    pub pdf: Option<u32>,
     pub left: f64,
     pub top: f64,
     pub right: f64,
@@ -407,9 +408,10 @@ fn placed_embeds<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (ExportEmbed, b
             if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
                 return None;
             }
-            let asset_id = embed.content.asset_id()?;
+            let pdf = embed.content.asset_id().is_none().then_some(embed.id);
             Some((ExportEmbed {
-                asset_id,
+                asset_id: embed.content.asset_id().unwrap_or(!embed.id),
+                pdf,
                 left: rect[0],
                 top: rect[1],
                 right: rect[2],
@@ -570,7 +572,7 @@ pub fn geometry(
         .flat_map(|p| p.sheets.iter().map(|s| &s.paper).chain(p.infinite_paper.iter().map(|i| &i.paper)))
         .filter(|paper| paper.pattern == PaperPattern::CustomImage)
         .filter_map(|paper| paper.image_asset_id)
-        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged).map(|embed| embed.asset_id))
+        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged && embed.pdf.is_none()).map(|embed| embed.asset_id))
         .collect();
     let images = snapshot.document.assets.iter().filter(|a| used.contains(&a.id)).map(|a| ExportImage {
         asset_id: a.id,

@@ -126,6 +126,7 @@ impl From<canvas_export::ExportPage> for ExportPage {
 #[flutter_rust_bridge::frb(mirror(ExportEmbed))]
 pub struct _ExportEmbed {
     pub asset_id: u32,
+    pub pdf: Option<u32>,
     pub left: f64,
     pub top: f64,
     pub right: f64,

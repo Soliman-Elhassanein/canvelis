@@ -5016,17 +5016,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportEmbed dco_decode_export_embed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ExportEmbed(
       assetId: dco_decode_u_32(arr[0]),
-      left: dco_decode_f_64(arr[1]),
-      top: dco_decode_f_64(arr[2]),
-      right: dco_decode_f_64(arr[3]),
-      bottom: dco_decode_f_64(arr[4]),
-      sheet: dco_decode_opt_box_autoadd_u_32(arr[5]),
-      overflow: dco_decode_bool(arr[6]),
-      damaged: dco_decode_bool(arr[7]),
+      pdf: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      left: dco_decode_f_64(arr[2]),
+      top: dco_decode_f_64(arr[3]),
+      right: dco_decode_f_64(arr[4]),
+      bottom: dco_decode_f_64(arr[5]),
+      sheet: dco_decode_opt_box_autoadd_u_32(arr[6]),
+      overflow: dco_decode_bool(arr[7]),
+      damaged: dco_decode_bool(arr[8]),
     );
   }
 
@@ -6955,6 +6956,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportEmbed sse_decode_export_embed(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_assetId = sse_decode_u_32(deserializer);
+    var var_pdf = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_left = sse_decode_f_64(deserializer);
     var var_top = sse_decode_f_64(deserializer);
     var var_right = sse_decode_f_64(deserializer);
@@ -6964,6 +6966,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_damaged = sse_decode_bool(deserializer);
     return ExportEmbed(
       assetId: var_assetId,
+      pdf: var_pdf,
       left: var_left,
       top: var_top,
       right: var_right,
@@ -9415,6 +9418,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_export_embed(ExportEmbed self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.assetId, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.pdf, serializer);
     sse_encode_f_64(self.left, serializer);
     sse_encode_f_64(self.top, serializer);
     sse_encode_f_64(self.right, serializer);
