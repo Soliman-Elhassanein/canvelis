@@ -267,6 +267,26 @@ class CanvasFolder {
   static String _trashRoot(String realRoot) =>
       '${realRoot == '/' ? '' : realRoot}/.canvelis-trash';
 
+  static const _pdfFolderName = 'PDFs';
+
+  static String pdfFolder(String rootPath) {
+    final root = normalizeDir(rootPath);
+    return '${root == '/' ? '' : root}/$_pdfFolderName';
+  }
+
+  static bool _holdsOnlyPdfs(String realRoot, String path) {
+    if (path != pdfFolder(realRoot)) return false;
+    try {
+      final names = [
+        for (final entity in Directory(path).listSync(followLinks: false))
+          if (basename(entity.path) case final name when !name.startsWith('.')) name.toLowerCase(),
+      ];
+      return names.isNotEmpty && names.every((name) => name.endsWith('.pdf'));
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   static Future<(List<FolderEntry>, List<(String, String)>)> _visibleChildren(
     String rootPath,
     String currentPath,
@@ -311,6 +331,7 @@ class CanvasFolder {
       }
 
       if (entity is Directory) {
+        if (_holdsOnlyPdfs(realRoot, entity.path)) continue;
         final stat = await entity.stat();
         folders.add(FolderEntry(
           name: base,
@@ -367,7 +388,7 @@ class CanvasFolder {
     await for (final entity in Directory(realCurrent).list(followLinks: false)) {
       final base = basename(entity.path);
       if (base.isEmpty || base.startsWith('.')) continue;
-      if (entity is Directory) {
+      if (entity is Directory && !_holdsOnlyPdfs(realRoot, entity.path)) {
         folders.add(FolderEntry(
           name: base,
           path: entity.path,
@@ -905,6 +926,7 @@ class CanvasFolder {
         }
 
         if (entity is Directory) {
+          if (_holdsOnlyPdfs(realRoot, entity.path)) continue;
           addMatchIfMatched(
             displayName: base,
             fullPath: entity.path,

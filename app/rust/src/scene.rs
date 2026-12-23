@@ -223,7 +223,7 @@ mod tests {
     fn pinned_image(id: u32, origin: CanvasPos, size: [f64; 2]) -> Embed {
         Embed {
             id,
-            name: canvas_model::embed::image_name("", id),
+            name: canvas_model::embed::embed_name("Image", "", id),
             content: canvas_model::embed::EmbedContent::Image { asset_id: id },
             place: EmbedPlace::Pinned { origin, size },
             damaged: false,

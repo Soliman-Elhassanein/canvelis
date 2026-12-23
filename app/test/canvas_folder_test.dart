@@ -306,4 +306,20 @@ void main() {
     expect(perfMatches.length, 10);
     expect(sw.elapsedMilliseconds, lessThan(200));
   });
+
+  test('the folder of PDF copies stays out of the library, but a folder with canvases in it does not', () async {
+    final pdfs = Directory(CanvasFolder.pdfFolder(canvasRoot.path));
+    Future<List<bool>> shown() async => [
+      (await CanvasFolder.list(canvasRoot.path, canvasRoot.path)).isNotEmpty,
+      (await CanvasFolder.listSubfolders(canvasRoot.path, canvasRoot.path)).isNotEmpty,
+      (await CanvasFolder.search(canvasRoot.path, canvasRoot.path, 'pdf')).isNotEmpty,
+    ];
+    pdfs.createSync();
+    expect(await shown(), [true, true, true]);
+    File('${pdfs.path}/Physics 0badcafe.pdf').writeAsBytesSync([1]);
+    File('${pdfs.path}/.canvelis-1-1.tmp').writeAsBytesSync([1]);
+    expect(await shown(), [false, false, false]);
+    File('${pdfs.path}/Mine.cnvl').writeAsBytesSync(await validBytes());
+    expect(await shown(), [true, true, true]);
+  });
 }

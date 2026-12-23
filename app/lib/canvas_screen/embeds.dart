@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/values.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
+import '../canvas_folder.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
 import '../embeds/embeds_list.dart';
@@ -12,6 +13,7 @@ import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
 import '../embeds/minimized_button.dart';
+import '../embeds/pdf_import.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
@@ -101,6 +103,24 @@ class CanvasEmbeds {
     clearPopovers();
     await _intake.pick();
   }
+
+  late final _pdfs = PdfImport(
+    engine: _host.engine,
+    controller: _host.controller,
+    context: _host.context,
+    alive: _host.mounted,
+    toast: _host.toasts.show,
+    area: () => actions.area,
+    phone: () => actions.phone,
+  );
+
+  VoidCallback? get addPdf => switch (_host.settings.canvasFolder) {
+    final folder? => () {
+      clearPopovers();
+      unawaited(_pdfs.start(CanvasFolder.pdfFolder(folder)));
+    },
+    null => null,
+  };
 
   String? get selectedName => switch (actions.selected) {
     final id? => actions.item(id)?.name,

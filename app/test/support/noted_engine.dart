@@ -1,3 +1,4 @@
+import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/app/values.dart';
 
@@ -156,6 +157,12 @@ abstract class NotedEngine implements CanvasEngine {
 
   @override
   int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));
+
+  @override
+  int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
+      required List<double> rect}) =>
+      answer('addPdf($name, $link, $original, $pages, $rect)',
+          (e) => e.addPdf(name, link: link, original: original, pages: pages, rect: rect));
 
   @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));

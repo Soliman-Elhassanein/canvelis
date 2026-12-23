@@ -7,7 +7,7 @@ use canvas_model::asset::{validate_image_params, ImageMime};
 use canvas_model::coords::{cell_scale, CanvasPos};
 use canvas_model::document::Space;
 use canvas_model::embed::{
-    image_name, Embed, EmbedContent, EmbedPlace, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_IMAGES_PER_ADD,
+    embed_name, Embed, EmbedContent, EmbedPlace, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_IMAGES_PER_ADD,
 };
 use canvas_model::paper::PX_PER_MM;
 
@@ -183,7 +183,7 @@ impl Session {
             let origin = center.shifted([x / ticket.zoom, -size[1] / 2.0]);
             x += w * scale;
             let embed = Embed {
-                id, name: image_name(&item.name, id), content: EmbedContent::Image { asset_id },
+                id, name: embed_name("Image", &item.name, id), content: EmbedContent::Image { asset_id },
                 place: EmbedPlace::Pinned { origin, size }, damaged: false,
             };
             let list = &mut self.scene_by_id_mut(pid).unwrap().embeds;

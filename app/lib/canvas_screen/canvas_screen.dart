@@ -669,7 +669,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpBookmark: _bookmarks.jump,
             ),
           _drawing.palette(layout),
-          ?_drawing.popover(layout, onAddImage: _embeds.add, onEmbeds: _embeds.openList),
+          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onEmbeds: _embeds.openList),
           ?_drawing.menuHint(layout),
           if (_inspector case final section?)
             Positioned(

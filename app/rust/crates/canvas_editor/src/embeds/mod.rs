@@ -1,5 +1,6 @@
 mod clips;
 pub mod images;
+mod pdf;
 mod placing;
 
 use canvas_model::document::Space;

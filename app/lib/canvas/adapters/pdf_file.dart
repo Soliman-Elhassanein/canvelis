@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -8,6 +9,7 @@ import 'package:pdfium_dart/pdfium_dart.dart' as pdf;
 
 import '../app/pdf_appendix.dart';
 import '../app/pdf_marks.dart';
+import '../app/pdf_pages.dart';
 
 enum PdfSaveProblem { cannotOpen, changedElsewhere, cannotAppend, markRefused, cannotWrite }
 
@@ -74,6 +76,69 @@ PdfStamp savePdfMarks(
     throw PdfSaveFailed(PdfSaveProblem.cannotWrite, error);
   }
   return pdfStamp(path);
+}
+
+Future<PdfBook> readPdfBook(String path) {
+  final library = pdfiumPath;
+  return Isolate.run(() {
+    pdfiumPath = library;
+    try {
+      return _withDocument(path, null, (document) => (
+        pageCount: _pdfium.FPDF_GetPageCount(document),
+        headings: _headings(document),
+      ));
+    } on PdfSaveFailed catch (error) {
+      if (error.cause == pdf.FPDF_ERR_PASSWORD) throw const PdfNeedsPassword();
+      rethrow;
+    }
+  });
+}
+
+const _mostHeadings = 5000;
+const _deepestHeading = 16;
+
+List<PdfHeading> _headings(pdf.FPDF_DOCUMENT document) => using((arena) {
+  final headings = <PdfHeading>[];
+  final seen = <int>{};
+  void read(pdf.FPDF_BOOKMARK parent, int depth) {
+    var bookmark = _pdfium.FPDFBookmark_GetFirstChild(document, parent);
+    while (bookmark != nullptr && headings.length < _mostHeadings && seen.add(bookmark.address)) {
+      final (page, midPage) = _placeOf(document, bookmark, arena);
+      headings.add((depth: depth, title: _titleOf(bookmark), page: page, midPage: midPage));
+      if (depth < _deepestHeading) read(bookmark, depth + 1);
+      bookmark = _pdfium.FPDFBookmark_GetNextSibling(document, bookmark);
+    }
+  }
+
+  read(nullptr, 0);
+  return headings;
+});
+
+String _titleOf(pdf.FPDF_BOOKMARK bookmark) => using((arena) {
+  final size = _pdfium.FPDFBookmark_GetTitle(bookmark, nullptr, 0);
+  if (size < 2) return '';
+  final title = arena<Uint8>(size);
+  _pdfium.FPDFBookmark_GetTitle(bookmark, title.cast(), size);
+  return title.cast<Utf16>().toDartString(length: size ~/ 2 - 1);
+});
+
+(int?, bool) _placeOf(pdf.FPDF_DOCUMENT document, pdf.FPDF_BOOKMARK bookmark, Allocator arena) {
+  var target = _pdfium.FPDFBookmark_GetDest(document, bookmark);
+  if (target == nullptr) {
+    final action = _pdfium.FPDFBookmark_GetAction(bookmark);
+    if (action == nullptr || _pdfium.FPDFAction_GetType(action) != pdf.PDFACTION_GOTO) return (null, false);
+    target = _pdfium.FPDFAction_GetDest(document, action);
+    if (target == nullptr) return (null, false);
+  }
+  final page = _pdfium.FPDFDest_GetDestPageIndex(document, target);
+  if (page < 0) return (null, false);
+  final has = arena<pdf.FPDF_BOOL>(3);
+  final at = arena<pdf.FS_FLOAT>(3);
+  final size = arena<pdf.FS_SIZEF>();
+  final known = _pdfium.FPDFDest_GetLocationInPage(target, has, has + 1, has + 2, at, at + 1, at + 2) != 0 &&
+      has[1] != 0 &&
+      _pdfium.FPDF_GetPageSizeByIndexF(document, page, size) != 0;
+  return (page, known && at[1] < size.ref.height * 2 / 3);
 }
 
 (Uint8List, int) _appendixFor(String path, List<PdfChange> changes, int length, String? password) {

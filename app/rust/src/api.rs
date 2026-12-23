@@ -11,6 +11,7 @@ pub use canvas_model::embed::FloatingState;
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
+use canvas_model::pdf::{PageRange, PdfLink};
 use canvas_model::scene::Scene;
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
@@ -20,6 +21,7 @@ use crate::export::{
 };
 use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
+use crate::pdf_copy;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
 pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
@@ -391,6 +393,31 @@ pub fn add_budget(ticket: &AddTicket) -> AddBudget { ticket.0.budget.clone() }
 pub fn add_images(ticket: &AddTicket, items: Vec<IntakeItem>) -> AddOutcome {
     let items: Vec<images::IntakeItem> = items.into_iter().map(|item| item.0).collect();
     session().add_images(&ticket.0, &items)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn embeds_left() -> u32 { session().add_budget().embeds_left }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_pdf(name: String, original: bool, link: String, pages: Vec<(u32, u32)>, rect: Vec<f64>) -> Option<u32> {
+    let link = if original { PdfLink::Original { path: link } } else { PdfLink::Copy { file_name: link } };
+    let pages = pages.into_iter().map(|(first, count)| PageRange { first, count }).collect();
+    session().add_pdf(&name, link, pages, rect.try_into().ok()?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfCopyProblem { CannotRead, NoSpace, CannotWrite }
+
+pub struct PdfCopyOut {
+    pub file_name: Option<String>,
+    pub problem: Option<PdfCopyProblem>,
+}
+
+pub fn copy_pdf(source: String, folder: String) -> PdfCopyOut {
+    match pdf_copy::copy(source.as_ref(), folder.as_ref()) {
+        Ok(file_name) => PdfCopyOut { file_name: Some(file_name), problem: None },
+        Err(problem) => PdfCopyOut { file_name: None, problem: Some(problem) },
+    }
 }
 
 #[flutter_rust_bridge::frb(sync)]

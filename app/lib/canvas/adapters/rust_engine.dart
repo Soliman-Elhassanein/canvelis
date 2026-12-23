@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
+import '../app/pdf_pages.dart';
 import '../app/ports.dart';
 import '../app/values.dart';
 
@@ -155,6 +156,12 @@ class RustEngine implements CanvasEngine {
   int? cloneEmbed(int id) => core.cloneEmbed(id: id);
 
   @override
+  int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
+      required List<double> rect}) =>
+      core.addPdf(name: name, original: original, link: link,
+          pages: [for (final part in pages) (part.first, part.count)], rect: rect);
+
+  @override
   bool deleteEmbed(int id) => core.deleteEmbed(id: id);
 
   @override
@@ -213,6 +220,9 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+  int embedsLeft() => core.embedsLeft();
+  Future<core.PdfCopyOut> copyPdf(String path, {required String folder}) =>
+      core.copyPdf(source: path, folder: folder);
 }
 
 extension BridgeTool on CanvasTool {

@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -24,6 +24,25 @@ AddOutcome addImages({
   required AddTicket ticket,
   required List<IntakeItem> items,
 }) => RustLib.instance.api.crateApiAddImages(ticket: ticket, items: items);
+
+int embedsLeft() => RustLib.instance.api.crateApiEmbedsLeft();
+
+int? addPdf({
+  required String name,
+  required bool original,
+  required String link,
+  required List<(int, int)> pages,
+  required List<double> rect,
+}) => RustLib.instance.api.crateApiAddPdf(
+  name: name,
+  original: original,
+  link: link,
+  pages: pages,
+  rect: rect,
+);
+
+Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
+    RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
 
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
@@ -1663,6 +1682,26 @@ class PaperSpecOut {
           imageAssetId == other.imageAssetId &&
           imageCoverFit == other.imageCoverFit;
 }
+
+class PdfCopyOut {
+  final String? fileName;
+  final PdfCopyProblem? problem;
+
+  const PdfCopyOut({this.fileName, this.problem});
+
+  @override
+  int get hashCode => fileName.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfCopyOut &&
+          runtimeType == other.runtimeType &&
+          fileName == other.fileName &&
+          problem == other.problem;
+}
+
+enum PdfCopyProblem { cannotRead, noSpace, cannotWrite }
 
 class RenameFileOut {
   final RenameStatus status;

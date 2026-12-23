@@ -437,6 +437,7 @@ void main() {
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
     expect(find.bySemanticsLabel('Add image'), findsOneWidget);
+    expect(find.text('Add PDF'), findsNothing, reason: 'copies need a Canvelis folder');
     final sw = find.byKey(const ValueKey('floating-palette-switch'));
     expect(sw, findsOneWidget);
     expect(tester.widget<SwitchListTile>(sw).value, isTrue);

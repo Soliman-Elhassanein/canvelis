@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'autosave.dart';
+import 'pdf_pages.dart';
 import 'ports.dart';
 import 'values.dart';
 
@@ -239,6 +240,13 @@ class CanvasController {
     final copy = _engine.cloneEmbed(id);
     if (copy != null) edited();
     return copy;
+  }
+
+  int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
+      required List<double> rect}) {
+    final id = _engine.addPdf(name, link: link, original: original, pages: pages, rect: rect);
+    if (id != null) edited();
+    return id;
   }
 
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:canvelis/canvas/adapters/pdf_file.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdfium.dart';
@@ -119,5 +120,23 @@ void main() {
     expect(problemOf(() => savePdfMarks(path, [AddPdfMark(9, _marks.first)], expected: pdfStamp(path))),
         PdfSaveProblem.markRefused);
     expect(File(path).readAsBytesSync(), original);
+  });
+
+  test('a PDF gives its page count and outline, even when the outline runs in a circle', () async {
+    final book = await readPdfBook('test/fixtures/pdf/outline.pdf');
+    expect(book.pageCount, 10);
+    expect(book.headings, [
+      (depth: 0, title: 'One', page: 0, midPage: false),
+      (depth: 0, title: 'Two – ثانٍ', page: 2, midPage: false),
+      (depth: 1, title: 'Two a', page: 2, midPage: false),
+      (depth: 1, title: 'Two b', page: 3, midPage: true),
+      (depth: 0, title: 'Site', page: null, midPage: false),
+    ]);
+    expect((await readPdfBook('test/fixtures/pdf/table.pdf')).headings, isEmpty);
+  });
+
+  test('a locked PDF and a file that is no PDF cannot be read', () async {
+    await expectLater(readPdfBook('test/fixtures/pdf/locked_aes.pdf'), throwsA(isA<PdfNeedsPassword>()));
+    await expectLater(readPdfBook('pubspec.yaml'), throwsA(isA<PdfSaveFailed>()));
   });
 }

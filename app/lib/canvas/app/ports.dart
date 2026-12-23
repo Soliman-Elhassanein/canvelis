@@ -1,3 +1,4 @@
+import 'pdf_pages.dart';
 import 'values.dart';
 
 abstract interface class CanvasEngine {
@@ -56,6 +57,8 @@ abstract interface class CanvasEngine {
 
   bool pinEmbed(int id, List<double> shown);
   int? cloneEmbed(int id);
+  int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
+      required List<double> rect});
   bool deleteEmbed(int id);
   bool copyFloatingEmbed(int id, {required bool cut});
 
