@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'ports.dart';
 
-/// Saves the canvas a second after the last edit, one save at a time. Edits that land
-/// while a save is running go into the next save; a failed save stays dirty and is
-/// retried on the next edit.
 class Autosave {
   Autosave(this._store, {this._supported = true, this.onFailure});
 
@@ -19,7 +16,6 @@ class Autosave {
 
   bool get dirty => _dirty;
 
-  /// A completed edit or view change happened.
   void edited() {
     if (!_supported) return;
     _dirty = true;
@@ -30,7 +26,6 @@ class Autosave {
     });
   }
 
-  /// Saves pending edits now, before the app goes away.
   Future<void> flush() {
     _timer?.cancel();
     _timer = null;

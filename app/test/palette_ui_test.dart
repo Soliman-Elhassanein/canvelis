@@ -433,7 +433,6 @@ void main() {
     final moreBtn = find.byKey(const ValueKey('dock-more-options'));
     expect(moreBtn, findsOneWidget);
 
-    // Opens immediately on frame 1 and defaults Floating palette to true.
     await tester.tap(moreBtn);
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
@@ -442,12 +441,10 @@ void main() {
     expect(sw, findsOneWidget);
     expect(tester.widget<SwitchListTile>(sw).value, isTrue);
 
-    // Second tap closes the popover.
     await tester.tap(moreBtn);
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsNothing);
 
-    // Outside canvas tap closes the popover.
     await tester.tap(moreBtn);
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
@@ -455,7 +452,6 @@ void main() {
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsNothing);
 
-    // Escape closes the popover.
     await tester.tap(moreBtn);
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
@@ -463,7 +459,6 @@ void main() {
     await tester.pump();
     expect(find.byType(DockMoreOptionsPopover), findsNothing);
 
-    // Turning Floating palette off hides the circle on Pen & Highlighter, keeps Pen menu working, and persists.
     await tester.tap(moreBtn);
     await tester.pump();
     await tester.tap(sw);
@@ -481,7 +476,6 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
 
-    // Survives restart and turns back on while staying hidden for Eraser, Select, and Hand.
     await pumpCanvas(desktop, DeviceSettings.fromJson(saved.toJson()));
     expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
     await tester.tap(moreBtn);

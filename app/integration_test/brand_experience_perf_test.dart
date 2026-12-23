@@ -1,7 +1,3 @@
-// Frame times for zoom-open/close and the Desk with 1,000 canvases. Run in a profile build:
-// flutter drive --profile --driver=test_driver/integration_test.dart \
-//   --target=integration_test/brand_experience_perf_test.dart -d linux
-// Summaries land in app/build/integration_response_data.json.
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/local_store.dart';

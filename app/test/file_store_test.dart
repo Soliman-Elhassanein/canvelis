@@ -86,7 +86,6 @@ void main() {
     final editedSnapshot = _snapshot();
     session.autosave!.edited();
 
-    // Gone (moved away).
     await File(targetPath).rename(movedPath);
     await session.flush();
     expect(outcomes.last, core.SaveStatus.gone);
@@ -95,13 +94,11 @@ void main() {
     expect(File(targetPath).existsSync(), isFalse);
     expect(folder.listSync(), isEmpty);
 
-    // Move exact same file back -> Try again (flush) succeeds.
     await File(movedPath).rename(targetPath);
     await session.flush();
     expect(outcomes.last, core.SaveStatus.saved);
     expect(session.hasUnsavedChanges, isFalse);
 
-    // Replaced by a different file.
     _drawStroke(3, 300);
     final withStroke3 = _snapshot();
     session.autosave!.edited();
@@ -115,14 +112,12 @@ void main() {
     expect(session.hasUnsavedChanges, isTrue);
     expect(await File(targetPath).readAsBytes(), foreignBytes);
 
-    // Restore original and flush.
     await File(targetPath).delete();
     await File(movedPath).rename(targetPath);
     await session.flush();
     expect(outcomes.last, core.SaveStatus.saved);
     expect(session.hasUnsavedChanges, isFalse);
 
-    // ReadOnly file in writable folder.
     _drawStroke(4, 340);
     final withStroke4 = _snapshot();
     session.autosave!.edited();
@@ -137,11 +132,9 @@ void main() {
     await session.flush();
     expect(outcomes.last, core.SaveStatus.saved);
 
-    // Modified in place by another program.
     _drawStroke(5, 380);
     session.autosave!.edited();
     final currentBytes = await File(targetPath).readAsBytes();
-    // Same inode, modified content & size.
     await File(targetPath).writeAsBytes(Uint8List.fromList([...currentBytes, 0, 1]), flush: true);
     await session.flush();
     expect(outcomes.last, core.SaveStatus.modified);
@@ -373,7 +366,6 @@ void main() {
     expect(File(renamed2).existsSync(), isFalse);
     expect(session.path, finalPath);
 
-    // Draw after renaming and flush -> writes to the renamed file, never old paths.
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
     _drawStroke(9, 320);
     session.autosave!.edited();

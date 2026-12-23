@@ -1,6 +1,3 @@
-//! Reading images from disk and handing decoded pixels, with `canvas_export`'s JPEG encoder, to
-//! `canvas_editor::images::intake`, which checks the bytes.
-
 use std::io::Read;
 
 use canvas_editor::images::intake::{parse, probe, AddBudget, Outcome, SkipReason::*};

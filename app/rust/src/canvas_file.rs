@@ -774,7 +774,6 @@ mod linux {
             }
         }
 
-        // Two-step path: first probe non-overwriting moves using only our own sidecar.
         let probe_path = PathBuf::from(format!("{}.probe", new_path.to_string_lossy()));
         let (probe_res, mechanism) = move_noreplace(&new_path, &probe_path, caps);
         match probe_res {
@@ -1449,26 +1448,22 @@ mod tests {
                 panic!("{name}: second save failed");
             };
             assert_eq!(fs::read(&target).unwrap(), b"v2");
-            // Stale first handle must fail closed against h2.
             assert!(matches!(
                 save_inner(&h0, b"stale", &sb.journal, caps, &mut |_| {}).0,
                 SaveOutcome::Replaced | SaveOutcome::Modified
             ));
             assert_eq!(fs::read(&target).unwrap(), b"v2");
 
-            // Moved/renamed -> Gone, nothing created at old path.
             let moved = sb.elsewhere.join("moved.cnvl");
             fs::rename(&target, &moved).unwrap();
             assert_eq!(save_inner(&h2, b"lost", &sb.journal, caps, &mut |_| {}).0, SaveOutcome::Gone);
             assert!(!target.exists());
             fs::rename(&moved, &target).unwrap();
 
-            // Deleted -> Gone.
             fs::remove_file(&target).unwrap();
             assert_eq!(save_inner(&h2, b"deleted", &sb.journal, caps, &mut |_| {}).0, SaveOutcome::Gone);
             assert!(!target.exists());
 
-            // Replaced -> Replaced, foreign file byte-identical.
             let h_rep = create_inner(&target, b"orig", &sb.journal, caps, &mut |_| {}).unwrap();
             let other = sb.elsewhere.join("other.cnvl");
             fs::write(&other, b"FOREIGN").unwrap();
@@ -1476,13 +1471,11 @@ mod tests {
             assert_eq!(save_inner(&h_rep, b"overwrite", &sb.journal, caps, &mut |_| {}).0, SaveOutcome::Replaced);
             assert_eq!(fs::read(&target).unwrap(), b"FOREIGN");
 
-            // Edited in place -> Modified.
             let h_mod = open(&target).unwrap().handle;
             fs::write(&target, b"FOREIGN-EDITED").unwrap();
             assert_eq!(save_inner(&h_mod, b"clobber", &sb.journal, caps, &mut |_| {}).0, SaveOutcome::Modified);
             assert_eq!(fs::read(&target).unwrap(), b"FOREIGN-EDITED");
 
-            // Read-only file in writable folder -> ReadOnly, and mode 0600 preserved on normal save.
             let h_ro = open(&target).unwrap().handle;
             fs::set_permissions(&target, fs::Permissions::from_mode(0o444)).unwrap();
             assert_eq!(save_inner(&h_ro, b"ro", &sb.journal, caps, &mut |_| {}).0, SaveOutcome::ReadOnly);
@@ -1496,7 +1489,6 @@ mod tests {
             assert_eq!(h_after_600.mode, 0o600);
             assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
 
-            // Read-only folder -> Failed, file untouched.
             fs::set_permissions(&sb.folder, fs::Permissions::from_mode(0o500)).unwrap();
             assert!(matches!(
                 save_inner(&h_after_600, b"rodir", &sb.journal, caps, &mut |_| {}).0,
@@ -1505,7 +1497,6 @@ mod tests {
             fs::set_permissions(&sb.folder, fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(fs::read(&target).unwrap(), b"v600");
 
-            // No exchange/noreplace/link -> Unsupported with no extra files left.
             let no_caps = Caps { exchange: false, noreplace: false, link: false };
             assert_eq!(save_inner(&h_after_600, b"unsup", &sb.journal, no_caps, &mut |_| {}).0, SaveOutcome::Unsupported);
             assert_eq!(snapshot(&sb.folder), BTreeMap::from([("x.cnvl".into(), b"v600".to_vec())]));
@@ -1548,7 +1539,6 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"X-DATA");
         assert!(dir_contents.values().any(|v| v == b"Y-DATA"));
 
-        // Recovery leaves conflict entry and all files untouched.
         let log = recover_inner(&sb.journal, caps);
         assert_eq!(log.len(), 1);
         assert!(log[0].starts_with("kept_conflict:"));
@@ -1677,7 +1667,6 @@ mod tests {
             let caps = MODES[0].1;
             let expected_decoys = plant_decoys(&sb.folder);
 
-            // Interrupted create drops unused sidecar and keeps decoys.
             let target = sb.folder.join("created.cnvl");
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut hook = |pt: SavePoint| {
@@ -1693,7 +1682,6 @@ mod tests {
             check_decoys(&sb.folder, &expected_decoys);
             assert!(snapshot(&sb.journal).is_empty());
 
-            // Simulate an entry for an unplugged mount/folder: journal entry kept until folder returns.
             let usb_dir = sb.root.join("usb");
             fs::create_dir_all(&usb_dir).unwrap();
             let usb_file = usb_dir.join("note.cnvl");
@@ -1821,28 +1809,23 @@ mod tests {
             let h0 = create(&file_a, b"ALPHA-DATA", &sb.journal).unwrap();
             create(&file_taken, b"TAKEN-DATA", &sb.journal).unwrap();
 
-            // 1-6: invalid names refused, original intact.
             for bad in ["", "   ", ".", "..", ".hidden.cnvl", "sub/name.cnvl", "bad\0name.cnvl"] {
                 assert_eq!(rename(&h0, bad), Err(RenameError::Invalid));
                 assert_eq!(fs::read(&file_a).unwrap(), b"ALPHA-DATA");
             }
 
-            // 7: taken name refused, both files intact.
             assert_eq!(rename(&h0, "taken.cnvl"), Err(RenameError::Taken));
             assert_eq!(fs::read(&file_a).unwrap(), b"ALPHA-DATA");
             assert_eq!(fs::read(&file_taken).unwrap(), b"TAKEN-DATA");
 
-            // 8: unsupported without no-replace or hard links.
             let no_caps = Caps { exchange: false, noreplace: false, link: false };
             assert_eq!(rename_inner(&h0, "beta.cnvl", no_caps), Err(RenameError::Unsupported));
 
-            // 9: case-only rename works (both on case-sensitive and case-insensitive FS).
             let h1 = rename(&h0, "Alpha.cnvl").unwrap();
             assert!(!file_a.exists());
             let file_cap = sb.folder.join("Alpha.cnvl");
             assert_eq!(fs::read(&file_cap).unwrap(), b"ALPHA-DATA");
 
-            // 10: regular rename via link fallback + saving after rename writes to new path only.
             let link_only = Caps { exchange: false, noreplace: false, link: true };
             let h2 = rename_inner(&h1, "Beta.cnvl", link_only).unwrap();
             assert!(!file_cap.exists());
@@ -1856,7 +1839,6 @@ mod tests {
             assert_eq!(fs::read(&file_b).unwrap(), b"BETA-EDITED");
             assert_eq!(h3.path, fs::canonicalize(&file_b).unwrap().to_string_lossy());
 
-            // 11: path-based rename for closed list entries.
             let h4 = rename_path(&file_b, "Gamma.cnvl").unwrap();
             assert!(!file_b.exists());
             assert_eq!(fs::read(sb.folder.join("Gamma.cnvl")).unwrap(), b"BETA-EDITED");

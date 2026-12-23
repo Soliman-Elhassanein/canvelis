@@ -5,11 +5,6 @@ import 'package:flutter/scheduler.dart';
 import 'controller_sequences.dart';
 import 'noted_engine.dart';
 
-/// Wraps the screen's engine and notes each call it makes into [sequence], with its answer.
-///
-/// Reads made while a frame builds are left out: they show state on screen, and how many frames a
-/// test pumps decides how many there are. Commands made while building, such as queued pointer
-/// input, are kept.
 class RecordingEngine extends NotedEngine {
   RecordingEngine(this._inner, this.sequence);
 
@@ -17,7 +12,6 @@ class RecordingEngine extends NotedEngine {
   final Sequence sequence;
   final _pointers = <int, int>{};
 
-  /// Calls made while any render object paints.
   final callsWhilePainting = <String>[];
 
   @override

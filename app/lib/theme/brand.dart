@@ -2,13 +2,9 @@ import 'package:flutter/material.dart';
 
 const _instrumentSans = 'InstrumentSans';
 
-/// The selection outline, box and handles. It's drawn on paper, which doesn't change with the
-/// theme, so it's the same in light and dark.
 const selectionColor = Color(0xFF3F51B5);
 const _instrumentSerif = 'InstrumentSerif';
 
-/// The Canvelis brand colors. Screens read them through [BrandTokens.of]; user content colors
-/// (pens, paper, covers) live in `settings.dart` and the painters instead.
 @immutable
 class BrandTokens extends ThemeExtension<BrandTokens> {
   const BrandTokens({
@@ -33,61 +29,42 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
     required this.dockChip,
   });
 
-  /// Main text and main buttons.
   final Color ink;
 
-  /// Text and icons on an [ink] fill.
   final Color onInk;
 
-  /// The second half of split buttons.
   final Color ink2;
 
-  /// Panels, sheets of UI, the dock and the inspector.
   final Color surface;
 
-  /// Behind sheets on the Desk and the canvas.
   final Color desk;
 
-  /// A sheet with no preview yet. Paper stays light in both themes.
   final Color sheetPlain;
 
-  /// Text drawn on [sheetPlain].
   final Color onSheet;
 
-  /// "You are here" only: the active tool, the zoom marker, the selected ring item, the logo dot.
   final Color penTip;
 
-  /// Text and icons on a [penTip] fill.
   final Color onPenTip;
 
-  /// Quiet text.
   final Color graphite;
 
-  /// Dividers and outlines.
   final Color line;
 
-  /// The first-run background, the same in both themes.
   final Color night;
 
-  /// Text on [night].
   final Color onNight;
 
-  /// Destructive actions, always shown with an icon and a word.
   final Color danger;
 
-  /// Text and icons on a [danger] fill.
   final Color onDanger;
 
-  /// The drawing dock behind the tools; near-black in the dark theme so the white tools stand out.
   final Color dock;
 
-  /// The fill of a tool drawn in the dock.
   final Color dockTool;
 
-  /// The outline of a tool drawn in the dock.
   final Color dockToolEdge;
 
-  /// The circle under the Eraser or Select tool while it is in use.
   final Color dockChip;
 
   static const light = BrandTokens(
@@ -209,7 +186,6 @@ class BrandTokens extends ThemeExtension<BrandTokens> {
   }
 }
 
-/// Builds the app's light and dark [ThemeData] from [BrandTokens].
 abstract final class CanvelisTheme {
   static ThemeData light() => _build(BrandTokens.light, Brightness.light);
 

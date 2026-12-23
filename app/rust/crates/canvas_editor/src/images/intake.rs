@@ -15,8 +15,6 @@ pub enum SkipReason { NotImage, Damaged, TooLarge, Unreadable, OverTwenty, Embed
 
 use SkipReason::*;
 
-/// Clean image without orientation tags. Composite partial frames at the offset
-/// on the given transparent canvas before applying the EXIF orientation once.
 pub struct DecodeImage {
     pub bytes: Vec<u8>,
     pub width: u32,
@@ -28,7 +26,6 @@ pub struct DecodeImage {
     pub name: String,
 }
 
-/// An image ready to add.
 pub struct Image {
     pub bytes: Arc<[u8]>,
     pub mime: ImageMime,
@@ -38,8 +35,6 @@ pub struct Image {
     pub sha256: [u8; 32],
 }
 
-/// Exactly one of item, needs_icc and needs_decode is populated on success.
-/// Only a ready item contributes a hash and a byte cost to the add budget.
 #[derive(Default)]
 pub struct Intake {
     pub item: Option<Image>,
@@ -166,8 +161,6 @@ fn ready(image: DecodeImage, budget: Option<&AddBudget>) -> Outcome {
     })
 }
 
-/// Checks decoded pixels from Dart: PNG bytes as they are, or RGBA that `encode_jpeg` turns into
-/// JPEG bytes (`None` when it cannot).
 pub fn finish(
     rgba: Vec<u8>,
     width: u32,

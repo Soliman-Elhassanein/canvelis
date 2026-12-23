@@ -104,7 +104,6 @@ void main() {
     ));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
 
-    // Create Physics and Archive, enter Physics, create and rename Waves, copy -> Waves 2.
     await tester.tap(find.byTooltip('New folder'));
     await _pumpUntilFound(tester, find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'Physics');
@@ -148,7 +147,6 @@ void main() {
     final idCopy = await core.openDocument(bytes: wavesCopyFile.readAsBytesSync());
     expect(idCopy, isNot(equals(idOrig)));
 
-    // Edit Waves 2 in the app -> Waves stays untouched.
     await tester.tap(find.text('Waves 2'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _drawStroke(tester, const Offset(350, 420), const Offset(520, 460));
@@ -156,7 +154,6 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(wavesFile.readAsBytesSync(), wavesOriginalBytes);
 
-    // Go back to root, rename Physics -> Science, move Science into Archive.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('Physics'));
     await _tapMenu(tester, 'More actions for Physics', 'Rename folder');
@@ -179,7 +176,6 @@ void main() {
     await _pumpUntilGone(tester, find.text('Science'));
     expect(File('${canvasRoot.path}/Archive/Science/Waves.cnvl').readAsBytesSync(), wavesOriginalBytes);
 
-    // Delete & Undo vs Trash + missing-parent restore.
     await tester.tap(find.byTooltip('New folder'));
     await _pumpUntilFound(tester, find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'Temp');
@@ -195,14 +191,12 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('Untitled canvas'));
 
-    // Quick Undo banner restore.
     await _tapMenu(tester, 'More actions for Untitled canvas', 'Delete');
     await _pumpUntilFound(tester, find.text('Undo'));
     await _settle(tester);
     await tester.tap(find.text('Undo'));
     await _pumpUntilFound(tester, find.text('Untitled canvas'));
 
-    // Delete Temp's canvas, then permanently delete Temp folder, then restore canvas -> recreates Temp.
     await _tapMenu(tester, 'More actions for Untitled canvas', 'Delete');
     await _pumpUntilGone(tester, find.text('Untitled canvas'));
     await tester.tap(find.byTooltip('Back'));
@@ -226,7 +220,6 @@ void main() {
     await _pumpUntilFound(tester, find.text('Temp'));
     expect(File('${canvasRoot.path}/Temp/Untitled canvas.cnvl').existsSync(), isTrue);
 
-    // Subfolder search + Search all switch + Trash exclusion.
     await _tapMenu(tester, 'More actions for Archive', 'Open');
     await _pumpUntilFound(tester, find.text('Science'));
     await tester.tap(find.text('Science'));
@@ -246,7 +239,6 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(File('${outsideDir.path}/External.cnvl').readAsBytesSync(), const [1, 2, 3, 4]);
 
-    // Check 4 screen sizes in the running Linux app for zero overflow or layout exceptions.
     for (final size in const [
       Size(375, 740),
       Size(820, 1180),

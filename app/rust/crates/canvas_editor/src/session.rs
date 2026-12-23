@@ -29,17 +29,13 @@ pub fn pages_margin_fraction(scale: f64, min_mag: f64, max_mag: f64) -> f64 {
     PAGES_MAX_MARGIN_FRAC + (PAGES_MIN_MARGIN_FRAC - PAGES_MAX_MARGIN_FRAC) * t
 }
 
-/// What a session tells the frame path about scenes it must forget or repaint. The frame path takes
-/// them with `Session::take_scene_events` before it reads its caches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneEvent {
-    /// The whole document was replaced; page ids may repeat in the new one.
     Replaced,
     PageRemoved(u64),
     PaperChanged(u64),
 }
 
-/// Camera and viewport, the view history and the minimap's state.
 pub struct View {
     pub camera: Camera,
     pub viewport: [f64; 2],
@@ -55,10 +51,8 @@ pub struct View {
     pub needs_initial_fit: bool,
 }
 
-/// The tool and the settings that shape the next stroke.
 pub struct Tools {
     pub tool: Tool,
-    /// The pen and the highlighter: color, then width in screen pixels when a stroke starts.
     pub pen: (u32, f32),
     pub highlighter: (u32, f32),
     pub smoothing: usize,
@@ -66,7 +60,6 @@ pub struct Tools {
     pub select_mode: SelectMode,
 }
 
-/// The gesture in progress and the selection.
 pub struct Interaction {
     pub active: Option<(u64, Stroke)>,
     pub active_page_id: u64,
@@ -75,7 +68,6 @@ pub struct Interaction {
     pub selection: Arc<[(usize, usize)]>,
     pub selected_embeds: Vec<u32>,
     pub selection_page_id: u64,
-    /// The floating embed being dragged and its place when the drag began.
     pub floating_drag: Option<(u32, EmbedPlace)>,
     pub(crate) drags: u64,
 }
@@ -83,12 +75,9 @@ pub struct Interaction {
 pub struct History {
     pub undo: Vec<UndoAction>,
     pub redo: Vec<UndoAction>,
-    /// The last edit was a restyle that a merging restyle may extend.
     pub restyled: bool,
 }
 
-/// One open canvas and everything the user does to it. Every change to `document` ends in
-/// `publish`, so `snapshot` is the committed document at its latest revision.
 pub struct Session {
     pub document: Document,
     pub view: View,
@@ -425,8 +414,6 @@ impl Session {
         }
     }
 
-    /// Every document load or new canvas comes through here: page ids may repeat across
-    /// documents, so the frame path drops every cached mesh.
     pub(crate) fn replace_space(&mut self, space: Space) {
         self.document.space = space;
         self.scene_events.clear();
@@ -459,15 +446,10 @@ impl Session {
         self.interaction.active.is_none() && self.interaction.erasing.is_none() && self.interaction.selecting.is_none()
     }
 
-    /// The committed document as a new snapshot. Live erase changes of a held gesture and the live
-    /// rectangle of a dragged floating embed are left out, so a save during either keeps the
-    /// document from before the gesture. Tiles and image bytes are shared with the live document.
     pub fn document_now(&self) -> DocumentSnapshot {
         self.document_with(true)
     }
 
-    /// The document as frames show it: the published snapshot, or while an erase or a floating
-    /// embed drag is held, the live document with that gesture's changes in it.
     pub fn live_snapshot(&self) -> Arc<DocumentSnapshot> {
         if self.interaction.erasing.is_none() && self.interaction.floating_drag.is_none() {
             return self.snapshot();
@@ -525,8 +507,6 @@ impl Session {
         }
     }
 
-    /// Publishes the document after a change: one new revision, shared by every reader until the
-    /// next change. Commands publish for themselves; code that edits `document` directly calls it.
     pub fn publish(&mut self) {
         self.published = Arc::new(self.document_now());
         #[cfg(test)]
@@ -535,7 +515,6 @@ impl Session {
         }
     }
 
-    /// The committed document at its latest revision. Cloning it is one reference count.
     pub fn snapshot(&self) -> Arc<DocumentSnapshot> {
         Arc::clone(&self.published)
     }
@@ -580,8 +559,6 @@ impl Session {
         }
     }
 
-    /// Makes the page nearest the middle of the screen the active one. Each frame of a paged canvas
-    /// calls it, so page commands act on the page the user looks at.
     pub fn track_active_page(&mut self) {
         let Space::Pages { pages, .. } = &self.document.space else { return; };
         let [width, height] = self.view.viewport;
@@ -616,12 +593,10 @@ impl Session {
         self.view.active_page_idx = closest;
     }
 
-    /// Scene changes the frame path has not seen yet, oldest first.
     pub fn take_scene_events(&mut self) -> Vec<SceneEvent> {
         std::mem::take(&mut self.scene_events)
     }
 
-    /// Replaces the canvas with a decoded document. History starts blank.
     pub fn load(&mut self, camera: Camera, document: DocumentSnapshot) {
         self.view.camera = camera;
         self.document.infinite_zoom = if document.space_kind == SpaceKind::Pages {

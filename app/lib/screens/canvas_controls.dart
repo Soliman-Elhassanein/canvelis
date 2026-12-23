@@ -11,7 +11,6 @@ import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
 
-/// The canvas's top chips: Back and the title on the left, canvas settings on the right.
 class CanvasTopBar extends StatelessWidget {
   const CanvasTopBar({
     super.key,
@@ -125,7 +124,6 @@ class CanvasTopBar extends StatelessWidget {
 String _px(double width) =>
     width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
 
-/// Color swatches, preset sizes, a fine size slider and a sample stroke for one drawing tool.
 class DrawingStylePopover extends StatefulWidget {
   const DrawingStylePopover({
     super.key,
@@ -153,7 +151,6 @@ class DrawingStylePopover extends StatefulWidget {
 
   final BrushPresets presets;
 
-  /// Adds a picked color to the row; null hides the + button and the picker.
   final ValueChanged<int>? onAddColor;
 
   final void Function(int from, int? to)? onMoveColor;
@@ -161,12 +158,9 @@ class DrawingStylePopover extends StatefulWidget {
   final VoidCallback? onAddSize;
   final VoidCallback? onClose;
 
-  /// Whether the color picker is open under the controls.
   final bool adding;
   final ValueChanged<bool>? onAdding;
-  /// Edits the selected strokes of this kind instead of the tool: retitled, no overlap choice.
   final bool forSelection;
-  /// When set, a color or size pick reports only what was picked, not the other value too.
   final ValueChanged<int>? onColor;
   final ValueChanged<double>? onWidth;
 
@@ -183,8 +177,6 @@ class DrawingStylePopover extends StatefulWidget {
   @override
   State<DrawingStylePopover> createState() => _DrawingStylePopoverState();
 
-  /// Ink below 3:1 contrast with the panel (WCAG non-text minimum) is previewed on paper, as it is drawn.
-  /// Near-white ink keeps its own dark backing.
   static bool previewOnPaper(Color ink, Color panel) {
     final a = ink.computeLuminance(), b = panel.computeLuminance();
     final contrast = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
@@ -828,8 +820,6 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 const SizedBox(height: 8),
                                 Divider(height: 1, color: BrandTokens.of(context).line),
                                 const SizedBox(height: 8),
-                                // Without this wrap the canvas key bindings, which sit closer than the app-wide
-                                // default text shortcuts, take keys such as Ctrl+Z from the hex field.
                                 DefaultTextEditingShortcuts(
                                   child: ColorPickerPanel(
                                     initial: Color(pickedColor ?? presets.defaultColor),
@@ -854,7 +844,6 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
   }
 }
 
-/// A [Draggable] that only answers [devices], starting at once or after [hold].
 class _DeviceDraggable extends Draggable<_PresetDrag> {
   const _DeviceDraggable({
     super.key,
@@ -905,7 +894,6 @@ class _DashedCircle extends CustomPainter {
   bool shouldRepaint(_DashedCircle old) => old.color != color;
 }
 
-/// A color square, a hue bar and a hex code, with Cancel and Add.
 class ColorPickerPanel extends StatefulWidget {
   const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel});
 
@@ -1088,7 +1076,6 @@ class _SampleStroke extends CustomPainter {
       old.color != color || old.width != width || old.isHighlighter != isHighlighter || old.overlap != overlap;
 }
 
-/// Status pill shown beneath the top bar while pinch/wheel zoom or gesture pan is locked.
 class ViewLockPill extends StatelessWidget {
   const ViewLockPill({
     super.key,
@@ -1291,7 +1278,6 @@ Widget canvasViewSection({
   );
 });
 
-/// One-time device popup shown after the first pen stroke lifts.
 Future<void> showPenDetectedDialog({
   required BuildContext context,
   required bool initialPalmRejection,
@@ -1429,7 +1415,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   }
 }
 
-/// Lasso or Rectangle, opened by tapping the active Select button.
 class SelectModePopover extends StatelessWidget {
   const SelectModePopover({super.key, required this.mode, required this.onChanged});
 
@@ -1448,7 +1433,6 @@ class SelectModePopover extends StatelessWidget {
   );
 }
 
-/// Erase part or Erase stroke, opened by tapping the active Eraser.
 class EraserModePopover extends StatelessWidget {
   const EraserModePopover({super.key, required this.mode, required this.onChanged});
 
@@ -1467,7 +1451,6 @@ class EraserModePopover extends StatelessWidget {
   );
 }
 
-/// Additional canvas toolbar options, opened by tapping the three-dots button in the dock.
 class DockMoreOptionsPopover extends StatelessWidget {
   const DockMoreOptionsPopover({
     super.key,
@@ -1610,8 +1593,6 @@ class _ModePopover<T> extends StatelessWidget {
   }
 }
 
-/// Clone, Cut, Copy and Delete for the current selection; with one image alone, Float on screen and
-/// Layer first, in two rows of three when one row does not fit.
 class SelectionActionBar extends StatelessWidget {
   const SelectionActionBar({
     super.key,
@@ -1626,14 +1607,12 @@ class SelectionActionBar extends StatelessWidget {
     this.onLayer,
   });
 
-  /// Bar size, for placing it: 48 px buttons, dividers and padding.
   static Size sizeFor({required bool image, bool twoRows = false}) => !image
       ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
       : twoRows
           ? const Size(3 * 48 + 8, 2 * 48 + 8)
           : const Size(6 * 48 + 18 + 8, 56);
 
-  /// Where the Layer button sits in a bar with one image, in either layout.
   static const layerButton = Rect.fromLTWH(4 + 48, 4, 48, 48);
 
   final int count;
@@ -1645,7 +1624,6 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onDelete;
 
-  /// Both set when the selection is one image.
   final VoidCallback? onFloat;
   final VoidCallback? onLayer;
 
@@ -1696,15 +1674,12 @@ class SelectionActionBar extends StatelessWidget {
   }
 }
 
-/// An embed's place in its layer group, counted from the top.
 String layerPlace(int index, int count) => index == 0
     ? 'on top'
     : index == count - 1
         ? 'at the bottom'
         : '${index + 1} of $count from the top';
 
-/// Move to top, up, down and to bottom for one embed, disabled at the ends. With nothing to order it
-/// against, it says why instead.
 class LayerMenu extends StatelessWidget {
   const LayerMenu({
     super.key,
@@ -1718,15 +1693,12 @@ class LayerMenu extends StatelessWidget {
 
   final String name;
 
-  /// From the top of its group.
   final int index;
   final int count;
 
-  /// The shortcut of each step, as shown.
   final Map<LayerStep, String> keys;
   final ValueChanged<LayerStep> onStep;
 
-  /// Why the order cannot change; shown alone.
   final String? note;
 
   @override
@@ -1794,7 +1766,6 @@ class LayerMenu extends StatelessWidget {
   }
 }
 
-/// A one-time hint chip with a dismiss button.
 class OneTimeHint extends StatelessWidget {
   const OneTimeHint({super.key, required this.text, required this.onDismiss});
 

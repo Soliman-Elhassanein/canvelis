@@ -1,6 +1,5 @@
 import 'release_list.dart';
 
-/// How this copy of Canvelis was installed, which decides how it updates.
 enum InstallKind {
   windowsUser(PackageKey.windowsInstaller, selfUpdating: true),
   windowsMachine(PackageKey.windowsInstaller),
@@ -17,17 +16,13 @@ enum InstallKind {
 
   const InstallKind(this.package, {this.selfUpdating = false});
 
-  /// The download this kind needs; null when updates come from a store or not at all.
   final PackageKey? package;
 
-  /// Installs updates by itself when the app closes.
   final bool selfUpdating;
 }
 
-/// Store apps that install Canvelis; any other installer means the APK came from GitHub.
 const storeInstallers = {'com.android.vending', 'com.huawei.appmarket'};
 
-/// What the running app knows about itself, gathered by the caller so the rules stay testable.
 class InstallFacts {
   const InstallFacts({
     required this.os,
@@ -39,21 +34,16 @@ class InstallFacts {
     required this.canWrite,
   });
 
-  /// `Platform.operatingSystem`: `windows`, `linux`, `macos`, `android` or `ios`.
   final String os;
   final String executablePath;
   final bool isDevelopmentBuild;
 
-  /// The `APPIMAGE` environment variable, set by the AppImage runtime.
   final String? appImagePath;
 
-  /// The `LOCALAPPDATA` environment variable on Windows.
   final String? localAppData;
 
-  /// The Android installer package name, or null.
   final String? androidInstaller;
 
-  /// Whether this user can create files in a folder.
   final bool Function(String folder) canWrite;
 }
 

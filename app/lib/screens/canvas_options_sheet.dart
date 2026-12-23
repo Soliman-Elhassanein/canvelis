@@ -9,7 +9,6 @@ import 'image_import.dart';
 import 'paper_cover_controls.dart';
 import '../theme/brand.dart';
 
-/// The Paper or Cover section of the inspector: the same controls as Canvas options, without a header.
 Widget canvasOptionsSection({
   required RustEngine engine,
   required String canvasTitle,
@@ -30,8 +29,6 @@ Widget canvasOptionsSection({
   showCover: cover,
 );
 
-/// Gives the paper in use [pattern]: the active page's on a canvas of [pages], else the canvas's.
-/// Null when it was set, else why it was not.
 String? setPaperPattern(RustEngine engine, PaperPattern pattern, {required bool pages}) {
   final info = engine.canvasSpaceInfo();
   final current = pages && info.pageCount > 0
@@ -53,15 +50,12 @@ class _CanvasOptionsBody extends StatefulWidget {
     this.showCover = true,
   });
 
-  /// Reads and sets the paper and cover.
   final RustEngine engine;
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
 
-  /// The paper or cover changed.
   final VoidCallback onMutated;
 
-  /// Changes when the paper or cover may have changed outside this section.
   final int revision;
   final Future<String?> Function()? pickImagePath;
   final bool showPaper;

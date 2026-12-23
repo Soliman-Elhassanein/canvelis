@@ -202,19 +202,12 @@ void _runCanvasApp({
   }
 }
 
-/// What the app starts from: the saved canvas reopened, a fresh canvas that autosaves,
-/// or a safe fallback. The fallback runs in memory only, because the file on disk could
-/// not be read or parsed: that file is kept untouched, so the first edit can never
-/// overwrite it, while the app itself stays usable.
 class CanvasStartup {
   const CanvasStartup._(this.autosave, {this.openFailed = false});
 
-  /// The autosave that persists edits, or null in the fallback session.
   final Autosave? autosave;
   final bool openFailed;
 
-  /// Reads the saved canvas and decides what the app starts from. The app always opens:
-  /// a read or parse failure is logged and becomes a fallback session.
   static Future<CanvasStartup> open(LocalStore store,
       {void Function(Object error)? onSaveFailure}) async {
     if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
@@ -259,7 +252,6 @@ void startCanvasSession() {
   runApp(const SpikeApp());
 }
 
-/// Main Canvelis shell routing first-run folder selection, canvases list, and drawing canvas.
 class CanvelisApp extends StatefulWidget {
   const CanvelisApp({
     super.key,
@@ -289,7 +281,6 @@ class CanvelisApp extends StatefulWidget {
   final TrashStore? trashStore;
   final bool inkLayer;
 
-  /// Checks for and installs updates; null in tests and builds that keep no app data.
   final AppUpdates? updates;
 
   @override
@@ -312,7 +303,6 @@ class _CanvelisAppState extends State<CanvelisApp> {
   String? _activeCanvasIdHex;
   int _refreshToken = 0;
 
-  /// Where the open canvas came from on the Desk, so it can zoom out of and back into that sheet.
   Rect? _zoomOrigin;
 
   AppLifecycleListener? _exitListener;
@@ -705,7 +695,6 @@ class _CanvelisAppState extends State<CanvelisApp> {
     );
   }
 
-  /// Puts an opened canvas at the front of the Desk's Recent row.
   void _rememberRecent(String path, String? idHex) {
     final root = _settings.canvasFolder;
     if (root == null || idHex == null) return;
@@ -805,27 +794,21 @@ class CanvasScreen extends StatefulWidget {
 
   final RunRecords? records;
   final bool inkLayer;
-  /// Makes the presenter that puts frames on screen. It draws pinned images from `images`, which
-  /// the screen shares with its image panels.
   final FramePresenter Function(EmbedImages images)? presenter;
 
-  /// Wraps the engine the screen edits through, such as with a recorder in tests.
   final CanvasEngine Function(CanvasEngine engine)? engine;
   final Autosave? autosave;
   final String title;
   final String? canvasIdHex;
 
-  /// The open canvas file, which an export must never write over.
   final String? canvasPath;
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final VoidCallback? onRename;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
 
-  /// Publishes settings immediately and queues disk writes across screens.
   final Future<DeviceSettings> Function(DeviceSettings updated)? onEnqueueSettings;
 
-  /// Opens another canvas by path, from the command bar.
   final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
   final PickSaveLocation pickExportLocation;
@@ -837,7 +820,6 @@ class CanvasScreen extends StatefulWidget {
 
 class _CanvasScreenState extends State<CanvasScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  /// A save on quit gets this long before the app closes without waiting for it.
   static const _quitSaveTimeout = Duration(seconds: 5);
 
   static const _rust = RustEngine();
@@ -957,15 +939,12 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   final _bookmarkNameFocus = FocusNode(debugLabel: 'bookmark name');
 
-  /// The open inspector section, or null when it's closed.
   InspectorSection? _inspector;
 
   bool _backHidden = false;
   bool _settingsHidden = false;
   ui.Rect? _selectionBox;
 
-  /// An image is selected: Pen and Highlighter switch tools instead of restyling, as they would
-  /// change no ink.
   bool _selectionHasEmbed = false;
   bool _selectionHasInk = false;
   final _toolbar = GlobalKey();
@@ -992,8 +971,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   int _pageCount = 0;
   double _uiScale = defaultUiScale;
 
-  /// Bumps whenever pages, paper or the active page may have changed, so open inspector
-  /// sections reread the core.
   int _spaceRevision = 0;
   final _pagePull = PagePull();
   final _pinchExit = PinchExit();
@@ -1201,7 +1178,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// Rereads pages, paper and bookmarks after they may have changed.
   void _refreshSpace() {
     _pagePull.reset();
     _bookmarkNames = _readBookmarkNames();
@@ -1311,7 +1287,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// Shows the bookmarks as they are after a change, unless [error] says it did not happen.
   String? _bookmarksChanged(String? error) {
     if (error == null && mounted) setState(() => _bookmarkNames = _readBookmarkNames());
     return error;
@@ -1335,7 +1310,6 @@ class _CanvasScreenState extends State<CanvasScreen>
         onPrefsChanged: () => setState(() {}));
   }
 
-  /// Add image: picks PNG and JPEG files and adds them pinned at the center of the canvas area.
   Future<void> _addImages() async {
     if (_intake.busy) return;
     setState(_tools.clear);
@@ -1556,8 +1530,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     _syncInk();
   }
 
-  /// A tool key switches to that tool, but leaves a focused text field alone so typing keeps its
-  /// letters, and never toggles the controls of the tool already in use.
   void _shortcutTool(core.Tool tool) {
     final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
     if (typing || (!_handSelected && _tool == tool)) return;
@@ -1683,9 +1655,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     _hold.start(at);
   }
 
-  /// A right-press selection keeps the Select tool for as long as something is selected; when the
-  /// selection goes away, the tool the right press interrupted returns on its own. Picking a tool
-  /// yourself cancels that return.
   void _maybeRestoreQuickSelectTool() {
     final tool = _pointers.quickSelectTool;
     if (tool == null || _pointers.quickSelect != null || _controller.selectionCount > 0) return;
@@ -1743,8 +1712,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     ),
   );
 
-  /// Escape closes the topmost thing open: the Layer menu, image actions or focus, the dock's
-  /// controls, then the inspector and the large minimap; else it clears the selection.
   void _closeOrClear() {
     if (_imageUi.layerMenu != null) {
       _imageUi.dismissLayerMenu();
@@ -1772,9 +1739,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// The dock and the open style controls; a press anywhere else closes the controls and still
-  /// reaches whatever was pressed, so a stroke started on the canvas is drawn. Presses inside a
-  /// menu or dialog opened on top, such as the overlap dropdown's list, do not close them.
   Widget _styleRegion(Widget child) =>
       TapRegion(groupId: #drawingStyle, onTapOutside: (_) {
         if (ModalRoute.of(context)?.isCurrent ?? true) _tools.close();
@@ -1808,7 +1772,6 @@ class _CanvasScreenState extends State<CanvasScreen>
   void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) => _feed.enqueue(event, kind, arrivalUs,
       refreshHz: View.of(context).display.refreshRate, prediction: _prefs.prediction, hand: _handSelected);
 
-  /// Ends any live gesture and applies the queued edits now, instead of at the next frame.
   void _drainQueue({bool keepPenContact = false}) {
     _pointers.dropMiddle();
     _feed.drain(keepPenContact: keepPenContact);
@@ -1833,8 +1796,6 @@ class _CanvasScreenState extends State<CanvasScreen>
     }
   }
 
-  /// The awaitable quit boundary: queued edits are applied and persisted before the app
-  /// closes. A failed or stalled save never blocks closing.
   Future<void> _flushForQuit() async {
     _drainQueue();
     try {
@@ -1863,13 +1824,11 @@ class _CanvasScreenState extends State<CanvasScreen>
     child: child,
   );
 
-  /// Drops queued input and the stroke in progress, as if every pointer had lifted.
   void _cancelInput() {
     _pointers.dropMiddle();
     _feed.cancel();
   }
 
-  /// Bookmark names for the gauge's flags, refreshed when bookmarks change rather than every frame.
   late List<String> _bookmarkNames = _readBookmarkNames();
 
   List<String> _readBookmarkNames() => [for (final b in _rust.bookmarks()) b.name];
@@ -2284,7 +2243,6 @@ class _CanvasScreenState extends State<CanvasScreen>
               ),
             ]),
           ),
-          // Above the minimap: on small screens the open controls reach down over it.
           if (_tools.moreOpen)
             DockMoreSlot(
               layout: layout,

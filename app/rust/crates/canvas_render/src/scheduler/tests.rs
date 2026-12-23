@@ -6,7 +6,6 @@ use canvas_model::stroke::Stroke;
 
 use super::*;
 
-/// Content that records only the strokes it was asked for.
 struct Strokes;
 
 impl TileProducer for Strokes {

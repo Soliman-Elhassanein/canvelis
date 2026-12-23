@@ -1,5 +1,3 @@
-//! Precise export and previews from a `DocumentSnapshot`: export geometry, surveys, thumbnails.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -17,17 +15,11 @@ use canvas_model::stroke::BrushKind;
 
 pub mod preview;
 
-/// Ink thinner than this in export units is too deep for other apps to draw.
 pub const DEEP_INK_UNITS: f64 = 1.0 / 64.0;
-/// Acrobat's largest page side in points; content pages are scaled to fit inside it.
 pub const MAX_PAGE_PT: f64 = 14_400.0;
-/// The longest side of any exported image.
 pub const MAX_PNG_SIDE: u32 = 16_384;
-/// Image pixels per screen pixel, as the screen image is saved.
 pub const PNG_SCALE: f64 = 2.0;
-/// The space left around the ink when the whole canvas is framed, in screen pixels.
 pub const WHOLE_CANVAS_MARGIN_PX: f64 = 24.0;
-/// The plain backdrop behind page sheets in a file, whatever the app theme.
 pub const EXPORT_DESK_COLOR: u32 = 0xFFFF_FFFF;
 const PT_PER_PX: f64 = 0.75;
 const MAX_PAGE_PX: f64 = MAX_PAGE_PT / PT_PER_PX;
@@ -56,7 +48,6 @@ impl ExportFormat {
     }
 }
 
-/// Points for PDF; screen pixels for SVG and PNG.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportUnit {
     Pt,
@@ -72,35 +63,29 @@ impl ExportUnit {
     }
 }
 
-/// The canvas as it was when Export was pressed. Later edits do not reach it.
 pub struct ExportSnapshot {
     pub document: Arc<DocumentSnapshot>,
     pub camera: Camera,
     pub viewport: [f64; 2],
 }
 
-/// What the Export sheet shows before anything is written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSurvey {
     pub has_ink: bool,
-    /// Items in the range too small for other apps to draw.
     pub deep_ink_count: u32,
     pub has_deep_embed: bool,
     pub floating_left_out: u32,
     pub png_width: u32,
     pub png_height: u32,
-    /// The image is smaller than it would be because of this device's pixel cap.
     pub png_limited: bool,
 }
 
-/// The paper of an infinite canvas behind a page, its pattern in screen pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportInfinitePaper {
     pub paper: PaperSpec,
     pub pattern: Option<InfinitePatternFrame>,
 }
 
-/// One page sheet drawn on an export page, in export units.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSheet {
     pub left: f64,
@@ -110,25 +95,20 @@ pub struct ExportSheet {
     pub width_mm: f64,
     pub height_mm: f64,
     pub paper: PaperSpec,
-    /// Draw the thin page edge around the sheet, as the screen does.
     pub edge: bool,
 }
 
-/// A run of the page mesh painted one way: neighboring pens of one color, or one highlighter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportStroke {
     pub color: u32,
     pub highlighter: bool,
-    /// The sheet this ink belongs to and is clipped to; none on an infinite canvas.
     pub sheet: Option<u32>,
-    /// Some of it lies outside its sheet, where the screen shows it faint.
     pub overflow: bool,
     pub index_start: u32,
     pub index_count: u32,
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,
-    /// Left, top, right, bottom around the run's vertices.
     pub bounds: Vec<f32>,
 }
 
@@ -136,15 +116,12 @@ pub struct ExportStroke {
 pub struct ExportPage {
     pub width: f64,
     pub height: f64,
-    /// Where this page sits when every page is drawn on one image.
     pub left: f64,
     pub top: f64,
-    /// The backdrop filling the page behind its sheets.
     pub desk: Option<u32>,
     pub infinite_paper: Option<ExportInfinitePaper>,
     pub sheets: Vec<ExportSheet>,
     pub embeds: Vec<ExportEmbed>,
-    /// Triangles in export units from the page's top left.
     pub mesh: Mesh,
     pub strokes: Vec<ExportStroke>,
 }
@@ -174,9 +151,7 @@ pub struct ExportImage {
 pub struct ExportGeometry {
     pub pages: Vec<ExportPage>,
     pub dropped_deep_ink: u32,
-    /// Export units per screen pixel; paper patterns and page edges are sized in screen pixels.
     pub unit_per_px: f64,
-    /// The size of one image holding every page, stacked with the screen's gap.
     pub stack_width: f64,
     pub stack_height: f64,
     pub images: Vec<ExportImage>,
@@ -203,7 +178,6 @@ struct Layout<'a> {
     stack: [f64; 2],
 }
 
-/// Where a stroke lands on an export page and how it is placed.
 struct Placed<'a> {
     stroke: &'a TileStroke,
     scale: f64,
@@ -235,9 +209,6 @@ fn inside(a: [f64; 4], b: [f64; 4]) -> bool {
 
 fn sheet_rect(sheet: &ExportSheet) -> [f64; 4] { [sheet.left, sheet.top, sheet.right, sheet.bottom] }
 
-/// A camera in screen pixels framing `bounds` (relative to `origin` at `level`, zoom 1) with a
-/// margin: the ink keeps the size it has on screen, at least the screen's size and at most the
-/// largest PDF page.
 fn whole_frame(snapshot: &ExportSnapshot, origin: &CanvasPos, level: i64, bounds: [f64; 4]) -> (Camera, [f64; 2]) {
     let content = [bounds[2] - bounds[0], bounds[3] - bounds[1]];
     let long = content[0].max(content[1]);
@@ -395,7 +366,6 @@ fn layout<'a>(
     }
 }
 
-/// Calls `visit` with every stroke of `plan` that lies in its frame, in paint order.
 fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
     let frame = [0.0, 0.0, plan.size[0], plan.size[1]];
     for source in &plan.sources {
@@ -619,7 +589,6 @@ pub fn geometry(
     }
 }
 
-/// Encodes RGBA pixels as a quality-90 JPEG, the form decoded images are stored in.
 pub fn encode_jpeg(rgba: &[u8], width: u16, height: u16) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     jpeg_encoder::Encoder::new(&mut bytes, 90)

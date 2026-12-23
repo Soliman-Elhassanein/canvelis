@@ -6,17 +6,10 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 
 enum ExportFailReason { noSpace, noPermission, placeGone, tooLarge, isOpenCanvas, other }
 
-/// Platform channel for Android document creation, streaming writes, and cleanup.
 const androidExportChannel = MethodChannel('canvelis/export');
 
-/// Whether [path] is an Android content URI rather than a local file path.
 bool isContentUri(String path) => path.startsWith('content://');
 
-/// Writes an export to the place the user picked. On regular filesystems the bytes go to a
-/// temporary sibling first and are renamed over [target] only once flushed, so a failure leaves
-/// no partial file and an existing file at [target] stays as it was. Returns null once saved.
-/// [openCanvasPath] is never written: exporting over the open canvas would destroy the canvas
-/// being exported.
 Future<ExportFailReason?> saveExport(
   String target,
   Uint8List bytes, {
@@ -26,9 +19,6 @@ Future<ExportFailReason?> saveExport(
   return result.fail;
 }
 
-/// Writes an export while polling [isCancelled] between chunks and before final commit. If
-/// cancelled before the write commits, the temporary file or Android document is removed and
-/// `cancelled: true` is returned with `fail: null`.
 Future<({bool cancelled, ExportFailReason? fail})> saveExportCancellable(
   String target,
   Uint8List bytes, {
@@ -116,7 +106,6 @@ ExportFailReason? _reasonFromName(String? name) => switch (name) {
   _ => ExportFailReason.other,
 };
 
-/// Removes an unfinished Android document created by the save picker.
 Future<void> deleteAndroidExport(String uri) async {
   if (!isContentUri(uri)) return;
   try {
@@ -126,28 +115,30 @@ Future<void> deleteAndroidExport(String uri) async {
   }
 }
 
-/// Reveals a saved desktop export file in the system file manager, returning false if
-/// unsupported or if launching the file manager failed.
+Future<bool> _selectInLinuxFileManager(File file) async {
+  try {
+    final result = await Process.run('dbus-send', [
+      '--session',
+      '--dest=org.freedesktop.FileManager1',
+      '--type=method_call',
+      '--print-reply',
+      '--reply-timeout=1500',
+      '/org/freedesktop/FileManager1',
+      'org.freedesktop.FileManager1.ShowItems',
+      'array:string:${file.uri}',
+      'string:',
+    ]);
+    return result.exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
 Future<bool> showExportInFolder(String path) async {
   if (path.isEmpty || isContentUri(path)) return false;
   final file = File(path).absolute;
   if (Platform.isLinux) {
-    try {
-      final result = await Process.run('dbus-send', [
-        '--session',
-        '--dest=org.freedesktop.FileManager1',
-        '--type=method_call',
-        '--print-reply',
-        '--reply-timeout=1500',
-        '/org/freedesktop/FileManager1',
-        'org.freedesktop.FileManager1.ShowItems',
-        'array:string:${file.uri}',
-        'string:',
-      ]);
-      if (result.exitCode == 0) return true;
-    } on ProcessException {
-      // Fall back to xdg-open on the parent folder when FileManager1 is absent.
-    }
+    if (await _selectInLinuxFileManager(file)) return true;
     try {
       await Process.start('xdg-open', [file.parent.path], mode: ProcessStartMode.detached);
       return true;
@@ -174,7 +165,6 @@ Future<bool> showExportInFolder(String path) async {
   return false;
 }
 
-/// The plain reason for a failed write, from the platform's OS error code.
 ExportFailReason exportFailReason(
   FileSystemException error, {
   bool? isWindows,

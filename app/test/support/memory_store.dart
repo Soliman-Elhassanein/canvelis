@@ -3,18 +3,13 @@ import 'dart:async';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 
-/// A [CanvasStore] without files: it counts saves, and a test can make them fail or wait.
 class MemoryStore implements CanvasStore {
-  /// Called as each save starts.
   void Function()? onSave;
 
-  /// Saves that ran to the end without failing.
   int saved = 0;
 
-  /// While set, each save throws it.
   Object? failure;
 
-  /// While set, the next save waits for it to complete before it ends.
   Completer<void>? gate;
 
   @override
@@ -31,8 +26,6 @@ class MemoryStore implements CanvasStore {
   }
 }
 
-/// [Autosave] over a [MemoryStore] that notes each edit mark, flush and save as `autosave.edited`,
-/// `autosave.flush` and `autosave.save`, the spelling the recorded sequences use.
 class NotedAutosave extends Autosave {
   NotedAutosave(void Function(String line) note, {MemoryStore? store, void Function(Object error)? onFailure})
     : this._(note, store ?? MemoryStore(), onFailure);

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Writes <dist-dir>/latest.json, the release list the app's updater reads, from the built files.
-// Usage: node packaging/release/make-latest.mjs <version> <dist-dir> [--base <download-url-prefix>]
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'

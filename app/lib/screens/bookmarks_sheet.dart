@@ -36,7 +36,6 @@ class _BookmarksBody extends StatefulWidget {
   final void Function(int index) onDeleteBookmark;
   final void Function(int index) onJumpBookmark;
 
-  /// Focus for the new bookmark's name field, so a caller can put the cursor there.
   final FocusNode? nameFocus;
 
   @override

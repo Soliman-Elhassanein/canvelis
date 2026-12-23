@@ -10,7 +10,6 @@ import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
-/// The Pages section of the inspector: add, move, copy and delete pages.
 Widget pagesSection({
   required CanvasController controller,
   required RustEngine engine,
@@ -44,15 +43,12 @@ class _PagesPanelBody extends StatefulWidget {
 
   final CanvasController controller;
 
-  /// Reads the pages.
   final RustEngine engine;
   final String canvasTitle;
   final Map<int, ui.Image> assetImages;
 
-  /// The pages or the page in view changed.
   final VoidCallback onMutated;
 
-  /// Changes when the pages may have changed outside this panel.
   final int revision;
   final VoidCallback? onOpenCanvasOptions;
 
@@ -486,7 +482,6 @@ class _PageRowTile extends StatelessWidget {
   }
 }
 
-/// Circular `+` progress indicator shown when pulling below the final page.
 class PullToAddPageIndicator extends StatelessWidget {
   const PullToAddPageIndicator({
     super.key,
@@ -505,7 +500,6 @@ class PullToAddPageIndicator extends StatelessWidget {
   final IconData icon;
   final Key semanticsKey;
 
-  /// Fixed overscroll pull distance needed to commit a new page.
   static const double triggerThresholdPx = 96.0;
 
   final double overscrollPx;

@@ -31,7 +31,6 @@ fn clamp(b: [f64; 4], size: [f64; 2]) -> [f64; 4] {
     [b[0].clamp(0.0, size[0]), b[1].clamp(0.0, size[1]), b[2].clamp(0.0, size[0]), b[3].clamp(0.0, size[1])]
 }
 
-/// Each color's ink on screen, as screen pixel boxes cut to the view.
 fn screen_boxes(core: &mut Canvas) -> HashMap<u32, [f64; 4]> {
     core.invalidate_tiles();
     let frame = core.frame(VIEW[0], VIEW[1], 16_667);
@@ -50,7 +49,6 @@ fn screen_boxes(core: &mut Canvas) -> HashMap<u32, [f64; 4]> {
     boxes.into_iter().map(|(c, b)| (c, clamp(b, VIEW))).collect()
 }
 
-/// Each color's ink on an export page, as boxes in export units cut to the page.
 fn page_boxes(page: &ExportPage) -> HashMap<u32, [f64; 4]> {
     let mut boxes = HashMap::new();
     for run in &page.strokes {
@@ -64,7 +62,6 @@ fn page_boxes(page: &ExportPage) -> HashMap<u32, [f64; 4]> {
 
 fn snapshot(core: &Canvas) -> ExportSnapshotHandle { core.export_snapshot(VIEW[0], VIEW[1]) }
 
-/// Compares the screen and the screen export in pixels and points; returns the colors compared.
 fn assert_placed_like_screen(core: &mut Canvas) -> Vec<u32> {
     let screen = screen_boxes(core);
     let handle = snapshot(core);

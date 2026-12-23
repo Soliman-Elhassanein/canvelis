@@ -22,7 +22,6 @@ class InputSample {
   final double scrollDy;
 }
 
-/// Only pens vary stroke width; fingers and mice draw at constant width.
 double? penPressure(InputDevice device, double pressure, double min, double max) =>
     device == InputDevice.pen && max > min ? pressure : null;
 
@@ -38,16 +37,12 @@ class InputQueue {
   }
 }
 
-/// Splits pan steps into whole device pixels and carries the rest to the next step, so ink
-/// keeps the subpixel position it was rasterized at and the GPU can reuse that work. The rest
-/// is dropped when the pixel ratio changes or when [camera] shows something else moved the view.
 class DevicePixelPan {
   double _restX = 0;
   double _restY = 0;
   double _ratio = 0;
   Object? _camera;
 
-  /// The part of a ([dx], [dy]) logical pixel step to apply now, in logical pixels.
   (double, double) take(double dx, double dy, double pixelRatio, {Object? camera}) {
     if (pixelRatio != _ratio || camera != _camera) {
       _restX = 0;
@@ -63,7 +58,6 @@ class DevicePixelPan {
     return (stepX / pixelRatio, stepY / pixelRatio);
   }
 
-  /// Records the camera as this pan left it.
   void moved(Object? camera) => _camera = camera;
 }
 
@@ -93,13 +87,10 @@ class CanvasInput {
     bool notifyFirstPen = true,
   }) : _notifiedFirstPen = !notifyFirstPen;
 
-  /// Called on every two-finger step with the finger distance before and after, in logical px.
   final void Function(double oldDistance, double newDistance)? onPinch;
 
-  /// Whether any finger is on the screen.
   bool get touching => _touches.isNotEmpty;
 
-  /// Touch stays suppressed this long after a pen lifts when Palm rejection is on.
   static const Duration defaultPenQuietTime = Duration(milliseconds: 250);
 
   final InputSink sink;
@@ -146,8 +137,6 @@ class CanvasInput {
         (sample.timeUs - lastUp) < penQuietTime.inMicroseconds;
   }
 
-  /// Whether a press on a floating embed may act. A touch is ignored there exactly when the canvas
-  /// would ignore it for palm rejection; a pen press counts as pen contact, as on the canvas.
   bool acceptsOffCanvas(InputSample sample) {
     if (sample.device == InputDevice.pen) {
       _penDetected = true;

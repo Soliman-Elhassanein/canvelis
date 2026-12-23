@@ -43,12 +43,9 @@ class InfinitePatternFrame {
 }
 
 class MinimapStroke {
-  /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
   final Float32List points;
   final int color;
   final bool isHighlighter;
-
-  /// Mean stroke width as a fraction of the minimap extent width.
   final double widthNorm;
   final int group;
 
@@ -80,8 +77,6 @@ class MinimapStroke {
           group == other.group;
 }
 
-/// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
-/// run; every highlighter stroke gets its own, so it can be blended as one layer.
 class StyleRun {
   final int color;
   final bool isHighlighter;
@@ -90,9 +85,6 @@ class StyleRun {
   final int outlineStart;
   final int outlineCount;
   final int outlinePointStart;
-
-  /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
-  /// mesh coordinates, to size its blend layer; empty for a pen.
   final Float32List bounds;
 
   const StyleRun({
@@ -161,11 +153,7 @@ class VisibleTile {
   final BigInt id;
   final Transform transform;
   final Mesh? changedMesh;
-
-  /// How to paint `changed_mesh`, in draw order; sent with it.
   final List<StyleRun>? changedStyles;
-
-  /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
   final Float32List bounds;
   final BigInt? contentGeneration;
   final BigInt? clonedFrom;

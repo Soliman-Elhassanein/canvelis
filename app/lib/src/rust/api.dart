@@ -31,23 +31,17 @@ bool deleteEmbed({required int id}) =>
 int? cloneEmbed({required int id}) =>
     RustLib.instance.api.crateApiCloneEmbed(id: id);
 
-/// True while a stroke, erase or select gesture runs; `add_images` then returns `Busy`. Dart asks
-/// first because a call to `add_images` consumes its items.
 bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 
-/// Selects the given pinned embeds, as after an add.
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
-/// Pinned → floating at its on-screen rectangle; one undo step.
 bool floatEmbed({required int id}) =>
     RustLib.instance.api.crateApiFloatEmbed(id: id);
 
-/// Floating → pinned at `shown` (left, top, width, height), the rectangle on screen; one undo step.
 bool pinEmbed({required int id, required List<double> shown}) =>
     RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown);
 
-/// A live drag with `commit: false` (no undo); one undo step on commit.
 bool moveFloatingEmbed({
   required int id,
   required List<double> rect,
@@ -58,15 +52,12 @@ bool moveFloatingEmbed({
   commit: commit,
 );
 
-/// No undo step. Dart applies the one-open rule on phones by minimizing the others first.
 bool setFloatingEmbedState({required int id, required FloatingState state}) =>
     RustLib.instance.api.crateApiSetFloatingEmbedState(id: id, state: state);
 
-/// False, with no undo step, when the embed cannot move further.
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
 
-/// Frames and selects a pinned embed, saving the previous view.
 bool goToEmbed({
   required int id,
   required double width,
@@ -101,7 +92,6 @@ Future<IntakeResult> intakeBytes({
   icc: icc,
 );
 
-/// Supply raw RGBA for JPEG and Flutter's encoded PNG bytes otherwise.
 Future<IntakeResult> finishDecoded({
   required List<int> rgba,
   required int width,
@@ -187,11 +177,9 @@ void acknowledgeRetainedTiles({required List<RetainedTileAck> acks}) =>
 
 void invalidateTiles() => RustLib.instance.api.crateApiInvalidateTiles();
 
-/// Committed meshes for these tiles are not built until they leave the set.
 void deferMeshes({required Uint64List tiles}) =>
     RustLib.instance.api.crateApiDeferMeshes(tiles: tiles);
 
-/// The visible tiles at the last frame's camera and viewport, with any meshes not yet sent.
 List<VisibleTile> visibleTiles() => RustLib.instance.api.crateApiVisibleTiles();
 
 void pointerDown({
@@ -375,12 +363,9 @@ FrameOut frame({
   frameIntervalUs: frameIntervalUs,
 );
 
-/// Encodes the committed ink, overlap order, view, canvas id, bookmarks, and pages/paper into file bytes.
-/// The session is locked only to take the published snapshot, so drawing can continue while it runs.
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
     RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
 
-/// Takes the canvas and view for an export under the session lock; later edits do not change it.
 ExportSnapshotHandle exportSnapshot({
   required double viewportW,
   required double viewportH,
@@ -389,8 +374,6 @@ ExportSnapshotHandle exportSnapshot({
   viewportH: viewportH,
 );
 
-/// What the Export sheet shows for a range and format: ink, deep ink and the image size.
-/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the session lock.
 Future<ExportSurvey> exportSurvey({
   required ExportSnapshotHandle snapshot,
   required ExportRange range,
@@ -407,7 +390,6 @@ Future<ExportSurvey> exportSurvey({
   pngCapPx: pngCapPx,
 );
 
-/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the session lock.
 Future<ExportGeometry> exportGeometry({
   required ExportSnapshotHandle snapshot,
   required ExportRange range,
@@ -422,8 +404,6 @@ Future<ExportGeometry> exportGeometry({
   unit: unit,
 );
 
-/// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
-/// A rejected file is reported and leaves the current canvas untouched.
 Future<Uint8List> openDocument({required List<int> bytes}) =>
     RustLib.instance.api.crateApiOpenDocument(bytes: bytes);
 
@@ -481,7 +461,6 @@ Future<RenameFileOut> canvasFileRename({
   newName: newName,
 );
 
-/// True when `signature` (a `.minisig` file's text) signs exactly `data` with the release key.
 bool updateVerifySignature({
   required List<int> data,
   required String signature,
@@ -490,8 +469,6 @@ bool updateVerifySignature({
   signature: signature,
 );
 
-/// Test builds only: verify with another key. Always false unless the core is built with the
-/// `update-test` feature, which release builds never enable.
 bool updateVerifySignatureWithKey({
   required String publicKey,
   required List<int> data,
@@ -502,7 +479,6 @@ bool updateVerifySignatureWithKey({
   signature: signature,
 );
 
-/// True when the file at `path` has exactly `size` bytes and SHA-256 `sha256`. Runs off the UI thread.
 Future<bool> updateVerifyFile({
   required String path,
   required BigInt size,
@@ -925,8 +901,6 @@ class DebugSessionStats {
           directReservedBytes == other.directReservedBytes;
 }
 
-/// Clean image without orientation tags. Composite partial frames at the offset
-/// on the given transparent canvas before applying the EXIF orientation once.
 class DecodeImage {
   final Uint8List bytes;
   final int width;
@@ -1017,8 +991,6 @@ class EmbedListItem {
   final FloatingState? state;
   final int assetId;
   final bool damaged;
-
-  /// Counted from the top of its group: open floating embeds, or the pinned ones of one scene.
   final int layerIndex;
   final int layerCount;
 
@@ -1068,8 +1040,6 @@ class FloatingEmbedOut {
   final int id;
   final int assetId;
   final String name;
-
-  /// Left, top, width and height in logical px, as the user chose it; Dart fits it to the area.
   final Float64List rect;
   final FloatingState state;
   final bool damaged;
@@ -1110,13 +1080,9 @@ enum FloatingState { open, minimized, closed }
 class FrameOut {
   final BigInt? presentationEpoch;
   final List<EmbedFrame> pinnedEmbeds;
-
-  /// Every floating embed in draw order, open or not.
   final List<FloatingEmbedOut> floatingEmbeds;
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
-
-  /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
   final StyleRun? activeStyle;
   final Transform? activeTransform;
   final ScreenPoint? activeTip;
@@ -1229,8 +1195,6 @@ class ImageAssetIn {
           bytes == other.bytes;
 }
 
-/// Exactly one of item, needs_icc and needs_decode is populated on success.
-/// Only a ready item contributes a hash and a byte cost to the add budget.
 class IntakeResult {
   final IntakeItem? item;
   final Uint8List? needsIcc;
@@ -1791,33 +1755,16 @@ class ScreenPoint {
 
 enum SelectMode { lasso, rectangle }
 
-/// What the Select tool shows this frame.
 class SelectionOut {
-  /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
   final Float32List outline;
-
-  /// The selection box (left, top, right, bottom) in screen pixels, padded to at least
-  /// `SELECTION_MIN_PX`, before the live drag; empty when nothing is selected. Handles sit on its
-  /// corners, its center (move) and `ROTATE_HANDLE_PX` above its top edge (rotate).
   final Float32List bounds;
-
-  /// The dragged strokes in pixels around `pivot`, sent on the first frame of a drag only.
   final Mesh? mesh;
   final List<StyleRun>? styles;
-
-  /// Sent instead of `mesh` when the dragged strokes are whole tiles whose last sent meshes
-  /// hold all of them: those tiles at their screen transforms. They leave `tiles` until the
-  /// drag ends and are sent again then.
   final List<VisibleTile>? lifted;
-
-  /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
-  /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
   final Float32List pivot;
   final double scale;
   final double angle;
   final Float32List moved;
-
-  /// True when a pinned embed is selected: Dart hides the rotate handle.
   final bool hasEmbed;
   final bool hasInk;
 
@@ -2098,7 +2045,6 @@ class VelloRaster {
           gpu == other.gpu;
 }
 
-/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
 class ZoomGaugeOut {
   final double currentLog10;
   final double? minLog10;

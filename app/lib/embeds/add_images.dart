@@ -27,8 +27,6 @@ class RejectedImage extends ImageInput {
   final core.SkipReason reason;
 }
 
-/// One add of images, from capture to commit or cancel. Files are read one at a time, with at most one inflate or decode running; nothing reaches
-/// the canvas before the commit, and Cancel before it adds nothing.
 class AddImages {
   AddImages({this.at, this.onMessage, this.onProgress, this.onAnnounce, this.onAdded});
 
@@ -36,11 +34,9 @@ class AddImages {
   static const maxProfileBytes = 8 << 20;
   static const maxStoredSide = 4096;
 
-  /// Where the group lands, in canvas-area px; null for the center.
   final (double, double)? at;
   final void Function(String message)? onMessage;
 
-  /// The progress text while it shows, then null.
   final void Function(String? progress)? onProgress;
   final void Function(String text)? onAnnounce;
   final void Function(List<int> ids)? onAdded;
@@ -53,7 +49,6 @@ class AddImages {
 
   bool get cancelled => _cancelled;
 
-  /// Stops the add before its commit; nothing is added.
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
@@ -69,8 +64,6 @@ class AddImages {
   Future<core.IntakeResult> intake(String path, core.AddBudget budget, Uint8List? icc) =>
       core.intakeFile(path: path, budgetLeft: budget, icc: icc);
 
-  /// Inflates a PNG `iCCP` profile, or returns an empty one once the output passes the 8 MB cap.
-  /// The input goes in small pieces so a decompression bomb never holds much more than the cap.
   Future<Uint8List> inflate(Uint8List data) async {
     final out = BytesBuilder();
     var over = false;
@@ -95,8 +88,6 @@ class AddImages {
     return over ? Uint8List(0) : out.takeBytes();
   }
 
-  /// Decode when the core cannot clean the file losslessly: place a partial frame at its offset, turn once by the
-  /// orientation, fit 4,096 px, and hand the pixels back to the core.
   Future<core.IntakeResult> decode(core.DecodeImage image, core.AddBudget budget) async {
     final (pixels, width, height) = await _render(image);
     return core.finishDecoded(rgba: pixels, width: width, height: height, jpeg: image.jpeg,
@@ -110,7 +101,6 @@ class AddImages {
     return core.addImages(ticket: _ticket!, items: items);
   }
 
-  /// Waits for the stroke that made the commit busy to end.
   Future<void> waitForLift() => Future<void>.delayed(const Duration(milliseconds: 100));
 
   void showMessage(String message) => onMessage?.call(message);
@@ -288,7 +278,6 @@ class AddImages {
     }
   }
 
-  /// Maps the stored w × h picture upright for Exif orientation 1–8.
   static Float64List _orientation(int orientation, int w, int h) {
     final (a, b, c, d, tx, ty) = switch (orientation) {
       2 => (-1.0, 0.0, 0.0, 1.0, w, 0),

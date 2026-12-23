@@ -257,29 +257,17 @@ pub enum _SelectMode {
     Lasso,
     Rectangle,
 }
-/// What the Select tool shows this frame.
 #[derive(Clone, Debug)]
 pub struct SelectionOut {
-    /// Lasso or rectangle outline while selecting, as screen x,y pairs; empty otherwise.
     pub outline: Vec<f32>,
-    /// The selection box (left, top, right, bottom) in screen pixels, padded to at least
-    /// `SELECTION_MIN_PX`, before the live drag; empty when nothing is selected. Handles sit on its
-    /// corners, its center (move) and `ROTATE_HANDLE_PX` above its top edge (rotate).
     pub bounds: Vec<f32>,
-    /// The dragged strokes in pixels around `pivot`, sent on the first frame of a drag only.
     pub mesh: Option<Mesh>,
     pub styles: Option<Vec<StyleRun>>,
-    /// Sent instead of `mesh` when the dragged strokes are whole tiles whose last sent meshes
-    /// hold all of them: those tiles at their screen transforms. They leave `tiles` until the
-    /// drag ends and are sent again then.
     pub lifted: Option<Vec<VisibleTile>>,
-    /// During a drag, the box and mesh are painted with translate(pivot + moved) · rotate(angle) ·
-    /// scale(scale) · translate(-pivot); `pivot` is empty when not dragging.
     pub pivot: Vec<f32>,
     pub scale: f32,
     pub angle: f32,
     pub moved: Vec<f32>,
-    /// True when a pinned embed is selected: Dart hides the rotate handle.
     pub has_embed: bool,
     pub has_ink: bool,
 }
@@ -288,11 +276,9 @@ pub struct SelectionOut {
 pub struct FrameOut {
     pub presentation_epoch: Option<u64>,
     pub pinned_embeds: Vec<EmbedFrame>,
-    /// Every floating embed in draw order, open or not.
     pub floating_embeds: Vec<FloatingEmbedOut>,
     pub tiles: Vec<VisibleTile>,
     pub active_mesh: Mesh,
-    /// How to paint `active_mesh`, covering all of it; present whenever it is drawn.
     pub active_style: Option<StyleRun>,
     pub active_transform: Option<Transform>,
     pub active_tip: Option<ScreenPoint>,
@@ -357,7 +343,6 @@ pub struct _MinimapUpdate {
     pub snapshot: Option<MinimapSnapshot>,
 }
 
-/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
 #[flutter_rust_bridge::frb(mirror(ZoomGaugeOut))]
 pub struct _ZoomGaugeOut {
     pub current_log10: f64,
@@ -413,12 +398,9 @@ pub fn delete_embed(id: u32) -> bool { session().delete_embed(id) }
 #[flutter_rust_bridge::frb(sync)]
 pub fn clone_embed(id: u32) -> Option<u32> { session().clone_embed(id) }
 
-/// True while a stroke, erase or select gesture runs; `add_images` then returns `Busy`. Dart asks
-/// first because a call to `add_images` consumes its items.
 #[flutter_rust_bridge::frb(sync)]
 pub fn gesture_active() -> bool { !session().idle() }
 
-/// Selects the given pinned embeds, as after an add.
 #[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 
@@ -433,7 +415,6 @@ pub struct FloatingEmbedOut {
     pub id: u32,
     pub asset_id: u32,
     pub name: String,
-    /// Left, top, width and height in logical px, as the user chose it; Dart fits it to the area.
     pub rect: Vec<f64>,
     pub state: FloatingState,
     pub damaged: bool,
@@ -448,40 +429,33 @@ pub struct _EmbedListItem {
     pub state: Option<FloatingState>,
     pub asset_id: u32,
     pub damaged: bool,
-    /// Counted from the top of its group: open floating embeds, or the pinned ones of one scene.
     pub layer_index: u32,
     pub layer_count: u32,
 }
 
-/// Pinned → floating at its on-screen rectangle; one undo step.
 #[flutter_rust_bridge::frb(sync)]
 pub fn float_embed(id: u32) -> bool { session().float_embed(id) }
 
-/// Floating → pinned at `shown` (left, top, width, height), the rectangle on screen; one undo step.
 #[flutter_rust_bridge::frb(sync)]
 pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
     let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
     session().pin_embed(id, shown)
 }
 
-/// A live drag with `commit: false` (no undo); one undo step on commit.
 #[flutter_rust_bridge::frb(sync)]
 pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
     session().move_floating_embed(id, rect, commit)
 }
 
-/// No undo step. Dart applies the one-open rule on phones by minimizing the others first.
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
     session().set_floating_embed_state(id, state)
 }
 
-/// False, with no undo step, when the embed cannot move further.
 #[flutter_rust_bridge::frb(sync)]
 pub fn reorder_embed(id: u32, step: LayerStep) -> bool { session().reorder_embed(id, step) }
 
-/// Frames and selects a pinned embed, saving the previous view.
 #[flutter_rust_bridge::frb(sync)]
 pub fn go_to_embed(id: u32, width: f64, height: f64, offset: Option<(f64, f64)>) -> bool {
     let (dx, dy) = offset.unwrap_or_default();
@@ -502,8 +476,6 @@ pub struct _AddBudget {
 #[flutter_rust_bridge::frb(mirror(SkipReason))]
 pub enum _SkipReason { NotImage, Damaged, TooLarge, Unreadable, OverTwenty, EmbedLimit, ByteLimit }
 
-/// Clean image without orientation tags. Composite partial frames at the offset
-/// on the given transparent canvas before applying the EXIF orientation once.
 #[flutter_rust_bridge::frb(mirror(DecodeImage))]
 pub struct _DecodeImage {
     pub bytes: Vec<u8>,
@@ -529,8 +501,6 @@ impl From<images::intake::Intake> for IntakeResult {
     }
 }
 
-/// Exactly one of item, needs_icc and needs_decode is populated on success.
-/// Only a ready item contributes a hash and a byte cost to the add budget.
 #[derive(Default)]
 pub struct IntakeResult {
     pub item: Option<IntakeItem>,
@@ -548,7 +518,6 @@ pub fn intake_bytes(bytes: Vec<u8>, budget_left: AddBudget, icc: Option<Vec<u8>>
     images::intake::parse(&bytes, icc.as_deref(), String::new(), Some(&budget_left)).map(IntakeResult::from)
 }
 
-/// Supply raw RGBA for JPEG and Flutter's encoded PNG bytes otherwise.
 pub fn finish_decoded(rgba: Vec<u8>, width: u32, height: u32, jpeg: bool, name: String, budget_left: AddBudget) -> Result<IntakeResult, SkipReason> {
     intake::finish(rgba, width, height, jpeg, name, &budget_left).map(IntakeResult::from)
 }
@@ -574,8 +543,6 @@ pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
 }
 
-/// The open canvas. The frame path has a lock of its own; no call holds both: a frame path call
-/// reads the session into a `FrameRead`, releases it, then locks the frame path.
 fn session() -> MutexGuard<'static, Session> {
     static SESSION: OnceLock<Mutex<Session>> = OnceLock::new();
     SESSION.get_or_init(|| Mutex::new(Session::default())).lock().unwrap()
@@ -586,9 +553,6 @@ fn frames() -> MutexGuard<'static, Frames> {
     FRAMES.get_or_init(|| Mutex::new(Frames::default())).lock().unwrap()
 }
 
-/// Runs a frame path call: `read` under the session lock, then `plan` under the frame path's.
-/// Frame path calls take turns from before their read, so each plans in the order it read and
-/// gets the scene events it took; edits never take this turn.
 fn on_frame_path<T>(read: impl FnOnce(&mut Session) -> FrameRead, plan: impl FnOnce(&mut Frames, FrameRead) -> T) -> T {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -651,12 +615,10 @@ pub fn acknowledge_retained_tiles(acks: Vec<RetainedTileAck>) {
 pub fn invalidate_tiles() {
     on_frame_path(FrameRead::of, |frames, read| frames.invalidate_tiles(&read));
 }
-/// Committed meshes for these tiles are not built until they leave the set.
 #[flutter_rust_bridge::frb(sync)]
 pub fn defer_meshes(tiles: Vec<u64>) {
     on_frame_path(FrameRead::of, |frames, read| frames.defer_meshes(&read, tiles));
 }
-/// The visible tiles at the last frame's camera and viewport, with any meshes not yet sent.
 #[flutter_rust_bridge::frb(sync)]
 pub fn visible_tiles() -> Vec<VisibleTile> {
     on_frame_path(FrameRead::of, |frames, read| frames.visible_tiles(&read))
@@ -877,8 +839,6 @@ pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
     on_frame_path(|session| FrameRead::for_frame(session, width, height), |frames, read| frames.frame(read, frame_interval_us))
 }
 
-/// Encodes the committed ink, overlap order, view, canvas id, bookmarks, and pages/paper into file bytes.
-/// The session is locked only to take the published snapshot, so drawing can continue while it runs.
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
     let (document, camera) = {
         let session = session();
@@ -889,13 +849,11 @@ pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
     canvas_format::serialize(&document, &camera, &canvas_id)
 }
 
-/// Takes the canvas and view for an export under the session lock; later edits do not change it.
 #[flutter_rust_bridge::frb(sync)]
 pub fn export_snapshot(viewport_w: f64, viewport_h: f64) -> ExportSnapshotHandle {
     export_snapshot_of(&session(), viewport_w, viewport_h)
 }
 
-/// The canvas for an export: the same snapshot a save takes, plus the view.
 pub(crate) fn export_snapshot_of(session: &Session, viewport_w: f64, viewport_h: f64) -> ExportSnapshotHandle {
     let viewport = [viewport_w, viewport_h].map(|v| if v.is_finite() && v > 0.0 { v } else { 0.0 });
     ExportSnapshotHandle::new(canvas_export::ExportSnapshot {
@@ -905,8 +863,6 @@ pub(crate) fn export_snapshot_of(session: &Session, viewport_w: f64, viewport_h:
     })
 }
 
-/// What the Export sheet shows for a range and format: ink, deep ink and the image size.
-/// `png_cap_px` is the most pixels an image may hold on this device. Runs without the session lock.
 pub fn export_survey(
     snapshot: &ExportSnapshotHandle,
     range: ExportRange,
@@ -918,7 +874,6 @@ pub fn export_survey(
     export::export_survey_of(snapshot, range, page_from, page_to, format, png_cap_px)
 }
 
-/// Pages, paper and ink of a range in export units, deep ink left out. Runs without the session lock.
 pub fn export_geometry(
     snapshot: &ExportSnapshotHandle,
     range: ExportRange,
@@ -929,8 +884,6 @@ pub fn export_geometry(
     export::export_geometry_of(snapshot, range, page_from, page_to, unit)
 }
 
-/// Decodes saved file bytes and makes them the current canvas, returning the canvas id.
-/// A rejected file is reported and leaves the current canvas untouched.
 pub fn open_document(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let ParsedDocument { canvas_id, camera, tiles, bookmarks, meta } = canvas_format::parse(&bytes)?;
     let document = canvas_format::snapshot_of(tiles, bookmarks, meta);
@@ -1148,20 +1101,16 @@ pub fn canvas_file_rename(handle: CanvasHandle, new_name: String) -> RenameFileO
     rename_out(canvas_file::rename(&handle, &new_name))
 }
 
-/// True when `signature` (a `.minisig` file's text) signs exactly `data` with the release key.
 #[flutter_rust_bridge::frb(sync)]
 pub fn update_verify_signature(data: Vec<u8>, signature: String) -> bool {
     crate::update::verify_signature(&data, &signature)
 }
 
-/// Test builds only: verify with another key. Always false unless the core is built with the
-/// `update-test` feature, which release builds never enable.
 #[flutter_rust_bridge::frb(sync)]
 pub fn update_verify_signature_with_key(public_key: String, data: Vec<u8>, signature: String) -> bool {
     cfg!(feature = "update-test") && crate::update::verify_signature_with_key(&public_key, &data, &signature)
 }
 
-/// True when the file at `path` has exactly `size` bytes and SHA-256 `sha256`. Runs off the UI thread.
 pub fn update_verify_file(path: String, size: u64, sha256: String) -> bool {
     crate::update::verify_file(&path, size, &sha256)
 }
@@ -4451,8 +4400,6 @@ mod pages_paper_tests {
         assert_eq!(reopened.list_embeds(), list);
     }
 
-    /// After every document command the published snapshot saves the same bytes as a document
-    /// built fresh, so no command forgets to publish.
     #[test]
     fn every_document_command_publishes_what_a_save_writes() {
         let same = |core: &Canvas, what: &str| {
@@ -5130,7 +5077,6 @@ mod snapshot_tests {
 
     const ID: [u8; 16] = [3; 16];
 
-    /// Indexes of the tiles in `new` that are not the same shared tile as in `old`.
     fn unshared(old: &Scene, new: &Scene) -> Vec<usize> {
         (0..new.tiles().len())
             .filter(|&i| old.tiles().get(i).is_none_or(|tile| !Arc::ptr_eq(tile, &new.tiles()[i])))

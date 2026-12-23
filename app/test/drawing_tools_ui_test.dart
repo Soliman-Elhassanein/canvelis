@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
-/// Color and brush of every committed run, in draw order.
 List<(int, bool)> committedRuns(Size size) {
   core.invalidateTiles();
   final frame = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16_667));

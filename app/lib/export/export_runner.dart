@@ -41,24 +41,20 @@ class ExportFailed extends ExportResult {
   final ExportFailReason reason;
 }
 
-/// The save picker was closed without a place; nothing was written and nothing is said.
 class ExportPickerCancelled extends ExportResult {
   const ExportPickerCancelled();
 }
 
-/// Cancel was pressed while the file was being made; nothing was written.
 class ExportCancelled extends ExportResult {
   const ExportCancelled();
 }
 
-/// Asks where to save [suggestedName]; null when the user cancels.
 typedef PickSaveLocation = Future<String?> Function(
   String suggestedName,
   ExportFormat format, {
   String? initialDirectory,
 });
 
-/// Returns [path] only when it is non-empty and exists on disk as a directory.
 String? existingDirectory(String? path) =>
     path != null && path.isNotEmpty && Directory(path).existsSync() ? path : null;
 
@@ -83,8 +79,6 @@ Future<String?> pickSaveLocation(
   return location?.path;
 }
 
-/// One export's content, taken when Export is pressed so later edits stay out of it and
-/// Try again writes the same file. [bytes] is null when making the file failed.
 class ExportJob {
   ExportJob(this.format, this.suggestedName, Future<Uint8List> bytes, {this.openCanvasPath})
     : bytes = bytes.then<Uint8List?>((value) => value, onError: (Object error, StackTrace stack) {
@@ -96,12 +90,9 @@ class ExportJob {
   final String suggestedName;
   final Future<Uint8List?> bytes;
 
-  /// The canvas file being exported, which no export may write over.
   final String? openCanvasPath;
 }
 
-/// The screen as an image at twice its size: the last frame's paper and ink, selected ink
-/// included, without the selection box and handles. Recorded at once; encoding finishes later.
 Future<Uint8List> screenPng(
   FramePresenter presenter,
   core.FrameOut frame,
@@ -186,12 +177,8 @@ Future<Uint8List> _encodeScreen(ui.Size viewport, void Function(ui.Canvas) paint
 (int, int) screenPngSize(ui.Size viewport) =>
     ((viewport.width * 2).ceil(), (viewport.height * 2).ceil());
 
-/// The most pixels an exported image may hold on this device: 64 megapixels on Android, which
-/// cannot hold a full 16,384 px square image in memory, and that square elsewhere.
 int get pngPixelCap => Platform.isAndroid ? 8192 * 8192 : 16384 * 16384;
 
-/// The canvas as it was when the Export sheet opened. It answers the sheet's questions for each
-/// choice and makes the file for the one picked.
 class CanvasExport {
   CanvasExport({
     required this.snapshot,
@@ -205,7 +192,6 @@ class CanvasExport {
   final bool pages;
   final HighlighterOverlap overlap;
 
-  /// The screen image of an infinite canvas, painted from the frame on screen.
   final Future<Uint8List> Function()? screenPng;
   final int pixelCap;
 
@@ -288,7 +274,6 @@ class CanvasExport {
   };
 }
 
-/// Background images ready for a PDF: gray and RGB JPEGs as they are, the rest decoded to pixels.
 Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
   final out = <int, PdfImage>{};
   for (final image in images) {
@@ -311,8 +296,6 @@ Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
   return out;
 }
 
-/// [geometry] painted offscreen as one PNG of [size] pixels: every page where it sits on one
-/// image, on white, with no controls.
 Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, HighlighterOverlap overlap) async {
   final (width, height) = size;
   if (width <= 0 || height <= 0 || geometry.stackWidth <= 0) throw StateError('Nothing to paint');
@@ -361,8 +344,6 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
   }
 }
 
-/// Paints one export page as the screen paints a canvas, with a plain white desk, no page
-/// shadows and no controls. Units are the page's; paper is drawn in screen pixels.
 void paintExportPage(
   ui.Canvas canvas,
   geo.ExportPage page,
@@ -477,19 +458,13 @@ void paintExportPage(
   ink((run) => run.sheet == null, darkPaper: dark(null));
 }
 
-/// The open canvas as a separate Canvelis file with its own canvas ID.
 Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());
 
-/// The file name shown in messages: the last part of the path the user picked, or
-/// [fallback] when the platform returns an opaque document URI.
 String exportFileName(String path, {String? fallback}) {
   if (isContentUri(path)) return fallback ?? 'Canvas';
   return path.split(RegExp(r'[/\\]')).last;
 }
 
-/// Writes [job] to [path] once its content is ready. When [cancel] completes before the final
-/// commit, nothing is left behind; once the write has committed it finishes and its real result
-/// is returned.
 Future<ExportResult> writeExport(ExportJob job, String path, {Future<void>? cancel}) async {
   final fileName = exportFileName(path, fallback: job.suggestedName);
   var cancelled = false;

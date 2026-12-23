@@ -47,7 +47,6 @@ Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSetting
   await tester.pump();
 }
 
-/// Adds the 64 × 48 fixture pinned at the center, zoomed so it shows at [zoom] times that.
 Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
   final png = await tester.runAsync(() => File('test/fixtures/embeds/clean/opaque.png').readAsBytes());
   final ticket = core.beginAddImages(at: at == null ? null : (at.dx, at.dy));
@@ -75,7 +74,6 @@ Rect gripRect(WidgetTester tester, int id) => tester.getRect(find.byKey(ValueKey
 List<int> floatingOrder() =>
     [for (final e in core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).floatingEmbeds) e.id];
 
-/// How many strokes a rectangle selection of [area] takes.
 Future<int> strokesIn(WidgetTester tester, Rect area) async {
   core.setTool(tool: core.Tool.select);
   core.setSelectMode(mode: core.SelectMode.rectangle);
@@ -536,7 +534,6 @@ void main() {
               find.byKey(const ValueKey('floating-resize'))]) {
             expect(tester.getSize(button.first).shortestSide, greaterThanOrEqualTo(48), reason: where);
           }
-          // The Layer menu is a menu: nothing of the app is drawn over it.
           final painted = find.byWidgetPredicate((w) => w is DepthGauge || w is CanvasMinimapOverlay ||
               w is FloatingPalette || w is CanvasDock || w is LayerMenu).evaluate().map((e) => e.widget.runtimeType);
           expect(painted.last, LayerMenu, reason: '$where: $painted');

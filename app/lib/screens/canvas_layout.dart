@@ -10,9 +10,6 @@ import 'depth_gauge.dart';
 import 'inspector.dart';
 import 'minimap.dart';
 
-/// Where the canvas screen's chrome goes for one frame: the safe edges, the dock, the zoom gauge,
-/// the minimap, the floating palette, the floating image area and the selection bar. Geometry only,
-/// from the viewport, the system padding and the user's placement choices.
 class CanvasChromeLayout {
   CanvasChromeLayout({
     required this.viewport,
@@ -29,7 +26,6 @@ class CanvasChromeLayout {
        rightSafe = padding.right + 8,
        bottomSafe = padding.bottom + 8;
 
-  /// How far a side dock reaches into the canvas from its edge.
   static const dockReach = 64.0;
 
   final Size viewport;
@@ -39,7 +35,6 @@ class CanvasChromeLayout {
   final bool minimapVisible;
   final MinimapPosition minimapPosition;
 
-  /// Some floating image is minimized to the button in the corner.
   final bool hasMinimized;
   final bool inspectorOpen;
 
@@ -52,14 +47,12 @@ class CanvasChromeLayout {
 
   double _reach(ToolPosition side) => toolPosition == side ? dockReach : 0;
 
-  /// The edges of the canvas left clear of the system padding and the dock.
   late final double clearLeft = leftSafe + _reach(ToolPosition.left);
   late final double clearRight = rightSafe + _reach(ToolPosition.right);
   late final double topDockTop = topSafe + CanvasTopBar.actionSize + (toolPosition == ToolPosition.top ? 8 : 14);
   late final double clearTop = topDockTop + _reach(ToolPosition.top);
   late final double clearBottom = bottomSafe + _reach(ToolPosition.bottom);
 
-  /// Where the view lock pill and, with the dock on top, the toast start.
   late final double zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
   late final Alignment minimapCorner = switch (minimapPosition) {
@@ -86,7 +79,6 @@ class CanvasChromeLayout {
   late final double gaugeInset = gaugeOnLeft ? leftSafe : rightSafe;
   late final bool gaugeVisible = gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width;
 
-  /// How far the gauge and its zoom labels, which reach in from it, cover the canvas from its edge.
   late final double gaugeReach = gaugeVisible ? gaugeInset + DepthGauge.width + 6 + 48 : 0.0;
 
   late final EdgeInsets paletteInsets = EdgeInsets.fromLTRB(leftSafe, topSafe, rightSafe, bottomSafe);
@@ -101,17 +93,12 @@ class CanvasChromeLayout {
 
   late final _areas = _floatingAreas();
 
-  /// Where floating images may lie: clear of the dock, the gauge, the inspector and the minimized
-  /// images button.
   Rect get floatingArea => _areas.floating;
 
-  /// [floatingArea] as it is with the inspector closed.
   Rect get areaWithoutInspector => _areas.withoutInspector;
 
-  /// The bottom of the minimized images button.
   double get minimizedBottom => _areas.minimizedBottom;
 
-  /// The minimized images button fits.
   bool get showMinimized => _areas.showMinimized;
 
   ({Rect floating, Rect withoutInspector, double minimizedBottom, bool showMinimized}) _floatingAreas() {
@@ -141,9 +128,6 @@ class CanvasChromeLayout {
         showMinimized: showMinimized);
   }
 
-  /// Where the selection's action bar goes: above the selection [box], else below it, kept clear of
-  /// the dock. With an [image] selected it also keeps clear of the zoom gauge and the minimized
-  /// images button, in two rows when one does not fit. [oneImage] means one image alone is selected.
   ({Offset at, bool twoRows}) selectionBar(Rect box, {required bool image, required bool oneImage}) {
     var minX = clearLeft + 8;
     var right = viewport.width - clearRight - 8;
@@ -155,7 +139,6 @@ class CanvasChromeLayout {
     }
     final bar = SelectionActionBar.sizeFor(image: oneImage, twoRows: twoRows);
     var maxX = right - bar.width;
-    // Too narrow to keep clear of a side dock: stay on screen.
     if (maxX < minX) (minX, maxX) = (leftSafe + 8, viewport.width - rightSafe - 8 - bar.width);
     final minY = clearTop;
     final bottom = image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
@@ -168,8 +151,6 @@ class CanvasChromeLayout {
     );
   }
 
-  /// The slot of the pull-to-add-page indicator: centered under the last page at
-  /// [lastPageCenterX], or mid-canvas when that is unknown, and kept clear of the dock.
   ({double left, double width}) pullSlot(double? lastPageCenterX) {
     final safeLeft = minimapInsets.left;
     final safeRight = viewport.width - minimapInsets.right;

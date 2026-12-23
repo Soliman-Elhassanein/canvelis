@@ -11,9 +11,6 @@ import 'canvas_controls.dart';
 
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
 
-/// The controls the dock opens: the style of the drawing tool in use, the Select and Eraser modes,
-/// More options, and restyling the selected ink. One shows at a time; listeners rebuild the screen
-/// when that changes.
 class ToolControls extends ChangeNotifier {
   ToolControls({
     required this.controller,
@@ -32,14 +29,11 @@ class ToolControls extends ChangeNotifier {
   final Tool Function() tool;
   final bool Function() handSelected;
 
-  /// Ink is among the selection, so the drawing tools restyle it instead of switching.
   final bool Function() inkSelected;
 
-  /// Switches to [Tool], or the hand for null.
   final void Function(Tool? tool) activate;
   final VoidCallback brushChanged;
 
-  /// Smoothing or prediction changed; [prediction] tells which.
   final void Function({required bool prediction}) feelChanged;
   final void Function(HighlighterOverlap overlap) overlapChanged;
 
@@ -49,17 +43,14 @@ class ToolControls extends ChangeNotifier {
   bool moreOpen = false;
   bool addingColor = false;
 
-  /// The drawing tool whose controls restyle the selected ink, and the style they show.
   Tool? restyleTool;
   (int?, double) restyleStyle = (null, 0);
 
-  /// Where the More options button and the dock were when More options opened.
   Rect? moreButton;
   Rect? dock;
 
   bool get anyOpen => styleOpen || selectModeOpen || eraserModeOpen || moreOpen || restyleTool != null;
 
-  /// Closes every control without telling listeners, for a caller already rebuilding.
   void clear() {
     styleOpen = selectModeOpen = eraserModeOpen = moreOpen = addingColor = false;
     moreButton = null;
@@ -73,7 +64,6 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A tap on the drawing tool already in use opens or closes its color and size controls.
   void select(Tool tool) {
     final brush = tool == Tool.draw || tool == Tool.highlight;
     if (brush && inkSelected()) {
@@ -98,7 +88,6 @@ class ToolControls extends ChangeNotifier {
     activate(tool);
   }
 
-  /// A press and hold on a drawing tool opens its controls.
   void hold(Tool tool) {
     if (tool != Tool.draw && tool != Tool.highlight) return;
     if (inkSelected()) {
@@ -119,7 +108,6 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Opens or closes More options; [measure] says where its button and the dock are.
   void toggleMore(({Rect? button, Rect? dock}) Function() measure) {
     final open = !moreOpen;
     final at = open ? measure() : (button: null, dock: null);
@@ -131,7 +119,6 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Follows the More options button and the dock when they moved.
   void remeasure(({Rect? button, Rect? dock}) at) {
     if (!moreOpen || (at.button == moreButton && at.dock == dock)) return;
     moreButton = at.button;
@@ -203,7 +190,6 @@ class ToolControls extends ChangeNotifier {
   void addSize() => _presetsChanged(prefs.addSize());
 }
 
-/// The open Select mode, Eraser mode or drawing style controls of [controls].
 class ToolControlsPopover extends StatelessWidget {
   const ToolControlsPopover({super.key, required this.controls, required this.tool});
 

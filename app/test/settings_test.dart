@@ -126,7 +126,6 @@ void main() {
     final base = await store.load();
     await store.save(base);
 
-    // Fire 5 saves at once without awaiting between them.
     final updates = [
       base.copyWith(palmRejection: false),
       base.copyWith(palmRejection: false, fingerToPan: false),
@@ -145,7 +144,6 @@ void main() {
     expect(reloaded.defaultToolPosition, ToolPosition.right);
     expect(reloaded.penPopupShown, isTrue);
 
-    // A failed save throws to its caller without breaking subsequent saves.
     await Process.run('chmod', ['444', store.path!]);
     await expectLater(
       store.save(reloaded.copyWith(palmRejection: true)),
@@ -171,7 +169,6 @@ void main() {
     expect(backup1.readAsStringSync(), firstCorrupt);
     expect((await SettingsStore(directory: root.path).load()).palmRejection, isFalse);
 
-    // A second corrupt file (non-Map JSON) skips the existing .corrupt backup and uses .corrupt.2.
     const secondCorrupt = '[1, 2, 3]';
     File(store.path!).writeAsStringSync(secondCorrupt, flush: true);
     final store2 = SettingsStore(directory: root.path);

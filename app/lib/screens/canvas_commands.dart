@@ -4,7 +4,6 @@ import '../canvas_folder.dart';
 import '../src/rust/api.dart' show BookmarkOut, PaperPattern;
 import 'command_bar.dart';
 
-/// What the canvas commands in the command bar do.
 class CanvasCommandActions {
   const CanvasCommandActions({
     required this.jumpBookmark,
@@ -41,8 +40,6 @@ class CanvasCommandActions {
   final VoidCallback settings;
 }
 
-/// The command bar's items on a canvas: its [bookmarks], paper styles, the image commands
-/// [images], and view commands. Page commands show only on a canvas of [pages].
 List<CommandItem> canvasCommands({
   required List<BookmarkOut> bookmarks,
   required bool pages,
@@ -82,8 +79,6 @@ List<CommandItem> canvasCommands({
     run: on.settings),
 ];
 
-/// Finds the canvases under [folder] whose names match the query; picking one runs [open] with its
-/// path.
 Future<List<CommandItem>> Function(String query) canvasSearch(String folder, void Function(String path) open) =>
     (query) async {
       final matches = await CanvasFolder.search(folder, folder, query, searchAll: true);

@@ -35,7 +35,6 @@ class InkLayer {
     if (supported && enabled) await channel.invokeMethod<void>('setPrediction', value);
   }
 
-  /// Android starts live ink only below this logical y, so pen presses on the toolbar draw nothing.
   Future<void> setCanvasTop(double top) async {
     if (supported && defaultTargetPlatform == TargetPlatform.android) {
       await channel.invokeMethod<void>('setCanvasTop', top);
@@ -52,14 +51,12 @@ class InkLayer {
   double? _canvasTop;
   Rect? _paletteBounds;
 
-  /// Sends the canvas top when it moved since the last time.
   void followCanvasTop(double top) {
     if (top == _canvasTop) return;
     _canvasTop = top;
     unawaited(setCanvasTop(top));
   }
 
-  /// Sends the floating palette's bounds, in which the pen draws nothing, when they changed.
   void followPalette(Rect? bounds) {
     if (bounds == _paletteBounds) return;
     _paletteBounds = bounds;

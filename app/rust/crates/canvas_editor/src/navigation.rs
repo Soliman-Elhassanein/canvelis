@@ -1,6 +1,3 @@
-//! Navigation: pan and zoom, home and fit, view history, the minimap, bookmarks and the zoom
-//! readout.
-
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, LEVEL_SCALE, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{DocumentBookmark, Space};
 use canvas_model::paper::SpaceKind;
@@ -74,7 +71,6 @@ pub struct MinimapInkCache {
     pub has_ink: bool,
 }
 
-/// Read-only zoom state for the depth gauge. Bounds are `None` when Infinite zoom is on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZoomGaugeOut {
     pub current_log10: f64,
@@ -109,8 +105,6 @@ fn validate_bookmark_name(name: &str, existing: &[DocumentBookmark], skip: Optio
 }
 
 impl Session {
-    /// The screen size, from every frame. A Pages canvas waiting for its first view is fitted once
-    /// the size is known.
     pub fn set_viewport(&mut self, width: f64, height: f64) {
         if width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0 {
             let next = [width, height];
@@ -143,7 +137,6 @@ impl Session {
         self.bump_camera_nav();
     }
 
-    /// Ignored during a select gesture, whose points are in screen pixels of the view it started in.
     pub fn pan(&mut self, dx: f64, dy: f64) {
         if self.interaction.selecting.is_none() {
             self.view.needs_initial_fit = false;

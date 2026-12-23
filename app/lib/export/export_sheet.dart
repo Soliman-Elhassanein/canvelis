@@ -12,11 +12,6 @@ import 'export_choice.dart';
 import 'export_runner.dart';
 import 'save_target.dart';
 
-/// Opens the Export sheet: full screen under 600 px wide, a dialog otherwise. Once an export
-/// ends, the sheet closes and the result shows via [onToast] or a snack bar fallback.
-///
-/// [start] takes the canvas content for a choice when Export is pressed. [summary] says, for each
-/// choice, whether there is anything to export, how much ink is too deep and the image size.
 Future<void> showExportSheet({
   required BuildContext context,
   required double viewportWidth,
@@ -79,12 +74,8 @@ Future<void> showExportSheet({
   }
 }
 
-/// How the sheet ended: the result, and the job a Try again writes once more.
 typedef ExportEnded = (ExportResult, ExportJob);
 
-/// Says how an export ended. Saved names the file; a failure gives the plain reason and
-/// Try again, which asks for a place again and writes the same content; a closed picker says
-/// nothing.
 void showExportResult(
   ScaffoldMessengerState? messenger,
   ExportEnded ended,
@@ -356,7 +347,6 @@ class _ExportSheetState extends State<ExportSheet> {
     return '$name · ${_size(summary.pngSize)}';
   }
 
-  /// PDF or SVG would leave out ink too deep for other apps; the Canvelis file keeps it.
   bool get _vectorLosesInk =>
       !_empty && (_summary?.deepInk ?? 0) > 0 && (_choice.format == ExportFormat.pdf || _choice.format == ExportFormat.svg);
 

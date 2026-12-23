@@ -14,7 +14,6 @@ import '../updates/update_service.dart';
 import '../updates/update_source.dart' show isTestUpdateSource;
 import 'first_run.dart';
 
-/// Opens Settings as a full-screen dialog on phones (< 600 px) and a centered dialog on wider screens.
 Future<void> showSettingsSheet({
   required BuildContext context,
   required DeviceSettings initialSettings,
@@ -55,7 +54,6 @@ Future<void> showSettingsSheet({
   );
 }
 
-/// The pages of Settings, in the order they are listed.
 enum SettingsSection {
   general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
   drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
@@ -68,7 +66,6 @@ enum SettingsSection {
   final IconData icon;
 }
 
-/// Interactive body of the Settings dialog/sheet.
 class SettingsSheetContent extends StatefulWidget {
   const SettingsSheetContent({
     super.key,
@@ -474,7 +471,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     ];
   }
 
-  /// Every shortcut the app binds, from the same list the Desk and canvas use.
   List<StoredKey> _storedKeys(KeyboardShortcut shortcut) =>
     _settings.shortcutOverrides[shortcut.id]
       ?? [for (final key in shortcut.keys) StoredKey.fromActivator(key)];
@@ -489,7 +485,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   static bool _sameStored(StoredKey a, StoredKey b) =>
     a.keyId == b.keyId && a.control == b.control && a.meta == b.meta && a.alt == b.alt && a.shift == b.shift;
 
-  /// Starts recording for [slot] (null to add a second key), or stops when the same one is tapped.
   void _startListening(String id, int? slot) {
     if (_listeningId == id && _listeningSlot == slot) return _stopListening();
     _listeningId = id;
@@ -552,8 +547,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     return KeyEventResult.handled;
   }
 
-  /// Stores the recorded key in its slot. With a conflict on record, the other action trades the
-  /// pressed key for this action's old one.
   void _applyPending() {
     final shortcut = _shortcutById(_listeningId!);
     final pressed = _pendingKey;
@@ -767,7 +760,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     ],
   ];
 
-  /// Wide screens: the sections as a list on the left; the chosen one is highlighted.
   Widget _sectionRail(BrandTokens t) => ListView(
     padding: const EdgeInsets.all(8),
     children: [
@@ -795,7 +787,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     ],
   );
 
-  /// Phones: the sections as a list with what each holds; tapping one opens its page.
   Widget _sectionList(BrandTokens t) => ListView(
     padding: const EdgeInsets.symmetric(vertical: 6),
     children: [
@@ -955,7 +946,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 }
 
-/// Four-way toolbar placement picker shared by Settings and per-canvas options.
 class ToolPositionSelector extends StatelessWidget {
   const ToolPositionSelector({
     super.key,
@@ -984,7 +974,6 @@ class ToolPositionSelector extends StatelessWidget {
   );
 }
 
-/// A row of mutually exclusive choices, each at least 48 px tall.
 class OptionRow<T> extends StatelessWidget {
   const OptionRow({
     super.key,

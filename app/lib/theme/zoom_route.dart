@@ -1,17 +1,12 @@
 import 'package:flutter/widgets.dart';
 
-/// Switches between screens by zooming: a screen that [zooms] grows out of [origin] when it
-/// appears and shrinks back into it when it goes; other screens cross-fade underneath. When the
-/// system asks for less motion, every switch is a short cross-fade.
 class ZoomSwitcher extends StatelessWidget {
   const ZoomSwitcher({super.key, required this.child, required this.zooms, this.origin});
 
   final Widget child;
 
-  /// Which screens zoom (the canvas); the rest fade.
   final bool Function(Widget screen) zooms;
 
-  /// Where the zooming screen comes from, in global coordinates; the middle of the window if null.
   final Rect? origin;
 
   static const duration = Duration(milliseconds: 220);
@@ -61,8 +56,6 @@ class ZoomSwitcher extends StatelessWidget {
   }
 }
 
-/// A screen takes input only once it has fully arrived, and its tickers stop as soon as it starts
-/// to leave, so a leaving canvas never drives the core under the screen that replaced it.
 class _InputAfterSwitch extends StatelessWidget {
   const _InputAfterSwitch({required this.animation, required this.child});
 

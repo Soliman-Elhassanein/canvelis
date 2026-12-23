@@ -18,7 +18,6 @@ pub enum EmbedChange {
     Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
 }
 
-/// One undo step.
 pub enum UndoAction {
     Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
@@ -162,7 +161,6 @@ impl Session {
         }
     }
 
-    /// Reverts the last edit. Ignored while a gesture is in progress.
     pub fn undo(&mut self) {
         if !self.embeds_idle() {
             return;
@@ -176,7 +174,6 @@ impl Session {
         }
     }
 
-    /// Reapplies the last undone edit. Ignored while a gesture is in progress.
     pub fn redo(&mut self) {
         if !self.embeds_idle() {
             return;

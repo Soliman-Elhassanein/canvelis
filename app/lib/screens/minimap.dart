@@ -10,7 +10,6 @@ import '../src/rust/api.dart' show MinimapPageRect, MinimapPin, MinimapSnapshot,
 import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
 
-/// Corner minimap card and expandable Canvas map.
 class CanvasMinimapOverlay extends StatefulWidget {
   const CanvasMinimapOverlay({
     super.key,
@@ -798,8 +797,6 @@ _InkTransform? _inkTransform(MinimapSnapshot from, MinimapSnapshot to) {
   return (scale: scale, dx: dx, dy: dy);
 }
 
-/// The last minimap snapshot, taken again only when its key, the view and the minimap's shape,
-/// changed.
 class MinimapSnapshots {
   MinimapSnapshot? _baseSnapshot;
   MinimapSnapshot? _snapshot;

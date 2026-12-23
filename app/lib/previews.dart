@@ -30,7 +30,6 @@ class PreviewResult {
 
   final PreviewStatus status;
 
-  /// Width over height of the preview image: the page's shape, or the saved view's on Infinite.
   final double aspect;
   final Uint8List? pngBytes;
   final SpaceKind spaceKind;
@@ -42,13 +41,10 @@ class PreviewCache {
   PreviewCache({String? cacheDirectory})
     : _cacheDirectory = cacheDirectory ?? _defaultCacheDirectory();
 
-  /// The long side of a rendered preview, enough for a 180 px sheet at 2× density.
   static const int longSidePx = 360;
 
-  /// The saved view the core projects Infinite canvases into (its REF_WIDTH × REF_HEIGHT).
   static const double infiniteAspect = 96 / 124;
 
-  /// Pixel size of a preview with this width-over-height [aspect].
   static (int, int) sizeFor(double aspect) => aspect >= 1
       ? (longSidePx, (longSidePx / aspect).round().clamp(1, longSidePx))
       : ((longSidePx * aspect).round().clamp(1, longSidePx), longSidePx);

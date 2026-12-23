@@ -1,18 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-/// One action, its stable [id], and the keys that do it. The Desk and the canvas bind these same
-/// activators, and Settings lists them, so the Keyboard page shows exactly what the app handles.
 class KeyboardShortcut {
   const KeyboardShortcut(this.id, this.label, this.keys);
 
-  /// Identifies the shortcut in saved settings, so a user's own keys can replace [keys].
   final String id;
   final String label;
   final List<SingleActivator> keys;
 }
 
-/// One key combination as saved in settings: the key's platform id and the modifiers held with it.
 class StoredKey {
   const StoredKey({required this.keyId, this.control = false, this.meta = false, this.alt = false, this.shift = false});
 
@@ -131,8 +127,6 @@ abstract final class AppShortcuts {
     SingleActivator(LogicalKeyboardKey.bracketLeft, control: true, shift: true),
   ]);
 
-  /// How far one press moves the selection: the key slots' directions, in the order left, right,
-  /// up then down, before Shift's ×10.
   static Offset stepFor(int slot) => switch (slot % 4) {
     0 => const Offset(-1, 0),
     1 => const Offset(1, 0),
@@ -140,7 +134,6 @@ abstract final class AppShortcuts {
     _ => const Offset(0, 1),
   };
 
-  /// The user's own keys for [shortcut] from [overrides], or [shortcut]'s defaults when it has none.
   static KeyboardShortcut effective(KeyboardShortcut shortcut, Map<String, List<StoredKey>> overrides) {
     final stored = overrides[shortcut.id];
     if (stored == null || stored.isEmpty) return shortcut;
@@ -149,13 +142,11 @@ abstract final class AppShortcuts {
     return KeyboardShortcut(shortcut.id, shortcut.label, List.unmodifiable(keys));
   }
 
-  /// Every shortcut, with [overrides] applied, grouped by where the keys work.
   static List<(String, List<KeyboardShortcut>)> groupsFor(Map<String, List<StoredKey>> overrides) => [
     for (final (group, shortcuts) in groups)
       (group, [for (final shortcut in shortcuts) effective(shortcut, overrides)]),
   ];
 
-  /// What Settings lists, grouped by where the keys work.
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
@@ -165,8 +156,6 @@ abstract final class AppShortcuts {
 
   static final _arrows = {_left, _right, _up, _down};
 
-  /// The key combinations to show, each as a list of key names. On Apple platforms ⌘ replaces Ctrl
-  /// where both are bound; the four arrows collapse into one "Arrow keys".
   static List<List<String>> display(KeyboardShortcut shortcut, {required bool apple}) {
     final shown = shortcut.keys.where((key) {
       final twin = shortcut.keys.any((other) => other.trigger == key.trigger && (other.meta != key.meta));
@@ -195,7 +184,6 @@ abstract final class AppShortcuts {
     _ => key.keyLabel,
   };
 
-  /// The cap names for one key combination: its modifiers, then its key, e.g. Ctrl + Z.
   static List<String> capNames(SingleActivator key) => [
     if (key.control) 'Ctrl',
     if (key.meta) '⌘',

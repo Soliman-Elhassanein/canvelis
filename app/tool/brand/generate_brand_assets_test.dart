@@ -1,5 +1,3 @@
-// Writes brand/*.svg and every platform icon from EndlessSheetPainter.
-// Run from app/: flutter test tool/brand/generate_brand_assets_test.dart
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,24 +7,17 @@ import 'package:canvelis/theme/endless_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// How the logo sits in the square image.
 enum _Fit {
-  /// Rounded tile filling the image, transparent corners (desktop, legacy Android, web).
   rounded,
 
-  /// Square tile filling the image; the platform applies its own mask (iOS, web maskable center).
   fullBleed,
 
-  /// Rounded tile at 80% with transparent padding (macOS).
   padded,
 
-  /// Adaptive foreground: the tile at 72/108 of the image over a transparent margin.
   adaptiveForeground,
 
-  /// Adaptive monochrome: white sheets and dot only, at 72/108.
   adaptiveMonochrome,
 
-  /// Web maskable: ink everywhere, the tile at 80% so circle masks keep it whole.
   maskable,
 }
 
@@ -67,7 +58,6 @@ Future<Uint8List> _png(int px, _Fit fit) async {
   return bytes!.buffer.asUint8List();
 }
 
-/// An ICO container holding one PNG per size (Windows Vista and later read PNG entries).
 Uint8List _ico(List<(int, Uint8List)> entries) {
   final header = BytesBuilder()
     ..add(_u16(0))

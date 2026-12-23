@@ -13,8 +13,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// Exports PNG, PDF and a Canvelis file from a real window. The files stay in
-/// CANVELIS_EXPORT_OUT when it is set, so they can be opened by hand afterwards.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());

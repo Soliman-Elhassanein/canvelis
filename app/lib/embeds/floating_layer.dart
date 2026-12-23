@@ -9,22 +9,15 @@ import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/vello_compose.dart';
 
-/// The grip's tab sits this far above the picture, joined to its top edge.
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
 const _barHeight = 48.0;
 const _barGap = 6.0;
 
-/// Taps and the press-outside test of the shown actions share this group, so a press inside the
-/// picture, its actions or the Layer menu keeps them.
 const floatingActionsGroup = #floatingActions;
 
 enum FloatingBarPlace { above, below, over }
 
-/// What a floating embed shows in [area]: the chosen rectangle, shrunk around its center only as
-/// much as the size cap or the room needs, grown to [floatingMinSide], then moved the least to lie
-/// inside, with room for the grip above it. Nothing here is written back, so the chosen rectangle
-/// returns as soon as it fits again.
 ({Rect rect, FloatingBarPlace bar}) fitFloating(Rect chosen, Rect area, {required bool phone}) {
   final room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
   var rect = chosen;
@@ -54,10 +47,6 @@ enum FloatingBarPlace { above, below, over }
 Rect floatingRectOf(FloatingEmbedOut embed) =>
     Rect.fromLTWH(embed.rect[0], embed.rect[1], embed.rect[2], embed.rect[3]);
 
-/// Open floating embeds above the canvas, in their stored order, and the actions of one of them in
-/// a layer above every picture. A pointer that goes down on a picture, its grip or its resize
-/// handle never reaches the canvas; a drag moves or resizes it with any tool and never shows the
-/// actions; a double press shows or hides them. Touching one never changes the order.
 class FloatingLayer extends StatefulWidget {
   const FloatingLayer({
     super.key,
@@ -82,11 +71,8 @@ class FloatingLayer extends StatefulWidget {
     this.composer,
   });
 
-  /// Every floating embed in draw order; only open ones show.
   final List<FloatingEmbedOut> embeds;
 
-  /// Where floating embeds may lie: the canvas area less the top controls, the dock and the
-  /// inspector.
   final Rect area;
   final bool phone;
   final EmbedImages images;
@@ -94,7 +80,6 @@ class FloatingLayer extends StatefulWidget {
   final int? actionsFor;
   final int? focused;
 
-  /// False for a press the palm rejection rule ignores on the canvas.
   final bool Function(PointerDownEvent event) accepts;
   final void Function(int id, Rect rect, bool commit) onMove;
   final ValueChanged<int?> onActions;
@@ -102,7 +87,6 @@ class FloatingLayer extends StatefulWidget {
   final void Function(int id, Rect shown) onPin;
   final ValueChanged<int> onClone;
 
-  /// [anchor] is the Layer button, in this layer's coordinates.
   final void Function(int id, Rect anchor) onLayer;
 
   final ValueChanged<int> onMinimize;
@@ -123,7 +107,6 @@ class _Drag {
   final int pointer;
   final Offset start;
 
-  /// The shown rectangle when the drag began, and the chosen one a cancel returns to.
   final Rect from;
   final Rect chosen;
   final bool resize;
@@ -522,7 +505,6 @@ class _EmbedPainter extends CustomPainter {
   bool shouldRepaint(_EmbedPainter old) => true;
 }
 
-/// Three columns of two dots, the grip's mark.
 class _SixDots extends CustomPainter {
   _SixDots(this.color);
 
@@ -543,8 +525,6 @@ class _SixDots extends CustomPainter {
   bool shouldRepaint(_SixDots old) => old.color != color;
 }
 
-/// The bottom-right corner mark of the resize handle, white with a dark edge so it shows on any
-/// picture.
 class _ResizeMark extends CustomPainter {
   const _ResizeMark();
 

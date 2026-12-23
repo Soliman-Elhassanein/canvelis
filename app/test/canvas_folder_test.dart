@@ -95,7 +95,6 @@ void main() {
     Link('${lectures.path}/loop').createSync(canvasRoot.path);
     Link('${lectures.path}/escape').createSync(outside.path);
 
-    // Same name in another folder does not increment numbering in Week 3.
     File('${canvasRoot.path}/Untitled canvas.cnvl').writeAsBytesSync(await validBytes());
     File('${lectures.path}/Untitled canvas.cnvl').writeAsBytesSync(await validBytes());
 
@@ -210,7 +209,6 @@ void main() {
     expect(File('${archive.path}/Waves 3.cnvl').existsSync(), isTrue);
     expect(waves.existsSync(), isFalse);
 
-    // Case-insensitive collision detection leaves mixed-case existing folders untouched.
     Directory('${archive.path}/drafts').createSync();
     final draftsUpper = Directory('${canvasRoot.path}/Drafts')..createSync();
     File('${draftsUpper.path}/Note.cnvl').writeAsBytesSync(await validBytes());
@@ -242,13 +240,11 @@ void main() {
     final copyId = await core.openDocument(bytes: File(copiedFile.path).readAsBytesSync());
     expect(copyId, isNot(equals(origId)));
 
-    // Editing the copy never alters the original.
     core.pointerDown(id: BigInt.one, x: 300, y: 300, tUs: BigInt.zero);
     core.pointerUp(id: BigInt.one, tUs: BigInt.from(100));
     File(copiedFile.path).writeAsBytesSync(await core.saveDocument(canvasId: copyId), flush: true);
     expect(await core.openDocument(bytes: waves.readAsBytesSync()), origId);
 
-    // Self-copying a folder snapshots before writing so it terminates cleanly with new IDs.
     final selfCopiedFolder = await CanvasFolder.copyEntry(canvasRoot.path, srcDir.path, srcDir.path);
     expect(selfCopiedFolder.finalName, 'Physics');
     expect(File('${selfCopiedFolder.path}/Corrupt.cnvl').readAsBytesSync(), corruptBytes);
@@ -258,7 +254,6 @@ void main() {
     );
     expect(nestedId, isNot(equals(origId)));
 
-    // Partial copy rollback when a source file cannot be read leaves no visible or staging debris.
     final lockedDir = Directory('${canvasRoot.path}/LockedDir')..createSync();
     File('${lockedDir.path}/Ok.cnvl').writeAsBytesSync(await validBytes());
     final secret = File('${lockedDir.path}/Secret.cnvl')..writeAsBytesSync(await validBytes());
@@ -290,7 +285,6 @@ void main() {
     final all = await CanvasFolder.search(canvasRoot.path, physics.path, 'lab', searchAll: true);
     expect(all.map((m) => m.name).toList(), ['Organic Lab', 'Wave Lab']);
 
-    // Populate 500 nested entries across folders and verify fast search runtime (< 200ms).
     final bulkBytes = await validBytes();
     for (var f = 0; f < 10; f++) {
       final dir = Directory('${canvasRoot.path}/Subject_$f')..createSync();

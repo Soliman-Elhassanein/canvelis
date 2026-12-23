@@ -22,8 +22,6 @@ class CanvasSaveException implements Exception {
       message == null ? 'CanvasSaveException(${status.name})' : 'CanvasSaveException(${status.name}: $message)';
 }
 
-/// Manages one open canvas at a time, routing Linux saves through `canvas_file`
-/// so moved, replaced, modified, or read-only files fail closed without clobbering.
 class FileStore implements CanvasStore {
   FileStore({String? journalDirectory, this.onSaveOutcome, this.onSaveFailure})
     : _journalDirectory = journalDirectory ?? _defaultJournalDirectory();
@@ -125,7 +123,6 @@ class FileStore implements CanvasStore {
     }
   }
 
-  /// Starts a new canvas, set up from [config] when given, that is first written to [path].
   Future<void> createAt(String path, {bool createParentDirectory = false, core.NewCanvasConfig? config}) async {
     await flush();
     _requireSaved();
@@ -144,11 +141,9 @@ class FileStore implements CanvasStore {
     if (config != null) core.newConfiguredCanvas(config: config);
   }
 
-  /// The strokes, pages and paper a canvas file's [bytes] show, simplified to [maxPoints] points.
   static Future<PreviewOut> preview(List<int> bytes, {required int maxPoints}) =>
       core.previewStrokes(bytes: bytes, maxPoints: maxPoints);
 
-  /// Why [bytes], read from a canvas file, did not open.
   static Future<core.FileClass> inspect(Uint8List bytes) => core.inspectCanvasBytes(bytes: bytes);
 
   Future<void> flush() => _autosave?.flush() ?? Future.value();

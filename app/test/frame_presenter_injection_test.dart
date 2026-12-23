@@ -17,7 +17,6 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// A presenter that is not the Flutter one: it notes what the screen hands it.
 class _Noting implements FramePresenter {
   _Noting(this.images);
 

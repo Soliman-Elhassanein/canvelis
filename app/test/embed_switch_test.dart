@@ -110,7 +110,6 @@ Future<void> switchBothWays(WidgetTester tester) async {
   expect(decoded, isNotNull);
   expect(images.failed(assetId), isFalse);
 
-  /// The one place the embed is drawn this frame, and the image drawn there.
   (Rect, ui.Image?) shown() {
     final picture = find.byKey(ValueKey('floating-picture-$added'));
     final pin = pinnedRect();

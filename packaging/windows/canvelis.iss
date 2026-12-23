@@ -37,8 +37,6 @@ Filename: "{app}\canvelis.exe"; Description: "Open Canvelis"; Flags: nowait post
 Filename: "{app}\canvelis.exe"; Flags: nowait; Check: StartedWithRelaunch
 
 [Code]
-// The app's updater starts this installer silently as Canvelis closes. Wait until no copy of the
-// app still holds its mutex, so files are never replaced under a running copy.
 function InitializeSetup(): Boolean;
 var
   Waited: Integer;
@@ -52,8 +50,6 @@ begin
   Result := True;
 end;
 
-// /RELAUNCH reopens Canvelis after a silent install the updater started on its own (an update that
-// was ready when the app last stopped, or a rollback).
 function StartedWithRelaunch(): Boolean;
 var
   I: Integer;

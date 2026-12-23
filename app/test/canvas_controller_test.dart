@@ -12,9 +12,6 @@ import 'support/controller_sequences.dart';
 import 'support/fake_engine.dart';
 import 'support/memory_store.dart';
 
-/// Replays the engine call sequences recorded from the canvas screen against the controller and a
-/// fake engine, in fake time: plain Dart, so `dart test` runs it on the Dart VM without Flutter or the
-/// Rust library. The screen side is `controller_sequences_test.dart`.
 void main() {
   final scenarios = [
     for (final file in Directory(sequencesDir).listSync().whereType<File>())
@@ -266,8 +263,6 @@ void main() {
 
 void _unexpected(Object error, StackTrace stack, {required bool retry}) => fail('the save threw $error');
 
-/// Runs [future]'s microtasks in [time] and returns its value, or throws its error. Fails when it
-/// still waits, as for a timer that has not run yet.
 T _settle<T>(FakeAsync time, Future<T> future) {
   late T value;
   Object? error;

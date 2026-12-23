@@ -4,23 +4,17 @@ import '../input.dart';
 import '../src/rust/api.dart' show FrameOut, PageFrameOut, SpaceKind;
 import 'pages_panel.dart' show PullToAddPageIndicator;
 
-/// Dragging the last page up past the bottom of the screen: let go far enough and a page is added.
 class PagePull {
-  /// How far past the threshold the drag has gone.
   double overscrollPx = 0;
 
-  /// The bottom and horizontal center of the last page on screen, moved along with each pan step so
-  /// the pull follows the finger between frames.
   double? lastBottomY;
   double? lastCenterX;
   double? _shownCenterX;
 
-  /// The center to draw the pull at: the last page's own when this frame shows it.
   double? get centerX => _shownCenterX;
 
   void reset() => overscrollPx = 0;
 
-  /// Reads where the last page is from [frame].
   void track(FrameOut frame) {
     lastBottomY = frame.lastPageBottomY;
     _shownCenterX = null;
@@ -44,8 +38,6 @@ class PagePull {
     }
   }
 
-  /// Moves the tracked page by one pan step and grows or shrinks the pull. Only a page canvas whose
-  /// panning is not locked pulls ([active]); a hand-tool pan moves the page without pulling.
   void step(double dx, double dy, {required bool active, required double? viewportHeight, required bool handPanning}) {
     if (!active) {
       overscrollPx = 0;
@@ -67,7 +59,6 @@ class PagePull {
     }
   }
 
-  /// The drag ended: true when it went far enough to add a page.
   bool end({required bool active}) {
     final ready = active && overscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
     overscrollPx = 0;
@@ -75,15 +66,11 @@ class PagePull {
   }
 }
 
-/// Pinching out past the lowest zoom: let go after [travelPx] of extra travel and the canvas
-/// returns to the Desk.
 class PinchExit {
   static const travelPx = 96.0;
 
-  /// Extra pinch-out travel past the lowest zoom.
   double overscrollPx = 0;
 
-  /// How far the pull to the Desk has gone, on the add-page indicator's scale.
   double get indicatorPx => overscrollPx * PullToAddPageIndicator.triggerThresholdPx / travelPx;
 
   void track(double oldDistance, double newDistance, {required bool atMin}) {
@@ -95,7 +82,6 @@ class PinchExit {
     }
   }
 
-  /// True when the last finger lifted in [samples] after enough travel; any lift ends the pull.
   bool finish(List<InputSample> samples, {required bool touching}) {
     if (overscrollPx <= 0 || touching) return false;
     if (!samples.any((s) => s.device == InputDevice.touch && (s.kind == InputKind.up || s.kind == InputKind.cancel))) {

@@ -18,7 +18,6 @@ function stripGitComments(message) {
   return kept;
 }
 
-/** Validate a git commit message against AI attribution rules. */
 export function checkCommitMessage(message) {
   const violations = [];
   for (const line of stripGitComments(message)) {

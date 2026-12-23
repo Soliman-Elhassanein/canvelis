@@ -218,7 +218,6 @@ class TrashStore {
       recordsById[parsed.id] = parsed;
     }
 
-    // Recover orphaned item containers if a move completed before metadata was written.
     if (itemsDir.existsSync()) {
       for (final container in itemsDir.listSync(followLinks: false)) {
         if (container is! Directory) continue;

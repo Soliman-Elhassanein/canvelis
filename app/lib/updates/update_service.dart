@@ -10,7 +10,6 @@ import 'release_list.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
 
-/// What Settings shows under "Check for updates".
 sealed class UpdateStatus {
   const UpdateStatus();
 }
@@ -27,14 +26,12 @@ class UpdateUpToDate extends UpdateStatus {
   const UpdateUpToDate();
 }
 
-/// A newer version exists and is not downloaded yet.
 class UpdateAvailable extends UpdateStatus {
   const UpdateAvailable(this.version, this.notesUrl, {this.skippedAfterFailure = false});
 
   final String version;
   final Uri notesUrl;
 
-  /// This version was rolled back once; only a manual "Try again" installs it.
   final bool skippedAfterFailure;
 }
 
@@ -43,11 +40,9 @@ class UpdateDownloading extends UpdateStatus {
 
   final String version;
 
-  /// 0 to 1.
   final double fraction;
 }
 
-/// Downloaded and checked: installs when the app closes, or is ready to hand to an installer.
 class UpdateReady extends UpdateStatus {
   const UpdateReady(this.version, this.notesUrl, this.path);
 
@@ -69,8 +64,6 @@ class UpdateNotAvailableHere extends UpdateStatus {
   const UpdateNotAvailableHere();
 }
 
-/// Checks for, downloads and verifies updates. Installing on close and rolling back live in
-/// `update_installer.dart`.
 class UpdateService {
   UpdateService({
     required this.kind,
@@ -96,8 +89,6 @@ class UpdateService {
   final InstallKind kind;
   final UpdateStateStore stateStore;
 
-  /// Where downloads go while they arrive. For an AppImage this is the AppImage's own folder, so the
-  /// finished file can be renamed into place.
   final String downloadFolder;
   final String runningVersion;
   final HttpClient Function() _httpClient;
@@ -108,7 +99,6 @@ class UpdateService {
   final Future<bool> Function(String path, int size, String sha256) _verifyFile;
   final String? _testDownloadBase;
 
-  /// The whole check (both files) must answer within this, online or not.
   final Duration checkBudget;
   static const checkEvery = Duration(hours: 24);
 
@@ -119,14 +109,12 @@ class UpdateService {
   static Future<bool> _coreVerifyFile(String path, int size, String sha256) =>
       core.updateVerifyFile(path: path, size: BigInt.from(size), sha256: sha256);
 
-  /// True when an automatic check is due: never checked, a day has passed, or the clock went back.
   bool autoCheckDue() {
     final last = stateStore.loadSync().lastCheck;
     final now = _clock();
     return last == null || now.isBefore(last) || now.difference(last) >= checkEvery;
   }
 
-  /// Looks for a newer version. A manual check also offers a version that was rolled back.
   Future<UpdateStatus> check({bool manual = false}) async {
     if (kind == InstallKind.development) return _set(const UpdateNotAvailableHere());
     if (_busy) return status.value;
@@ -197,18 +185,14 @@ class UpdateService {
     return bytes;
   }
 
-  /// The download this copy needs from the last check, or null.
   ReleaseDownload? get latestDownload {
     final package = kind.package;
     return package == null ? null : _latest?.files[package];
   }
 
-  /// True when an automatic install may go ahead: newer, not rolled back, auto mode.
   bool shouldInstallAutomatically(UpdateStatus result) =>
       result is UpdateAvailable && !result.skippedAfterFailure && kind.selfUpdating;
 
-  /// Downloads the newest release's file for this copy, resuming a partial download, and checks its
-  /// size and hash. On success the state records it as ready; on any mismatch the file is deleted.
   Future<UpdateStatus> download() async {
     final latest = _latest;
     final file = latestDownload;

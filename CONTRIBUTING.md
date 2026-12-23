@@ -13,25 +13,6 @@
 
 For changes you can see, add screenshots on a phone (375px), a tablet and a desktop.
 
-## Canvas rendering
-
-Linux, Windows, Android, macOS and iOS probe for hardware-backed direct Vello by default. When
-the direct texture path is unavailable, the app uses Vello CPU readback. The web build targets
-Vello CPU and opens an in-memory canvas. It requires the Flutter Rust Bridge WebAssembly assets
-under `pkg/`. Native updates and local canvas storage are unavailable in that web session.
-
-For native renderer diagnostics, pass these Dart defines to Flutter:
-
-| Diagnostic | Dart defines |
-|---|---|
-| Force direct and report capability failures | `CANVELIS_VELLO_DIRECT=force` |
-| Prefer GPU readback | `CANVELIS_VELLO_DIRECT=off` |
-| Use CPU readback and composition | `CANVELIS_VELLO_GPU=false` |
-| Isolate ink rendering from Vello paper and image composition | `CANVELIS_VELLO_COMPOSE=false` |
-
-Some frames still use Flutter drawing while Vello output is pending or a scene operation is
-unsupported. Use the reported ink and composition paths to identify what was drawn.
-
 ## Releases
 
 A developer runs **Actions > Release > Run workflow** on `main` with the new version. It builds

@@ -7,7 +7,6 @@ use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle, MAX_SMOOTHING};
 use crate::selection::{SelectMode, Selecting};
 use crate::session::{page_rects_for, Session};
 
-/// Eraser radius in logical pixels at the current view.
 pub const ERASER_RADIUS_PX: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +18,6 @@ pub enum Tool {
     Select,
 }
 
-/// An erase gesture: its live changes are in the document but not yet published or recorded.
 pub struct Erasing {
     pub id: u64,
     last: [f64; 2],
@@ -149,7 +147,6 @@ impl Session {
         }
     }
 
-    /// Ends the current draw or erase gesture and records it as one edit.
     pub fn finish_stroke(&mut self) {
         if let Some(selecting) = self.interaction.selecting.take() {
             return self.finish_select(selecting);
@@ -171,7 +168,6 @@ impl Session {
         }
     }
 
-    /// Drops the current gesture: live ink disappears and erased ink comes back.
     pub fn cancel_stroke(&mut self) {
         if self.interaction.selecting.take().is_some() {
             self.bump_nav();
@@ -188,7 +184,6 @@ impl Session {
         }
     }
 
-    /// Any tool but Select clears the selection.
     pub fn set_tool(&mut self, tool: Tool) {
         if tool != Tool::Select {
             self.clear_selection();
@@ -196,21 +191,18 @@ impl Session {
         self.tools.tool = tool;
     }
 
-    /// Pen color (made opaque) and width in pixels, from the next stroke.
     pub fn set_pen_style(&mut self, color: u32, width_px: f32) {
         if let Some(style) = brush(color, width_px, 64.0) {
             self.tools.pen = style;
         }
     }
 
-    /// Highlighter color (made opaque) and width in pixels, from the next stroke.
     pub fn set_highlighter_style(&mut self, color: u32, width_px: f32) {
         if let Some(style) = brush(color, width_px, 96.0) {
             self.tools.highlighter = style;
         }
     }
 
-    /// Smoothing strength from 0 (off) to 1; it applies from the next stroke.
     pub fn set_smoothing(&mut self, strength: f64) {
         if strength.is_finite() {
             self.tools.smoothing = (strength.clamp(0.0, 1.0) * MAX_SMOOTHING as f64).round() as usize;

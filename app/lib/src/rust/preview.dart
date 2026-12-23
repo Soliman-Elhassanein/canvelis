@@ -114,15 +114,10 @@ class PreviewOut {
 }
 
 class PreviewStroke {
-  /// Flat normalized `(x, y)` pairs in `[0, 1]` space relative to the saved view box.
   final Float32List points;
   final int color;
   final bool isHighlighter;
-
-  /// Mean stroke width as a fraction of the view box width.
   final double widthNorm;
-
-  /// Shared by the pieces an erase left of one drawn stroke.
   final int group;
 
   const PreviewStroke({

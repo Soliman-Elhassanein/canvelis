@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 const ROOT: &str = "canvelis_core";
 
-/// Each workspace crate with the workspace crates and external crates it may depend on.
 const TABLE: &[(&str, &[&str], &[&str])] = &[
     ("canvas_model", &[], &["num-bigint", "num-traits", "sha2"]),
     ("canvas_format", &["canvas_model"], &[]),
@@ -27,7 +26,6 @@ fn allowed(krate: &str) -> Option<(&'static [&'static str], &'static [&'static s
     TABLE.iter().find(|(name, ..)| *name == krate).map(|(_, inner, outer)| (*inner, *outer))
 }
 
-/// The crates that may depend on `dep`: the places code needing it belongs.
 fn homes(dep: &str) -> Vec<&'static str> {
     let mut homes: Vec<&str> = TABLE
         .iter()
@@ -38,9 +36,6 @@ fn homes(dep: &str) -> Vec<&'static str> {
     homes
 }
 
-/// Dependencies a crate builds with: `[dependencies]`, `[dependencies.<name>]` and
-/// `[target.'<cfg>'.dependencies]`, with the line each is declared on. Dev and build dependencies
-/// are left out because they never reach the library.
 fn dependencies(manifest: &str) -> Vec<(String, usize)> {
     let mut deps = Vec::new();
     let mut in_table = false;
@@ -115,8 +110,6 @@ fn source_errors(krate: &str, file: &str, source: &str) -> Vec<String> {
     errors
 }
 
-/// The names a line lists inside a `use std::{a, b::c, ...}` group, which may span lines; `depth`
-/// carries the open braces of the group from line to line.
 fn std_group(code: &str, depth: &mut usize) -> Vec<String> {
     let members = if *depth > 0 {
         code

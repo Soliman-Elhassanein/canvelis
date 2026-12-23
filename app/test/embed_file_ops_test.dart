@@ -80,7 +80,6 @@ void main() {
           core.imageAssetBytes(assetId: initial.first.assetId),
           orderedEquals(asset!),
         );
-        // The same id yields identical serialized geometry, ordering and asset bytes.
         expect(
           await core.saveDocument(canvasId: canvasId),
           orderedEquals(originalBytes),

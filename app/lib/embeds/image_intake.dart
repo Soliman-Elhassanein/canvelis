@@ -9,8 +9,6 @@ import '../canvas/app/canvas_controller.dart';
 import 'add_images.dart';
 import 'embed_clipboard.dart';
 
-/// Images coming onto the canvas: picked files, a paste and a drop. One add runs at a time; its
-/// progress shows in a toast that can cancel it, and screen readers hear what was added.
 class ImageIntake {
   ImageIntake({
     required this.controller,
@@ -25,31 +23,24 @@ class ImageIntake {
 
   final CanvasController controller;
 
-  /// How many images the canvas has now.
   final int Function() imageCount;
 
-  /// The screen is still showing.
   final bool Function() alive;
   final void Function(String text) announce;
   final void Function(String message, {String? actionLabel, VoidCallback? onAction, bool progress,
       Duration? duration}) toast;
 
-  /// Takes down the progress toast, when one shows.
   final void Function() hideProgress;
 
-  /// Images [ids] were added: the screen selects them.
   final void Function(List<int> ids) added;
 
-  /// A paste from Canvelis' own clipboard landed; [prepare] runs before it.
   final ({void Function() prepare, void Function() done}) pastedHere;
 
-  /// The system clipboard and drops can carry images on this platform.
   bool external = false;
 
   AddImages? _adding;
   bool get busy => _adding != null;
 
-  /// Picks PNG and JPEG files and adds them pinned at the center of the canvas area.
   Future<void> pick() async {
     const group = XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg']);
     try {
@@ -95,7 +86,6 @@ class ImageIntake {
     }
   }
 
-  /// Pastes at [point]: images from the system clipboard when it has some, else Canvelis' own.
   Future<void> paste(Offset point) async {
     if (!external) {
       pasteHere(point);
@@ -108,14 +98,12 @@ class ImageIntake {
     }), at: point);
   }
 
-  /// Adds the images of a drop at [point] and returns once they were read.
   Future<void> drop(Offset point, Future<List<ImageInput>> Function() read) async {
     Future<List<ImageInput>>? reading;
     unawaited(run((add) => add.runTransfer(() => reading = read()), at: point));
     await reading;
   }
 
-  /// Pastes Canvelis' own clipboard at [point].
   void pasteHere(Offset point) {
     if (!controller.canPaste) return;
     pastedHere.prepare();

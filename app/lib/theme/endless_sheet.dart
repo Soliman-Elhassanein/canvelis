@@ -4,23 +4,15 @@ import 'package:flutter/widgets.dart';
 
 import 'brand.dart';
 
-/// The Endless Sheet logo: rounded-square sheets nested inside each other, each smaller and turned
-/// a little more, closing in on a pen-tip red dot. This painter is the only place its geometry
-/// lives; the in-app logo, the animation, `brand/*.svg` and every platform icon come from it.
 class EndlessSheetPainter extends CustomPainter {
   const EndlessSheetPainter({this.small = false, this.loop = 0, this.rounded = true, this.monochrome = false});
 
-  /// The simplified version for 32 px and below: 3 sheets with thicker lines.
   final bool small;
 
-  /// Progress through one zoom-in loop, from 0 to 1. Because every sheet is the next one scaled
-  /// and turned, the picture at 1 is the picture at 0, so the loop has no visible jump.
   final double loop;
 
-  /// Rounded tile corners (radius 22% of the size). Off for full-bleed icons the platform masks.
   final bool rounded;
 
-  /// Sheets and dot in one opaque color on a transparent tile, for themed (monochrome) icons.
   final bool monochrome;
 
   static final _monochromeInk = BrandTokens.light.onPenTip;
@@ -44,7 +36,6 @@ class EndlessSheetPainter extends CustomPainter {
 
   static double _pow(double base, int k) => math.pow(base, k).toDouble();
 
-  /// One sheet in the 100-unit tile: its side, turn, line width and corner radius.
   static List<({double side, double turn, double stroke, double corner})> sheets({bool small = false}) {
     if (small) {
       return [
@@ -115,8 +106,6 @@ class EndlessSheetPainter extends CustomPainter {
   bool shouldRepaint(EndlessSheetPainter old) =>
       old.small != small || old.loop != loop || old.rounded != rounded || old.monochrome != monochrome;
 
-  /// The same picture as SVG, in a 100-unit view box. With [animate], the sheets zoom in forever
-  /// (SMIL), for the README.
   static String toSvg({bool small = false, bool animate = false, bool rounded = true}) {
     const t = BrandTokens.light;
     String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
@@ -162,8 +151,6 @@ class EndlessSheetPainter extends CustomPainter {
   }
 }
 
-/// The logo as a widget. At 32 px and below it uses the small version. With [animate] it plays one
-/// zoom-in loop and then stays still; it never moves when the system asks for less motion.
 class EndlessSheet extends StatefulWidget {
   const EndlessSheet({super.key, required this.size, this.animate = false});
 

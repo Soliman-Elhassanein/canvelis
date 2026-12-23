@@ -65,7 +65,6 @@ StyleRun run(int color, int start, int count, {bool highlighter = false}) => Sty
   outlineStart: 0, outlineCount: 0, outlinePointStart: 0,
   bounds: Float32List.fromList([0, 0, 64, 64]));
 
-/// White paper with a dark ink bar across rows 20 to 27.
 void paper(ui.Canvas canvas) {
   canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 64, 64), ui.Paint()..color = const ui.Color(0xffffffff));
   canvas.drawRect(

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Wraps the Linux release bundle in Canvelis-x86_64.AppImage.
-# Usage: sh packaging/linux/appimage/build-appimage.sh <bundle-dir> <out-dir>
 set -eu
 
 bundle="$1"
@@ -29,6 +27,5 @@ cp "$here/../icons/hicolor/256x256/apps/canvelis.png" "$appdir/canvelis.png"
 ln -s canvelis.png "$appdir/.DirIcon"
 
 mkdir -p "$out"
-# GitHub runners have no FUSE, so the tool runs from its extracted copy.
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$out/Canvelis-x86_64.AppImage"
 echo "Built $out/Canvelis-x86_64.AppImage"

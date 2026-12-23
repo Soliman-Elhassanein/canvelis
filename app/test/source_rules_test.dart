@@ -16,14 +16,11 @@ List<String> _trackedFiles() {
       .toList();
 }
 
-/// Libraries the controller replay may reach: plain Dart only, so `dart test` runs it on the Dart VM.
 const _plainLibraries = {
   'dart:async', 'dart:collection', 'dart:convert', 'dart:io', 'dart:math', 'dart:typed_data',
   'package:fake_async/fake_async.dart', 'package:test/test.dart',
 };
 
-/// Every library outside this package that [entry] reaches through its imports and exports, as
-/// `file: library`.
 List<String> _outsideLibraries(String entry) {
   final directive = RegExp(r"^(?:import|export) '([^']+)'", multiLine: true);
   final seen = <String>{};

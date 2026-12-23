@@ -11,8 +11,6 @@ import 'package:canvelis/src/rust/stroke.dart';
 
 enum LayerKind { desk, paper, image, ink, live, floating, chrome }
 
-/// One thing a frame shows: an image by embed id, committed ink by tile id. Lifted tiles keep
-/// their ink identity while they move with the selection.
 class Layer {
   const Layer._(this.kind, [this.id]);
 
@@ -37,7 +35,6 @@ class Layer {
   String toString() => id == null ? kind.name : '${kind.name}($id)';
 }
 
-/// A presenter that keeps each frame as shapes and answers what shows where, without pixels.
 class AnalyticPresenter implements FramePresenter {
   @override
   ui.Size viewport = ui.Size.zero;
@@ -45,7 +42,6 @@ class AnalyticPresenter implements FramePresenter {
   @override
   HighlighterOverlap overlap = HighlighterOverlap.blend;
 
-  /// The clip the last paint was given, in its coordinates, rounded out to whole device pixels.
   ui.Rect paintedClip = ui.Rect.largest;
 
   final _tiles = <BigInt, List<ui.Path>>{};
@@ -158,7 +154,6 @@ class AnalyticPresenter implements FramePresenter {
     }
   }
 
-  /// The top layer at [point] in the last paint, or null where nothing was drawn.
   Layer? topAt(ui.Offset point) {
     for (final (layer, path) in _shown.reversed) {
       if (path.contains(point)) return layer;
@@ -166,7 +161,6 @@ class AnalyticPresenter implements FramePresenter {
     return null;
   }
 
-  /// Whether any part of [layer] inside [area] is left uncovered in the last paint.
   bool shows(Layer layer, ui.Rect area) {
     final rect = ui.Path()..addRect(area);
     for (var i = 0; i < _shown.length; i++) {
@@ -189,7 +183,6 @@ class AnalyticPresenter implements FramePresenter {
   }
 }
 
-/// The filled area of [mesh], one path per style run as the Flutter presenter draws it.
 List<ui.Path> _pieces(Mesh mesh, List<core.StyleRun>? styles) {
   final outlines = mesh.outlineCounts.isNotEmpty;
   if (styles == null || styles.isEmpty) {
@@ -217,7 +210,6 @@ ui.Path _outlines(Mesh mesh, int start, int count, int pointStart) {
   return path;
 }
 
-/// Triangles all wound the same way, so the nonzero fill is their union like drawn vertices.
 ui.Path _triangles(Mesh mesh, Uint32List indices) {
   final v = mesh.vertices;
   ui.Offset at(int i) => ui.Offset(v[indices[i] * 2], v[indices[i] * 2 + 1]);
@@ -231,7 +223,6 @@ ui.Path _triangles(Mesh mesh, Uint32List indices) {
   return path;
 }
 
-/// A 2D affine map x' = a x + c y + e, y' = b x + d y + f.
 class _Affine {
   const _Affine(this.a, this.b, this.c, this.d, this.e, this.f);
 

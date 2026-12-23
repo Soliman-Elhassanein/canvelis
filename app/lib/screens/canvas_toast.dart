@@ -4,14 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 
-/// Displays a transient notification at the top-left of the canvas.
 typedef ShowCanvasToast = void Function(
   String message, {
   String? actionLabel,
   VoidCallback? onAction,
 });
 
-/// Compact floating toast positioned below the canvas's top-left Back/Title pill.
 class CanvasToast extends StatefulWidget {
   const CanvasToast({
     super.key,
@@ -35,7 +33,6 @@ class CanvasToast extends StatefulWidget {
   final Object? token;
   final Duration? duration;
 
-  /// Shows a progress bar and stays until replaced; no Dismiss button.
   final bool progress;
 
   bool get hasAction => actionLabel != null && onAction != null;
@@ -178,7 +175,6 @@ class _CanvasToastState extends State<CanvasToast> {
   }
 }
 
-/// The toast's thin running bar; it stands still at 60% when motion is reduced.
 class _ProgressBar extends StatelessWidget {
   const _ProgressBar({required this.color});
 
@@ -198,8 +194,6 @@ class _ProgressBar extends StatelessWidget {
   }
 }
 
-/// The one toast a canvas shows; each new one replaces it. Listeners rebuild when it changes.
-/// Once disposed, as when the canvas closed during an image add, new toasts are dropped.
 class CanvasToasts extends ChangeNotifier {
   int _nextId = 0;
   bool _disposed = false;
@@ -226,7 +220,6 @@ class CanvasToasts extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Takes down the toast when it shows progress.
   void hideProgress() {
     if (_current?.progress ?? false) hide();
   }
@@ -237,7 +230,6 @@ class CanvasToasts extends ChangeNotifier {
     super.dispose();
   }
 
-  /// The toast showing now, or null.
   Widget? get shown => switch (_current) {
     final toast? => CanvasToast(
         key: const ValueKey('canvas-toast'),

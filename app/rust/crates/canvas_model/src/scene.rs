@@ -10,7 +10,6 @@ use crate::stroke::{BrushKind, Point, Stroke, StrokeStyle};
 #[derive(Clone, Debug)]
 pub struct TileStroke {
     pub style: StrokeStyle,
-    /// Shared by every piece an erase leaves of one drawn stroke; unique otherwise.
     pub group: u32,
     points: SharedPoints,
     pub offset: [f32; 2],
@@ -427,9 +426,6 @@ impl Change {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EraseMode { Part, Stroke }
 
-/// New on every change to a tile, so a cache built from older content is never reused.
-/// Revisions are unique across every scene, so a cache kept past a load or a page swap still
-/// sees each tile as changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TileRevision(u64);
 
@@ -440,13 +436,11 @@ impl TileRevision {
         Self(TILE_REVISIONS.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    /// The newest revision any tile has had.
     pub fn latest() -> Self {
         Self(TILE_REVISIONS.load(Ordering::Relaxed))
     }
 }
 
-/// One tile of strokes. Scenes and snapshots share it; an edit copies it first if it is shared.
 #[derive(Clone, Debug)]
 pub struct TileData {
     pub origin: CanvasPos,
@@ -461,11 +455,9 @@ pub struct TileData {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinimapStroke {
-    /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
     pub points: Vec<f32>,
     pub color: u32,
     pub is_highlighter: bool,
-    /// Mean stroke width as a fraction of the minimap extent width.
     pub width_norm: f32,
     pub group: u32,
 }
@@ -473,7 +465,6 @@ pub struct MinimapStroke {
 pub const MAX_MINIMAP_POINTS: usize = 4_096;
 pub const MAX_MINIMAP_LEVEL_SPAN: i128 = 50;
 
-/// A canvas or page of ink and pinned images. Cloning it shares every tile.
 #[derive(Clone, Default)]
 pub struct Scene {
     pub embeds: Vec<Embed>,
@@ -821,7 +812,6 @@ impl Scene {
             let (_, scale, o) = placed.unwrap();
             let stroke = &tile.strokes[index];
             let base = [o[0] - origin[0] + f64::from(stroke.offset[0]) * scale, o[1] - origin[1] + f64::from(stroke.offset[1]) * scale];
-            // shortcut: strokes too small to see or far off screen are left out of the drag preview and copies; store clips in canvas units if deep-zoom copy needs them.
             if !large_enough(stroke.bounds, scale) || !base.iter().all(|v| v.is_finite() && v.abs() < 1e7) { return None; }
             Some(ScreenInstance {
                 tile_index: (id, index),
@@ -834,8 +824,6 @@ impl Scene {
         }).collect()
     }
 
-    /// Applies a change, or reverts it when `forward` is false. Changes must be reverted in
-    /// the reverse of the order they were applied.
     pub fn apply(&mut self, change: &Change, forward: bool) {
         self.splice(change, forward);
         if let Change::Splice { tile, .. } = *change {
@@ -1087,8 +1075,6 @@ impl Scene {
         (changes, new_sel)
     }
 
-    /// Erases ink drawn at this view under the eraser swept between two screen points,
-    /// applying each change and appending it to `changes`.
     pub fn erase(&mut self, camera: &Camera, [width, height]: [f64; 2], sweep: [[f64; 2]; 2],
         radius_px: f64, mode: EraseMode, changes: &mut Vec<Change>) {
         let ends = sweep.map(|[x, y]| camera.screen_to_canvas(x, y, width, height));
@@ -1135,14 +1121,10 @@ impl Scene {
         }
     }
 
-    /// The tiles in draw order.
     pub fn tiles(&self) -> &[Arc<TileData>] {
         &self.tiles
     }
 
-    /// A scene holding saved tiles, in their saved order. Bounds are rebuilt the same way they
-    /// were built when the strokes were committed, and `last_block` comes from the last tile so
-    /// the next stroke lands where it would without a restart.
     pub fn from_tiles(tiles: impl IntoIterator<Item = (CanvasPos, Vec<TileStroke>)>, embeds: Vec<Embed>) -> Self {
         let mut scene = Self { embeds, ..Self::default() };
         for (origin, strokes) in tiles {
@@ -1168,7 +1150,6 @@ impl Scene {
         scene
     }
 
-    /// A copy with tiles of its own, built the way reopening the saved scene builds it.
     pub fn reloaded(&self) -> Self {
         Self::from_tiles(self.tiles.iter().map(|tile| {
             let strokes = tile.strokes.iter()
@@ -1185,7 +1166,6 @@ impl Scene {
         })
     }
 
-    /// Exact screen rectangle (left, top, width, height) of every pinned embed, in draw order.
     pub fn embed_rects<'a>(&'a self, camera: &Camera, [width, height]: [f64; 2]) -> impl Iterator<Item = (&'a Embed, [f64; 4])> + use<'a> {
         crate::embed::pinned_rects(&self.embeds, camera, [width, height])
     }
@@ -1197,7 +1177,6 @@ impl Scene {
         }).collect()
     }
 
-    /// The top-most pinned embed under a screen point that is drawn at least 1 px.
     pub fn embed_at(&self, camera: &Camera, viewport: [f64; 2], [px, py]: [f64; 2]) -> Option<u32> {
         let hits: Vec<_> = self.visible_embeds(camera, viewport).into_iter()
             .filter(|(_, [x, y, w, h])| px >= *x && px <= x + w && py >= *y && py <= y + h)

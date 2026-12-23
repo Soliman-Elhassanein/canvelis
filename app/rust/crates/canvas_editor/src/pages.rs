@@ -1,5 +1,3 @@
-//! Canvas setup and the page stack: new canvases, pages, paper, cover and infinite zoom.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -18,7 +16,6 @@ use crate::history::UndoAction;
 use crate::images::IntakeItem;
 use crate::session::{move_slot, page_rects_for, SceneEvent, Session};
 
-/// A cover choice as the user made it, before it is checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoverRequest {
     pub has_cover: bool,
@@ -67,7 +64,6 @@ pub struct ImageAssetIn {
     pub bytes: Vec<u8>,
 }
 
-/// A new canvas as the user set it up; asset ids in the paper and cover refer to `assets`.
 #[derive(Clone, Debug)]
 pub struct CanvasConfig {
     pub space_kind: SpaceKind,

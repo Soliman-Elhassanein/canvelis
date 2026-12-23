@@ -48,7 +48,6 @@ void main() {
     clock = clock.add(const Duration(minutes: 1));
     await store.moveToTrash(canvasRoot.path, physics.path);
 
-    // Same name created again and deleted never collides in Trash.
     final secondNote = File('${canvasRoot.path}/Notes.cnvl')..writeAsBytesSync(bytes);
     clock = clock.add(const Duration(minutes: 1));
     final deletedSecond = await store.moveToTrash(canvasRoot.path, secondNote.path);
@@ -63,14 +62,12 @@ void main() {
     expect(items[1].originalLocationLabel, 'Canvases');
     expect(items.first.expiryLabel, '30 days left');
 
-    // Restore both deleted Notes files: second restore numbers cleanly without overwrite.
     final r1 = await store.restore(canvasRoot.path, deletedRoot.id);
     final r2 = await store.restore(canvasRoot.path, deletedSecond.id);
     expect(r1.finalName, 'Notes.cnvl');
     expect(r2.finalName, 'Notes 2.cnvl');
     expect(r2.renamedOnCollision, isTrue);
 
-    // Restore deleted folder structure cleanly.
     final rFolder = await store.restore(canvasRoot.path, items[1].id);
     expect(File('${rFolder.restoredPath}/Drafts/Waves.cnvl').readAsBytesSync(), bytes);
     expect(note.existsSync(), isTrue);
@@ -84,7 +81,6 @@ void main() {
     final trashed = await store.moveToTrash(canvasRoot.path, algebra.path);
     expect(trashed.originalLocationLabel, 'Canvases / Math');
 
-    // Rename Math -> Calculus, leaving original Math folder absent.
     await CanvasFolder.renameFolder(canvasRoot.path, math.path, 'Calculus');
     expect(Directory('${canvasRoot.path}/Math').existsSync(), isFalse);
 
@@ -103,26 +99,22 @@ void main() {
     expect(items.single.daysLeft, 30);
     expect(items.single.expiryLabel, '30 days left');
 
-    // Backward clock never purges and clamps to 30 days.
     clock = clock.subtract(const Duration(days: 5));
     items = await store.list(canvasRoot.path);
     expect(items.single.id, t0.id);
     expect(items.single.daysLeft, 30);
 
-    // 29 days 23 hours: still present, 1 day left.
     clock = t0.deletedAtUtc.add(const Duration(days: 29, hours: 23));
     items = await store.list(canvasRoot.path);
     expect(items.single.daysLeft, 1);
     expect(items.single.expiryLabel, '1 day left');
 
-    // Exact 30 days: still restorable ("Expires today").
     clock = t0.deletedAtUtc.add(const Duration(days: 30));
     items = await store.list(canvasRoot.path);
     expect(items.length, 1);
     expect(items.single.daysLeft, 0);
     expect(items.single.expiryLabel, 'Expires today');
 
-    // Past 30 days (30 days + 1 second): purged automatically.
     final newer = File('${canvasRoot.path}/Recent.cnvl')..writeAsBytesSync(await sampleBytes());
     await store.moveToTrash(canvasRoot.path, newer.path);
     clock = t0.deletedAtUtc.add(const Duration(days: 30, seconds: 1));

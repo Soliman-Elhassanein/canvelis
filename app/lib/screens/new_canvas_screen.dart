@@ -13,7 +13,6 @@ import 'paper_cover_controls.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
-/// Result returned when the user finishes configuring a new canvas.
 class NewCanvasResult {
   const NewCanvasResult({
     required this.title,
@@ -26,8 +25,6 @@ class NewCanvasResult {
   final CanvasSetupDefaults updatedDefaults;
 }
 
-/// Opens the New canvas setup screen as a dialog on desktop/tablet (`>= 720 px`)
-/// and a full-screen page on phones (`< 720 px`).
 Future<NewCanvasResult?> showNewCanvasScreen({
   required BuildContext context,
   required DeviceSettings settings,
@@ -976,7 +973,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
   }
 }
 
-/// Pages or Infinite, chosen by its picture.
 class _SpaceCard extends StatelessWidget {
   const _SpaceCard({
     super.key,

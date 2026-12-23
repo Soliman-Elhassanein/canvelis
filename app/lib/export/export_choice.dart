@@ -9,7 +9,6 @@ enum ExportFormat {
   final String extension;
   final String mimeType;
 
-  /// The formats this build can write; the sheet offers only these.
   static const ready = [png, pdf, svg, canvelis];
 }
 
@@ -22,7 +21,6 @@ enum ExportRange {
   const ExportRange(this.label);
   final String label;
 
-  /// The ranges this build can export; the sheet offers only these.
   static const ready = [allPages, pageRange, screen, wholeCanvas];
 
   bool fits({required bool pages}) => switch (this) {
@@ -40,9 +38,6 @@ class ExportChoice {
   final int? pageFrom;
   final int? pageTo;
 
-  /// The choice the sheet opens on. Without a usable remembered choice, page canvases start on
-  /// PDF and All pages and infinite canvases on PNG and What's on screen; anything this build
-  /// cannot export falls back to the first thing it can.
   factory ExportChoice.opening({
     required bool pages,
     ExportFormat? remembered,
@@ -70,7 +65,6 @@ class ExportChoice {
   ExportChoice withPages(int from, int to) =>
       ExportChoice(format, range, pageFrom: from, pageTo: to);
 
-  /// The canvas name plus the format's extension; "Canvas" when the name is empty.
   String suggestedName(String canvasName) {
     final name = canvasName.trim();
     return '${name.isEmpty ? 'Canvas' : name}.${format.extension}';
@@ -88,8 +82,6 @@ class ExportChoice {
   int get hashCode => Object.hash(format, range, pageFrom, pageTo);
 }
 
-/// What the sheet shows for one choice: whether the range has ink, how much ink is too deep for
-/// other apps, and the image size, which [pngLimited] marks as cut down by this device's cap.
 class ExportSummary {
   const ExportSummary({
     required this.hasInk,

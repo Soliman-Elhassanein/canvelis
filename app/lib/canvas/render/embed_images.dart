@@ -55,8 +55,6 @@ class EmbedImages {
     return image;
   }
 
-  /// Draws the asset in [rect], or the damaged box. Pinned and floating embeds both draw here, so a
-  /// switch between them reuses the same decoded image.
   void paint(
     ui.Canvas canvas,
     ui.Rect rect,

@@ -22,7 +22,6 @@ enum ZoomGaugePosition {
 
 enum MinimapPosition { topLeft, topRight, bottomLeft, bottomRight, off }
 
-/// What the one Eraser tool removes: the part it touches, or every stroke it touches.
 enum EraserMode {
   part(core.Tool.erasePart),
   stroke(core.Tool.eraseStroke);
@@ -31,22 +30,16 @@ enum EraserMode {
   final core.Tool tool;
 }
 
-/// The app theme the user picked. [system] follows the device.
 enum ThemeChoice { system, light, dark }
 
-/// Minimum allowed whole-app chrome scale (75%).
 const double minUiScale = 0.75;
 
-/// Maximum allowed whole-app chrome scale (150%).
 const double maxUiScale = 1.50;
 
-/// Default whole-app chrome scale (100%).
 const double defaultUiScale = 1.0;
 
-/// Step increment for whole-app chrome scaling (5%).
 const double uiScaleStep = 0.05;
 
-/// Clamps and snaps [scale] to the nearest valid 5% step within [minUiScale]..[maxUiScale].
 double normalizeUiScale(double scale) {
   if (!scale.isFinite) return defaultUiScale;
   final clamped = scale.clamp(minUiScale, maxUiScale).toDouble();
@@ -54,11 +47,9 @@ double normalizeUiScale(double scale) {
   return pct.clamp(75, 150) / 100.0;
 }
 
-/// Parses a persisted [uiScale] value, falling back to [defaultUiScale] when invalid.
 double parseUiScale(Object? raw) =>
     raw is num ? normalizeUiScale(raw.toDouble()) : defaultUiScale;
 
-/// A canvas in the Desk's Recent row: its canvas ID and its path relative to the canvas folder.
 class RecentCanvas {
   const RecentCanvas({required this.id, required this.path});
 
@@ -84,8 +75,6 @@ class RecentCanvas {
   int get hashCode => Object.hash(id, path);
 }
 
-/// What happens where highlighter strokes overlap: they blend into one even tint, or each
-/// stroke adds its own tint, like real markers. One stroke never darkens itself.
 enum HighlighterOverlap {
   blend('Blend together'),
   darken('Get darker');
@@ -95,7 +84,6 @@ enum HighlighterOverlap {
   final String label;
 }
 
-/// The colors and sizes offered for one drawing tool.
 class BrushPresets {
   const BrushPresets({
     required this.name,
@@ -124,7 +112,6 @@ class BrushPresets {
     return customName(color);
   }
 
-  /// A name for a color someone added: its hex code.
   static String customName(int color) =>
       'Custom #${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
@@ -625,7 +612,6 @@ class DeviceSettings {
   final double highlighterSmoothing;
   final bool highlighterPrediction;
 
-  /// The pen and highlighter color rows in the user's order, with added colors; null is the built-in row.
   final List<int>? penPalette;
   final List<int>? highlighterPalette;
   final List<double>? penSizes;
@@ -641,30 +627,23 @@ class DeviceSettings {
   final ZoomGaugePosition? zoomGaugePosition;
   final bool keepHeaderHidden;
 
-  /// Download updates in the background and install them when the app closes; off means ask first.
   final bool autoUpdate;
   final CanvasSetupDefaults setupDefaults;
   final ThemeChoice themeChoice;
   final double uiScale;
 
-  /// Most recently opened first, at most [RecentCanvas.maxEntries], no repeated ID. Paths are
-  /// relative to [canvasFolder], so changing the folder through [copyWith] clears the list.
   final List<RecentCanvas> recent;
 
-  /// One-time hints the user has already dismissed, such as `penMenuHint`, `highlighterMenuHint`, and `pinchExit`.
   final Set<String> seenHints;
 
-  /// The user's own keys per shortcut id, as recorded on the Keyboard page.
   final Map<String, List<StoredKey>> shortcutOverrides;
 
-  /// The last format and range used in the Export sheet; null until the first export.
   final ExportFormat? exportFormat;
   final ExportRange? exportRange;
   final String? exportDirectory;
 
   static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
 
-  /// Moves or inserts [entry] at the front of [recent], dropping the oldest past the cap.
   DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
     entry,
     ...recent.where((r) => r.id != entry.id),

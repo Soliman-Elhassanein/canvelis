@@ -6,8 +6,6 @@ use crate::embed::Embed;
 use crate::paper::{CoverKind, PaperSpec, SpaceKind};
 use crate::scene::Scene;
 
-/// Grows with every published snapshot, across loads, so a reader never takes an older
-/// document for the current one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentRevision(u64);
 
@@ -40,15 +38,11 @@ pub struct Page {
     pub scene: Scene,
 }
 
-/// The document at one revision. It is shared as `Arc<DocumentSnapshot>` and never changed:
-/// its scenes share every tile with the live document until an edit copies that tile, and
-/// image bytes are shared, never copied.
 #[derive(Clone)]
 pub struct DocumentSnapshot {
     pub revision: DocumentRevision,
     pub space_kind: SpaceKind,
     pub infinite_zoom: bool,
-    /// The infinite canvas; empty on a paged canvas.
     pub scene: Scene,
     pub default_paper: PaperSpec,
     pub page_width_mm: f64,
@@ -66,7 +60,6 @@ impl DocumentSnapshot {
     }
 }
 
-/// The canvas space: one infinite scene, or a stack of pages.
 pub enum Space {
     Infinite {
         scene: Scene,
@@ -82,7 +75,6 @@ pub enum Space {
     },
 }
 
-/// The live document a session edits. Readers take its published `DocumentSnapshot` instead.
 pub struct Document {
     pub space: Space,
     pub infinite_zoom: bool,

@@ -5,13 +5,10 @@ use crate::api::{CoverSpecOut, PaperSpecOut};
 
 #[flutter_rust_bridge::frb(mirror(PreviewStroke))]
 pub struct _PreviewStroke {
-    /// Flat normalized `(x, y)` pairs in `[0, 1]` space relative to the saved view box.
     pub points: Vec<f32>,
     pub color: u32,
     pub is_highlighter: bool,
-    /// Mean stroke width as a fraction of the view box width.
     pub width_norm: f32,
-    /// Shared by the pieces an erase left of one drawn stroke.
     pub group: u32,
 }
 
@@ -67,7 +64,6 @@ impl From<canvas_export::preview::PreviewOut> for PreviewOut {
     }
 }
 
-/// Extracts strokes visible at the document's saved view without touching the global session.
 pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
     canvas_export::preview::preview_strokes(bytes, max_points).into()
 }

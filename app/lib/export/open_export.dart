@@ -12,9 +12,6 @@ import 'export_choice.dart';
 import 'export_runner.dart';
 import 'export_sheet.dart';
 
-/// Opens the Export sheet for the canvas as [frame] shows it on a [viewport]-sized screen. The
-/// format, range and folder the user picks are kept in [prefs] for next time; [onPrefsChanged]
-/// runs when the folder changed.
 void openCanvasExport(
   BuildContext context, {
   required RustEngine engine,

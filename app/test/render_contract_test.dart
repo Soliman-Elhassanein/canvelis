@@ -19,11 +19,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/analytic_presenter.dart';
 
-// One suite for every FramePresenter, by obligation F1 to F7. Each scenario paints
-// frames and asks which layer is on top at a point; the Flutter presenter answers from pixels,
-// the analytic presenter from shapes. Layers are told apart in pixels by their colors, so every
-// tile, image, live stroke and floating selection in a scenario has a color of its own.
-
 const _inks = [0xFF4E342E, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFF0277BD];
 const _liveColor = 0xFF00897B;
 const _floatingColor = 0xFFAD1457;
@@ -38,13 +33,11 @@ late final List<int> _assets;
 Layer ink(Object tile) => Layer.ink(tile is BigInt ? tile : BigInt.from(tile as int));
 Layer image(int embed) => Layer.image(embed);
 
-/// What one paint shows.
 abstract interface class View {
   Layer? topAt(ui.Offset point);
   bool shows(Layer layer, ui.Rect area);
 }
 
-/// A presenter under test with a way to look at what it paints.
 abstract class Probe {
   FramePresenter get presenter;
 
@@ -54,19 +47,16 @@ abstract class Probe {
 
   bool _disposed = false;
 
-  /// Disposes the presenter once; the test teardown calls this too.
   void dispose() {
     if (_disposed) return;
     _disposed = true;
     presenter.dispose();
   }
 
-  /// The color at [point] in a paint of [frame], for presenters that paint pixels.
   Future<int?> colorAt(FrameOut frame, ui.Offset point, {double? pixelRatio, double? scale}) async => null;
 
   void expectVello(String step, {bool composed = true}) {}
 
-  /// Waits until [assets] can be drawn.
   Future<void> decoded(List<int> assets);
 
   Future<View> look(
@@ -83,12 +73,9 @@ abstract class Probe {
     bool chrome = false,
   }) => look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome);
 
-  /// The screen export of [frame] at [viewport] through [screenPng], in logical pixels; points
-  /// outside the exported image show nothing.
   Future<View> exported(FrameOut frame, ui.Size viewport);
 }
 
-/// The decoded pixels of [png], checked to be [screenPngSize] of [viewport].
 Future<ui.Image> _decodeScreenPng(Uint8List png, ui.Size viewport) async {
   final codec = await ui.instantiateImageCodec(png);
   final image = (await codec.getNextFrame()).image;
@@ -356,7 +343,6 @@ class _AnalyticProbe extends Probe {
     return _ShapeView(presenter, scale ?? pixelRatio ?? 1);
   }
 
-  /// Shapes from the paint [screenPng] made, within the image it encoded.
   @override
   Future<View> exported(FrameOut frame, ui.Size viewport) async {
     final image = await _decodeScreenPng(await screenPng(presenter, frame, viewport), viewport);
@@ -367,14 +353,12 @@ class _AnalyticProbe extends Probe {
   }
 }
 
-/// Asks the analytic presenter at the centers of the pixels the Flutter probe reads.
 class _ShapeView implements View {
   _ShapeView(this.presenter, this.scale, {this.extent});
 
   final AnalyticPresenter presenter;
   final double scale;
 
-  /// The area an exported image covers; null for a paint without bounds.
   final ui.Rect? extent;
 
   @override
@@ -413,7 +397,6 @@ Mesh triangles(List<double> positions) => Mesh(
 
 Mesh box(double l, double t, double r, double b) => triangles([l, t, r, t, l, b, r, t, r, b, l, b]);
 
-/// [copies] stacked outlines of one square; 256 or more make the Flutter presenter's zoom preview apply.
 Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
   vertices: Float32List(0),
   indices: Uint32List(0),
@@ -524,7 +507,6 @@ FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection}) => FrameOut(
   pageCount: pages.length,
 );
 
-/// A tile id on a page canvas: the page in the high half, the tile in the low half.
 BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);
 
 Future<void> settle(Probe p, FrameOut frame, Map<(num, num), Layer?> at, String step, {double ratio = 1}) async {

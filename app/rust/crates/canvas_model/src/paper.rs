@@ -82,7 +82,6 @@ pub enum CoverKind {
     PdfPage { page_index: u32 },
 }
 
-/// Each page's rectangle in level-0 pixels: stacked top down with the gap, centered on x = 0.
 pub fn page_rects(sizes_mm: impl Iterator<Item = (f64, f64)>) -> Vec<[f64; 4]> {
     let mut rects = Vec::new();
     let mut y = 0.0;
@@ -112,8 +111,6 @@ pub struct InfinitePatternFrame {
     pub phase_y_px: f32,
 }
 
-/// The infinite canvas pattern on screen: two spacings 4x apart that fade into each other as the
-/// zoom changes, and where they start, exact at any depth.
 pub fn infinite_pattern(camera: &Camera, viewport: [f64; 2], spacing_mm: f32) -> InfinitePatternFrame {
     let clamped_mm = if spacing_mm.is_finite() {
         spacing_mm.clamp(MIN_CUSTOM_SPACING_MM, MAX_CUSTOM_SPACING_MM)

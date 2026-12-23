@@ -195,19 +195,16 @@ void main() {
     _expectImmediateFrame(tester, find.text('Right'));
     _expectImmediateFrame(tester, find.text('Bottom'));
 
-    // Disabled item does not fire onChanged.
     await tester.tap(find.text('Bottom'));
     await tester.pump();
     expect(calls, 0);
 
-    // Selecting nullable Default (`null`) invokes onChanged(null).
     await tester.tap(find.text('Default'));
     await tester.pump();
     expect(calls, 1);
     expect(picked, isNull);
     expect(current, isNull);
 
-    // Dismissing outside does not call onChanged again.
     await tester.tap(find.byKey(const ValueKey('pos-dropdown')));
     await tester.pump();
     _expectImmediateFrame(tester, find.text('Right'));
@@ -216,7 +213,6 @@ void main() {
     expect(calls, 1);
     expect(find.text('Right'), findsNothing);
 
-    // Keyboard activation opens the menu on the first frame.
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -432,7 +428,6 @@ void main() {
 
     addTearDown(tester.view.reset);
 
-    // Phone overflow menu
     await pumpLibrary(const Size(375, 740));
     await tester.tap(find.byTooltip('More options'));
     await tester.pump();
@@ -442,7 +437,6 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pump();
 
-    // Desktop entry three-dot menu
     await pumpLibrary(const Size(1280, 800));
     final entryMenu = find.byTooltip('More actions for Notes').first;
     await tester.tap(entryMenu);

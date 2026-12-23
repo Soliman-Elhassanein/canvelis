@@ -1,9 +1,3 @@
-//! With tile production, serializing or exporting held part way, an edit from another thread
-//! finishes in under 5 ms in every one of 100 runs. The holds are the bridge's own pauses
-//! (`lock_hooks`) inside `frame`, `save_document` and `export_geometry`, so these checks cover the
-//! lock scopes the app runs, not copies of them. A frame held between its read and its plan also
-//! keeps the next frame waiting, so frames plan in the order they read.
-
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +12,6 @@ const W: f64 = 1280.0;
 const H: f64 = 800.0;
 const CANVAS_ID: [u8; 16] = [7; 16];
 
-/// The bridge has one canvas; the three checks take turns with it.
 static CANVAS: Mutex<()> = Mutex::new(());
 
 fn start() -> std::sync::MutexGuard<'static, ()> {
@@ -29,7 +22,6 @@ fn start() -> std::sync::MutexGuard<'static, ()> {
     turn
 }
 
-/// One pen stroke and a read of the history, timed.
 fn edit(run: usize) -> Duration {
     let id = 1_000 + run as u64;
     let y = 100.0 + (run % 50) as f64 * 12.0;
@@ -44,7 +36,6 @@ fn edit(run: usize) -> Duration {
     took
 }
 
-/// Runs `work` on another thread until `stage` is held, edits, and only then lets it go on.
 fn while_held<T: Send + 'static>(stage: Stage, run: usize, work: impl FnOnce() -> T + Send + 'static) -> (Duration, T) {
     let held = hold(stage);
     let worker = thread::spawn(work);

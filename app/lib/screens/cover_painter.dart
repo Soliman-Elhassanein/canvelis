@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api.dart' show CoverSpecOut;
 
-/// Metadata for one of the seven built-in procedural notebook covers.
 class BuiltInCoverMeta {
   const BuiltInCoverMeta({
     required this.id,
@@ -73,7 +72,6 @@ const List<BuiltInCoverMeta> builtInCovers = [
   ),
 ];
 
-/// Returns cover metadata clamped into the built-in range.
 BuiltInCoverMeta coverMetaForId(int? id) {
   if (id == null || id < 0 || id >= builtInCovers.length) {
     return builtInCovers.first;
@@ -81,7 +79,6 @@ BuiltInCoverMeta coverMetaForId(int? id) {
   return builtInCovers[id];
 }
 
-/// Paints a notebook cover (imported image or procedural design) inside [rect].
 void paintCover(
   ui.Canvas canvas,
   ui.Rect rect,
@@ -214,7 +211,6 @@ void paintCover(
   canvas.restore();
 }
 
-/// Thumbnail widget displaying a built-in or imported image cover.
 class CoverPreviewCard extends StatelessWidget {
   const CoverPreviewCard({
     super.key,

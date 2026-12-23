@@ -1,13 +1,9 @@
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/app/values.dart';
 
-/// A [CanvasEngine] that spells each call as one line, such as `jumpToPage(2, 1)`, and leaves its
-/// answer to [answer]. Recorded and replayed sequences share this spelling, so they compare as text.
 abstract class NotedEngine implements CanvasEngine {
-  /// Answers [call]. [run] makes the call on a real engine; [query] marks calls that only read.
   T answer<T>(String call, T Function(CanvasEngine engine) run, {bool query = false});
 
-  /// How a pointer id is spelled; a recorder numbers pointers in the order they appear.
   int pointerLabel(int pointer) => pointer;
 
   String _sample(PointerSample s) => '${pointerLabel(s.pointer)}, ${s.x}, ${s.y}, ${s.pressure}, ${s.timeUs}';
@@ -201,5 +197,4 @@ abstract class NotedEngine implements CanvasEngine {
   bool deleteBookmark(int index) => answer('deleteBookmark($index)', (e) => e.deleteBookmark(index));
 }
 
-/// One recorded call: the spelled call, then ` -> ` and the answer when the call returns one.
 String spellAnswer(String call, Object? result) => result == null ? call : '$call -> $result';
