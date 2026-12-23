@@ -181,14 +181,14 @@ class RustDirectCore implements DirectCore {
   @override
   Future<VelloDirectFrame> render(int target, int generation, int width, int height,
           List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) =>
-      velloDirectRender(
+      Future(() => velloDirectRender(
           target: frb.PlatformInt64Util.from(target),
           generation: frb.PlatformInt64Util.from(generation),
           width: width,
           height: height,
           changed: changed,
           keep: uint64ListFromBigInts(keep),
-          placements: placements);
+          placements: placements));
 
   @override
   VelloDirectStatus discard(int target, int slot, int generation) => velloDirectDiscard(
