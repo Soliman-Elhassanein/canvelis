@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use canvas_model::shape::{Mesh, MeshMark};
@@ -11,6 +12,8 @@ const MAX_SINGLE_STROKE_MESH_BYTES: usize = 256 * 1024;
 const MAX_CACHED_MESH_TILES: usize = 64;
 const MAX_CACHED_TILE_MESH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SINGLE_TILE_MESH_BYTES: usize = 2 * 1024 * 1024;
+const MAX_WORKERS: usize = 8;
+const MIN_POINTS_PER_WORKER: usize = 4096;
 
 fn mesh_bytes(mesh: &Mesh) -> usize {
     mesh.vertices.capacity() * std::mem::size_of::<f32>()
@@ -87,6 +90,56 @@ type TileMeshKey = (u64, canvas_model::scene::TileRevision, usize, u32, u32);
 type CachedStrokeMesh = (Weak<[Point]>, Mesh, usize);
 type CachedTileMesh = (Weak<[Point]>, MeshTile, usize);
 
+fn tile_cache_key<'a>(job: &TileJob<'a>) -> Option<(TileMeshKey, &'a Arc<[Point]>)> {
+    match job.placement {
+        Placement::Centered { center }
+            if job.strokes.len() == job.tile.strokes.len() && !job.tile.strokes.is_empty() =>
+        {
+            Some((
+                (
+                    job.id,
+                    job.tile.geometry_revision,
+                    job.tile.strokes.len(),
+                    center[0].to_bits(),
+                    center[1].to_bits(),
+                ),
+                job.tile.strokes[0].shared_points().root(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn shares_stroke_meshes(job: &TileJob<'_>) -> bool {
+    job.strokes.iter().any(|&i| job.tile.strokes[i].shared_points().has_shared_source())
+}
+
+fn build_together(picked: &[usize], jobs: &[TileJob<'_>]) -> Vec<(usize, MeshTile)> {
+    let points = picked.iter().flat_map(|&at| jobs[at].strokes.iter().map(move |&i| (at, i)));
+    let points: usize = points.map(|(at, i)| jobs[at].tile.strokes[i].point_count()).sum();
+    let workers = std::thread::available_parallelism().map_or(1, usize::from)
+        .min(picked.len())
+        .min(MAX_WORKERS)
+        .min(points / MIN_POINTS_PER_WORKER);
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut producer = MeshProducer::default();
+        let mut built = Vec::new();
+        while let Some(&at) = picked.get(next.fetch_add(1, Ordering::Relaxed)) {
+            built.push((at, producer.build(&jobs[at])));
+        }
+        built
+    };
+    std::thread::scope(|scope| {
+        let others: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+        let mut built = work();
+        for other in others {
+            built.extend(other.join().expect("a tile mesh was not built"));
+        }
+        built
+    })
+}
+
 #[derive(Default)]
 pub struct MeshProducer {
     stroke: Mesh,
@@ -150,6 +203,48 @@ impl MeshProducer {
         }
     }
 
+    fn cached_tile(&self, job: &TileJob<'_>) -> Option<MeshTile> {
+        let (key, first_root) = tile_cache_key(job)?;
+        let (weak, cached, _) = self.tile_meshes.get(&key)?;
+        weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, first_root)).then(|| cached.clone())
+    }
+
+    fn build(&mut self, job: &TileJob<'_>) -> MeshTile {
+        let mut tile = MeshTile::default();
+        let mut last_group = None;
+        for &i in job.strokes {
+            let stroke = &job.tile.strokes[i];
+            let mark = tile.mesh.mark();
+            match job.placement {
+                Placement::Centered { center } => {
+                    self.append_stroke_centered(&mut tile.mesh, stroke, center);
+                }
+                Placement::Exact(view) => {
+                    self.stroke.clear();
+                    self.stroke.append_points(stroke.points_in(&mut self.points), stroke.offset);
+                    view.append_clipped(&self.stroke, &mut tile.mesh);
+                }
+            }
+            add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
+            last_group = Some(stroke.group);
+        }
+        tile
+    }
+
+    fn keep_tile(&mut self, job: &TileJob<'_>, tile: &MeshTile) {
+        let Some((key, first_root)) = tile_cache_key(job) else { return; };
+        let bytes = tile_mesh_bytes(tile);
+        if bytes > MAX_SINGLE_TILE_MESH_BYTES {
+            return;
+        }
+        if let Some((_, _, old_bytes)) = self.tile_meshes.remove(&key) {
+            self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(old_bytes);
+        }
+        self.prune_tile_meshes(bytes);
+        self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(bytes);
+        self.tile_meshes.insert(key, (Arc::downgrade(first_root), tile.clone(), bytes));
+    }
+
     fn append_stroke_centered(&mut self, out: &mut Mesh, stroke: &canvas_model::scene::TileStroke, center: [f32; 2]) {
         if let Some((root, aff)) = stroke.shared_points().conformal_root() {
             if root.len() >= 2 && stroke.shared_points().has_shared_source() {
@@ -194,60 +289,24 @@ impl TileProducer for MeshProducer {
     type Content = MeshTile;
 
     fn produce(&mut self, job: &TileJob<'_>) -> MeshTile {
-        let tile_cache_key = match job.placement {
-            Placement::Centered { center }
-                if job.strokes.len() == job.tile.strokes.len() && !job.tile.strokes.is_empty() =>
-            {
-                Some((
-                    (
-                        job.id,
-                        job.tile.geometry_revision,
-                        job.tile.strokes.len(),
-                        center[0].to_bits(),
-                        center[1].to_bits(),
-                    ),
-                    job.tile.strokes[0].shared_points().root(),
-                ))
-            }
-            _ => None,
-        };
-        if let Some((key, first_root)) = tile_cache_key {
-            if let Some((weak, cached, _)) = self.tile_meshes.get(&key) {
-                if weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, first_root)) {
-                    return cached.clone();
-                }
-            }
+        if let Some(cached) = self.cached_tile(job) {
+            return cached;
         }
-        let mut tile = MeshTile::default();
-        let mut last_group = None;
-        for &i in job.strokes {
-            let stroke = &job.tile.strokes[i];
-            let mark = tile.mesh.mark();
-            match job.placement {
-                Placement::Centered { center } => {
-                    self.append_stroke_centered(&mut tile.mesh, stroke, center);
-                }
-                Placement::Exact(view) => {
-                    self.stroke.clear();
-                    self.stroke.append_points(stroke.points_in(&mut self.points), stroke.offset);
-                    view.append_clipped(&self.stroke, &mut tile.mesh);
-                }
-            }
-            add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
-            last_group = Some(stroke.group);
-        }
-        if let Some((key, first_root)) = tile_cache_key {
-            let bytes = tile_mesh_bytes(&tile);
-            if bytes <= MAX_SINGLE_TILE_MESH_BYTES {
-                if let Some((_, _, old_bytes)) = self.tile_meshes.remove(&key) {
-                    self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(old_bytes);
-                }
-                self.prune_tile_meshes(bytes);
-                self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(bytes);
-                self.tile_meshes.insert(key, (Arc::downgrade(first_root), tile.clone(), bytes));
-            }
-        }
+        let tile = self.build(job);
+        self.keep_tile(job, &tile);
         tile
+    }
+
+    fn produce_all(&mut self, jobs: &[TileJob<'_>]) -> Vec<MeshTile> {
+        let mut tiles: Vec<Option<MeshTile>> = jobs.iter().map(|job| self.cached_tile(job)).collect();
+        let alone: Vec<usize> = (0..jobs.len())
+            .filter(|&at| tiles[at].is_none() && !shares_stroke_meshes(&jobs[at]))
+            .collect();
+        for (at, tile) in build_together(&alone, jobs) {
+            self.keep_tile(&jobs[at], &tile);
+            tiles[at] = Some(tile);
+        }
+        jobs.iter().zip(tiles).map(|(job, tile)| tile.unwrap_or_else(|| self.produce(job))).collect()
     }
 
     fn floating(&mut self, strokes: &[PlacedStroke<'_>], _pivot: [f64; 2]) -> MeshTile {
