@@ -10,17 +10,21 @@ import 'package:flutter/services.dart';
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
 import '../theme/brand.dart';
+import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
+import 'pdf_mark_painter.dart';
+import 'pdf_marking.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
-enum PdfPress { ignore, scroll, select }
+enum PdfPress { ignore, scroll, select, draw, erase }
 
 class PdfPagesView extends StatefulWidget {
-  const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor});
+  const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
+  final PdfPen Function() pen;
 
   @override
   State<PdfPagesView> createState() => _PdfPagesViewState();
@@ -56,16 +60,30 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _down(PointerDownEvent event) {
-    if (_held.length >= 2 || _picking != null) return;
+    if (_held.length >= 2 || _picking != null || _marking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
     if (press == PdfPress.ignore) return;
+    final marks = press == PdfPress.draw || press == PdfPress.erase;
     _fling.stop();
-    Focus.maybeOf(context)?.requestFocus();
+    _reading.focus.requestFocus();
     _pressed = event.localPosition;
     _hold?.cancel();
     if (press == PdfPress.select && _held.isEmpty) {
       _picking = event.pointer;
+      return;
+    }
+    if (marks && !_reading.marking.hasNoteAt(event.localPosition)) {
+      _held.clear();
+      _speed = null;
+      _marking = event.pointer;
+      _erasing = press == PdfPress.erase;
+      _pointer = event.localPosition;
+      if (_erasing) {
+        _erase(event.localPosition);
+      } else if (!_reading.marking.startStroke(event.localPosition, widget.pen())) {
+        _marking = null;
+      }
       return;
     }
     _held[event.pointer] = event.localPosition;
@@ -81,6 +99,8 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   Timer? _hold;
   Timer? _edge;
   int? _picking;
+  int? _marking;
+  bool _erasing = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
   ({Duration time, Offset at})? _lastClick;
@@ -123,6 +143,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _edge?.cancel();
     _edge = null;
     if (_reading.picker.picking) return _reading.picker.finish();
+    if (_reading.marking.openNoteAt(event.localPosition)) return;
     final last = _lastClick;
     _lastClick = (time: event.timeStamp, at: event.localPosition);
     if (last != null && event.timeStamp - last.time < kDoubleTapTimeout && (event.localPosition - last.at).distance < _slop) {
@@ -135,6 +156,14 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
 
   void _move(PointerMoveEvent event) {
     if (event.pointer == _picking) return _pickMove(event.localPosition);
+    if (event.pointer == _marking) {
+      if (_erasing) {
+        _erase(event.localPosition);
+      } else {
+        _reading.marking.moveStroke(event.localPosition);
+      }
+      return;
+    }
     if ((event.localPosition - _pressed).distance > _slop) _hold?.cancel();
     final from = _held[event.pointer];
     if (from == null) return;
@@ -153,10 +182,32 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (before > 0 && after > 0) _reading.zoomAt((to + other) / 2, after / before);
   }
 
+  void _erase(Offset to) {
+    const radius = eraserCursorDiameterPx / 2;
+    final steps = math.max(1, ((to - _pointer).distance / radius).ceil());
+    for (var i = 1; i <= steps; i++) {
+      _reading.marking.eraseAt(Offset.lerp(_pointer, to, i / steps)!, radius: radius);
+    }
+    _pointer = to;
+  }
+
+  void _markEnd(PointerEvent event) {
+    _marking = null;
+    if (_erasing) {
+      _reading.marking.endErasing();
+    } else if (event is PointerCancelEvent) {
+      _reading.marking.dropStroke();
+    } else {
+      _reading.marking.endStroke();
+    }
+  }
+
   void _up(PointerEvent event) {
+    if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
-    if (_hold?.isActive ?? false) {
-      _hold!.cancel();
+    _hold?.cancel();
+    final tapped = event is PointerUpEvent && _held.length == 1 && (event.localPosition - _pressed).distance <= _slop;
+    if (tapped && _held.containsKey(event.pointer) && !_reading.marking.openNoteAt(event.localPosition)) {
       _reading.picker.clear();
     }
     if (_held.remove(event.pointer) == null) return;
@@ -220,7 +271,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
 }
 
 class PdfPagesPainter extends CustomPainter {
-  PdfPagesPainter(this.reading) : super(repaint: Listenable.merge([reading, reading.pdf.rasters]));
+  PdfPagesPainter(this.reading) : super(repaint: Listenable.merge([reading, reading.pdf, reading.pdf.rasters]));
 
   final PdfReading reading;
 
@@ -234,9 +285,17 @@ class PdfPagesPainter extends CustomPainter {
       final page = scroll.layout.pages[spot.index];
       paintPdfPaper(canvas, pdfPageRect(spot, reading.pixelRatio));
       _paintPage(canvas, page, scroll, spot, rasters);
-      _paintHits(canvas, page, pdfPageRect(spot, reading.pixelRatio));
+      final rect = pdfPageRect(spot, reading.pixelRatio);
+      canvas
+        ..save()
+        ..clipRect(rect);
+      for (final mark in reading.marking.drawnOver(page)) {
+        paintPdfMark(canvas, mark, rect, reading.pdf.contents!.sizes[page]);
+      }
+      canvas.restore();
+      _paintHits(canvas, page, rect);
       for (final line in reading.picker.lines[spot.index] ?? const <PdfPart>[]) {
-        canvas.drawRect(pdfPartRect(line, pdfPageRect(spot, reading.pixelRatio)), Paint()..color = pdfSelectionColor);
+        canvas.drawRect(pdfPartRect(line, rect), Paint()..color = pdfSelectionColor);
       }
     }
   }

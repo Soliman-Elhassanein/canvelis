@@ -1,28 +1,34 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../canvas/app/pdf_marks.dart';
 import '../theme/brand.dart';
+import 'pdf_marking.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
 
 class PdfPopup extends StatelessWidget {
-  const PdfPopup({super.key, required this.reading, required this.windowRect, required this.copyLabel, required this.onCopy});
+  const PdfPopup({super.key, required this.reading, required this.windowRect, required this.copyLabel, required this.onCopy,
+      required this.highlight});
 
   final PdfReading reading;
   final Rect? Function() windowRect;
   final String copyLabel;
   final VoidCallback onCopy;
+  final int Function() highlight;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: reading,
     builder: (context, _) {
       final window = windowRect();
-      final picked = reading.pickedRect;
-      if (window == null || picked == null || reading.picker.picking) return const SizedBox.shrink();
+      final note = reading.marking.note;
+      final beside = note != null ? reading.noteRect : reading.picker.picking ? null : reading.pickedRect;
+      if (window == null || beside == null) return const SizedBox.shrink();
       return CustomSingleChildLayout(
-        delegate: PdfPopupPlace(picked.shift(window.topLeft)),
+        delegate: PdfPopupPlace(beside.shift(window.topLeft), below: note != null),
         child: Material(
           key: const ValueKey('pdf-popup'),
           color: BrandTokens.of(context).surface,
@@ -32,19 +38,104 @@ class PdfPopup extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: BrandTokens.of(context).line),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            PdfHeaderButton(Icons.content_copy, copyLabel, onCopy),
-          ]),
+          child: note != null ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote) : _buttons(),
         ),
       );
     },
   );
+
+  Widget _buttons() {
+    VoidCallback mark(PdfTextMarkKind kind) => () => reading.marking.markText(kind, highlight: highlight());
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      PdfHeaderButton(Icons.content_copy, copyLabel, onCopy),
+      PdfHeaderButton(Icons.border_color, 'Highlight', mark(PdfTextMarkKind.highlight)),
+      PdfHeaderButton(Icons.format_underline, 'Underline', mark(PdfTextMarkKind.underline)),
+      PdfHeaderButton(Icons.format_strikethrough, 'Strikethrough', mark(PdfTextMarkKind.strikeOut)),
+      PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote),
+    ]);
+  }
+}
+
+class _NoteCard extends StatefulWidget {
+  const _NoteCard({super.key, required this.note, required this.onDone});
+
+  final PdfNote note;
+  final ValueChanged<String> onDone;
+
+  @override
+  State<_NoteCard> createState() => _NoteCardState();
+}
+
+class _NoteCardState extends State<_NoteCard> {
+  late final _text = TextEditingController(text: widget.note.existing?.text);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _done() => widget.onDone(_text.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return TapRegion(
+      onTapOutside: (_) => _done(),
+      child: SizedBox(
+        width: 290,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            DefaultTextEditingShortcuts(
+              child: CallbackShortcuts(
+                bindings: {const SingleActivator(LogicalKeyboardKey.escape): _done},
+                child: SizedBox(
+                  height: 84,
+                  child: TextField(
+                    key: const ValueKey('pdf-note'),
+                    controller: _text,
+                    autofocus: !widget.note.readOnly,
+                    readOnly: widget.note.readOnly,
+                    expands: true,
+                    maxLines: null,
+                    maxLength: 10000,
+                    keyboardType: TextInputType.multiline,
+                    textAlignVertical: TextAlignVertical.top,
+                    style: TextStyle(fontSize: 14, color: t.ink),
+                    decoration: const InputDecoration(hintText: 'Write a note', counterText: ''),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: Text(
+                  widget.note.readOnly
+                      ? 'Written in another app'
+                      : widget.note.inCanvas ? 'Saved in this canvas' : 'Saved in the PDF',
+                  style: TextStyle(fontSize: 13, color: t.graphite),
+                ),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(84, 44)),
+                onPressed: _done,
+                child: const Text('Done'),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 class PdfPopupPlace extends SingleChildLayoutDelegate {
-  const PdfPopupPlace(this.beside);
+  const PdfPopupPlace(this.beside, {this.below = false});
 
   final Rect beside;
+  final bool below;
 
   static const _gap = 8.0;
 
@@ -56,12 +147,15 @@ class PdfPopupPlace extends SingleChildLayoutDelegate {
   Offset getPositionForChild(Size size, Size childSize) {
     double fit(double at, double side, double room) => at.clamp(_gap, math.max(_gap, room - side - _gap));
     final above = beside.top - childSize.height - _gap;
+    final under = beside.bottom + _gap;
+    final fitsAbove = above >= _gap;
+    final fitsBelow = under + childSize.height + _gap <= size.height;
     return Offset(
       fit(beside.left - 20, childSize.width, size.width),
-      fit(above >= _gap ? above : beside.bottom + _gap, childSize.height, size.height),
+      fit(below ? (fitsBelow || !fitsAbove ? under : above) : (fitsAbove ? above : under), childSize.height, size.height),
     );
   }
 
   @override
-  bool shouldRelayout(PdfPopupPlace old) => old.beside != beside;
+  bool shouldRelayout(PdfPopupPlace old) => old.beside != beside || old.below != below;
 }

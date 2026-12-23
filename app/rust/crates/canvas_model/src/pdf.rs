@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
-use crate::stroke::{Point, StrokeStyle};
-
 pub const MAX_PDF_LINK_BYTES: usize = 4096;
 pub const MAX_PDF_RANGES: usize = 1000;
-pub const MAX_PDF_STROKES: usize = 1_000_000;
+pub const MAX_PDF_MARKS: usize = 1_000_000;
+pub const MAX_PDF_NOTE_BYTES: usize = 64 << 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfEmbed {
     pub link: PdfLink,
     pub pages: Vec<PageRange>,
     pub view: PdfView,
-    pub ink: Arc<Vec<PdfStroke>>,
+    pub marks: Arc<Vec<PdfMark>>,
+    pub marks_stay: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,10 +35,35 @@ pub struct PdfView {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PdfStroke {
+pub struct PdfMark {
     pub page: u32,
-    pub style: StrokeStyle,
-    pub points: Arc<[Point]>,
+    pub color: u32,
+    pub shape: PdfShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfTextMark { Highlight, Underline, StrikeOut }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PdfShape {
+    Text { kind: PdfTextMark, lines: Arc<[[f32; 4]]>, words: Arc<str> },
+    Ink { highlighter: bool, width: f32, points: Arc<[[f32; 2]]> },
+    Note { at: [f32; 2], text: Arc<str> },
+}
+
+impl PdfMark {
+    pub fn is_valid(&self) -> bool {
+        let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
+        match &self.shape {
+            PdfShape::Text { lines, words, .. } => {
+                !lines.is_empty() && lines.iter().all(|line| finite(line)) && words.len() <= MAX_PDF_NOTE_BYTES
+            }
+            PdfShape::Ink { width, points, .. } => {
+                width.is_finite() && *width > 0.0 && !points.is_empty() && points.iter().all(|point| finite(point))
+            }
+            PdfShape::Note { at, text } => finite(at) && !text.is_empty() && text.len() <= MAX_PDF_NOTE_BYTES,
+        }
+    }
 }
 
 impl PdfEmbed {
@@ -56,8 +81,8 @@ impl PdfEmbed {
             && (0.0..=1.0).contains(&down)
             && (0.0..=1.0).contains(&across)
             && zoom.is_finite() && zoom > 0.0
-            && self.ink.len() <= MAX_PDF_STROKES
-            && self.ink.iter().all(|stroke| self.shows(stroke.page))
+            && self.marks.len() <= MAX_PDF_MARKS
+            && self.marks.iter().all(|mark| self.shows(mark.page) && mark.is_valid())
     }
 }
 
@@ -88,7 +113,7 @@ mod tests {
             link: PdfLink::Copy { file_name: "Physics 1a2b.pdf".into() },
             pages: vec![PageRange { first: 4, count: 3 }, PageRange { first: 9, count: 1 }],
             view: PdfView { page: 4, down: 0.0, across: 0.0, zoom: 1.0 },
-            ink: Arc::default(),
+            marks: Arc::default(), marks_stay: false,
         }
     }
 

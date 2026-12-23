@@ -76,6 +76,9 @@ class PdfRasters extends ChangeNotifier {
 
   final _redrawn = <int, int>{};
 
+  bool upToDate(int page) => !_wants.values.any((keys) => keys.any((key) =>
+      key.page == page && !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key))));
+
   bool _wanted(PdfRasterKey key) => _wants.values.any((keys) => keys.contains(key));
 
   PdfRasterKey? _next() {

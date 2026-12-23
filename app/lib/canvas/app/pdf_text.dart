@@ -31,6 +31,18 @@ class PdfPageText {
           .replaceAll('\r\n', '\n')
           .replaceAll('\u0000', '');
 
+  String textIn(List<PdfPart> parts) {
+    final text = StringBuffer();
+    for (var i = 0; i < length; i++) {
+      if (!_hasBox(i)) continue;
+      final (x, y) = ((boxes[i * 4] + boxes[i * 4 + 2]) / 2, (boxes[i * 4 + 1] + boxes[i * 4 + 3]) / 2);
+      if (parts.every((part) => x < part.left || x > part.right || y < part.top || y > part.bottom)) continue;
+      if (text.isNotEmpty && i > 0 && !_hasBox(i - 1) && chars[i - 1] != _hyphen) text.write(' ');
+      if (chars[i] != _hyphen) text.writeCharCode(chars[i]);
+    }
+    return text.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
   List<PdfPart> linesOf(PdfSpan span) {
     final lines = <PdfPart>[];
     for (var i = span.first; i < span.first + span.count; i++) {

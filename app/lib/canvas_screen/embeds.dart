@@ -122,21 +122,35 @@ class CanvasEmbeds {
     cursor: () => switch (_host.controller) {
       CanvasController(handSelected: true) => SystemMouseCursors.grab,
       CanvasController(tool: CanvasTool.select) => SystemMouseCursors.text,
-      _ => MouseCursor.defer,
+      _ => SystemMouseCursors.precise,
     },
+    pen: () => (
+      color: _host.prefs.brushColor,
+      width: _host.prefs.brushWidth,
+      highlighter: _host.controller.tool == CanvasTool.highlight,
+    ),
+    saveFailed: (pdf, error) => _host.toasts.show("Canvelis couldn't save your marks in this PDF."),
   );
+
+  void followHistory() => _windows.followHistory();
+
+  Future<void> savePdfs() => _windows.save();
 
   PdfPress _pressOnPdf(PointerDownEvent event) {
     if (!_accepts(event)) return PdfPress.ignore;
     if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0 || _host.controller.handSelected) {
       return PdfPress.scroll;
     }
-    return _host.controller.tool == CanvasTool.select ? PdfPress.select : PdfPress.scroll;
+    return switch (_host.controller.tool) {
+      CanvasTool.select => PdfPress.select,
+      CanvasTool.draw || CanvasTool.highlight => PdfPress.draw,
+      _ => PdfPress.erase,
+    };
   }
 
   bool _copyText() {
     final text = _windows.picked?.picker.text;
-    if (text == null) return false;
+    if (text == null || text.isEmpty) return false;
     unawaited(Clipboard.setData(ClipboardData(text: text)));
     _host.announce('Text copied.');
     return true;
@@ -148,6 +162,7 @@ class CanvasEmbeds {
       windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
       copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
       onCopy: _copyText,
+      highlight: () => _host.settings.highlighterColor,
     )),
     null => null,
   };

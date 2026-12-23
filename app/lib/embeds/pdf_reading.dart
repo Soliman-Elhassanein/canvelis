@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_layout.dart';
+import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_selection.dart';
 import '../canvas/app/pdf_text.dart';
 import 'embed_clipboard.dart';
 import 'open_pdf.dart';
 import 'pdf_finder.dart';
+import 'pdf_marking.dart';
 import 'pdf_picker.dart';
 import 'pdf_rasters.dart';
 
@@ -18,7 +20,9 @@ class PdfChrome extends ChangeNotifier {
 }
 
 class PdfReading extends ChangeNotifier {
-  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled, required this.onPick}) {
+  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled, required this.onPick,
+      required PdfMarkStore marks}) {
+    marking = PdfMarking(this, marks);
     pdf.addListener(_opened);
   }
 
@@ -29,6 +33,8 @@ class PdfReading extends ChangeNotifier {
   final void Function(PdfPlace place) onSettled;
   final VoidCallback onPick;
   final viewKey = GlobalKey();
+  final focus = FocusNode(debugLabel: 'PDF pages');
+  late final PdfMarking marking;
 
   PdfPlace _place;
   PdfScroll? _scroll;
@@ -50,6 +56,14 @@ class PdfReading extends ChangeNotifier {
   bool get panelOpen => _panelOpen;
   set panelOpen(bool open) {
     _panelOpen = open;
+    if (open) picker.clear();
+    chrome.changed();
+  }
+
+  bool _panelMarks = false;
+  bool get panelMarks => _panelMarks;
+  set panelMarks(bool marks) {
+    _panelMarks = marks;
     chrome.changed();
   }
 
@@ -81,9 +95,7 @@ class PdfReading extends ChangeNotifier {
 
   late final picker = PdfPicker(
     read: (index) => pdf.text(_scroll!.layout.pages[index]),
-    changed: () {
-      if (!_disposed) notifyListeners();
-    },
+    changed: redraw,
     picked: (text) => unawaited(offerSelectedText(text)),
   );
 
@@ -93,6 +105,17 @@ class PdfReading extends ChangeNotifier {
     double away(PdfSpot spot) => math.max(spot.top - at.dy, at.dy - spot.top - spot.height);
     final spot = spots.reduce((a, b) => away(b) < away(a) ? b : a);
     return (index: spot.index, x: (at.dx - spot.left) / spot.width, y: (at.dy - spot.top) / spot.height);
+  }
+
+  PdfSpot? spotOf(int index) => _scroll?.visible.where((spot) => spot.index == index).firstOrNull;
+
+  PdfAt? placeOn(Offset at) => switch (placeAt(at)) {
+    final place? when place.x >= 0 && place.x <= 1 && place.y >= 0 && place.y <= 1 => place,
+    _ => null,
+  };
+
+  void redraw() {
+    if (!_disposed) notifyListeners();
   }
 
   void pick(Offset at, {bool words = false}) {
@@ -105,6 +128,14 @@ class PdfReading extends ChangeNotifier {
   void pickTo(Offset at) {
     final place = placeAt(at);
     if (place != null) picker.extend(place);
+  }
+
+  Rect? get noteRect {
+    final note = marking.note;
+    final spot = note == null ? null : spotOf(note.at.index);
+    if (spot == null) return null;
+    final side = pdfNoteSide * spot.width / pdf.contents!.sizes[_scroll!.layout.pages[spot.index]].width;
+    return Rect.fromLTWH(spot.left + note!.at.x * spot.width, spot.top + note.at.y * spot.height, side, side);
   }
 
   Rect? get pickedRect {
@@ -206,6 +237,7 @@ class PdfReading extends ChangeNotifier {
     if (scroll == null || rasters == null || _drawnScale <= 0) return;
     final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
     final spots = scroll.visible;
+    pdf.wantMarks([for (final spot in spots) scroll.layout.pages[spot.index]]);
     rasters.want(this, [
       for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
       if (_drawnScale == _scale)
@@ -225,6 +257,7 @@ class PdfReading extends ChangeNotifier {
       ..removeListener(_opened)
       ..rasters?.release(this);
     chrome.dispose();
+    focus.dispose();
     super.dispose();
   }
 }

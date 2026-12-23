@@ -7,20 +7,24 @@ import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
 import '../app/pdf_layout.dart';
+import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
 import '../app/pdf_text.dart';
+import 'pdf_annotations.dart';
 import 'pdf_engine.dart';
+import 'pdf_marks_file.dart';
 import 'pdf_worker.dart';
 
-typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes});
 typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int top, int width, int height});
 
 const _keptPages = 4;
 
 class _OpenDocument {
-  _OpenDocument(this.document);
+  _OpenDocument(this.document, this.password, this.stamp);
 
   final pdf.FPDF_DOCUMENT document;
+  final String? password;
+  PdfStamp stamp;
   final _pages = <int, pdf.FPDF_PAGE>{};
   final _folded = <int, String>{};
 
@@ -59,7 +63,7 @@ Future<PdfBook> readPdfBook(String path) =>
 Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared.run(() => _asked(() {
   _open.remove(path)?.close();
   final document = openDocument(path, password);
-  _open[path] = _OpenDocument(document);
+  _open[path] = _OpenDocument(document, password, pdfStamp(path));
   return (book: _bookOf(document), sizes: _sizesOf(document));
 }));
 
@@ -75,6 +79,24 @@ Future<PdfPageText> readPdfText(String path, int page) =>
 
 Future<List<PdfMatch>> searchPdf(String path, String typed, List<int> pages, {bool Function()? wanted}) =>
     PdfWorker.shared.run(() => _search(_documentAt(path), typed, pages), patient: true, wanted: wanted);
+
+Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool patient = false, bool Function()? wanted}) =>
+    PdfWorker.shared.run(() {
+      final open = _documentAt(path);
+      return [for (final page in pages) pdfMarksOn(open.page(page), () => _textOf(open.page(page)))];
+    }, patient: patient, wanted: wanted);
+
+Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
+  final open = _documentAt(path);
+  for (final change in changes) {
+    applyPdfChange(open.page(change.page), change);
+  }
+});
+
+Future<void> savePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
+  final open = _documentAt(path);
+  open.stamp = savePdfMarks(path, changes, expected: open.stamp, password: open.password);
+});
 
 PdfBook _bookOf(pdf.FPDF_DOCUMENT document) => (
   pageCount: pdfium.FPDF_GetPageCount(document),
@@ -126,30 +148,11 @@ List<PdfMatch> _search(_OpenDocument open, String typed, List<int> pages) {
   return matches;
 }
 
-const _finePage = 1 << 20;
-
-typedef _Frame = ({double a, double b, double c, double d, double e, double f});
-
-_Frame _frameOf(pdf.FPDF_PAGE page) => using((arena) {
-  final x = arena<Int>();
-  final y = arena<Int>();
-  (double, double) at(double left, double up) {
-    pdfium.FPDF_PageToDevice(page, 0, 0, _finePage, _finePage, 0, left, up, x, y);
-    return (x.value / _finePage, y.value / _finePage);
-  }
-
-  const far = 500.0;
-  final (e, f) = at(0, 0);
-  final (ax, ay) = at(far, 0);
-  final (bx, by) = at(0, far);
-  return (a: (ax - e) / far, b: (ay - f) / far, c: (bx - e) / far, d: (by - f) / far, e: e, f: f);
-});
-
 PdfPageText _textOf(pdf.FPDF_PAGE page) => using((arena) {
   final text = pdfium.FPDFText_LoadPage(page);
   if (text == nullptr) return PdfPageText(Uint32List(0), Float32List(0));
   try {
-    final frame = _frameOf(page);
+    final frame = PdfFrame.of(page);
     final count = math.max(0, pdfium.FPDFText_CountChars(text));
     final chars = Uint32List(count);
     final boxes = Float32List(count * 4);
@@ -157,17 +160,13 @@ PdfPageText _textOf(pdf.FPDF_PAGE page) => using((arena) {
     for (var i = 0; i < count; i++) {
       chars[i] = pdfium.FPDFText_GetUnicode(text, i);
       if (pdfium.FPDFText_GetLooseCharBox(text, i, box) == 0) continue;
-      final (l, t, r, b) = (box.ref.left, box.ref.top, box.ref.right, box.ref.bottom);
-      final x1 = frame.a * l + frame.c * t + frame.e;
-      final y1 = frame.b * l + frame.d * t + frame.f;
-      final x2 = frame.a * r + frame.c * b + frame.e;
-      final y2 = frame.b * r + frame.d * b + frame.f;
-      boxes[i * 4] = math.min(x1, x2);
-      boxes[i * 4 + 1] = math.min(y1, y2);
-      boxes[i * 4 + 2] = math.max(x1, x2);
-      boxes[i * 4 + 3] = math.max(y1, y2);
+      final part = frame.partOf(box.ref.left, box.ref.top, box.ref.right, box.ref.bottom);
+      boxes[i * 4] = part.left;
+      boxes[i * 4 + 1] = part.top;
+      boxes[i * 4 + 2] = part.right;
+      boxes[i * 4 + 3] = part.bottom;
     }
-    return PdfPageText(chars, boxes, turned: frame.a.abs() < frame.b.abs());
+    return PdfPageText(chars, boxes, turned: frame.turned);
   } finally {
     pdfium.FPDFText_ClosePage(text);
   }

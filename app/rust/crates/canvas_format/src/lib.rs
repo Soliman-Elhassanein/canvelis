@@ -11,7 +11,7 @@ use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EM
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
-use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfStroke, PdfView, MAX_PDF_LINK_BYTES, MAX_PDF_RANGES, MAX_PDF_STROKES};
+use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfShape, PdfTextMark, PdfView, MAX_PDF_LINK_BYTES, MAX_PDF_MARKS, MAX_PDF_NOTE_BYTES, MAX_PDF_RANGES};
 use canvas_model::scene::{Scene, TileData, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
@@ -275,12 +275,44 @@ impl Writer {
         self.f32(pdf.view.down);
         self.f32(pdf.view.across);
         self.f32(pdf.view.zoom);
-        self.u32(pdf.ink.len() as u32);
-        for stroke in pdf.ink.iter() {
-            self.u32(stroke.page);
-            self.style(stroke.style);
-            self.points(stroke.points.len(), stroke.points.iter().copied());
+        self.bool(pdf.marks_stay);
+        self.u32(pdf.marks.len() as u32);
+        for mark in pdf.marks.iter() {
+            self.u32(mark.page);
+            self.u32(mark.color);
+            match &mark.shape {
+                PdfShape::Text { kind, lines, words } => {
+                    self.u8(match kind {
+                        PdfTextMark::Highlight => 0,
+                        PdfTextMark::Underline => 1,
+                        PdfTextMark::StrikeOut => 2,
+                    });
+                    self.floats(lines);
+                    self.text(words);
+                }
+                PdfShape::Ink { highlighter, width, points } => {
+                    self.u8(if *highlighter { 4 } else { 3 });
+                    self.f32(*width);
+                    self.floats(points);
+                }
+                PdfShape::Note { at, text } => {
+                    self.u8(5);
+                    self.f32(at[0]);
+                    self.f32(at[1]);
+                    self.text(text);
+                }
+            }
         }
+    }
+
+    fn floats<const N: usize>(&mut self, groups: &[[f32; N]]) {
+        self.u32(groups.len() as u32);
+        for value in groups.iter().flatten() { self.f32(*value); }
+    }
+
+    fn text(&mut self, text: &str) {
+        self.u32(text.len() as u32);
+        self.bytes.extend_from_slice(text.as_bytes());
     }
 
     fn style(&mut self, style: StrokeStyle) {
@@ -461,12 +493,43 @@ impl Reader<'_> {
             .map(|_| Ok(PageRange { first: self.u32()?, count: self.u32()? }))
             .collect::<Result<_, String>>()?;
         let view = PdfView { page: self.u32()?, down: self.f32()?, across: self.f32()?, zoom: self.f32()? };
+        let marks_stay = self.u8()? != 0;
         let count = self.u32()? as usize;
-        if count > MAX_PDF_STROKES { return Err("Too many marks on a PDF".into()); }
-        let ink = (0..count)
-            .map(|_| Ok(PdfStroke { page: self.u32()?, style: self.style()?, points: self.points()? }))
-            .collect::<Result<_, String>>()?;
-        Ok(PdfEmbed { link, pages, view, ink: Arc::new(ink) })
+        if count > MAX_PDF_MARKS { return Err("Too many marks on a PDF".into()); }
+        let marks = (0..count).map(|_| self.pdf_mark()).collect::<Result<_, String>>()?;
+        Ok(PdfEmbed { link, pages, view, marks: Arc::new(marks), marks_stay })
+    }
+
+    fn pdf_mark(&mut self) -> Result<PdfMark, String> {
+        let page = self.u32()?;
+        let color = self.u32()?;
+        let shape = match self.u8()? {
+            kind @ 0..=2 => PdfShape::Text {
+                kind: [PdfTextMark::Highlight, PdfTextMark::Underline, PdfTextMark::StrikeOut][usize::from(kind)],
+                lines: self.floats()?,
+                words: self.text()?,
+            },
+            kind @ 3..=4 => PdfShape::Ink { highlighter: kind == 4, width: self.f32()?, points: self.floats()? },
+            5 => PdfShape::Note { at: [self.f32()?, self.f32()?], text: self.text()? },
+            _ => return Err("Unknown PDF mark".into()),
+        };
+        Ok(PdfMark { page, color, shape })
+    }
+
+    fn floats<const N: usize>(&mut self) -> Result<Arc<[[f32; N]]>, String> {
+        let count = self.u32()? as usize;
+        if count > self.bytes.len() / (4 * N) { return Err("the file ends early".into()); }
+        (0..count).map(|_| {
+            let mut group = [0.0; N];
+            for value in &mut group { *value = self.f32()?; }
+            Ok(group)
+        }).collect()
+    }
+
+    fn text(&mut self) -> Result<Arc<str>, String> {
+        let len = self.u32()? as usize;
+        if len > MAX_PDF_NOTE_BYTES { return Err("PDF note too long".into()); }
+        Ok(std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid PDF note")?.into())
     }
 
     fn take(&mut self, count: usize) -> Result<&[u8], String> {
@@ -1677,13 +1740,17 @@ mod tests {
     }
 
     fn pdf(link: PdfLink) -> PdfEmbed {
-        let stroke = |page| PdfStroke {
-            page, style: StrokeStyle { kind: BrushKind::Highlight, color: 0xFFF5_C518 },
-            points: Arc::from([Point { x: 72.5, y: 90.0, width: 2.0 }, Point { x: 80.0, y: 91.25, width: 2.5 }]),
-        };
+        let mark = |page, shape| PdfMark { page, color: 0x66F5_C518, shape };
+        let marks = vec![
+            mark(41, PdfShape::Ink { highlighter: true, width: 0.01, points: Arc::from([[0.125, 0.5], [0.25, 0.625]]) }),
+            mark(60, PdfShape::Note { at: [0.9, 0.25], text: "ملاحظة".into() }),
+            mark(42, PdfShape::Text {
+                kind: PdfTextMark::StrikeOut, lines: Arc::from([[0.125, 0.25, 0.5, 0.3125]]), words: "one line".into(),
+            }),
+        ];
         PdfEmbed {
             link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
-            view: PdfView { page: 41, down: 0.25, across: 0.125, zoom: 1.5 }, ink: Arc::new(vec![stroke(41), stroke(60)]),
+            view: PdfView { page: 41, down: 0.25, across: 0.125, zoom: 1.5 }, marks: Arc::new(marks), marks_stay: true,
         }
     }
 
@@ -1692,7 +1759,7 @@ mod tests {
     }
 
     #[test]
-    fn format_seven_keeps_pdf_links_pages_view_and_ink() {
+    fn format_seven_keeps_pdf_links_pages_view_and_marks() {
         for mut meta in [DocumentMeta::infinite_default(), v4_pages_sample().2] {
             let without = encoded(&meta).unwrap();
             assert_eq!(without[4], 6);

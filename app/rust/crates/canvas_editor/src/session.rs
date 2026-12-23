@@ -53,6 +53,8 @@ pub struct History {
     pub undo: Vec<UndoAction>,
     pub redo: Vec<UndoAction>,
     pub restyled: bool,
+    pub outside_count: u64,
+    pub outside_steps: Vec<(u64, bool)>,
 }
 
 pub struct Session {
@@ -99,7 +101,7 @@ impl Default for Session {
                 select_mode: SelectMode::Lasso,
             },
             interaction: Interaction::default(),
-            history: History { undo: Vec::new(), redo: Vec::new(), restyled: false },
+            history: History { undo: Vec::new(), redo: Vec::new(), restyled: false, outside_count: 0, outside_steps: Vec::new() },
             clipboard: Vec::new(),
             canvas_generation: 0,
             next_embed_id: 1,

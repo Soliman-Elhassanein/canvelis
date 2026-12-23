@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../canvas/app/pdf_pages.dart';
 import '../theme/brand.dart';
+import 'pdf_segments.dart';
 
 typedef PdfChoice = ({bool original, List<PdfPages> pages});
 
@@ -178,7 +179,7 @@ class _PdfSheetState extends State<PdfSheet> {
               const SizedBox(height: 14),
               label('File'),
               const SizedBox(height: 6),
-              _Segments<bool>(
+              PdfSegments<bool>(
                 values: const [false, true],
                 selected: _original,
                 name: (original) => original ? 'Edit the original' : 'Make a copy',
@@ -198,7 +199,7 @@ class _PdfSheetState extends State<PdfSheet> {
             const SizedBox(height: 10),
             label('Show'),
             const SizedBox(height: 6),
-            _Segments<_Show>(
+            PdfSegments<_Show>(
               values: [for (final show in _Show.values) if (show != _Show.chapters || _chapters.isNotEmpty) show],
               selected: _show,
               name: (show) => show.label,
@@ -384,60 +385,4 @@ String _sizeText(int bytes) {
   if (mb >= 9.95) return '${mb.round()} MB';
   if (mb >= 0.95) return '${mb.toStringAsFixed(1)} MB';
   return '${(bytes / 1024).ceil()} KB';
-}
-
-class _Segments<T> extends StatelessWidget {
-  const _Segments({required this.values, required this.selected, required this.name, required this.onChanged});
-
-  final List<T> values;
-  final T selected;
-  final String Function(T value) name;
-  final ValueChanged<T>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: t.desk,
-        border: Border.all(color: t.line),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (final value in values)
-            Expanded(
-              child: Semantics(
-                button: true,
-                inMutuallyExclusiveGroup: true,
-                selected: value == selected,
-                child: Material(
-                  color: value == selected ? t.ink : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: switch (onChanged) { final change? => () => change(value), null => null },
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 42),
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        name(value),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: value == selected ? t.onInk : t.ink,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
 }

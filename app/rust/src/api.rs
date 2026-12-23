@@ -11,7 +11,7 @@ pub use canvas_model::embed::FloatingState;
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
-use canvas_model::pdf::{PageRange, PdfLink, PdfView};
+use canvas_model::pdf::{PageRange, PdfLink, PdfMark, PdfShape, PdfTextMark, PdfView};
 use canvas_model::scene::Scene;
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
@@ -416,6 +416,7 @@ pub struct PdfEmbedOut {
     pub zoom: f64,
     pub width: f64,
     pub height: f64,
+    pub marks_stay: bool,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -431,12 +432,86 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
         across: pdf.view.across.into(),
         zoom: pdf.view.zoom.into(),
         width, height,
+        marks_stay: pdf.marks_stay,
     })
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_pdf_view(id: u32, page: u32, down: f64, across: f64, zoom: f64) -> bool {
     session().set_pdf_view(id, PdfView { page, down: down as f32, across: across as f32, zoom: zoom as f32 })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfMarkKind { Highlight, Underline, StrikeOut, Pen, Highlighter, Note }
+
+pub struct PdfMarkData {
+    pub page: u32,
+    pub color: u32,
+    pub kind: PdfMarkKind,
+    pub places: Vec<f32>,
+    pub width: f32,
+    pub text: String,
+}
+
+impl From<&PdfMark> for PdfMarkData {
+    fn from(mark: &PdfMark) -> Self {
+        let (kind, places, width, text) = match &mark.shape {
+            PdfShape::Text { kind, lines, words } => (match kind {
+                PdfTextMark::Highlight => PdfMarkKind::Highlight,
+                PdfTextMark::Underline => PdfMarkKind::Underline,
+                PdfTextMark::StrikeOut => PdfMarkKind::StrikeOut,
+            }, lines.as_flattened().to_vec(), 0.0, words.to_string()),
+            PdfShape::Ink { highlighter, width, points } => (
+                if *highlighter { PdfMarkKind::Highlighter } else { PdfMarkKind::Pen },
+                points.as_flattened().to_vec(), *width, String::new()),
+            PdfShape::Note { at, text } => (PdfMarkKind::Note, at.to_vec(), 0.0, text.to_string()),
+        };
+        Self { page: mark.page, color: mark.color, kind, places, width, text }
+    }
+}
+
+impl From<PdfMarkData> for PdfMark {
+    fn from(data: PdfMarkData) -> Self {
+        let words = |kind| PdfShape::Text { kind, lines: data.places.as_chunks().0.into(), words: data.text.as_str().into() };
+        let shape = match data.kind {
+            PdfMarkKind::Highlight => words(PdfTextMark::Highlight),
+            PdfMarkKind::Underline => words(PdfTextMark::Underline),
+            PdfMarkKind::StrikeOut => words(PdfTextMark::StrikeOut),
+            PdfMarkKind::Pen | PdfMarkKind::Highlighter => PdfShape::Ink {
+                highlighter: data.kind == PdfMarkKind::Highlighter, width: data.width, points: data.places.as_chunks().0.into() },
+            PdfMarkKind::Note => PdfShape::Note {
+                at: data.places.as_chunks().0.first().copied().unwrap_or([f32::NAN; 2]),
+                text: data.text.as_str().into(),
+            },
+        };
+        Self { page: data.page, color: data.color, shape }
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
+    session().pdf_embed(id).map_or_else(Vec::new, |(pdf, _)| pdf.marks.iter().map(PdfMarkData::from).collect())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn change_pdf_marks(id: u32, remove: Vec<u32>, add: Vec<PdfMarkData>) -> bool {
+    session().change_pdf_marks(id, &remove, add.into_iter().map(PdfMark::from).collect())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn keep_pdf_marks_in_canvas(id: u32, stay: bool) -> bool { session().keep_pdf_marks_in_canvas(id, stay) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn record_outside_change() -> u64 { session().record_outside_change() }
+
+pub struct OutsideStep {
+    pub step: u64,
+    pub redone: bool,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn take_outside_steps() -> Vec<OutsideStep> {
+    session().take_outside_steps().into_iter().map(|(step, redone)| OutsideStep { step, redone }).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

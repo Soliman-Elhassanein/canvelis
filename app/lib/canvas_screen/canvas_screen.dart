@@ -431,6 +431,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
+    _embeds.followHistory();
     _feed.invalidatePresentation();
     _pages.resetPull();
     _host.space.revision++;
@@ -514,6 +515,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     if (away) {
       _pointers.drain();
       _embeds.settlePdfs();
+      unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
     }
   }
@@ -522,7 +524,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pointers.drain();
     _embeds.settlePdfs();
     try {
-      await _controller.flush().timeout(_quitSaveTimeout);
+      await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
       developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
     }

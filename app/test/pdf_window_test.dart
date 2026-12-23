@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
+import 'package:canvelis/canvas/adapters/pdf_reader.dart';
+import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
@@ -148,6 +150,129 @@ void main() {
     await close(tester);
   });
 
+  File file([String name = 'reading']) => File('${folder.path}/PDFs/$name.pdf');
+
+  Future<List<PdfMark>> marksIn(WidgetTester tester, int page) async =>
+      (await tester.runAsync(() async {
+        final copy = file().copySync('${folder.path}/copy.pdf').path;
+        await openPdf(copy);
+        final marks = await readPdfMarks(copy, [page]);
+        await closePdf(copy);
+        return marks.single;
+      }))!;
+
+  Future<void> selectSome(WidgetTester tester, Rect page) async {
+    await tester.dragFrom(page.topLeft + const Offset(60, 40), const Offset(300, 60), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+  }
+
+  Future<void> undo(WidgetTester tester, {bool redo = false}) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester);
+  }
+
+  testWidgets('marks on text and pen strokes go into the PDF, undo in order with the canvas, and leave with the eraser',
+      (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    final original = file().readAsBytesSync();
+    await open(tester);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Highlight'));
+    await wait(tester);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
+    await wait(tester);
+    await tester.dragFrom(const Offset(120, 400), const Offset(80, 40), kind: PointerDeviceKind.mouse);
+    await wait(tester, 100);
+    final saved = file().readAsBytesSync();
+    expect(saved.sublist(0, original.length), original);
+    expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark, PdfInkMark]);
+
+    await undo(tester);
+    await undo(tester);
+    await wait(tester, 100);
+    expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark]);
+    await undo(tester, redo: true);
+    await wait(tester, 100);
+    expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark, PdfInkMark]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.dragFrom(page.center + const Offset(40, -20), const Offset(0, 90), kind: PointerDeviceKind.stylus);
+    await close(tester);
+    await wait(tester, 40);
+    expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark]);
+  });
+
+  testWidgets('Canvelis marks stay in the canvas and never touch the PDF', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    final original = file().readAsBytesSync();
+    await open(tester);
+    await tester.tap(find.text('Canvelis'));
+    await wait(tester, 3);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Add note'));
+    await wait(tester, 5);
+    await tester.enterText(find.byKey(const ValueKey('pdf-note')), 'Ask in class');
+    await tester.tap(find.text('Done'));
+    await wait(tester, 100);
+    expect(core.pdfMarks(id: id).map((mark) => (mark.page, mark.kind, mark.text)),
+        [(2, core.PdfMarkKind.pen, ''), (2, core.PdfMarkKind.note, 'Ask in class')]);
+
+    await tester.tap(find.byTooltip('Contents and marks'));
+    await wait(tester, 3);
+    await tester.tap(find.text('Marks'));
+    await wait(tester);
+    expect(find.text('Drawing · page 3 · Canvelis'), findsOneWidget);
+    expect(find.text('Note · page 3 · Canvelis'), findsOneWidget);
+    await undo(tester);
+    expect(find.text('Note · page 3 · Canvelis'), findsNothing);
+    expect(core.pdfMarks(id: id), hasLength(1));
+    await close(tester);
+    await wait(tester, 20);
+    expect(file().readAsBytesSync(), original);
+    await open(tester);
+    expect(core.pdfEmbed(id: id)!.marksStay, isTrue);
+    await close(tester);
+  });
+
+  testWidgets('a note opens again from its marker, changes, and goes when it is emptied', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Add note'));
+    await wait(tester, 5);
+    await tester.enterText(find.byKey(const ValueKey('pdf-note')), 'First');
+    await tester.tap(find.text('Done'));
+    await wait(tester, 100);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'PDF pages');
+    final note = (await marksIn(tester, 2)).single as PdfNoteMark;
+    expect(note.text, 'First');
+
+    final sheet = page.deflate(10);
+    final marker = Offset(sheet.left + (note.at.x + 0.02) * sheet.width, sheet.top + note.at.y * sheet.width * 600 / 440 + 10);
+    for (final (typed, left) in [('Second', ['Second']), ('  ', <String>[])]) {
+      await tester.tapAt(marker, kind: PointerDeviceKind.touch);
+      await wait(tester, 5);
+      await tester.enterText(find.byKey(const ValueKey('pdf-note')), typed);
+      await tester.tap(find.text('Done'));
+      await wait(tester, 100);
+      expect((await marksIn(tester, 2)).cast<PdfNoteMark>().map((mark) => mark.text), left);
+    }
+    await close(tester);
+  });
+
   testWidgets('going to a page lands on the nearest chosen one', (tester) async {
     final id = add();
     await open(tester);
@@ -218,7 +343,7 @@ void main() {
   testWidgets('the contents list the chosen chapters and go to them, covering a narrow window until then', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     await open(tester);
-    await tester.tap(find.byTooltip('Contents'));
+    await tester.tap(find.byTooltip('Contents and marks'));
     await wait(tester);
     expect(find.text('1 Memory'), findsNothing);
     expect(find.text('2 Caches'), findsOneWidget);
@@ -228,7 +353,7 @@ void main() {
     expect(find.text('2 Caches'), findsOneWidget);
     await close(tester);
     await open(tester, size: const Size(400, 800));
-    await tester.tap(find.byTooltip('Contents'));
+    await tester.tap(find.byTooltip('Contents and marks'));
     await wait(tester);
     await tester.tap(find.text('Writing back'));
     await wait(tester);

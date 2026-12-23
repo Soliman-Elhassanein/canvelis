@@ -8,11 +8,14 @@ import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/pdf_layout.dart';
+import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/render/embed_images.dart';
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
 import '../theme/brand.dart';
 import 'open_pdf.dart';
+import 'pdf_mark_painter.dart';
+import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
@@ -20,7 +23,7 @@ import 'pdf_window.dart';
 
 class PdfWindows {
   PdfWindows({required this.engine, required this.controller, required this.images, required this.folder,
-      required this.press, required this.cursor}) {
+      required this.press, required this.cursor, required this.pen, required this.saveFailed}) {
     images.drawPdf = _picture;
   }
 
@@ -30,8 +33,10 @@ class PdfWindows {
   final String? Function() folder;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
+  final PdfPen Function() pen;
+  final void Function(OpenPdf pdf, Object error) saveFailed;
 
-  final _shelf = PdfShelf();
+  late final _shelf = PdfShelf(saveFailed: saveFailed);
   final _windows = <int, ({PdfReading reading, Widget window})>{};
 
   PdfReading? readingOf(int id) => _windows[id]?.reading;
@@ -59,14 +64,15 @@ class PdfWindows {
         if (controller.setPdfView(id, place)) images.forgetPdf(id);
       },
       onPick: () => _pickIn(reading),
+      marks: _MarkStore(this, id, _pathOf(embed)),
     );
-    return (reading: reading, window: PdfWindow(key: ValueKey('pdf-window-$id'), reading: reading, press: press, cursor: cursor));
+    return (reading: reading, window: PdfWindow(key: ValueKey('pdf-window-$id'), reading: reading, press: press, cursor: cursor, pen: pen));
   }
 
   PdfReading? _picked;
 
   PdfReading? get picked => switch (_picked) {
-    final reading? when !reading.picker.isEmpty => reading,
+    final reading? when !reading.picker.isEmpty || reading.marking.note != null => reading,
     _ => null,
   };
 
@@ -76,9 +82,50 @@ class PdfWindows {
   }
 
   bool unpick() {
-    final reading = picked;
-    reading?.picker.clear();
-    return reading != null;
+    if (_picked case final reading? when !reading.picker.isEmpty) {
+      reading.picker.clear();
+      return true;
+    }
+    return false;
+  }
+
+  final _steps = <int, ({String path, List<PdfChange> changes})>{};
+
+  void _record(String path, List<PdfChange> changes) {
+    _steps[controller.recordOutsideChange()] = (path: path, changes: changes);
+    _forgetPictures(path);
+  }
+
+  void _forgetPictures(String path) {
+    for (final item in engine.listEmbeds()) {
+      if (item.pdf && _pathOf(engine.pdfEmbed(item.id)!) == path) images.forgetPdf(item.id);
+    }
+  }
+
+  void followHistory() {
+    for (final (:step, :redone) in _steps.isEmpty ? const <({int step, bool redone})>[] : controller.takeOutsideSteps()) {
+      if (_steps[step] case (:final path, :final changes)) {
+        unawaited(_replay(path, redone ? changes : undoneChanges(changes)));
+      }
+    }
+    for (final MapEntry(key: id, value: (:reading, window: _)) in _windows.entries) {
+      if (engine.pdfEmbed(id) != null) reading.marking.reread();
+    }
+    for (final item in engine.listEmbeds()) {
+      if (item.pdf) images.forgetPdf(item.id);
+    }
+  }
+
+  Future<void> _replay(String path, List<PdfChange> changes) async {
+    final pdf = _shelf.take(path);
+    try {
+      await pdf.ready;
+      if (pdf.contents == null) return;
+      pdf.change(changes);
+      _forgetPictures(path);
+    } finally {
+      _shelf.giveBack(pdf);
+    }
   }
 
   void follow(List<FloatingEmbedOut> embeds) {
@@ -96,6 +143,8 @@ class PdfWindows {
     _shelf.giveBack(reading.pdf);
   }
 
+  Future<void> save() => _shelf.save();
+
   void settle() {
     for (final (:reading, window: _) in _windows.values) {
       reading.settleNow();
@@ -112,13 +161,13 @@ class PdfWindows {
       if (contents == null) return null;
       final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), readingOf(id)?.place ?? _placeOf(embed),
           width: embed.width, height: embed.height);
-      return await _draw(pdf, scroll, side / math.max(embed.width, embed.height));
+      return await _draw(pdf, scroll, side / math.max(embed.width, embed.height), engine.pdfMarks(id));
     } finally {
       _shelf.giveBack(pdf);
     }
   }
 
-  Future<ui.Image> _draw(OpenPdf pdf, PdfScroll scroll, double scale) async {
+  Future<ui.Image> _draw(OpenPdf pdf, PdfScroll scroll, double scale, List<PdfChange> marks) async {
     final recorder = ui.PictureRecorder();
     final area = Rect.fromLTWH(0, 0, scroll.width * scale, scroll.height * scale);
     final width = math.max(1, area.width.round());
@@ -145,6 +194,13 @@ class PdfWindows {
       final image = await pdfAreaImage(await renderPdf(pdf.path, part), part);
       canvas.drawImage(image, shown.topLeft, Paint());
       drawn.add(image);
+      canvas
+        ..save()
+        ..clipRect(sheet);
+      for (final PdfChange(page: marked, :mark) in marks) {
+        if (marked == page) paintPdfMark(canvas, mark, sheet, pdf.contents!.sizes[page]);
+      }
+      canvas.restore();
     }
     final picture = recorder.endRecording();
     final image = await picture.toImage(width, height);
@@ -163,4 +219,35 @@ class PdfWindows {
     _windows.clear();
     _shelf.dispose();
   }
+}
+
+class _MarkStore implements PdfMarkStore {
+  _MarkStore(this._windows, this._id, this._path);
+
+  final PdfWindows _windows;
+  final int _id;
+  final String _path;
+
+  @override
+  List<PdfChange> canvasMarks() => _windows.engine.pdfMarks(_id);
+
+  @override
+  bool changeCanvasMarks(List<PdfChange> changes) {
+    final changed = _windows.controller.changePdfMarks(
+      _id,
+      remove: [for (final change in changes.whereType<RemovePdfMark>()) int.parse(change.mark.id)],
+      add: changes.whereType<AddPdfMark>().toList(),
+    );
+    if (changed) _windows.images.forgetPdf(_id);
+    return changed;
+  }
+
+  @override
+  void recordPdfChanges(List<PdfChange> changes) => _windows._record(_path, changes);
+
+  @override
+  bool get marksStay => _windows.engine.pdfEmbed(_id)?.marksStay ?? false;
+
+  @override
+  set marksStay(bool stay) => _windows.controller.keepPdfMarksInCanvas(_id, stay: stay);
 }

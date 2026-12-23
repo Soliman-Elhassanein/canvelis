@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'autosave.dart';
 import 'pdf_layout.dart';
+import 'pdf_marks.dart';
 import 'pdf_pages.dart';
 import 'ports.dart';
 import 'values.dart';
@@ -251,6 +252,15 @@ class CanvasController {
   }
 
   bool setPdfView(int id, PdfPlace place) => _editedIf(_engine.setPdfView(id, place));
+
+  bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
+      _editedIf(_engine.changePdfMarks(id, remove: remove, add: add));
+
+  void keepPdfMarksInCanvas(int id, {required bool stay}) => _editedIf(_engine.keepPdfMarksInCanvas(id, stay: stay));
+
+  int recordOutsideChange() => _engine.recordOutsideChange();
+
+  List<({int step, bool redone})> takeOutsideSteps() => _engine.takeOutsideSteps();
 
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 

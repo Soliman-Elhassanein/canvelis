@@ -36,6 +36,7 @@ impl Session {
 
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
+            EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
             EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
                 let list = self.embed_list_mut(*scene);
                 if forward == matches!(change, EmbedChange::Added(..)) {

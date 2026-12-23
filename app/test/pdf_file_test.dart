@@ -10,17 +10,21 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdfium.dart';
 
-const _line = (left: 40.0, top: 356.0, right: 200.0, bottom: 336.0);
+const _line = (left: 0.1, top: 0.1, right: 0.6, bottom: 0.15);
 const _marks = <PdfMark>[
   PdfTextMark(id: 'highlight', color: 0xFFFFD63C, kind: PdfTextMarkKind.highlight, lines: [_line]),
   PdfTextMark(id: 'underline', color: 0xFFC0392B, kind: PdfTextMarkKind.underline, lines: [_line]),
   PdfTextMark(id: 'strike', color: 0xFFC0392B, kind: PdfTextMarkKind.strikeOut, lines: [_line]),
-  PdfInkMark(id: 'ink', color: 0xFF2E5C9A, width: 2, strokes: [
-    [(x: 40, y: 300), (x: 80, y: 320), (x: 120, y: 300)],
-    [(x: 140, y: 300)],
+  PdfInkMark(id: 'ink', color: 0xFF2E5C9A, width: 0.006, strokes: [
+    [(x: 0.1, y: 0.25), (x: 0.2, y: 0.2), (x: 0.3, y: 0.25)],
+    [(x: 0.35, y: 0.25)],
   ]),
-  PdfNoteMark(id: 'note', color: 0xFFC98A00, at: (x: 220, y: 356), text: 'Ask in class: ملاحظة 🌊'),
+  PdfInkMark(id: 'marker', color: 0xFFF5C518, width: 0.04, highlighter: true, strokes: [
+    [(x: 0.1, y: 0.4), (x: 0.6, y: 0.4)],
+  ]),
+  PdfNoteMark(id: 'note', color: 0xFFC98A00, at: (x: 0.7, y: 0.1), text: 'Ask in class: ملاحظة 🌊'),
 ];
+final _ink = RemovePdfMark(1, _marks[3]);
 final _all = [for (final mark in _marks) AddPdfMark(1, mark)];
 
 const _saved = {
@@ -62,10 +66,10 @@ void main() {
       expect(Uint8List.sublistView(saved, 0, original.length), original);
       expect(saved.length - original.length, lessThan(5 * 1024));
 
-      final second = savePdfMarks(path, [const RemovePdfMark(1, 'ink')], expected: stamp, password: password);
-      expect(problemOf(() => savePdfMarks(path, [const RemovePdfMark(1, 'ink')], expected: second, password: password)),
+      final second = savePdfMarks(path, [_ink], expected: stamp, password: password);
+      expect(problemOf(() => savePdfMarks(path, [_ink], expected: second, password: password)),
           PdfSaveProblem.markRefused);
-      savePdfMarks(path, [const RemovePdfMark(1, 'note')], expected: second, password: password);
+      savePdfMarks(path, [RemovePdfMark(1, _marks.last)], expected: second, password: password);
     });
   }
 
@@ -135,6 +139,32 @@ void main() {
       (depth: 0, title: 'Site', page: null, midPage: false),
     ]);
     expect((await readPdfBook('test/fixtures/pdf/table.pdf')).headings, isEmpty);
+  });
+
+  test('marks read back where they were put, on upright, turned and cropped pages', () async {
+    final path = copy('reading');
+    for (final page in [0, 4, 5]) {
+      savePdfMarks(path, [for (final mark in _marks) AddPdfMark(page, mark)], expected: pdfStamp(path));
+    }
+    final sizes = (await openPdf(path)).sizes;
+    addTearDown(() => closePdf(path));
+    final pages = await readPdfMarks(path, [0, 4, 5]);
+    for (final (i, page) in [0, 4, 5].indexed) {
+      expect(pages[i].map((mark) => mark.id), _marks.map((mark) => mark.id));
+      for (final (read, put) in [for (final (j, mark) in pages[i].indexed) (mark, _marks[j])]) {
+        final reason = '${put.id} on $page';
+        expect(read.color, put.color, reason: reason);
+        final (a, b) = (read.boundsOn(sizes[page]), put.boundsOn(sizes[page]));
+        for (final (x, y) in [(a.left, b.left), (a.top, b.top), (a.right, b.right), (a.bottom, b.bottom)]) {
+          expect(x, closeTo(y, 0.001), reason: reason);
+        }
+        if (read is PdfInkMark && put is PdfInkMark) {
+          expect((read.highlighter, read.strokes.length), (put.highlighter, put.strokes.length));
+          expect(read.width, closeTo(put.width, 0.0001));
+        }
+        if (read is PdfNoteMark && put is PdfNoteMark) expect(read.text, put.text);
+      }
+    }
   });
 
   test('a locked PDF and a file that is no PDF cannot be read', () async {

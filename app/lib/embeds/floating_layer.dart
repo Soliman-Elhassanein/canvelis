@@ -11,7 +11,7 @@ import '../canvas/render/vello_compose.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
-const pdfWindowMin = Size(240, 200);
+const pdfWindowMin = Size(340, 200);
 const _barHeight = 48.0;
 const _barGap = 6.0;
 

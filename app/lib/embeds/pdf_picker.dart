@@ -32,6 +32,8 @@ class PdfPicker {
 
   String get text => [for (final MapEntry(key: index, value: span) in _spans.entries) _texts[index]!.textOf(span)].join('\n');
 
+  String wordsOn(int index) => _texts[index]!.textOf(_spans[index]!).replaceAll(RegExp(r'\s+'), ' ').trim();
+
   void begin(PdfAt at, {required bool words}) {
     _forget();
     _from = _to = at;

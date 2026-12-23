@@ -1,4 +1,5 @@
 import 'package:canvelis/canvas/app/pdf_layout.dart';
+import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/app/values.dart';
@@ -167,6 +168,20 @@ abstract class NotedEngine implements CanvasEngine {
 
   @override
   bool setPdfView(int id, PdfPlace place) => answer('setPdfView($id, $place)', (e) => e.setPdfView(id, place));
+
+  @override
+  bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
+      answer('changePdfMarks($id, $remove, ${add.length})', (e) => e.changePdfMarks(id, remove: remove, add: add));
+
+  @override
+  bool keepPdfMarksInCanvas(int id, {required bool stay}) =>
+      answer('keepPdfMarksInCanvas($id, $stay)', (e) => e.keepPdfMarksInCanvas(id, stay: stay));
+
+  @override
+  int recordOutsideChange() => answer('recordOutsideChange()', (e) => e.recordOutsideChange());
+
+  @override
+  List<({int step, bool redone})> takeOutsideSteps() => answer('takeOutsideSteps()', (e) => e.takeOutsideSteps());
 
   @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));

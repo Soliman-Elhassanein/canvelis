@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -57,6 +57,28 @@ bool setPdfView({
   across: across,
   zoom: zoom,
 );
+
+List<PdfMarkData> pdfMarks({required int id}) =>
+    RustLib.instance.api.crateApiPdfMarks(id: id);
+
+bool changePdfMarks({
+  required int id,
+  required List<int> remove,
+  required List<PdfMarkData> add,
+}) => RustLib.instance.api.crateApiChangePdfMarks(
+  id: id,
+  remove: remove,
+  add: add,
+);
+
+bool keepPdfMarksInCanvas({required int id, required bool stay}) =>
+    RustLib.instance.api.crateApiKeepPdfMarksInCanvas(id: id, stay: stay);
+
+BigInt recordOutsideChange() =>
+    RustLib.instance.api.crateApiRecordOutsideChange();
+
+List<OutsideStep> takeOutsideSteps() =>
+    RustLib.instance.api.crateApiTakeOutsideSteps();
 
 Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
     RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
@@ -1553,6 +1575,24 @@ class OpenFileOut {
 
 enum OpenStatus { ok, notFound, denied, other }
 
+class OutsideStep {
+  final BigInt step;
+  final bool redone;
+
+  const OutsideStep({required this.step, required this.redone});
+
+  @override
+  int get hashCode => step.hashCode ^ redone.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OutsideStep &&
+          runtimeType == other.runtimeType &&
+          step == other.step &&
+          redone == other.redone;
+}
+
 class PageFrameOut {
   final List<EmbedFrame> pinnedEmbeds;
   final BigInt pageId;
@@ -1742,6 +1782,7 @@ class PdfEmbedOut {
   final double zoom;
   final double width;
   final double height;
+  final bool marksStay;
 
   const PdfEmbedOut({
     required this.original,
@@ -1753,6 +1794,7 @@ class PdfEmbedOut {
     required this.zoom,
     required this.width,
     required this.height,
+    required this.marksStay,
   });
 
   @override
@@ -1765,7 +1807,8 @@ class PdfEmbedOut {
       across.hashCode ^
       zoom.hashCode ^
       width.hashCode ^
-      height.hashCode;
+      height.hashCode ^
+      marksStay.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1780,8 +1823,50 @@ class PdfEmbedOut {
           across == other.across &&
           zoom == other.zoom &&
           width == other.width &&
-          height == other.height;
+          height == other.height &&
+          marksStay == other.marksStay;
 }
+
+class PdfMarkData {
+  final int page;
+  final int color;
+  final PdfMarkKind kind;
+  final Float32List places;
+  final double width;
+  final String text;
+
+  const PdfMarkData({
+    required this.page,
+    required this.color,
+    required this.kind,
+    required this.places,
+    required this.width,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      color.hashCode ^
+      kind.hashCode ^
+      places.hashCode ^
+      width.hashCode ^
+      text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfMarkData &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          color == other.color &&
+          kind == other.kind &&
+          places == other.places &&
+          width == other.width &&
+          text == other.text;
+}
+
+enum PdfMarkKind { highlight, underline, strikeOut, pen, highlighter, note }
 
 class RenameFileOut {
   final RenameStatus status;

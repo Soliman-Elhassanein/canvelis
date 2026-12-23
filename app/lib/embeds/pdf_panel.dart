@@ -2,19 +2,49 @@ import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_pages.dart';
 import '../theme/brand.dart';
+import 'pdf_marks_list.dart';
 import 'pdf_reading.dart';
+import 'pdf_segments.dart';
 
-class PdfPanel extends StatefulWidget {
+class PdfPanel extends StatelessWidget {
   const PdfPanel({super.key, required this.reading, required this.onPicked});
 
   final PdfReading reading;
   final VoidCallback onPicked;
 
   @override
-  State<PdfPanel> createState() => _PdfPanelState();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: reading.chrome,
+    builder: (context, _) => Column(children: [
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: PdfSegments(
+          values: const [false, true],
+          selected: reading.panelMarks,
+          name: (marks) => marks ? 'Marks' : 'Contents',
+          onChanged: (marks) => reading.panelMarks = marks,
+        ),
+      ),
+      Expanded(
+        child: reading.panelMarks
+            ? PdfMarksList(reading: reading, onPicked: onPicked)
+            : _Contents(reading: reading, onPicked: onPicked),
+      ),
+    ]),
+  );
 }
 
-class _PdfPanelState extends State<PdfPanel> {
+class _Contents extends StatefulWidget {
+  const _Contents({required this.reading, required this.onPicked});
+
+  final PdfReading reading;
+  final VoidCallback onPicked;
+
+  @override
+  State<_Contents> createState() => _ContentsState();
+}
+
+class _ContentsState extends State<_Contents> {
   static const _rowHeight = 44.0;
 
   late final List<PdfContentsRow> _rows = contentsRows(

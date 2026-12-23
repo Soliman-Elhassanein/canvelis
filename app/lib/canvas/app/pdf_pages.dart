@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'pdf_layout.dart';
+
 typedef PdfHeading = ({int depth, String title, int? page, bool midPage});
 typedef PdfBook = ({int pageCount, List<PdfHeading> headings});
 typedef PdfPages = ({int first, int count});
@@ -7,6 +9,8 @@ typedef PdfPages = ({int first, int count});
 class PdfNeedsPassword implements Exception {
   const PdfNeedsPassword();
 }
+
+typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes});
 
 class PdfMissing implements Exception {
   const PdfMissing();

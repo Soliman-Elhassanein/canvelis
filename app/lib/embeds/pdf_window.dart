@@ -3,17 +3,20 @@ import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
 import 'open_pdf.dart';
+import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
+import 'pdf_segments.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor});
+  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
+  final PdfPen Function() pen;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
@@ -68,11 +71,23 @@ class PdfWindow extends StatelessWidget {
   Widget _header() {
     final ready = reading.pdf.contents != null;
     return Row(children: [
-      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents' : 'Contents',
+      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
           ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-      _PageButton(reading: reading),
-      const Spacer(),
+      Expanded(
+        child: Align(alignment: AlignmentDirectional.centerStart, child: _PageButton(reading: reading)),
+      ),
       PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+      Tooltip(
+        message: 'Where marks are saved',
+        child: PdfSegments(
+          compact: true,
+          values: const [false, true],
+          selected: reading.marking.stay,
+          name: (stay) => stay ? 'Canvelis' : 'PDF',
+          onChanged: (stay) => reading.marking.stay = stay,
+        ),
+      ),
+      const SizedBox(width: 8),
     ]);
   }
 
@@ -81,8 +96,8 @@ class PdfWindow extends StatelessWidget {
     final pages = CallbackShortcuts(
       bindings: _keys,
       child: Focus(
-        debugLabel: 'PDF pages',
-        child: Semantics(label: 'PDF pages', child: PdfPagesView(key: reading.viewKey, reading: reading, press: press, cursor: cursor)),
+        focusNode: reading.focus,
+        child: Semantics(label: 'PDF pages', child: PdfPagesView(key: reading.viewKey, reading: reading, press: press, cursor: cursor, pen: pen)),
       ),
     );
     final open = reading.panelOpen && reading.scroll != null;
@@ -228,7 +243,7 @@ class _PageButtonState extends State<_PageButton> {
             minimumSize: const Size(48, 48),
             padding: const EdgeInsets.symmetric(horizontal: 6),
           ),
-          child: Text('Page ${widget.reading.page + 1}',
+          child: Text('Page ${widget.reading.page + 1}', maxLines: 1, overflow: TextOverflow.ellipsis,
               semanticsLabel: 'Page ${widget.reading.page + 1}. Go to page'),
         ),
       ),

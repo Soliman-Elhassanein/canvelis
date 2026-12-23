@@ -10,6 +10,7 @@ use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
 pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
+pub use pdf::MarkChange;
 pub use placing::LayerStep;
 
 #[derive(Default)]

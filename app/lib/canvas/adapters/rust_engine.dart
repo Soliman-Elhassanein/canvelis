@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
 import '../app/pdf_layout.dart';
+import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
 import '../app/ports.dart';
 import '../app/values.dart';
+import 'pdf_mark_data.dart';
 
 class RustEngine implements CanvasEngine {
   const RustEngine();
@@ -167,6 +169,20 @@ class RustEngine implements CanvasEngine {
       core.setPdfView(id: id, page: place.page, down: place.down, across: place.across, zoom: place.zoom);
 
   @override
+  bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
+      core.changePdfMarks(id: id, remove: remove, add: [for (final change in add) pdfMarkData(change)]);
+
+  @override
+  bool keepPdfMarksInCanvas(int id, {required bool stay}) => core.keepPdfMarksInCanvas(id: id, stay: stay);
+
+  @override
+  int recordOutsideChange() => core.recordOutsideChange().toInt();
+
+  @override
+  List<({int step, bool redone})> takeOutsideSteps() =>
+      [for (final step in core.takeOutsideSteps()) (step: step.step.toInt(), redone: step.redone)];
+
+  @override
   bool deleteEmbed(int id) => core.deleteEmbed(id: id);
 
   @override
@@ -226,6 +242,7 @@ class RustEngine implements CanvasEngine {
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
+  List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();
   Future<core.PdfCopyOut> copyPdf(String path, {required String folder}) =>
       core.copyPdf(source: path, folder: folder);

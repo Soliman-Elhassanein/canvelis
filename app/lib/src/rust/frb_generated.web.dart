@@ -356,10 +356,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw);
 
   @protected
+  List<OutsideStep> dco_decode_list_outside_step(dynamic raw);
+
+  @protected
   List<PageFrameOut> dco_decode_list_page_frame_out(dynamic raw);
 
   @protected
   List<PageSummaryOut> dco_decode_list_page_summary_out(dynamic raw);
+
+  @protected
+  List<PdfMarkData> dco_decode_list_pdf_mark_data(dynamic raw);
 
   @protected
   List<PreviewEmbed> dco_decode_list_preview_embed(dynamic raw);
@@ -540,6 +546,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VisibleTile>? dco_decode_opt_list_visible_tile(dynamic raw);
 
   @protected
+  OutsideStep dco_decode_outside_step(dynamic raw);
+
+  @protected
   PageFrameOut dco_decode_page_frame_out(dynamic raw);
 
   @protected
@@ -559,6 +568,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfEmbedOut dco_decode_pdf_embed_out(dynamic raw);
+
+  @protected
+  PdfMarkData dco_decode_pdf_mark_data(dynamic raw);
+
+  @protected
+  PdfMarkKind dco_decode_pdf_mark_kind(dynamic raw);
 
   @protected
   PreviewEmbed dco_decode_preview_embed(dynamic raw);
@@ -1019,6 +1034,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OutsideStep> sse_decode_list_outside_step(SseDeserializer deserializer);
+
+  @protected
   List<PageFrameOut> sse_decode_list_page_frame_out(
     SseDeserializer deserializer,
   );
@@ -1027,6 +1045,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSummaryOut> sse_decode_list_page_summary_out(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PdfMarkData> sse_decode_list_pdf_mark_data(SseDeserializer deserializer);
 
   @protected
   List<PreviewEmbed> sse_decode_list_preview_embed(
@@ -1247,6 +1268,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OutsideStep sse_decode_outside_step(SseDeserializer deserializer);
+
+  @protected
   PageFrameOut sse_decode_page_frame_out(SseDeserializer deserializer);
 
   @protected
@@ -1266,6 +1290,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfEmbedOut sse_decode_pdf_embed_out(SseDeserializer deserializer);
+
+  @protected
+  PdfMarkData sse_decode_pdf_mark_data(SseDeserializer deserializer);
+
+  @protected
+  PdfMarkKind sse_decode_pdf_mark_kind(SseDeserializer deserializer);
 
   @protected
   PreviewEmbed sse_decode_preview_embed(SseDeserializer deserializer);
@@ -1817,6 +1847,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_outside_step(
+    List<OutsideStep> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_page_frame_out(
     List<PageFrameOut> self,
     SseSerializer serializer,
@@ -1825,6 +1861,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_page_summary_out(
     List<PageSummaryOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pdf_mark_data(
+    List<PdfMarkData> self,
     SseSerializer serializer,
   );
 
@@ -2124,6 +2166,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_outside_step(OutsideStep self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_frame_out(PageFrameOut self, SseSerializer serializer);
 
   @protected
@@ -2149,6 +2194,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pdf_embed_out(PdfEmbedOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_mark_data(PdfMarkData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_mark_kind(PdfMarkKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_embed(PreviewEmbed self, SseSerializer serializer);

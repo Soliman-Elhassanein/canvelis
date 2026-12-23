@@ -1,4 +1,5 @@
 import 'pdf_layout.dart';
+import 'pdf_marks.dart';
 import 'pdf_pages.dart';
 import 'values.dart';
 
@@ -61,6 +62,10 @@ abstract interface class CanvasEngine {
   int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
       required List<double> rect});
   bool setPdfView(int id, PdfPlace place);
+  bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add});
+  bool keepPdfMarksInCanvas(int id, {required bool stay});
+  int recordOutsideChange();
+  List<({int step, bool redone})> takeOutsideSteps();
   bool deleteEmbed(int id);
   bool copyFloatingEmbed(int id, {required bool cut});
 
