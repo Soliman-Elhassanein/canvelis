@@ -71,6 +71,7 @@ import 'screens/unsaved_leave_dialog.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'storage_access.dart';
 import 'theme/app_scale.dart';
 import 'theme/brand.dart';
 import 'theme/zoom_route.dart';
@@ -380,7 +381,13 @@ class _CanvelisAppState extends State<CanvelisApp> {
     super.dispose();
   }
 
-  Future<String?> _pickFolder() {
+  Future<void> _requestStorageAccess() async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext != null) await requestStorageAccess(navContext);
+  }
+
+  Future<String?> _pickFolder() async {
+    await _requestStorageAccess();
     if (widget.pickDirectory != null) return widget.pickDirectory!();
     return getDirectoryPath();
   }
@@ -400,6 +407,10 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (picked == null || picked.isEmpty || !mounted) return;
     if (!_isFolderReadable(picked)) {
       setState(() => _folderError = "Can't read that folder. Choose another folder.");
+      return;
+    }
+    if (!CanvasFolder.canSaveIn(picked)) {
+      setState(() => _folderError = CanvasFolder.cannotSaveMessage);
       return;
     }
     final next = _settings.copyWith(canvasFolder: picked);
@@ -438,6 +449,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (updated.canvasFolder != _settings.canvasFolder && updated.canvasFolder != null) {
       if (!_isFolderReadable(updated.canvasFolder!)) {
         throw const SettingsSaveException("Can't access that folder.");
+      }
+      if (!CanvasFolder.canSaveIn(updated.canvasFolder!)) {
+        throw const SettingsSaveException(CanvasFolder.cannotSaveMessage);
       }
     }
     final seq = ++_settingsSeq;
@@ -575,6 +589,14 @@ class _CanvelisAppState extends State<CanvelisApp> {
     try {
       await _activeSession?.flush();
       if (_activeSession?.hasUnsavedChanges ?? false) return;
+      if (!CanvasFolder.canSaveIn(folderPath)) {
+        await _requestStorageAccess();
+        if (!mounted) return;
+        if (!CanvasFolder.canSaveIn(folderPath)) {
+          _showMessage(CanvasFolder.cannotSaveMessage);
+          return;
+        }
+      }
       final baseName =
           (title != null && CanvasFolder.isValidEntryName(title)) ? title.trim() : 'Untitled canvas';
       final nextPath = await CanvasFolder.nextCanvasPath(folderPath, base: baseName);
