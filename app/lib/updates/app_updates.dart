@@ -27,13 +27,10 @@ class AppUpdates {
   UpdateStateStore get stateStore => service.stateStore;
 
   static Future<(AppUpdates?, StartAction)> start() async {
-    final androidPaths = Platform.isAndroid
-        ? await androidUpdates.invokeMapMethod<String, String>('directories')
-        : null;
     final androidInstaller = Platform.isAndroid
         ? await androidUpdates.invokeMethod<String>('installSource')
         : null;
-    final data = androidPaths?['data'] ?? platform.dataDirectory();
+    final data = platform.dataDirectory();
     if (data == null) return (null, StartAction.carryOn);
     final paths = InstallPaths.current();
     final kind = detectInstallKind(InstallFacts(
@@ -50,7 +47,7 @@ class AppUpdates {
     final action = await installer.onStart();
     final home = Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
     final downloads = switch (kind) {
-      InstallKind.androidGithub => '${androidPaths!['cache']}/updates',
+      InstallKind.androidGithub => '${platform.cacheDirectory()}/updates',
       InstallKind.linuxAppImage => File(paths.appImage!).parent.path,
       InstallKind.linuxDeb || InstallKind.linuxReadOnly ||
       InstallKind.windowsMachine || InstallKind.windowsPortable when home != null =>
