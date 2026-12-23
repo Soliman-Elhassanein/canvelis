@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
+import '../app/pdf_layout.dart';
 import '../app/pdf_pages.dart';
 import '../app/ports.dart';
 import '../app/values.dart';
@@ -162,6 +163,10 @@ class RustEngine implements CanvasEngine {
           pages: [for (final part in pages) (part.first, part.count)], rect: rect);
 
   @override
+  bool setPdfView(int id, PdfPlace place) =>
+      core.setPdfView(id: id, page: place.page, down: place.down, across: place.across, zoom: place.zoom);
+
+  @override
   bool deleteEmbed(int id) => core.deleteEmbed(id: id);
 
   @override
@@ -220,6 +225,7 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+  core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   int embedsLeft() => core.embedsLeft();
   Future<core.PdfCopyOut> copyPdf(String path, {required String folder}) =>
       core.copyPdf(source: path, folder: folder);

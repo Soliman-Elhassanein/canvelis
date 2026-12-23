@@ -1,0 +1,162 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../canvas/app/pdf_layout.dart';
+import '../canvas/app/pdf_pages.dart';
+import 'open_pdf.dart';
+import 'pdf_rasters.dart';
+
+class PdfReading extends ChangeNotifier {
+  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled}) {
+    pdf.addListener(_opened);
+  }
+
+  static const settleTime = Duration(milliseconds: 200);
+
+  final OpenPdf pdf;
+  final List<PdfPages> parts;
+  final void Function(PdfPlace place) onSettled;
+
+  PdfPlace _place;
+  PdfScroll? _scroll;
+  Size _size = Size.zero;
+  double _pixelRatio = 1;
+  double _drawnScale = 0;
+  Timer? _settle;
+
+  PdfScroll? get scroll => _scroll;
+
+  PdfPlace get place => _scroll?.place ?? _place;
+
+  double get pixelRatio => _pixelRatio;
+
+  int get page => _scroll?.currentPage ?? _place.page;
+
+  void _opened() {
+    _start();
+    notifyListeners();
+  }
+
+  void _start() {
+    final contents = pdf.contents;
+    if (_scroll != null || contents == null || _size.isEmpty) return;
+    _scroll = PdfScroll(pdfLayoutOf(parts, contents.sizes), _place, width: _size.width, height: _size.height);
+    _drawnScale = _scale;
+    _want();
+  }
+
+  double get _scale => (_scroll?.zoom ?? 1) * _size.width * _pixelRatio;
+
+  void show(Size size, double pixelRatio) {
+    if (size == _size && pixelRatio == _pixelRatio || size.isEmpty) return;
+    _size = size;
+    _pixelRatio = pixelRatio;
+    if (_scroll case final scroll?) {
+      scroll.resize(size.width, size.height);
+      _follow();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) notifyListeners();
+      });
+    } else {
+      _start();
+    }
+  }
+
+  void scrollBy(double dx, double dy) {
+    if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
+  }
+
+  void zoomAt(Offset at, double factor) {
+    if (_scroll?.zoomAt(at.dx, at.dy, factor) ?? false) _moved();
+  }
+
+  void goTo(int page, {double down = 0}) {
+    final next = (page: page, down: down, across: place.across, zoom: place.zoom);
+    if (_scroll case final scroll?) {
+      scroll.goTo(next);
+      _moved();
+    } else {
+      _place = next;
+    }
+  }
+
+  bool _unsaved = false;
+  bool _disposed = false;
+
+  void _moved() {
+    _unsaved = true;
+    _follow();
+    notifyListeners();
+  }
+
+  void _follow() {
+    _want();
+    _settle?.cancel();
+    _settle = Timer(settleTime, _settled);
+  }
+
+  void _settled() {
+    _settle = null;
+    if (_drawnScale != _scale) {
+      _drawnScale = _scale;
+      _want();
+      notifyListeners();
+    }
+    if (!_unsaved) return;
+    _unsaved = false;
+    onSettled(place);
+  }
+
+  void settleNow() {
+    if (_settle == null) return;
+    _settle!.cancel();
+    _settled();
+  }
+
+  void _want() {
+    final scroll = _scroll;
+    final rasters = pdf.rasters;
+    if (scroll == null || rasters == null || _drawnScale <= 0) return;
+    final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
+    final spots = scroll.visible;
+    rasters.want(this, [
+      for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
+      if (_drawnScale == _scale)
+        for (final spot in spots) ...tilesOf(scroll, spot, rasters, _pixelRatio),
+      if (spots.isNotEmpty)
+        for (final near in [spots.last.index + 1, spots.first.index - 1])
+          if (near >= 0 && near < scroll.layout.pages.length) rasters.wholeKey(scroll.layout.pages[near], width),
+    ]);
+  }
+
+  @override
+  void dispose() {
+    settleNow();
+    _disposed = true;
+    pdf
+      ..removeListener(_opened)
+      ..rasters?.release(this);
+    super.dispose();
+  }
+}
+
+PdfLayout pdfLayoutOf(List<PdfPages> parts, List<PdfPageSize> sizes) {
+  final pages = pdfPageList(parts, sizes.length);
+  final shown = pages.isEmpty ? [for (var page = 0; page < sizes.length; page++) page] : pages;
+  return PdfLayout(shown, [for (final page in shown) sizes[page]]);
+}
+
+List<PdfRasterKey> tilesOf(PdfScroll scroll, PdfSpot spot, PdfRasters rasters, double pixelRatio) {
+  final page = scroll.layout.pages[spot.index];
+  final width = math.max(1, (spot.width * pixelRatio).round());
+  if (rasters.wholeWidth(page, width) >= width) return const [];
+  final height = rasters.heightOf(page, width);
+  int tile(double at, int side) => (at * pixelRatio).clamp(0, side - 1).toInt() ~/ pdfTileSide;
+  return [
+    for (var row = tile(-spot.top, height); row <= tile(scroll.height - spot.top, height); row++)
+      for (var column = tile(-spot.left, width); column <= tile(scroll.width - spot.left, width); column++)
+        (page: page, width: width, column: column, row: row),
+  ];
+}

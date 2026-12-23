@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2095646454;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1789122652;
 
 // Section: executor
 
@@ -2635,6 +2635,36 @@ fn wire__crate__api__path_target_impl(
         },
     )
 }
+fn wire__crate__api__pdf_embed_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "pdf_embed",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::pdf_embed(api_id))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__pin_embed_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3473,6 +3503,42 @@ fn wire__crate__api__set_paper_impl(
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::set_paper(api_spec, api_all_pages))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__set_pdf_view_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_pdf_view",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <u32>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_down = <f64>::sse_decode(&mut deserializer);
+            let api_across = <f64>::sse_decode(&mut deserializer);
+            let api_zoom = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::set_pdf_view(
+                    api_id, api_page, api_down, api_across, api_zoom,
+                ))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -4369,6 +4435,7 @@ const _: fn() = || {
         let _: Option<u32> = EmbedListItem.page_index;
         let _: Option<crate::api::FloatingState> = EmbedListItem.state;
         let _: u32 = EmbedListItem.asset_id;
+        let _: bool = EmbedListItem.pdf;
         let _: bool = EmbedListItem.damaged;
         let _: u32 = EmbedListItem.layer_index;
         let _: u32 = EmbedListItem.layer_count;
@@ -4817,12 +4884,14 @@ impl SseDecode for crate::api::EmbedFrame {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <u32>::sse_decode(deserializer);
         let mut var_assetId = <u32>::sse_decode(deserializer);
+        let mut var_pdf = <bool>::sse_decode(deserializer);
         let mut var_rect = <Vec<f32>>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
         let mut var_selected = <bool>::sse_decode(deserializer);
         return crate::api::EmbedFrame {
             id: var_id,
             asset_id: var_assetId,
+            pdf: var_pdf,
             rect: var_rect,
             damaged: var_damaged,
             selected: var_selected,
@@ -4839,6 +4908,7 @@ impl SseDecode for crate::api::EmbedListItem {
         let mut var_pageIndex = <Option<u32>>::sse_decode(deserializer);
         let mut var_state = <Option<crate::api::FloatingState>>::sse_decode(deserializer);
         let mut var_assetId = <u32>::sse_decode(deserializer);
+        let mut var_pdf = <bool>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
         let mut var_layerIndex = <u32>::sse_decode(deserializer);
         let mut var_layerCount = <u32>::sse_decode(deserializer);
@@ -4849,6 +4919,7 @@ impl SseDecode for crate::api::EmbedListItem {
             page_index: var_pageIndex,
             state: var_state,
             asset_id: var_assetId,
+            pdf: var_pdf,
             damaged: var_damaged,
             layer_index: var_layerIndex,
             layer_count: var_layerCount,
@@ -5124,6 +5195,7 @@ impl SseDecode for crate::api::FloatingEmbedOut {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <u32>::sse_decode(deserializer);
         let mut var_assetId = <u32>::sse_decode(deserializer);
+        let mut var_pdf = <bool>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_rect = <Vec<f64>>::sse_decode(deserializer);
         let mut var_state = <crate::api::FloatingState>::sse_decode(deserializer);
@@ -5131,6 +5203,7 @@ impl SseDecode for crate::api::FloatingEmbedOut {
         return crate::api::FloatingEmbedOut {
             id: var_id,
             asset_id: var_assetId,
+            pdf: var_pdf,
             name: var_name,
             rect: var_rect,
             state: var_state,
@@ -6037,6 +6110,17 @@ impl SseDecode for Option<crate::api::PdfCopyProblem> {
     }
 }
 
+impl SseDecode for Option<crate::api::PdfEmbedOut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::PdfEmbedOut>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<(f64, f64)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6293,6 +6377,32 @@ impl SseDecode for crate::api::PdfCopyProblem {
             1 => crate::api::PdfCopyProblem::NoSpace,
             2 => crate::api::PdfCopyProblem::CannotWrite,
             _ => unreachable!("Invalid variant for PdfCopyProblem: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::PdfEmbedOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_original = <bool>::sse_decode(deserializer);
+        let mut var_link = <String>::sse_decode(deserializer);
+        let mut var_pages = <Vec<(u32, u32)>>::sse_decode(deserializer);
+        let mut var_page = <u32>::sse_decode(deserializer);
+        let mut var_down = <f64>::sse_decode(deserializer);
+        let mut var_across = <f64>::sse_decode(deserializer);
+        let mut var_zoom = <f64>::sse_decode(deserializer);
+        let mut var_width = <f64>::sse_decode(deserializer);
+        let mut var_height = <f64>::sse_decode(deserializer);
+        return crate::api::PdfEmbedOut {
+            original: var_original,
+            link: var_link,
+            pages: var_pages,
+            page: var_page,
+            down: var_down,
+            across: var_across,
+            zoom: var_zoom,
+            width: var_width,
+            height: var_height,
         };
     }
 }
@@ -6839,19 +6949,19 @@ fn pde_ffi_dispatcher_primary_impl(
         56 => wire__crate__api__intake_result_default_impl(port, ptr, rust_vec_len, data_len),
         74 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
         76 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__rasterize_ink_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__rasterize_ink_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6922,43 +7032,45 @@ fn pde_ffi_dispatcher_sync_impl(
         75 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
         77 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
         78 => wire__crate__api__path_target_impl(ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__set_infinite_zoom_impl(ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__pdf_embed_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__set_infinite_zoom_impl(ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__set_pdf_view_impl(ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7291,6 +7403,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::EmbedFrame {
         [
             self.id.into_into_dart().into_dart(),
             self.asset_id.into_into_dart().into_dart(),
+            self.pdf.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.damaged.into_into_dart().into_dart(),
             self.selected.into_into_dart().into_dart(),
@@ -7314,6 +7427,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::EmbedListItem> {
             self.0.page_index.into_into_dart().into_dart(),
             self.0.state.into_into_dart().into_dart(),
             self.0.asset_id.into_into_dart().into_dart(),
+            self.0.pdf.into_into_dart().into_dart(),
             self.0.damaged.into_into_dart().into_dart(),
             self.0.layer_index.into_into_dart().into_dart(),
             self.0.layer_count.into_into_dart().into_dart(),
@@ -7633,6 +7747,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FloatingEmbedOut {
         [
             self.id.into_into_dart().into_dart(),
             self.asset_id.into_into_dart().into_dart(),
+            self.pdf.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
@@ -8161,6 +8276,29 @@ impl flutter_rust_bridge::IntoDart for crate::api::PdfCopyProblem {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PdfCopyProblem {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::PdfCopyProblem> for crate::api::PdfCopyProblem {
     fn into_into_dart(self) -> crate::api::PdfCopyProblem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PdfEmbedOut {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.original.into_into_dart().into_dart(),
+            self.link.into_into_dart().into_dart(),
+            self.pages.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.down.into_into_dart().into_dart(),
+            self.across.into_into_dart().into_dart(),
+            self.zoom.into_into_dart().into_dart(),
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PdfEmbedOut {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PdfEmbedOut> for crate::api::PdfEmbedOut {
+    fn into_into_dart(self) -> crate::api::PdfEmbedOut {
         self
     }
 }
@@ -8927,6 +9065,7 @@ impl SseEncode for crate::api::EmbedFrame {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.id, serializer);
         <u32>::sse_encode(self.asset_id, serializer);
+        <bool>::sse_encode(self.pdf, serializer);
         <Vec<f32>>::sse_encode(self.rect, serializer);
         <bool>::sse_encode(self.damaged, serializer);
         <bool>::sse_encode(self.selected, serializer);
@@ -8942,6 +9081,7 @@ impl SseEncode for crate::api::EmbedListItem {
         <Option<u32>>::sse_encode(self.page_index, serializer);
         <Option<crate::api::FloatingState>>::sse_encode(self.state, serializer);
         <u32>::sse_encode(self.asset_id, serializer);
+        <bool>::sse_encode(self.pdf, serializer);
         <bool>::sse_encode(self.damaged, serializer);
         <u32>::sse_encode(self.layer_index, serializer);
         <u32>::sse_encode(self.layer_count, serializer);
@@ -9151,6 +9291,7 @@ impl SseEncode for crate::api::FloatingEmbedOut {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.id, serializer);
         <u32>::sse_encode(self.asset_id, serializer);
+        <bool>::sse_encode(self.pdf, serializer);
         <String>::sse_encode(self.name, serializer);
         <Vec<f64>>::sse_encode(self.rect, serializer);
         <crate::api::FloatingState>::sse_encode(self.state, serializer);
@@ -9876,6 +10017,16 @@ impl SseEncode for Option<crate::api::PdfCopyProblem> {
     }
 }
 
+impl SseEncode for Option<crate::api::PdfEmbedOut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::PdfEmbedOut>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<(f64, f64)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10093,6 +10244,21 @@ impl SseEncode for crate::api::PdfCopyProblem {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::PdfEmbedOut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.original, serializer);
+        <String>::sse_encode(self.link, serializer);
+        <Vec<(u32, u32)>>::sse_encode(self.pages, serializer);
+        <u32>::sse_encode(self.page, serializer);
+        <f64>::sse_encode(self.down, serializer);
+        <f64>::sse_encode(self.across, serializer);
+        <f64>::sse_encode(self.zoom, serializer);
+        <f64>::sse_encode(self.width, serializer);
+        <f64>::sse_encode(self.height, serializer);
     }
 }
 

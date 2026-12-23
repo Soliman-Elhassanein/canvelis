@@ -81,7 +81,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   bool _lastSelectionDropped = false;
   _RetainedInk? _floatingMesh;
   ({String outline, double ratio, ui.Size viewport, ui.Rect rect, ui.Image image})? _outlineImage;
-  final _damagedImages = <(double, double, double), ui.Image>{};
+  final _damagedImages = <(double, double, double, bool), ui.Image>{};
   final Map<
     BigInt,
     ({_RetainedInk picture, ({BigInt generation, bool darkPaper, HighlighterOverlap overlap})? retained})
@@ -667,7 +667,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ),
           [
             for (final embed in frame.floatingEmbeds)
-              (embed.id, embed.assetId, embed.name, embed.state, embed.damaged, embed.rect.join(',')),
+              (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.rect.join(',')),
             for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds])
               (embed.id, embed.selected),
           ],
@@ -1299,10 +1299,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     for (final frame in frames) {
       final r = frame.rect;
       final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
-      if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.assetId))) {
-        _paintSceneDamaged(canvas, rect, frame.assetId);
+      if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
+        _paintSceneDamaged(canvas, rect, frame.picture);
       } else {
-        embeds.paint(canvas, rect, frame.assetId, damaged: frame.damaged, pixelRatio: pixelRatio);
+        embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
       }
     }
   }
@@ -1313,7 +1313,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final width = math.min(rect.width, 240.0);
     final height = math.min(rect.height, 240.0);
     final scale = math.min(pixelRatio, 2.0);
-    final key = (width, height, scale);
+    final key = (width, height, scale, assetId < 0);
     final image = _damagedImages.remove(key) ?? _rasterDamaged(assetId, width, height, scale);
     _damagedImages[key] = image;
     canvas.drawImageRect(

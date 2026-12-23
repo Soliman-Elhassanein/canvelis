@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:canvelis/canvas/adapters/pdf_file.dart';
+import 'package:canvelis/canvas/adapters/pdf_engine.dart';
+import 'package:canvelis/canvas/adapters/pdf_marks_file.dart';
+import 'package:canvelis/canvas/adapters/pdf_reader.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:flutter_test/flutter_test.dart';

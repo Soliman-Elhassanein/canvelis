@@ -307,6 +307,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _leaving = true;
     try {
       _pointers.drain();
+      _embeds.settlePdfs();
       _host.ink.clear();
       final leave = await _controller.saveBeforeLeaving(
         () async => mounted ? askLeaveUnsaved(context) : null,
@@ -512,12 +513,14 @@ class _CanvasScreenState extends State<CanvasScreen>
     _feed.pause(away: away);
     if (away) {
       _pointers.drain();
+      _embeds.settlePdfs();
       unawaited(_controller.flush());
     }
   }
 
   Future<void> _flushForQuit() async {
     _pointers.drain();
+    _embeds.settlePdfs();
     try {
       await _controller.flush().timeout(_quitSaveTimeout);
     } catch (error, stack) {

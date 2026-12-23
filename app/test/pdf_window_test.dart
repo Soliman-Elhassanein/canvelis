@@ -1,0 +1,166 @@
+import 'dart:io';
+
+import 'package:canvelis/canvas/adapters/pdf_engine.dart';
+import 'package:canvelis/embeds/floating_layer.dart';
+import 'package:canvelis/main.dart' show CanvasScreen;
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/pdfium.dart';
+
+const _desktop = Size(1200, 800);
+
+void main() {
+  late Directory folder;
+
+  setUpAll(() async {
+    pdfiumPath = testPdfium;
+    await RustLib.init();
+  });
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+    folder = Directory.systemTemp.createTempSync('canvelis-pdf-window');
+    Directory('${folder.path}/PDFs').createSync();
+    File('test/fixtures/pdf/outline.pdf').copySync('${folder.path}/PDFs/outline.pdf');
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: _desktop.width, height: _desktop.height, frameIntervalUs: BigInt.zero);
+  });
+  tearDown(() => folder.deleteSync(recursive: true));
+
+  Future<void> wait(WidgetTester tester, [int turns = 20]) async {
+    for (var i = 0; i < turns; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) => core.addPdf(
+      name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
+
+  Future<void> open(WidgetTester tester, {Size size = _desktop}) async {
+    tester.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: CanvasScreen(inkLayer: false, settings: DeviceSettings(canvasFolder: folder.path)),
+    ));
+    await wait(tester);
+  }
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await wait(tester, 5);
+  }
+
+  Finder window(int id) => find.byKey(ValueKey('floating-picture-$id'));
+
+  Future<void> wheel(WidgetTester tester, Offset at, double by) async {
+    final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(at);
+    await tester.sendEventToBinding(mouse.scroll(Offset(0, by)));
+    await wait(tester);
+  }
+
+  testWidgets('a window scrolls its own pages, says the real page number and reopens there', (tester) async {
+    final id = add();
+    await open(tester);
+    expect(find.text('Page 3'), findsOneWidget);
+    final view = core.zoomReadout();
+    final undo = core.canUndo();
+    await wheel(tester, tester.getCenter(window(id)), 900);
+    expect(find.text('Page 4'), findsOneWidget);
+    expect(core.zoomReadout(), view);
+    expect(core.canUndo(), undo);
+    final read = core.pdfEmbed(id: id)!;
+    expect(read.page, 3);
+    await close(tester);
+    await open(tester);
+    expect(find.text('Page 4'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('going to a page lands on the nearest chosen one', (tester) async {
+    final id = add();
+    await open(tester);
+    for (final (typed, page) in [('6', 5), ('999', 6), ('1', 2)]) {
+      await tester.tap(find.byKey(const ValueKey('pdf-page')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const ValueKey('pdf-page-field')), typed);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await wait(tester);
+      expect(core.pdfEmbed(id: id)!.page, page, reason: typed);
+    }
+    await close(tester);
+  });
+
+  testWidgets('dragging a page scrolls it and only the grip moves the window', (tester) async {
+    final id = add();
+    await open(tester);
+    final before = tester.getRect(window(id));
+    await tester.dragFrom(before.center, const Offset(30, -200), kind: PointerDeviceKind.touch);
+    await wait(tester);
+    expect(tester.getRect(window(id)), before);
+    expect(core.pdfEmbed(id: id)!.down, greaterThan(0.1));
+    await tester.dragFrom(tester.getCenter(find.byKey(ValueKey('floating-grip-$id'))), const Offset(40, 30),
+        kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    expect(tester.getRect(window(id)), before.shift(const Offset(40, 30)));
+    await close(tester);
+  });
+
+  testWidgets('width and height change on their own', (tester) async {
+    final id = add();
+    await open(tester);
+    final before = tester.getRect(window(id));
+    await tester.dragFrom(before.bottomRight - const Offset(10, 10), const Offset(200, -100), kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    final after = tester.getRect(window(id));
+    expect(after.size, Size(before.width + 200, before.height - 100));
+    await tester.dragFrom(after.bottomRight - const Offset(10, 10), const Offset(-900, -900), kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    expect(tester.getRect(window(id)).size, pdfWindowMin);
+    await close(tester);
+  });
+
+  testWidgets('a pinned window shows the same pages and floats back where it was', (tester) async {
+    final id = add();
+    await open(tester);
+    await wheel(tester, tester.getCenter(window(id)), 900);
+    final before = tester.getRect(window(id));
+    final place = core.pdfEmbed(id: id)!;
+    await tester.tapAt(tester.getCenter(find.byKey(ValueKey('floating-grip-$id'))));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(tester.getCenter(find.byKey(ValueKey('floating-grip-$id'))));
+    await wait(tester, 3);
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await wait(tester);
+    expect(window(id), findsNothing);
+    final frame = core.frame(width: _desktop.width, height: _desktop.height, frameIntervalUs: BigInt.zero);
+    final pinned = frame.pinnedEmbeds.single;
+    expect(pinned.pdf, isTrue);
+    expect(pinned.rect[1], closeTo(before.top + 49, 0.01));
+    expect(core.floatEmbed(id: id), isTrue);
+    await wait(tester);
+    expect(tester.getRect(window(id)), rectMoreOrLessEquals(before, epsilon: 0.01));
+    expect((core.pdfEmbed(id: id)!.page, core.pdfEmbed(id: id)!.down), (place.page, place.down));
+    await close(tester);
+  });
+
+  testWidgets('a PDF that is gone or damaged says so', (tester) async {
+    add(link: 'gone.pdf');
+    File('${folder.path}/PDFs/bad.pdf').writeAsStringSync('not a PDF');
+    add(link: 'bad.pdf');
+    await open(tester);
+    expect(find.text("Canvelis can't find this PDF."), findsOneWidget);
+    expect(find.text("Canvelis can't open this PDF. It may be damaged."), findsOneWidget);
+    await close(tester);
+  });
+}

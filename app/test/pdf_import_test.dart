@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:canvelis/canvas/adapters/pdf_file.dart';
+import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';

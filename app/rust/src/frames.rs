@@ -71,24 +71,22 @@ type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 
 fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, marks: EmbedMarks) -> Vec<EmbedFrame> {
     let (marked, ids, drag) = marks;
-    scene.visible_embeds(camera, viewport).into_iter().filter_map(|(embed, mut rect)| {
-        let asset_id = embed.content.asset_id()?;
+    scene.visible_embeds(camera, viewport).into_iter().map(|(embed, mut rect)| {
         let selected = marked == pid && ids.contains(&embed.id);
         if let (true, Some((p, k, d))) = (selected, drag) {
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
-        Some(EmbedFrame {
-            id: embed.id, asset_id, damaged: embed.damaged, selected,
+        EmbedFrame {
+            id: embed.id, asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
-        })
+        }
     }).collect()
 }
 
 fn floating_frames(document: &DocumentSnapshot) -> Vec<FloatingEmbedOut> {
     document.floating_embeds.iter().filter_map(|e| {
         let EmbedPlace::Floating { rect, state } = e.place else { return None; };
-        let asset_id = e.content.asset_id()?;
-        Some(FloatingEmbedOut { id: e.id, asset_id, name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
+        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
     }).collect()
 }
 

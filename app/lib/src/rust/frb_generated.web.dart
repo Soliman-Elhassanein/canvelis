@@ -170,6 +170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PdfCopyProblem dco_decode_box_autoadd_pdf_copy_problem(dynamic raw);
 
   @protected
+  PdfEmbedOut dco_decode_box_autoadd_pdf_embed_out(dynamic raw);
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
@@ -495,6 +498,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PdfCopyProblem? dco_decode_opt_box_autoadd_pdf_copy_problem(dynamic raw);
 
   @protected
+  PdfEmbedOut? dco_decode_opt_box_autoadd_pdf_embed_out(dynamic raw);
+
+  @protected
   (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
@@ -550,6 +556,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfCopyProblem dco_decode_pdf_copy_problem(dynamic raw);
+
+  @protected
+  PdfEmbedOut dco_decode_pdf_embed_out(dynamic raw);
 
   @protected
   PreviewEmbed dco_decode_preview_embed(dynamic raw);
@@ -794,6 +803,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfCopyProblem sse_decode_box_autoadd_pdf_copy_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PdfEmbedOut sse_decode_box_autoadd_pdf_embed_out(
     SseDeserializer deserializer,
   );
 
@@ -1177,6 +1191,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PdfEmbedOut? sse_decode_opt_box_autoadd_pdf_embed_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (double, double)? sse_decode_opt_box_autoadd_record_f_64_f_64(
     SseDeserializer deserializer,
   );
@@ -1244,6 +1263,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PdfCopyProblem sse_decode_pdf_copy_problem(SseDeserializer deserializer);
+
+  @protected
+  PdfEmbedOut sse_decode_pdf_embed_out(SseDeserializer deserializer);
 
   @protected
   PreviewEmbed sse_decode_preview_embed(SseDeserializer deserializer);
@@ -1520,6 +1542,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_pdf_copy_problem(
     PdfCopyProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_pdf_embed_out(
+    PdfEmbedOut self,
     SseSerializer serializer,
   );
 
@@ -2021,6 +2049,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_pdf_embed_out(
+    PdfEmbedOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_record_f_64_f_64(
     (double, double)? self,
     SseSerializer serializer,
@@ -2112,6 +2146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PdfCopyProblem self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_pdf_embed_out(PdfEmbedOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_embed(PreviewEmbed self, SseSerializer serializer);

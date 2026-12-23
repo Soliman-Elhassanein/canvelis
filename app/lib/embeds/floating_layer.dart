@@ -11,6 +11,7 @@ import '../canvas/render/vello_compose.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
+const pdfWindowMin = Size(240, 200);
 const _barHeight = 48.0;
 const _barGap = 6.0;
 
@@ -18,8 +19,21 @@ const floatingActionsGroup = #floatingActions;
 
 enum FloatingBarPlace { above, below, over }
 
-({Rect rect, FloatingBarPlace bar}) fitFloating(Rect chosen, Rect area, {required bool phone}) {
-  final room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
+Rect _fitWindow(Rect chosen, Rect room) => Rect.fromLTWH(
+  chosen.left,
+  chosen.top,
+  math.max(pdfWindowMin.width, math.min(chosen.width, room.width)),
+  math.max(pdfWindowMin.height, math.min(chosen.height, room.height)),
+);
+
+Rect _inside(Rect rect, Rect room) => Rect.fromLTWH(
+  rect.left.clamp(room.left, math.max(room.left, room.right - rect.width)).toDouble(),
+  rect.top.clamp(room.top, math.max(room.top, room.bottom - rect.height)).toDouble(),
+  rect.width,
+  rect.height,
+);
+
+Rect _fitPicture(Rect chosen, Rect area, Rect room, {required bool phone}) {
   var rect = chosen;
   final cap = (phone ? 0.5 : 0.8) * area.width * area.height;
   if (room.width > 0 && room.height > 0 && rect.width > 0 && rect.height > 0) {
@@ -32,9 +46,12 @@ enum FloatingBarPlace { above, below, over }
     final g = floatingMinSide / side;
     rect = Rect.fromCenter(center: rect.center, width: rect.width * g, height: rect.height * g);
   }
-  final left = rect.left.clamp(room.left, math.max(room.left, room.right - rect.width)).toDouble();
-  final top = rect.top.clamp(room.top, math.max(room.top, room.bottom - rect.height)).toDouble();
-  rect = Rect.fromLTWH(left, top, rect.width, rect.height);
+  return rect;
+}
+
+({Rect rect, FloatingBarPlace bar}) fitFloating(Rect chosen, Rect area, {required bool phone, bool pdf = false}) {
+  final room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
+  final rect = _inside(pdf ? _fitWindow(chosen, room) : _fitPicture(chosen, area, room, phone: phone), room);
   final need = floatingGripHeight + _barGap + _barHeight;
   final bar = rect.top - need >= area.top
       ? FloatingBarPlace.above
@@ -67,6 +84,7 @@ class FloatingLayer extends StatefulWidget {
     required this.onMinimize,
     required this.onClose,
     required this.controls,
+    required this.pdfWindow,
     this.paletteBounds,
     this.composer,
   });
@@ -92,6 +110,7 @@ class FloatingLayer extends StatefulWidget {
   final ValueChanged<int> onMinimize;
   final ValueChanged<int> onClose;
   final Widget Function(Widget child, double quietOpacity) controls;
+  final Widget Function(int id) pdfWindow;
   final Rect? paletteBounds;
 
   final VelloComposer? composer;
@@ -101,7 +120,7 @@ class FloatingLayer extends StatefulWidget {
 }
 
 class _Drag {
-  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.resize}) : rect = from;
+  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.resize, required this.pdf}) : rect = from;
 
   final int id;
   final int pointer;
@@ -110,6 +129,7 @@ class _Drag {
   final Rect from;
   final Rect chosen;
   final bool resize;
+  final bool pdf;
   Rect rect;
   bool moved = false;
 }
@@ -127,11 +147,11 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (_drag != null || widget.area.isEmpty) return;
     final embed = widget.embeds.where((e) => e.id == id && e.state == FloatingState.open).firstOrNull;
     if (embed == null) return;
-    final shown = _fit(floatingRectOf(embed)).rect;
+    final shown = _fit(floatingRectOf(embed), pdf: embed.pdf).rect;
     final scale = math.max(floatingMinSide, shown.longestSide + resize) / shown.longestSide;
     final next = _fit(Rect.fromLTWH(
       shown.left + move.dx, shown.top + move.dy, shown.width * scale, shown.height * scale,
-    )).rect;
+    ), pdf: embed.pdf).rect;
     if (next != shown) widget.onMove(id, next, true);
   }
 
@@ -186,7 +206,8 @@ class FloatingLayerState extends State<FloatingLayer> {
   static const _doubleTapSlop = 24.0;
   static const _moveSlop = 2.0;
 
-  ({Rect rect, FloatingBarPlace bar}) _fit(Rect chosen) => fitFloating(chosen, widget.area, phone: widget.phone);
+  ({Rect rect, FloatingBarPlace bar}) _fit(Rect chosen, {required bool pdf}) =>
+      fitFloating(chosen, widget.area, phone: widget.phone, pdf: pdf);
 
   @override
   void didUpdateWidget(FloatingLayer oldWidget) {
@@ -208,7 +229,8 @@ class FloatingLayerState extends State<FloatingLayer> {
     widget.onFocus(embed.id);
     focusPicture(embed.id);
     final chosen = floatingRectOf(embed);
-    _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen).rect, chosen, resize: resize);
+    _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen, pdf: embed.pdf).rect, chosen,
+        resize: resize, pdf: embed.pdf);
   }
 
   void _move(PointerMoveEvent event) {
@@ -218,7 +240,10 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     drag.moved = true;
     final from = drag.from;
-    if (drag.resize) {
+    if (drag.resize && drag.pdf) {
+      drag.rect = Rect.fromLTWH(from.left, from.top, math.max(pdfWindowMin.width, from.width + d.dx),
+          math.max(pdfWindowMin.height, from.height + d.dy));
+    } else if (drag.resize) {
       final k = [(from.width + d.dx) / from.width, (from.height + d.dy) / from.height, floatingMinSide / from.longestSide]
           .reduce(math.max);
       drag.rect = Rect.fromLTWH(from.left, from.top, from.width * k, from.height * k);
@@ -234,7 +259,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     _drag = null;
     if (drag.moved) {
       _lastTap = null;
-      widget.onMove(drag.id, _fit(drag.rect).rect, true);
+      widget.onMove(drag.id, _fit(drag.rect, pdf: drag.pdf).rect, true);
       return;
     }
     if (drag.resize) return;
@@ -267,6 +292,52 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: MouseRegion(cursor: cursor, child: child),
       );
 
+  Widget _frame(FloatingEmbedOut embed, bool focused, BrandTokens t, Widget child) => DecoratedBox(
+    key: ValueKey('floating-picture-${embed.id}'),
+    position: DecorationPosition.foreground,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(6),
+      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.line),
+    ),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: Offset(0, 8))],
+      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: child),
+    ),
+  );
+
+  Widget _pdf(FloatingEmbedOut embed, bool focused, BrandTokens t) => Listener(
+    onPointerDown: (_) => widget.onFocus(embed.id),
+    child: Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'PDF, ${embed.name}, floating, open',
+      child: _frame(embed, focused, t, widget.pdfWindow(embed.id)),
+    ),
+  );
+
+  Widget _image(FloatingEmbedOut embed, bool focused, BrandTokens t) => _input(embed, Semantics(
+              image: true,
+              enabled: true,
+              onTap: () => _toggleActions(embed.id),
+              label: 'Image, ${embed.name}, floating, open',
+              child: Tooltip(
+                message: '${embed.name} · drag to move, double-click for actions',
+                excludeFromSemantics: true,
+                waitDuration: const Duration(milliseconds: 800),
+                child: _frame(embed, focused, t, ColoredBox(
+                  color: Colors.white,
+                  child: CustomPaint(
+                  size: Size.infinite,
+                  painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
+                      widget.composer, floatingSlot(embed.id)),
+                ),
+                )),
+              ),
+            ));
+
   Widget _picture(FloatingEmbedOut embed, Rect rect, BrandTokens t) {
     final focused = widget.focused == embed.id;
     final name = embed.name;
@@ -284,42 +355,8 @@ class FloatingLayerState extends State<FloatingLayer> {
             top: floatingGripHeight,
             right: 0,
             bottom: 0,
-            child: _keyboardTarget(embed.id, _input(embed, Semantics(
-              image: true,
-              enabled: true,
-              onTap: () => _toggleActions(embed.id),
-              label: 'Image, $name, floating, open',
-              child: Tooltip(
-                message: '$name · drag to move, double-click for actions',
-                excludeFromSemantics: true,
-                waitDuration: const Duration(milliseconds: 800),
-                child: DecoratedBox(
-                  key: ValueKey('floating-picture-${embed.id}'),
-                  position: DecorationPosition.foreground,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(6),
-                    border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.line),
-                  ),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: Offset(0, 8))],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: ColoredBox(
-                        color: Colors.white,
-                        child: CustomPaint(
-                          size: Size.infinite,
-                          painter: _EmbedPainter(widget.images, embed.assetId, embed.damaged, widget.pixelRatio,
-                              widget.composer, floatingSlot(embed.id)),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            )), node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
+            child: _keyboardTarget(embed.id, embed.pdf ? _pdf(embed, focused, t) : _image(embed, focused, t),
+                node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
           Positioned(
             left: rect.width / 2 - 24,
@@ -461,7 +498,8 @@ class FloatingLayerState extends State<FloatingLayer> {
     final pictures = <Widget>[];
     Widget? bar;
     for (final embed in open) {
-      final fit = _fit(drag != null && drag.id == embed.id && drag.moved ? drag.rect : floatingRectOf(embed));
+      final fit = _fit(drag != null && drag.id == embed.id && drag.moved ? drag.rect : floatingRectOf(embed),
+          pdf: embed.pdf);
       pictures.add(_picture(embed, fit.rect, t));
       if (widget.actionsFor == embed.id) bar = _bar(embed, fit, t);
     }

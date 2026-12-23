@@ -8,6 +8,10 @@ class PdfNeedsPassword implements Exception {
   const PdfNeedsPassword();
 }
 
+class PdfMissing implements Exception {
+  const PdfMissing();
+}
+
 class PdfChapter {
   const PdfChapter({required this.title, required this.first, required this.last, required this.parts});
 

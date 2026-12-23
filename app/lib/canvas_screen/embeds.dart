@@ -14,6 +14,7 @@ import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/pdf_import.dart';
+import '../embeds/pdf_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
@@ -104,6 +105,27 @@ class CanvasEmbeds {
     await _intake.pick();
   }
 
+  late final _windows = PdfWindows(
+    engine: _host.engine,
+    controller: _host.controller,
+    images: _host.images,
+    folder: () => switch (_host.settings.canvasFolder) {
+      final folder? => CanvasFolder.pdfFolder(folder),
+      null => null,
+    },
+    accepts: _accepts,
+  );
+
+  bool _accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
+    id: 0,
+    kind: InputKind.down,
+    pointer: event.pointer,
+    device: inputDeviceOf(event.kind),
+    timeUs: event.timeStamp.inMicroseconds,
+  ));
+
+  void settlePdfs() => _windows.settle();
+
   late final _pdfs = PdfImport(
     engine: _host.engine,
     controller: _host.controller,
@@ -174,9 +196,11 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
-  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) =>
-      actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
+  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
+    _windows.follow(frame.floatingEmbeds);
+    actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
+  }
 
   Widget panel() => EmbedsList(
     items: _host.engine.listEmbeds(),
@@ -206,13 +230,8 @@ class CanvasEmbeds {
       pixelRatio: _host.feed.pixelRatio,
       actionsFor: actions.actionsFor,
       focused: actions.focused,
-      accepts: (event) => _host.input.acceptsOffCanvas(InputSample(
-        id: 0,
-        kind: InputKind.down,
-        pointer: event.pointer,
-        device: inputDeviceOf(event.kind),
-        timeUs: event.timeStamp.inMicroseconds,
-      )),
+      accepts: _accepts,
+      pdfWindow: _windows.window,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: actions.focus,
@@ -265,5 +284,8 @@ class CanvasEmbeds {
 
   void cancelIntake() => _intake.cancel();
 
-  void dispose() => actions.dispose();
+  void dispose() {
+    _windows.dispose();
+    actions.dispose();
+  }
 }

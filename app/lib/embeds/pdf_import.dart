@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 
-import '../canvas/adapters/pdf_file_web.dart' if (dart.library.io) '../canvas/adapters/pdf_file.dart';
+import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/pdf_pages.dart';

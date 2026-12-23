@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,32 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(reads, [1]);
     expect(images.lookup(1, 64, 1), isNull);
+  });
+
+  test('a PDF picture is drawn again once its view has moved', () async {
+    var ready = Completer<void>();
+    final drawn = <(int, int)>[];
+    final images = EmbedImages((_) => fail('a PDF has no image bytes'))
+      ..onChanged = () {
+        if (!ready.isCompleted) ready.complete();
+      }
+      ..drawPdf = (id, side) async {
+        drawn.add((id, side));
+        final recorder = ui.PictureRecorder();
+        ui.Canvas(recorder);
+        return recorder.endRecording().toImage(side, side ~/ 2);
+      };
+    addTearDown(images.dispose);
+    images.lookup(~7, 100, 1);
+    await ready.future;
+    expect(images.lookup(~7, 100, 1)!.width, 128);
+    ready = Completer<void>();
+    images.forgetPdf(7);
+    ready = Completer<void>();
+    expect(images.lookup(~7, 100, 1), isNull);
+    await ready.future;
+    expect(images.lookup(~7, 100, 1), isNotNull);
+    expect(drawn, [(7, 128), (7, 128)]);
   });
 
   test('remembers a broken asset across zoom levels', () async {

@@ -225,7 +225,7 @@ class CanvasImageActions extends ChangeNotifier {
     closeStyle();
     _focusPicture(id);
     final shown = selectedRect;
-    final fitted = shown != null && selected == id ? fitFloating(shown, area, phone: phone).rect : shown;
+    final fitted = shown != null && selected == id && !image.pdf ? fitFloating(shown, area, phone: phone).rect : shown;
     final moved = shown != null && fitted != null &&
         [fitted.left - shown.left, fitted.top - shown.top, fitted.width - shown.width].any((d) => d.abs() > 0.5);
     announce('${image.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
@@ -308,11 +308,12 @@ class CanvasImageActions extends ChangeNotifier {
   String? layerNote(EmbedListItem image, {required bool pages}) {
     if (!image.floating) {
       if (image.layerCount > 1) return null;
-      return 'Add or clone another image on this ${pages ? 'page' : 'canvas'} to change the order.';
+      return 'Add or clone another ${image.pdf ? 'PDF' : 'image'} on this ${pages ? 'page' : 'canvas'} to change the order.';
     }
-    if (phone) return 'Only one floating image can be open on a phone.';
-    if (image.state != FloatingState.open) return 'Open this image to change its layer.';
-    return image.layerCount > 1 ? null : 'Float or clone another image to change the order.';
+    final kind = image.pdf ? 'PDF' : 'image';
+    if (phone) return 'Only one floating $kind can be open on a phone.';
+    if (image.state != FloatingState.open) return 'Open this $kind to change its layer.';
+    return image.layerCount > 1 ? null : 'Float or clone another $kind to change the order.';
   }
 
   void toggleLayerMenu(int id, Rect anchor) {
@@ -338,7 +339,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   Rect? shownRect(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
-    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone).rect;
+    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, pdf: embed.pdf).rect;
   }
 
   List<CommandItem> commands({required bool pages}) {

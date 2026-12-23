@@ -5,7 +5,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
+import '../../src/rust/api.dart' show EmbedFrame, EmbedListItem, FloatingEmbedOut;
 import '../../theme/brand.dart';
+
+extension PinnedPicture on EmbedFrame {
+  int get picture => pdf ? ~id : assetId;
+}
+
+extension ListedPicture on EmbedListItem {
+  int get picture => pdf ? ~id : assetId;
+}
+
+extension FloatingPicture on FloatingEmbedOut {
+  int get picture => pdf ? ~id : assetId;
+}
 
 class EmbedImages {
   EmbedImages(this._read, {this.budget = defaultBudget});
@@ -20,6 +33,8 @@ class EmbedImages {
   int _bytes = 0;
   bool _busy = false;
   bool _disposed = false;
+  final _drawnAgain = <int>{};
+  Future<ui.Image?> Function(int id, int side)? drawPdf;
   void Function()? onChanged;
   final _listeners = <void Function()>[];
 
@@ -28,6 +43,29 @@ class EmbedImages {
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   bool failed(int id) => _failed.contains(id);
+
+  void forgetPdf(int id) {
+    final picture = ~id;
+    _failed.remove(picture);
+    if (_pending.containsKey(picture)) _drawnAgain.add(picture);
+    for (final key in _images.keys.where((key) => key.$1 == picture).toList()) {
+      _drop(key);
+    }
+    _announce();
+  }
+
+  void _drop((int, int) key) {
+    final image = _images.remove(key)!;
+    _bytes -= image.width * image.height * 4;
+    image.dispose();
+  }
+
+  void _announce() {
+    onChanged?.call();
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+  }
 
   ui.Image? lookup(int id, double side, double pixelRatio) {
     if (_disposed || failed(id)) return null;
@@ -68,7 +106,7 @@ class EmbedImages {
       canvas.drawRect(rect, ui.Paint()..color = BrandTokens.light.sheetPlain);
       final label = TextPainter(
         text: TextSpan(
-          text: "This image can't be shown",
+          text: id < 0 ? "This PDF can't be shown" : "This image can't be shown",
           style: TextStyle(fontSize: 14, color: BrandTokens.light.onSheet),
         ),
         textDirection: TextDirection.ltr,
@@ -105,7 +143,7 @@ class EmbedImages {
       final target = _pending[id]!;
       ui.Image? image;
       try {
-        image = await _decode(id, target);
+        image = id < 0 ? await _drawPdf(id, target) : await _decode(id, target);
       } catch (_) {
         _failed.add(id);
       }
@@ -113,25 +151,32 @@ class EmbedImages {
         image?.dispose();
         return;
       }
+      if (_drawnAgain.remove(id)) {
+        image?.dispose();
+        _failed.remove(id);
+        continue;
+      }
       if (image != null) {
         final size = math.max(image.width, image.height);
         _images[(id, size)] = image;
         _bytes += image.width * image.height * 4;
         while (_bytes > budget) {
-          final oldest = _images.remove(_images.keys.first)!;
-          _bytes -= oldest.width * oldest.height * 4;
-          oldest.dispose();
+          _drop(_images.keys.first);
         }
       }
       if (failed(id) || _pending[id]! <= target || target >= _stored[id]!) {
         _pending.remove(id);
       }
-      onChanged?.call();
-      for (final listener in List<void Function()>.of(_listeners)) {
-        listener();
-      }
+      _announce();
     }
     _busy = false;
+  }
+
+  Future<ui.Image?> _drawPdf(int id, int target) async {
+    _stored[id] = 4096;
+    final image = await drawPdf?.call(~id, target);
+    if (image == null) _failed.add(id);
+    return image;
   }
 
   Future<ui.Image> _decode(int id, int target) async {

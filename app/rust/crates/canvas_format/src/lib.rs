@@ -273,6 +273,7 @@ impl Writer {
         }
         self.u32(pdf.view.page);
         self.f32(pdf.view.down);
+        self.f32(pdf.view.across);
         self.f32(pdf.view.zoom);
         self.u32(pdf.ink.len() as u32);
         for stroke in pdf.ink.iter() {
@@ -459,7 +460,7 @@ impl Reader<'_> {
         let pages = (0..count)
             .map(|_| Ok(PageRange { first: self.u32()?, count: self.u32()? }))
             .collect::<Result<_, String>>()?;
-        let view = PdfView { page: self.u32()?, down: self.f32()?, zoom: self.f32()? };
+        let view = PdfView { page: self.u32()?, down: self.f32()?, across: self.f32()?, zoom: self.f32()? };
         let count = self.u32()? as usize;
         if count > MAX_PDF_STROKES { return Err("Too many marks on a PDF".into()); }
         let ink = (0..count)
@@ -1682,7 +1683,7 @@ mod tests {
         };
         PdfEmbed {
             link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
-            view: PdfView { page: 41, down: 0.25, zoom: 1.5 }, ink: Arc::new(vec![stroke(41), stroke(60)]),
+            view: PdfView { page: 41, down: 0.25, across: 0.125, zoom: 1.5 }, ink: Arc::new(vec![stroke(41), stroke(60)]),
         }
     }
 

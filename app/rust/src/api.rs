@@ -11,7 +11,7 @@ pub use canvas_model::embed::FloatingState;
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
-use canvas_model::pdf::{PageRange, PdfLink};
+use canvas_model::pdf::{PageRange, PdfLink, PdfView};
 use canvas_model::scene::Scene;
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
@@ -217,6 +217,7 @@ impl From<PageSummary> for PageSummaryOut {
 pub struct EmbedFrame {
     pub id: u32,
     pub asset_id: u32,
+    pub pdf: bool,
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
@@ -405,6 +406,39 @@ pub fn add_pdf(name: String, original: bool, link: String, pages: Vec<(u32, u32)
     session().add_pdf(&name, link, pages, rect.try_into().ok()?)
 }
 
+pub struct PdfEmbedOut {
+    pub original: bool,
+    pub link: String,
+    pub pages: Vec<(u32, u32)>,
+    pub page: u32,
+    pub down: f64,
+    pub across: f64,
+    pub zoom: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
+    let session = session();
+    let (pdf, [width, height]) = session.pdf_embed(id)?;
+    Some(PdfEmbedOut {
+        original: matches!(pdf.link, PdfLink::Original { .. }),
+        link: pdf.link.text().into(),
+        pages: pdf.pages.iter().map(|range| (range.first, range.count)).collect(),
+        page: pdf.view.page,
+        down: pdf.view.down.into(),
+        across: pdf.view.across.into(),
+        zoom: pdf.view.zoom.into(),
+        width, height,
+    })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pdf_view(id: u32, page: u32, down: f64, across: f64, zoom: f64) -> bool {
+    session().set_pdf_view(id, PdfView { page, down: down as f32, across: across as f32, zoom: zoom as f32 })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PdfCopyProblem { CannotRead, NoSpace, CannotWrite }
 
@@ -442,6 +476,7 @@ pub enum _LayerStep { Up, Down, Top, Bottom }
 pub struct FloatingEmbedOut {
     pub id: u32,
     pub asset_id: u32,
+    pub pdf: bool,
     pub name: String,
     pub rect: Vec<f64>,
     pub state: FloatingState,
@@ -456,6 +491,7 @@ pub struct _EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
+    pub pdf: bool,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,

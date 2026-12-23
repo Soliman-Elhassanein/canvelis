@@ -41,6 +41,23 @@ int? addPdf({
   rect: rect,
 );
 
+PdfEmbedOut? pdfEmbed({required int id}) =>
+    RustLib.instance.api.crateApiPdfEmbed(id: id);
+
+bool setPdfView({
+  required int id,
+  required int page,
+  required double down,
+  required double across,
+  required double zoom,
+}) => RustLib.instance.api.crateApiSetPdfView(
+  id: id,
+  page: page,
+  down: down,
+  across: across,
+  zoom: zoom,
+);
+
 Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
     RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
 
@@ -970,6 +987,7 @@ class DecodeImage {
 class EmbedFrame {
   final int id;
   final int assetId;
+  final bool pdf;
   final Float32List rect;
   final bool damaged;
   final bool selected;
@@ -977,6 +995,7 @@ class EmbedFrame {
   const EmbedFrame({
     required this.id,
     required this.assetId,
+    required this.pdf,
     required this.rect,
     required this.damaged,
     required this.selected,
@@ -986,6 +1005,7 @@ class EmbedFrame {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
       selected.hashCode;
@@ -997,6 +1017,7 @@ class EmbedFrame {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           rect == other.rect &&
           damaged == other.damaged &&
           selected == other.selected;
@@ -1009,6 +1030,7 @@ class EmbedListItem {
   final int? pageIndex;
   final FloatingState? state;
   final int assetId;
+  final bool pdf;
   final bool damaged;
   final int layerIndex;
   final int layerCount;
@@ -1020,6 +1042,7 @@ class EmbedListItem {
     this.pageIndex,
     this.state,
     required this.assetId,
+    required this.pdf,
     required this.damaged,
     required this.layerIndex,
     required this.layerCount,
@@ -1033,6 +1056,7 @@ class EmbedListItem {
       pageIndex.hashCode ^
       state.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       damaged.hashCode ^
       layerIndex.hashCode ^
       layerCount.hashCode;
@@ -1048,6 +1072,7 @@ class EmbedListItem {
           pageIndex == other.pageIndex &&
           state == other.state &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           damaged == other.damaged &&
           layerIndex == other.layerIndex &&
           layerCount == other.layerCount;
@@ -1058,6 +1083,7 @@ enum FileClass { readable, corrupt, newerVersion }
 class FloatingEmbedOut {
   final int id;
   final int assetId;
+  final bool pdf;
   final String name;
   final Float64List rect;
   final FloatingState state;
@@ -1066,6 +1092,7 @@ class FloatingEmbedOut {
   const FloatingEmbedOut({
     required this.id,
     required this.assetId,
+    required this.pdf,
     required this.name,
     required this.rect,
     required this.state,
@@ -1076,6 +1103,7 @@ class FloatingEmbedOut {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       name.hashCode ^
       rect.hashCode ^
       state.hashCode ^
@@ -1088,6 +1116,7 @@ class FloatingEmbedOut {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           name == other.name &&
           rect == other.rect &&
           state == other.state &&
@@ -1702,6 +1731,57 @@ class PdfCopyOut {
 }
 
 enum PdfCopyProblem { cannotRead, noSpace, cannotWrite }
+
+class PdfEmbedOut {
+  final bool original;
+  final String link;
+  final List<(int, int)> pages;
+  final int page;
+  final double down;
+  final double across;
+  final double zoom;
+  final double width;
+  final double height;
+
+  const PdfEmbedOut({
+    required this.original,
+    required this.link,
+    required this.pages,
+    required this.page,
+    required this.down,
+    required this.across,
+    required this.zoom,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  int get hashCode =>
+      original.hashCode ^
+      link.hashCode ^
+      pages.hashCode ^
+      page.hashCode ^
+      down.hashCode ^
+      across.hashCode ^
+      zoom.hashCode ^
+      width.hashCode ^
+      height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfEmbedOut &&
+          runtimeType == other.runtimeType &&
+          original == other.original &&
+          link == other.link &&
+          pages == other.pages &&
+          page == other.page &&
+          down == other.down &&
+          across == other.across &&
+          zoom == other.zoom &&
+          width == other.width &&
+          height == other.height;
+}
 
 class RenameFileOut {
   final RenameStatus status;

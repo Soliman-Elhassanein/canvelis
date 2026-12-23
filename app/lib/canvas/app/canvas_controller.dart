@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'autosave.dart';
+import 'pdf_layout.dart';
 import 'pdf_pages.dart';
 import 'ports.dart';
 import 'values.dart';
@@ -248,6 +249,8 @@ class CanvasController {
     if (id != null) edited();
     return id;
   }
+
+  bool setPdfView(int id, PdfPlace place) => _editedIf(_engine.setPdfView(id, place));
 
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 

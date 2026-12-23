@@ -30,6 +30,7 @@ pub struct PageRange {
 pub struct PdfView {
     pub page: u32,
     pub down: f32,
+    pub across: f32,
     pub zoom: f32,
 }
 
@@ -46,13 +47,14 @@ impl PdfEmbed {
     }
 
     pub fn is_valid(&self) -> bool {
-        let PdfView { page, down, zoom } = self.view;
+        let PdfView { page, down, across, zoom } = self.view;
         self.link.is_valid()
             && self.pages.len() <= MAX_PDF_RANGES
             && self.pages.iter().all(|range| range.count > 0 && range.first.checked_add(range.count).is_some())
             && self.pages.windows(2).all(|pair| pair[0].first + pair[0].count <= pair[1].first)
             && self.shows(page)
             && (0.0..=1.0).contains(&down)
+            && (0.0..=1.0).contains(&across)
             && zoom.is_finite() && zoom > 0.0
             && self.ink.len() <= MAX_PDF_STROKES
             && self.ink.iter().all(|stroke| self.shows(stroke.page))
@@ -85,7 +87,7 @@ mod tests {
         PdfEmbed {
             link: PdfLink::Copy { file_name: "Physics 1a2b.pdf".into() },
             pages: vec![PageRange { first: 4, count: 3 }, PageRange { first: 9, count: 1 }],
-            view: PdfView { page: 4, down: 0.0, zoom: 1.0 },
+            view: PdfView { page: 4, down: 0.0, across: 0.0, zoom: 1.0 },
             ink: Arc::default(),
         }
     }
@@ -121,8 +123,11 @@ mod tests {
 
     #[test]
     fn the_saved_view_must_be_on_a_chosen_page() {
-        for (page, down, zoom) in [(7, 0.0, 1.0), (4, 1.5, 1.0), (4, f32::NAN, 1.0), (4, 0.0, 0.0), (4, 0.0, f32::INFINITY)] {
-            assert!(!PdfEmbed { view: PdfView { page, down, zoom }, ..chapter() }.is_valid());
+        for (page, down, across, zoom) in [
+            (7, 0.0, 0.0, 1.0), (4, 1.5, 0.0, 1.0), (4, f32::NAN, 0.0, 1.0), (4, 0.0, -0.1, 1.0),
+            (4, 0.0, 0.0, 0.0), (4, 0.0, 0.0, f32::INFINITY),
+        ] {
+            assert!(!PdfEmbed { view: PdfView { page, down, across, zoom }, ..chapter() }.is_valid());
         }
     }
 }

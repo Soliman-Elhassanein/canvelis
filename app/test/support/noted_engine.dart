@@ -1,3 +1,4 @@
+import 'package:canvelis/canvas/app/pdf_layout.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/app/values.dart';
@@ -163,6 +164,9 @@ abstract class NotedEngine implements CanvasEngine {
       required List<double> rect}) =>
       answer('addPdf($name, $link, $original, $pages, $rect)',
           (e) => e.addPdf(name, link: link, original: original, pages: pages, rect: rect));
+
+  @override
+  bool setPdfView(int id, PdfPlace place) => answer('setPdfView($id, $place)', (e) => e.setPdfView(id, place));
 
   @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));

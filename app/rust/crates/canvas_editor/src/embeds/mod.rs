@@ -4,7 +4,7 @@ mod pdf;
 mod placing;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{Embed, EmbedPlace, FloatingState, MAX_EMBEDS};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -37,6 +37,7 @@ pub struct EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
+    pub pdf: bool,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
@@ -49,6 +50,22 @@ pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl I
     };
     infinite.into_iter().chain(pages.iter().map(|p| (Some(p.id), p.scene.embeds.as_slice())))
         .chain(std::iter::once((None, floating)))
+}
+
+pub(crate) const PDF_HEADER_PX: f64 = 49.0;
+
+pub(crate) fn pinned_part(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    match embed.content {
+        EmbedContent::Pdf(_) if h > PDF_HEADER_PX => [x, y + PDF_HEADER_PX, w, h - PDF_HEADER_PX],
+        _ => [x, y, w, h],
+    }
+}
+
+pub(crate) fn window_around(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    match embed.content {
+        EmbedContent::Pdf(_) => [x, y - PDF_HEADER_PX, w, h + PDF_HEADER_PX],
+        EmbedContent::Image { .. } => [x, y, w, h],
+    }
 }
 
 impl Session {
@@ -77,7 +94,6 @@ impl Session {
             let count = list.iter().filter(|e| open(e)).count() as u32;
             let mut above = 0;
             for e in list.iter().rev() {
-                let Some(asset_id) = e.content.asset_id() else { continue; };
                 let state = match e.place {
                     EmbedPlace::Floating { state, .. } => Some(state),
                     EmbedPlace::Pinned { .. } => None,
@@ -86,7 +102,7 @@ impl Session {
                 items.push(EmbedListItem {
                     id: e.id, name: e.name.clone(), floating: state.is_some(),
                     page_index: page.filter(|_| matches!(self.document.space, Space::Pages { .. })),
-                    state, asset_id, damaged: e.damaged, layer_index, layer_count,
+                    state, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), damaged: e.damaged, layer_index, layer_count,
                 });
             }
         }
