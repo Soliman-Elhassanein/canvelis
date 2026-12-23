@@ -28,6 +28,8 @@ class _Host {
   bool hang = false;
   int fileStatus = 200;
   bool cutFile = false;
+  bool hangFile = false;
+  Set<String> brokenTls = {};
   int requests = 0;
   String? lastRange;
 
@@ -38,8 +40,10 @@ class _Host {
   }
 
   String get base => 'http://127.0.0.1:${_server.port}/';
-  Uri get listUrl => Uri.parse('${base}latest.json');
-  Uri get signatureUrl => Uri.parse('${base}latest.json.minisig');
+  Uri get listUrl => _url('latest.json');
+  Uri get signatureUrl => _url('latest.json.minisig');
+
+  Uri _url(String name) => Uri.parse('$base$name').replace(scheme: brokenTls.contains(name) ? 'https' : 'http');
 
   String listJson({String? sha, int? size}) => jsonEncode({
         'schema': 1,
@@ -48,7 +52,7 @@ class _Host {
         'notesUrl': 'https://github.com/Soliman-Elhassanein/canvelis/releases/tag/v$version',
         'files': {
           'linux-appimage': {
-            'url': '${base}Canvelis-x86_64.AppImage',
+            'url': '${_url('Canvelis-x86_64.AppImage')}',
             'size': size ?? payload.length,
             'sha256': sha ?? _sha256(payload),
           },
@@ -68,6 +72,7 @@ class _Host {
     } else if (path == '/latest.json.minisig') {
       response.write(signatureValid ? 'good' : 'bad');
     } else if (path == '/Canvelis-x86_64.AppImage') {
+      if (hangFile) return;
       lastRange = request.headers.value(HttpHeaders.rangeHeader);
       var from = 0;
       if (lastRange != null) {
@@ -101,7 +106,12 @@ void main() {
   late UpdateStateStore store;
   late DateTime now;
 
-  UpdateService service({String running = '0.2.0', InstallKind kind = InstallKind.linuxAppImage}) => UpdateService(
+  UpdateService service({
+    String running = '0.2.0',
+    InstallKind kind = InstallKind.linuxAppImage,
+    bool Function(List<int>, String)? verifySignature,
+    Future<bool> Function(String, int, String)? verifyFile,
+  }) => UpdateService(
         kind: kind,
         stateStore: store,
         downloadFolder: '${root.path}/apps',
@@ -109,8 +119,10 @@ void main() {
         clock: () => now,
         releaseListUrl: host.listUrl,
         releaseSignatureUrl: host.signatureUrl,
-        verifySignature: (data, signature) => signature == 'good',
-        testDownloadBase: host.base,
+        verifySignature: verifySignature ?? (data, signature) => signature == 'good',
+        verifyFile: verifyFile,
+        testDownloadBase:
+            host.brokenTls.contains('Canvelis-x86_64.AppImage') ? host.base.replaceFirst('http', 'https') : host.base,
         checkBudget: const Duration(seconds: 2),
       );
 
@@ -274,6 +286,105 @@ void main() {
       await s.check();
       await s.download();
       expect(await service().check(), isA<UpdateReady>());
+    });
+  });
+
+  group('a problem never leaves an update stuck', () {
+    late String data;
+
+    setUp(() {
+      data = '${root.path}/log';
+      startTestLog(data);
+    });
+
+    const package = 'Canvelis-x86_64.AppImage';
+    Matcher failedWith(UpdateProblem problem) =>
+        isA<UpdateFailed>().having((failed) => failed.problem, 'problem', problem);
+
+    test('a refused secure connection on either request of a check is a connection problem', () async {
+      for (final broken in [
+        {'latest.json', 'latest.json.minisig'},
+        {'latest.json'},
+        {'latest.json.minisig'},
+      ]) {
+        host.brokenTls = broken;
+        final s = service();
+        expect(await s.check(), failedWith(UpdateProblem.offline), reason: '$broken');
+        expect(s.status.value, failedWith(UpdateProblem.offline), reason: '$broken');
+        final before = host.requests;
+        expect(await s.check(), failedWith(UpdateProblem.offline), reason: '$broken');
+        expect(broken.length == 2 || host.requests > before, isTrue, reason: 'a second try asks again');
+      }
+      expect(await logged(data), isEmpty);
+    });
+
+    test('a refused secure connection during a download is a connection problem', () async {
+      host.brokenTls = {package};
+      final s = service();
+      await s.check();
+      expect(await s.download(), failedWith(UpdateProblem.offline));
+      expect(s.status.value, failedWith(UpdateProblem.offline));
+      expect(await s.check(), isA<UpdateAvailable>(), reason: 'another try is allowed');
+      expect(await logged(data), isEmpty);
+    });
+
+    test('a download whose host never answers gives up', () async {
+      host.hangFile = true;
+      final s = service();
+      await s.check();
+      expect(await s.download().timeout(const Duration(seconds: 6)), failedWith(UpdateProblem.offline));
+      host.hangFile = false;
+      expect(await s.download(), isA<UpdateReady>());
+      expect(await logged(data), isEmpty);
+    });
+
+    test('an unexpected error ends the check or the download, is logged, and allows another try', () async {
+      var broken = true;
+      final s = service(
+        verifySignature: (_, _) => broken ? throw StateError('private') : true,
+        verifyFile: (_, _, _) async => broken ? throw ArgumentError('private') : true,
+      );
+      expect(await s.check(), failedWith(UpdateProblem.unavailable));
+      expect(s.status.value, failedWith(UpdateProblem.unavailable));
+      broken = false;
+      expect(await s.check(), isA<UpdateAvailable>());
+      broken = true;
+      expect(await s.download(), failedWith(UpdateProblem.unavailable));
+      expect(s.status.value, failedWith(UpdateProblem.unavailable));
+      broken = false;
+      expect(await s.download(), isA<UpdateReady>());
+      expect(await logged(data),
+          ['Checking for updates failed: StateError', 'Downloading an update failed: ArgumentError']);
+    });
+
+    test('a check still answers when its date cannot be saved', () async {
+      Directory('${store.folder}/state.json.tmp').createSync(recursive: true);
+      final s = service();
+      expect(await s.check(), isA<UpdateAvailable>());
+      expect(s.status.value, isA<UpdateAvailable>());
+    });
+
+    test('a download that cannot be recorded is not called ready', () async {
+      final s = service();
+      await s.check();
+      Directory('${store.folder}/state.json.tmp').createSync();
+      expect(await s.download(), failedWith(UpdateProblem.unavailable));
+      Directory('${store.folder}/state.json.tmp').deleteSync();
+      expect(await s.download(), isA<UpdateReady>());
+    });
+
+    test('a folder that turns read-only after half a download ends it', () async {
+      final apps = '${root.path}/apps';
+      final s = service();
+      await s.check();
+      Directory(apps).createSync();
+      File('$apps/$package.download.part').writeAsBytesSync(host.payload.sublist(0, 1000));
+      Process.runSync('chmod', ['500', apps]);
+      addTearDown(() => Process.runSync('chmod', ['700', apps]));
+      expect(await s.download(), failedWith(UpdateProblem.unavailable));
+      expect(s.status.value, failedWith(UpdateProblem.unavailable));
+      Process.runSync('chmod', ['700', apps]);
+      expect(await s.download(), isA<UpdateReady>());
     });
   });
 

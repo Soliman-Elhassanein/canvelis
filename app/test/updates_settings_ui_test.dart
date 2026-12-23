@@ -113,6 +113,9 @@ void main() {
     expect(updates.takeUpdatedVersion(), isNull);
     expect(store.loadSync().rolledBackFrom, '0.3.1');
     store.saveSync(const UpdateState(justUpdatedTo: '0.3.2'));
+    final blocked = Directory('${temporary.path}/state.json.tmp')..createSync();
+    expect(updates.takeUpdatedVersion(), isNull, reason: 'a note that cannot be marked as shown would come back');
+    blocked.deleteSync();
     expect(updates.takeUpdatedVersion(), '0.3.2');
     expect(updates.takeUpdatedVersion(), isNull);
     updates.autoUpdate = false;

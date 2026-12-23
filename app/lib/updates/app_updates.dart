@@ -28,7 +28,16 @@ class AppUpdates {
   UpdateStateStore get stateStore => service.stateStore;
 
   static Future<(AppUpdates?, StartAction)> start() async {
-    final androidInstaller = Platform.isAndroid
+    try {
+      return await _start();
+    } catch (error, stack) {
+      logFailure('Starting updates failed', error, stack);
+      return (null, StartAction.carryOn);
+    }
+  }
+
+  static Future<(AppUpdates?, StartAction)> _start() async {
+    final androidInstaller = defaultTargetPlatform == TargetPlatform.android
         ? await androidUpdates.invokeMethod<String>('installSource')
         : null;
     final data = platform.dataDirectory();
@@ -86,11 +95,8 @@ class AppUpdates {
   Future<void> onExit() async {
     _firstCheck?.cancel();
     _hourly?.cancel();
-    try {
-      await installer.onCleanExit();
-    } finally {
-      await failuresWritten();
-    }
+    await installer.onCleanExit();
+    await failuresWritten();
   }
 
   Future<void> checkManually() async {
@@ -115,15 +121,13 @@ class AppUpdates {
   String? takeUpdatedVersion() {
     final state = stateStore.loadSync();
     if (state.justUpdatedTo == null) return null;
-    stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true));
-    return state.justUpdatedTo;
+    return stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true)) ? state.justUpdatedTo : null;
   }
 
   bool takeAvailabilityNotice(UpdateAvailable available) {
     if (autoUpdate || !kind.selfUpdating || available.skippedAfterFailure) return false;
     final state = stateStore.loadSync();
     if (state.noticeShownFor == available.version) return false;
-    stateStore.saveSync(state.copyWith(noticeShownFor: available.version));
-    return true;
+    return stateStore.saveSync(state.copyWith(noticeShownFor: available.version));
   }
 }

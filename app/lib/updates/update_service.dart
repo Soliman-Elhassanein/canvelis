@@ -133,18 +133,19 @@ class UpdateService {
         return result;
       }
       return _set(result);
-    } on TimeoutException {
-      return _set(const UpdateFailed(UpdateProblem.offline));
-    } on SocketException {
-      return _set(const UpdateFailed(UpdateProblem.offline));
-    } on HttpException {
-      return _set(const UpdateFailed(UpdateProblem.unavailable));
-    } on _HttpStatus {
+    } catch (error, stack) {
+      if (_isConnectionProblem(error)) return _set(const UpdateFailed(UpdateProblem.offline));
+      if (error is! HttpException && error is! _HttpStatus) {
+        logFailure('Checking for updates failed', error, stack);
+      }
       return _set(const UpdateFailed(UpdateProblem.unavailable));
     } finally {
       _busy = false;
     }
   }
+
+  static bool _isConnectionProblem(Object error) =>
+      error is SocketException || error is TlsException || error is TimeoutException;
 
   Future<UpdateStatus> _fetchLatest() async {
     final client = _httpClient()..connectionTimeout = checkBudget;
@@ -169,7 +170,8 @@ class UpdateService {
       final skipped = stateStore.loadSync().rolledBack.contains(list.version);
       return UpdateAvailable(list.version, list.notesUrl, skippedAfterFailure: skipped);
     } on ParallelWaitError<(List<int>?, List<int>?), (AsyncError?, AsyncError?)> catch (error) {
-      throw error.errors.$1?.error ?? error.errors.$2!.error;
+      final first = error.errors.$1 ?? error.errors.$2!;
+      Error.throwWithStackTrace(first.error, first.stackTrace);
     } finally {
       client.close(force: true);
     }
@@ -203,15 +205,14 @@ class UpdateService {
     final file = latestDownload;
     if (latest == null || file == null) return status.value;
     if (_busy) return status.value;
-    _busy = true;
     final name = file.url.pathSegments.last;
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$').hasMatch(name)) {
-      _busy = false;
       logFailure('Reading the update list failed');
       return _set(const UpdateFailed(UpdateProblem.unverified));
     }
     final finalPath = '$downloadFolder/$name${kind.selfUpdating ? '.download' : ''}';
     final part = File('$finalPath.part');
+    _busy = true;
     try {
       Directory(downloadFolder).createSync(recursive: true);
       _set(UpdateDownloading(latest.version, 0));
@@ -223,7 +224,7 @@ class UpdateService {
       }
       part.renameSync(finalPath);
       final state = stateStore.loadSync();
-      stateStore.saveSync(state.copyWith(
+      final recorded = stateStore.saveSync(state.copyWith(
         ready: ReadyUpdate(
           version: latest.version,
           package: kind.package!.wireName,
@@ -231,27 +232,29 @@ class UpdateService {
           sha256: file.sha256,
         ),
       ));
+      if (!recorded) return _set(const UpdateFailed(UpdateProblem.unavailable));
       return _set(UpdateReady(latest.version, latest.notesUrl, finalPath));
-    } on FileSystemException catch (error, stack) {
-      logFailure('Downloading an update failed', error, stack);
-      final written = part.existsSync() ? part.lengthSync() : 0;
-      if (part.existsSync()) part.deleteSync();
+    } catch (error, stack) {
+      if (_isConnectionProblem(error)) return _set(const UpdateFailed(UpdateProblem.offline));
+      logFailure('Downloading an update failed', error is _HttpStatus ? error.code : error, stack);
+      if (error is! FileSystemException) return _set(const UpdateFailed(UpdateProblem.unavailable));
+      final written = _discard(part);
       if (error.osError?.errorCode == 28 || error.osError?.errorCode == 112) {
         return _set(UpdateFailed(UpdateProblem.noSpace, neededBytes: file.size - written));
       }
       return _set(const UpdateFailed(UpdateProblem.unavailable));
-    } on SocketException {
-      return _set(const UpdateFailed(UpdateProblem.offline));
-    } on TimeoutException {
-      return _set(const UpdateFailed(UpdateProblem.offline));
-    } on HttpException catch (error, stack) {
-      logFailure('Downloading an update failed', error, stack);
-      return _set(const UpdateFailed(UpdateProblem.unavailable));
-    } on _HttpStatus catch (error, stack) {
-      logFailure('Downloading an update failed', error.code, stack);
-      return _set(const UpdateFailed(UpdateProblem.unavailable));
     } finally {
       _busy = false;
+    }
+  }
+
+  static int _discard(File part) {
+    try {
+      final written = part.lengthSync();
+      part.deleteSync();
+      return written;
+    } on FileSystemException {
+      return 0;
     }
   }
 
@@ -265,10 +268,9 @@ class UpdateService {
       }
       final request = await client.getUrl(file.url);
       if (have > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
-      final response = await request.close();
+      final response = await request.close().timeout(checkBudget);
       final resumed = response.statusCode == HttpStatus.partialContent && have > 0;
       if (!resumed && response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
         throw _HttpStatus(response.statusCode);
       }
       if (!resumed) have = 0;

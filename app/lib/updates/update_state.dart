@@ -146,10 +146,16 @@ class UpdateStateStore {
     return const UpdateState();
   }
 
-  void saveSync(UpdateState state) {
-    Directory(folder).createSync(recursive: true);
-    final temp = File('$folder/state.json.tmp');
-    temp.writeAsStringSync(jsonEncode(state.toJson()), flush: true);
-    temp.renameSync(_file.path);
+  bool saveSync(UpdateState state) {
+    try {
+      Directory(folder).createSync(recursive: true);
+      final temp = File('$folder/state.json.tmp');
+      temp.writeAsStringSync(jsonEncode(state.toJson()), flush: true);
+      temp.renameSync(_file.path);
+      return true;
+    } on FileSystemException catch (error, stack) {
+      logFailure('Saving the update state failed', error, stack);
+      return false;
+    }
   }
 }
