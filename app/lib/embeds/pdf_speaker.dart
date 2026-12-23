@@ -130,6 +130,8 @@ class PdfPlayer extends StatelessWidget {
         speaker.paused
             ? PdfHeaderButton(Icons.play_arrow, 'Carry on reading', speaker.resume)
             : PdfHeaderButton(Icons.pause, 'Pause', speaker.pause),
+        PdfHeaderButton(Icons.stop, 'Stop reading', speaker.stop),
+        const SizedBox(width: 4),
         Expanded(
           child: Text(
             speaker.paused ? 'Paused on page ${speaker.page + 1}' : 'Reading page ${speaker.page + 1}',
@@ -138,7 +140,6 @@ class PdfPlayer extends StatelessWidget {
             style: TextStyle(fontSize: 14, color: t.ink),
           ),
         ),
-        PdfHeaderButton(Icons.close, 'Stop reading', speaker.stop),
       ]),
     );
   }

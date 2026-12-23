@@ -224,6 +224,13 @@ void main() {
     expect(said.last, isNot(contains('Page 5')));
     expect(stops, greaterThan(before));
 
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Read from here'));
+    await wait(tester, 5);
+    await tester.tap(find.byTooltip('Stop reading'));
+    await wait(tester, 5);
+    expect(find.textContaining('Reading page'), findsNothing);
+
     works = false;
     await selectSome(tester, page);
     await tester.tap(find.byTooltip('Speak aloud'));
