@@ -10,18 +10,12 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Canvases saved by an earlier build, with the bytes and pixels that build exported from them.
-/// Every later build must open, re-save and export them identically. Regenerate only on a tree
-/// whose saving and exporting are known good: `flutter test test/compatibility_corpus_test.dart
-/// --dart-define=CORPUS_WRITE=1`.
 const _write = String.fromEnvironment('CORPUS_WRITE') == '1';
 const _dir = 'test/fixtures/corpus';
 const _viewport = (1280.0, 800.0);
 final _canvasId = Uint8List.fromList(List.generate(16, (i) => 0xC0 + i));
 const _images = 'test/fixtures/embeds/clean';
 
-// glibc 2.43 changed atan2f rounding in stroke joins. Select the pre-refactor
-// baseline by the host math result before inspecting any exported bytes.
 bool _legacyAtan2f() {
   if (!Platform.isLinux) return false;
   final atan2f = ffi.DynamicLibrary.process()
@@ -92,7 +86,6 @@ Future<void> _addImages(List<String> names, {(double, double)? at}) async {
   expect(core.addImages(ticket: ticket, items: items).status, core.AddStatus.added);
 }
 
-/// Each canvas in the corpus, built through the bridge from fixed input only.
 final _canvases = <String, Future<void> Function()>{
   'infinite_ink_bookmarks': () async {
     core.newConfiguredCanvas(config: _config(core.SpaceKind.infinite));
@@ -177,7 +170,6 @@ final _canvases = <String, Future<void> Function()>{
   },
 };
 
-/// The opened canvas's SVG, PDF and PNG of its whole canvas or all its pages.
 Future<Map<String, Uint8List>> _exports() async {
   final pages = core.canvasSpaceInfo().spaceKind == core.SpaceKind.pages;
   final export = CanvasExport(

@@ -2,21 +2,17 @@ import 'package:flutter/widgets.dart';
 
 import 'brand.dart';
 
-/// The word "Canvelis" in Instrument Serif with a pen-tip red dot over the i. It's drawn with a
-/// dotless i plus a painted dot, so screen readers and copying still get "Canvelis".
 class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 32, this.color});
 
   final double size;
 
-  /// The letter color; ink (or paper in dark mode) by default.
   final Color? color;
 
   static const _before = 'Canvel';
   static const _dotlessI = 'ı';
   static const _after = 's';
 
-  // Shared with brand/tools/wordmark.py so the app and the SVG put the dot in the same place.
   static const _dotCenterEm = 0.655;
   static const _dotDiameterEm = 0.15;
   static const _dotlessGlyphCenter = 113.5 / 223;

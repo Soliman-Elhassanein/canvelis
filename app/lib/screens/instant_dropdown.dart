@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 
-/// A select control with a unified soft filled box shape that opens its menu immediately on
-/// click, tap, or keyboard activation.
 class InstantDropdown<T> extends StatefulWidget {
   const InstantDropdown({
     super.key,

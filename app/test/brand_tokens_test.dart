@@ -5,8 +5,6 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Files allowed to hold color literals: the brand tokens themselves, and user content colors
-// (pen, highlighter and paper presets, built-in covers, paper patterns).
 const _allowed = {
   'lib/theme/brand.dart',
   'lib/settings.dart',
@@ -53,8 +51,6 @@ void main() {
         'danger on surface': (t.danger, t.surface),
         'onDanger on danger': (t.onDanger, t.danger),
       };
-      // Pen-tip red marks sit on panels, paper, ink or night, never on the bare light desk, where
-      // the approved #E4532F measures 2.97:1.
       final large = <String, (Color, Color)>{
         'onPenTip on penTip': (t.onPenTip, t.penTip),
         'penTip on surface': (t.penTip, t.surface),

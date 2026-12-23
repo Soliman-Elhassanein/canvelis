@@ -64,11 +64,7 @@ enum ExportFormat { png, pdf, svg, canvelis }
 class ExportGeometry {
   final List<ExportPage> pages;
   final int droppedDeepInk;
-
-  /// Export units per screen pixel; paper patterns and page edges are sized in screen pixels.
   final double unitPerPx;
-
-  /// The size of one image holding every page, stacked with the screen's gap.
   final double stackWidth;
   final double stackHeight;
   final List<ExportImage> images;
@@ -139,7 +135,6 @@ class ExportImage {
           bytes == other.bytes;
 }
 
-/// The paper of an infinite canvas behind a page, its pattern in screen pixels.
 class ExportInfinitePaper {
   final PaperSpecOut paper;
   final InfinitePatternFrame? pattern;
@@ -161,18 +156,12 @@ class ExportInfinitePaper {
 class ExportPage {
   final double width;
   final double height;
-
-  /// Where this page sits when every page is drawn on one image.
   final double left;
   final double top;
-
-  /// The backdrop filling the page behind its sheets.
   final int? desk;
   final ExportInfinitePaper? infinitePaper;
   final List<ExportSheet> sheets;
   final List<ExportEmbed> embeds;
-
-  /// Triangles in export units from the page's top left.
   final Mesh mesh;
   final List<ExportStroke> strokes;
 
@@ -221,7 +210,6 @@ class ExportPage {
 
 enum ExportRange { screen, allPages, pageRange, wholeCanvas }
 
-/// One page sheet drawn on an export page, in export units.
 class ExportSheet {
   final double left;
   final double top;
@@ -230,8 +218,6 @@ class ExportSheet {
   final double widthMm;
   final double heightMm;
   final PaperSpecOut paper;
-
-  /// Draw the thin page edge around the sheet, as the screen does.
   final bool edge;
 
   const ExportSheet({
@@ -271,23 +257,16 @@ class ExportSheet {
           edge == other.edge;
 }
 
-/// A run of the page mesh painted one way: neighboring pens of one color, or one highlighter.
 class ExportStroke {
   final int color;
   final bool highlighter;
-
-  /// The sheet this ink belongs to and is clipped to; none on an infinite canvas.
   final int? sheet;
-
-  /// Some of it lies outside its sheet, where the screen shows it faint.
   final bool overflow;
   final int indexStart;
   final int indexCount;
   final int outlineStart;
   final int outlineCount;
   final int outlinePointStart;
-
-  /// Left, top, right, bottom around the run's vertices.
   final Float32List bounds;
 
   const ExportStroke({
@@ -333,18 +312,13 @@ class ExportStroke {
           bounds == other.bounds;
 }
 
-/// What the Export sheet shows before anything is written.
 class ExportSurvey {
   final bool hasInk;
-
-  /// Items in the range too small for other apps to draw.
   final int deepInkCount;
   final bool hasDeepEmbed;
   final int floatingLeftOut;
   final int pngWidth;
   final int pngHeight;
-
-  /// The image is smaller than it would be because of this device's pixel cap.
   final bool pngLimited;
 
   const ExportSurvey({
@@ -381,5 +355,4 @@ class ExportSurvey {
           pngLimited == other.pngLimited;
 }
 
-/// Points for PDF; screen pixels for SVG and PNG.
 enum ExportUnit { pt, px }

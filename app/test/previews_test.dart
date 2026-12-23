@@ -83,26 +83,22 @@ void main() {
     expect(first.pngBytes, isNotNull);
     expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).length, 1);
 
-    // Second call hits cache.
     final second = await cache.getPreview(path);
     expect(second.status, PreviewStatus.ready);
     expect(second.pngBytes, first.pngBytes);
 
-    // Changing content and modified time rebuilds the preview.
     await writeStrokeCanvas(path, 900);
     File(path).setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
     final third = await cache.getPreview(path);
     expect(third.status, PreviewStatus.ready);
     expect(third.pngBytes, isNot(equals(first.pngBytes)));
 
-    // Corrupt file gives corrupt status and leaves bytes unchanged.
     final corruptPath = '${root.path}/corrupt.cnvl';
     final badBytes = [1, 2, 3, 4];
     File(corruptPath).writeAsBytesSync(badBytes, flush: true);
     expect((await cache.getPreview(corruptPath)).status, PreviewStatus.corrupt);
     expect(File(corruptPath).readAsBytesSync(), badBytes);
 
-    // Newer version gives newerVersion status.
     final newerPath = '${root.path}/newer.cnvl';
     final newerBytes = await File(path).readAsBytes();
     newerBytes[4] = 99;
@@ -110,7 +106,6 @@ void main() {
     File(newerPath).writeAsBytesSync(newerBytes, flush: true);
     expect((await cache.getPreview(newerPath)).status, PreviewStatus.newerVersion);
 
-    // Unreadable file gives cantAccess.
     final lockedPath = '${root.path}/locked.cnvl';
     File(lockedPath).writeAsBytesSync(await File(path).readAsBytes(), flush: true);
     await Process.run('chmod', ['000', lockedPath]);

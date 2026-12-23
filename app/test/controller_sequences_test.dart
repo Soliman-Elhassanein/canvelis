@@ -12,7 +12,6 @@ import 'support/controller_sequences.dart';
 import 'support/memory_store.dart';
 import 'support/recording_engine.dart';
 
-/// Rewrites the fixtures instead of comparing. Only for an intended change of engine calls.
 const _write = String.fromEnvironment('SEQUENCES_WRITE') == '1';
 
 const _provenance = 'Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) '
@@ -26,7 +25,6 @@ const _settings = DeviceSettings(
   seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
 );
 
-/// The settings the screen opens with, for replaying the opening calls.
 Map<String, Object?> _openArgs(DeviceSettings s) => {
   'selectMode': s.selectMode.name,
   'pen': [s.penColor, s.penWidth],
@@ -93,7 +91,6 @@ class _Screen {
     await tester.pump();
   }
 
-  /// Picks [item] from the zoom gauge's View menu.
   Future<void> viewMenu(String action, String item, [Map<String, Object?> args = const {}]) async {
     sequence.step('openViewMenu');
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
@@ -130,8 +127,6 @@ class _Screen {
   }
 }
 
-/// The engine clipboard outlives a canvas, so every scenario starts with one copied stroke instead of
-/// whatever the scenario before it left.
 void _fillClipboard() {
   core.loadScene(seed: BigInt.zero, strokes: 0);
   core.setTool(tool: core.Tool.draw);

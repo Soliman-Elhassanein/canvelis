@@ -10,13 +10,10 @@ const REF_HEIGHT: f64 = 1292.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewStroke {
-    /// Flat normalized `(x, y)` pairs in `[0, 1]` space relative to the saved view box.
     pub points: Vec<f32>,
     pub color: u32,
     pub is_highlighter: bool,
-    /// Mean stroke width as a fraction of the view box width.
     pub width_norm: f32,
-    /// Shared by the pieces an erase left of one drawn stroke.
     pub group: u32,
 }
 
@@ -224,7 +221,6 @@ fn decimate_candidates(candidates: Vec<Candidate>, budget: usize) -> Vec<Preview
     strokes
 }
 
-/// Extracts strokes visible at the document's saved view without touching the global session.
 pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
     match canvas_format::classify(bytes) {
         DocumentClass::NewerVersion => return error_preview(true, "made by a newer version"),

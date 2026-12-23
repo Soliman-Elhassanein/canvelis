@@ -12,9 +12,6 @@ import '../src/rust/api.dart' show EmbedListItem, FloatingEmbedOut, FloatingStat
 import 'embed_clipboard.dart';
 import 'floating_layer.dart';
 
-/// The canvas screen's image commands as the user sees them: which floating image has focus and
-/// shows its actions, the Layer menu, and what each command announces. The edits go through
-/// [CanvasController]; listeners rebuild the screen when what shows changed.
 class CanvasImageActions extends ChangeNotifier {
   CanvasImageActions({
     required this.controller,
@@ -32,38 +29,29 @@ class CanvasImageActions extends ChangeNotifier {
 
   final CanvasController controller;
 
-  /// Every image on the canvas, as the engine lists it now.
   final List<EmbedListItem> Function() list;
   final void Function(String text) announce;
   final void Function(String message, {String? actionLabel, VoidCallback? onAction}) toast;
 
-  /// Ends the gesture in progress and runs a view change, rebuilding when it returns true.
   final void Function(bool Function() change) navigate;
 
-  /// Switches to the Select tool.
   final VoidCallback selectTool;
   final VoidCallback focusCanvas;
   final VoidCallback closeInspector;
   final VoidCallback closeStyle;
 
-  /// The keys of a shortcut as the user set them, spelled for a menu.
   final String Function(KeyboardShortcut shortcut) keyText;
 
-  /// The canvas area's size, null before the first frame.
   final Size? Function() viewport;
 
   final layerKey = GlobalKey<FloatingLayerState>();
   final layerMenuFocus = FocusScopeNode(debugLabel: 'Embed layer menu');
   FocusNode? _layerMenuAnchor;
 
-  /// The floating image whose actions show, the one last pressed, and the open Layer menu.
   int? actionsFor;
   int? focused;
   ({int id, Rect anchor})? layerMenu;
 
-  /// From the last frame: the one pinned image selected alone and where it shows, where floating
-  /// images may lie with and without the inspector, the floating images, and whether the screen is
-  /// a phone's, which shows one floating image at a time.
   int? selected;
   Rect? selectedRect;
   Rect area = Rect.zero;
@@ -77,8 +65,6 @@ class CanvasImageActions extends ChangeNotifier {
 
   EmbedListItem? item(int id) => list().where((e) => e.id == id).firstOrNull;
 
-  /// Takes what the frame shows. Undo, redo or a pin can take a picture off the screen; its actions
-  /// and focus go with it.
   void showFrame(List<FloatingEmbedOut> embeds, {required Rect area, required Rect withoutInspector,
       required int? selected, required Rect? selectedRect}) {
     floating = embeds;
@@ -91,15 +77,12 @@ class CanvasImageActions extends ChangeNotifier {
     if (!open.contains(focused)) focused = null;
   }
 
-  /// A phone shows one floating image at a time. Of the images [open] in a new frame, the one that
-  /// stays: the one opened last. Null when no image has to close.
   int? keptOnPhone(List<FloatingEmbedOut> open) {
     if (!phone || open.length <= 1) return null;
     final openBefore = {for (final embed in floating) if (embed.state == FloatingState.open) embed.id};
     return open.lastWhere((embed) => !openBefore.contains(embed.id), orElse: () => open.last).id;
   }
 
-  /// The image whose Layer menu is open; a menu whose image is gone closes.
   EmbedListItem? get layerMenuItem {
     final menu = layerMenu;
     final item = menu == null ? null : this.item(menu.id);
@@ -107,7 +90,6 @@ class CanvasImageActions extends ChangeNotifier {
     return item;
   }
 
-  /// The floating image the keyboard acts on: the focused one, while it or its Layer menu holds focus.
   int? get keyboardTarget {
     final id = focused;
     if (layerKey.currentState?.hasKeyboardFocus == true || (layerMenuFocus.hasFocus && layerMenu?.id == id)) {
@@ -116,21 +98,18 @@ class CanvasImageActions extends ChangeNotifier {
     return null;
   }
 
-  /// Runs [action] on the floating image the keyboard acts on; false when there is none.
   bool onKeyboardTarget(void Function(int id) action) {
     final id = keyboardTarget;
     if (id != null) action(id);
     return id != null;
   }
 
-  /// The focused floating image while it is open, else the one pinned image selected alone.
   int? get layerTarget {
     final focus = focused;
     if (focus != null && item(focus)?.state == FloatingState.open) return focus;
     return selected;
   }
 
-  /// Drops focus, actions and the Layer menu, as when a paste brings new images.
   void clearFocus() {
     focused = null;
     actionsFor = null;
@@ -138,7 +117,6 @@ class CanvasImageActions extends ChangeNotifier {
     _changed();
   }
 
-  /// Drops the focus of the floating image pressed last, as when the canvas is pressed.
   bool unfocus() {
     if (focused == null) return false;
     focused = null;
@@ -152,7 +130,6 @@ class CanvasImageActions extends ChangeNotifier {
     _changed();
   }
 
-  /// Shows or hides the actions of a floating image; the Layer menu of another one closes.
   void showActions(int? id) {
     actionsFor = id;
     if (id == null || layerMenu?.id != id) layerMenu = null;
@@ -160,7 +137,6 @@ class CanvasImageActions extends ChangeNotifier {
     _changed();
   }
 
-  /// Hides the actions of [id] and gives the picture back its keyboard focus when it had it.
   void hideActions(int id) {
     final keyboard = keyboardTarget == id;
     actionsFor = null;
@@ -175,7 +151,6 @@ class CanvasImageActions extends ChangeNotifier {
     });
   }
 
-  /// Shows [image]: opens a floating one, or goes to a pinned one in the free part of the screen.
   void goTo(EmbedListItem image) {
     final viewport = this.viewport();
     if (image.floating) {
@@ -212,7 +187,6 @@ class CanvasImageActions extends ChangeNotifier {
     });
   }
 
-  /// Opens, minimizes or closes floating image [id]. On a phone, opening one minimizes the others.
   void setFloating(int id, FloatingImageState state) {
     final image = item(id);
     final othersOpen = phone
@@ -241,7 +215,6 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} $change.');
   }
 
-  /// Floats pinned image [id] on screen, fitted to the free area when it would not fit.
   void float(int id) {
     final image = item(id);
     if (image == null || !controller.floatImage(id)) return;
@@ -258,7 +231,6 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
   }
 
-  /// Pins floating image [id] where it shows on screen, [shown].
   void pin(int id, Rect shown) {
     final image = item(id);
     if (image == null || !controller.pinImage(id, [shown.left, shown.top, shown.width, shown.height])) return;
@@ -270,7 +242,6 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} is pinned to the canvas${page == null ? '' : ', page ${page + 1}'}.');
   }
 
-  /// Pins floating [image] where it shows, or floats pinned [image].
   void switchPlace(EmbedListItem image) {
     if (!image.floating) {
       float(image.id);
@@ -301,7 +272,6 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} deleted.');
   }
 
-  /// Copies floating image [id], to the system clipboard too when [toSystem]; a cut also removes it.
   void copy(int id, {required bool cut, required bool toSystem}) {
     final image = item(id);
     if (image == null || !controller.copyImage(id, cut: cut)) return;
@@ -335,7 +305,6 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} $moved: ${layerPlace(image.layerIndex, image.layerCount)}.');
   }
 
-  /// Why [image] has nothing to order against, or null when it has. [pages] is a canvas of pages.
   String? layerNote(EmbedListItem image, {required bool pages}) {
     if (!image.floating) {
       if (image.layerCount > 1) return null;
@@ -367,14 +336,11 @@ class CanvasImageActions extends ChangeNotifier {
     if (layerMenuFocus.hasFocus && anchor?.context != null) anchor!.requestFocus();
   }
 
-  /// The rectangle floating image [id] shows now, fitted to the area of the last frame.
   Rect? shownRect(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
     return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone).rect;
   }
 
-  /// Float on screen for the one selected image, Pin to canvas for the focused floating one, and the
-  /// layer steps that can move the image the Layer keys act on.
   List<CommandItem> commands({required bool pages}) {
     final selected = this.selected;
     final focus = focused;

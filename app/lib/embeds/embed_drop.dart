@@ -55,7 +55,6 @@ class _CanvasImageDropRegionState extends State<CanvasImageDropRegion> {
     if (mounted && _hintAt != point) setState(() => _hintAt = point);
   }
 
-  // Keep the plugin registration stable while the canvas redraws every frame.
   late final _region = DropRegion(
     formats: const [Formats.fileUri],
     hitTestBehavior: HitTestBehavior.translucent,

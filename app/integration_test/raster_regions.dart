@@ -11,57 +11,28 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 
 const regionSize = 512;
-// shortcut: a fixed count, not a time budget; switch to µs per frame before slower devices.
 const warmTilesPerFrame = 8;
-/// Tiles this close to the live pen tip warm first, so a pen lift rarely waits for meshes.
 const penWarmRadiusPx = 64.0;
-/// Append patches rebake only after this many frames without a commit or live
-/// stroke: the bake's synchronous readback then misses the lift and the pen.
-// shortcut: a fixed frame count; switch to an idle callback if strokes come faster.
 const appendIdleFrames = 12;
-/// The opt-in zoom preview ends this long after the last wheel event.
 const burstGapUs = 100000;
-/// The preview only scales region images within these bounds of the bake scale.
 const previewMinScale = 0.5, previewMaxScale = 2.0;
 
-/// Benchmark-only prototype: committed ink baked into a fixed grid of
-/// screen-pixel images at one scale, one region per frame, and reused while
-/// the camera only pans. Regions not yet baked keep drawing exact vectors,
-/// clipped to those regions, so every pixel has exactly one source.
-/// Rust meshes stay authoritative: a changed mesh, scale or tile set falls
-/// back to the vector path, and live ink is always drawn as vectors.
-/// After [load], tiles fully inside loaded regions are deferred: Rust builds no
-/// mesh for them until they warm up a few per frame, or at once when the cache
-/// cannot draw the frame.
-/// A declared edit keeps its regions' images, cuts the edited rectangle out of
-/// them and draws it from exact vectors until the region is baked again.
 class RasterRegions extends TilePictures {
   RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false, super.embeds});
 
   final bool exactPanOnly;
-  /// Opt-in: when every pending edit only appended ink at the end of the draw
-  /// order, patches keep their images whole and draw just the changed tiles
-  /// over them, instead of replaying every overlapping tile.
   final bool appendPatches;
   Set<BigInt>? _appendTiles;
   int _quiet = 0;
-  /// Opt-in: while a tracked wheel burst runs, a frame the cache cannot draw
-  /// exactly draws the region images scaled instead, if they cover every
-  /// visible tile. Never at rest: see [wheel] and [endBurst].
   final bool zoomPreview;
   Stopwatch? _burst;
 
-  /// A wheel event arrived: previews may run until [burstGapUs] passes without one.
   void wheel() {
     if (zoomPreview) _burst = Stopwatch()..start();
   }
 
-  /// Any other pointer input, an edit or a resize ends the preview at once.
   void endBurst() => _burst = null;
 
-  /// Scale and offset mapping the bake pose onto [frame] during a wheel burst
-  /// when every visible tile is a baked, unchanged tile whose ink lies inside
-  /// the regions; otherwise null and vectors draw the frame.
   (double, ui.Offset)? preview(core.FrameOut frame) {
     if (_burst case final burst? when burst.elapsedMicroseconds > burstGapUs) _burst = null;
     if (_burst == null || !useRaster || _committed == null || regions.isEmpty ||
@@ -91,7 +62,6 @@ class RasterRegions extends TilePictures {
   }
   final regions = <(ui.Offset, ui.Image)>[];
   final pending = <ui.Rect>[];
-  /// Edited rectangles per region origin; those regions are baked again later.
   final patches = <ui.Offset, List<ui.Rect>>{};
   Set<BigInt> _patchTiles = const {};
   bool _editFrame = false;
@@ -110,9 +80,6 @@ class RasterRegions extends TilePictures {
   int get bytes => regions.fold(0, (total, region) =>
     total + region.$2.width * region.$2.height * 4);
 
-  /// The next changed meshes come from an edit inside [dirty] (screen px) at
-  /// the bake pose. Only regions overlapping [dirty] are patched and baked
-  /// again; a change at any other pose, or outside the grid, drops the cache.
   void edited(ui.Rect dirty) => _dirty = dirty;
 
   @override
@@ -151,7 +118,6 @@ class RasterRegions extends TilePictures {
     _bakeNext();
   }
 
-  /// Builds pictures for every deferred tile now, so vectors can draw the frame.
   void requireVectors() {
     if (deferred.isEmpty) return;
     deferred.clear();
@@ -268,8 +234,6 @@ class RasterRegions extends TilePictures {
     return path;
   }
 
-  /// Writes each region as raw RGBA plus a manifest holding [key], the bake
-  /// pose and a hash per region. Returns the bytes written.
   Future<int> save(Directory dir, String key) async {
     if (!ready) throw StateError('Only a complete cache can be saved');
     var written = 0;
@@ -292,12 +256,6 @@ class RasterRegions extends TilePictures {
     return written + manifest.length;
   }
 
-  /// Loads a cache saved under the same [key]. A missing, stale or unreadable
-  /// manifest leaves the cache empty (vectors). A region whose file is missing,
-  /// the wrong size or fails its hash stays pending: vectors draw it and it is
-  /// baked again. The first frame then rejects the whole cache unless its tile
-  /// ids, scales and ink bounds match the saved bake pose. Tiles whose ink lies
-  /// wholly inside loaded regions are deferred until that frame accepts the cache.
   Future<String> load(Directory dir, String key) async {
     _drop();
     requireVectors();
@@ -386,7 +344,6 @@ class RasterRegions extends TilePictures {
     _baked = [for (final tile in frame.tiles) (tile.id, tile.transform, _rect(tile.bounds))];
   }
 
-  /// Rasterizes once at the canvas origin before cutting out saved regions.
   Future<void> bakeViewport(core.FrameOut frame, ui.Rect inkBounds, ui.Size viewport) async {
     if (!(ui.Offset.zero & viewport).contains(inkBounds.inflate(1).topLeft) ||
         !(ui.Offset.zero & viewport).contains(inkBounds.inflate(1).bottomRight)) {
@@ -434,8 +391,6 @@ class RasterRegions extends TilePictures {
     }
   }
 
-  /// True when loaded regions (disjoint, checked on load) cover the tile's ink
-  /// plus 1 px of antialiasing.
   bool _covered(ui.Rect bounds) {
     final ink = bounds.inflate(1);
     final inside = regions.fold(0.0, (sum, region) => sum + _area(ink.intersect(region.$1 &
@@ -456,7 +411,6 @@ class RasterRegions extends TilePictures {
     if (stale == null) {
       super.paint(canvas, committed);
     } else {
-      // Outside its patches the old image already holds exactly what a full bake would.
       _paintPatched(canvas, committed, ui.Offset.zero, only: stale);
     }
     final picture = recorder.endRecording();
@@ -558,8 +512,6 @@ class RasterRegions extends TilePictures {
     ));
   }
 
-  /// Draws region images with their patches cut out, then exact vectors inside
-  /// the patches, so each pixel has one source. [only] limits it to one region.
   void _paintPatched(ui.Canvas canvas, core.FrameOut frame, ui.Offset offset, {ui.Offset? only}) {
     for (final (origin, image) in regions) {
       if (only != null && origin != only) continue;
@@ -632,8 +584,6 @@ int _hash(Uint8List bytes) =>
 
 final _empty = Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0));
 
-/// Linux process memory: peak and current RSS, plus i915 DRM buffer totals
-/// per client with the PCI device that owns them.
 Map<String, Object?> processMemory() {
   int? field(List<String> lines, String key) {
     for (final line in lines) {
@@ -664,8 +614,6 @@ Map<String, Object?> processMemory() {
   };
 }
 
-/// Pixel comparison of two same-size RGBA renders, split into pixels on a
-/// region seam (the two rows or columns either side of a grid edge) and the rest.
 Map<String, Object?> compareRenders(ByteData exact, ByteData cached, int width,
     ui.Offset gridOrigin) {
   var differing = 0, over32 = 0, maxDiff = 0, seamPixels = 0, seamDiffering = 0;

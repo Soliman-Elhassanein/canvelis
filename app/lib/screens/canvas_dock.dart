@@ -7,10 +7,6 @@ import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, Tool;
 import '../theme/brand.dart';
 
-/// The drawing tools as a dock of standing tools, drawn white with a black outline and pointed toward the
-/// canvas. Only the tool in use sits on a circle: Pen and Highlighter circles show their current color, the
-/// Eraser and Select circles are neutral. Holding Pen or Highlighter for 400 ms opens its style menu through
-/// [onHoldTool].
 class CanvasDock extends StatelessWidget {
   const CanvasDock({
     super.key,
@@ -48,7 +44,6 @@ class CanvasDock extends StatelessWidget {
   final VoidCallback? onUndo;
   final VoidCallback? onRedo;
 
-  /// Called with the tool after a 400 ms hold on Pen or Highlighter.
   final ValueChanged<Tool>? onHoldTool;
   final VoidCallback? onMoreOptions;
   final bool moreOptionsOpen;
@@ -59,7 +54,6 @@ class CanvasDock extends StatelessWidget {
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
-  /// Quarter turns that point a tool toward the canvas from this edge.
   int get _turns => switch (position) {
     ToolPosition.bottom => 0,
     ToolPosition.left => 1,
@@ -267,7 +261,6 @@ class _DockButton extends StatelessWidget {
   }
 }
 
-/// Draws one tool standing tip up, white with a black outline, in a 30 x 64 box scaled to the paint size.
 class DockToolPainter extends CustomPainter {
   const DockToolPainter({required this.kind, required this.tokens});
 
@@ -378,7 +371,6 @@ class DockToolPainter extends CustomPainter {
     }
   }
 
-  /// A freehand loop, uneven on purpose so it reads as a lasso and not a circle.
   static final lasso = Path()
     ..moveTo(14, 30)
     ..cubicTo(7, 30.5, 2, 26, 3, 19)

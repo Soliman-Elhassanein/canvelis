@@ -1,7 +1,3 @@
-//! The application layer: one `Session` per open canvas, with its commands grouped as input, tools,
-//! selection and clipboard, history, navigation, pages and images. It publishes the committed
-//! document as a shared `DocumentSnapshot`; the bridge composes it with the frame path.
-
 mod history;
 pub mod images;
 mod input;

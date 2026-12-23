@@ -10,8 +10,6 @@ Future<void> ensureParentDirectory(String path) async {
   }
 }
 
-/// Where the saved canvas lives. Android and iOS stay unsupported this slice;
-/// their app-data directories arrive with the platform pass.
 String? dataDirectory() {
   final environment = Platform.environment;
   if (Platform.isAndroid || Platform.isIOS) return null;
@@ -48,8 +46,6 @@ Future<Uint8List?> readFile(String path) async {
   }
 }
 
-/// Writes the canvas so an interrupted save leaves the previous complete file:
-/// a sibling temporary is written and flushed, then renamed over the canvas.
 Future<void> writeFile(String path, Uint8List bytes) async {
   final file = File(path);
   await file.parent.create(recursive: true);

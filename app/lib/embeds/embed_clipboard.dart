@@ -84,7 +84,6 @@ class EmbedClipboard {
     return _writing;
   }
 
-  /// Null selects the in-app clipboard. A list contains one external add batch.
   Future<List<ImageInput>?> readPaste({required bool internal}) async {
     final token = _token;
     try {

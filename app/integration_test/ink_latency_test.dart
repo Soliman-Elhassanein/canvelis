@@ -15,11 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// A saved canvas to measure instead of the seeded scenes. Never commit one: pass a private copy.
 const realCanvas = String.fromEnvironment('PERF_CANVAS');
-/// Appends one JSON line per scenario phase here, for reports.
 const resultsPath = String.fromEnvironment('PERF_OUT');
-/// The 100k scenes take minutes; they run when this is set.
 const stress = bool.fromEnvironment('PERF_STRESS');
 
 const viewport = Size(1920, 1080);

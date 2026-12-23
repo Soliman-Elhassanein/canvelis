@@ -1,27 +1,19 @@
-//! Pauses in the bridge's work steps, so `tests/lock.rs` can hold a frame, tile production,
-//! serializing or exporting at the point where it runs and check what waits for it. Built only with
-//! the `lock-hooks` feature, which only this crate's own tests enable.
-
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use canvas_render::{PlacedStroke, TileJob, TileProducer};
 
-/// A held stage gives up waiting after this long, so a test whose edit is stuck behind it fails
-/// instead of hanging.
 const RELEASE_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// A frame path call between its read of the session and its planning.
     Read,
     Produce,
     Serialize,
     Export,
 }
 
-/// The next time `stage` runs it sends on `entered`, then waits for `release`.
 pub struct Hold {
     pub entered: Receiver<()>,
     pub release: Sender<()>,
@@ -49,7 +41,6 @@ pub(crate) fn pause(stage: Stage) {
     }
 }
 
-/// The frame path's producer with a pause before each tile it produces.
 #[derive(Default)]
 pub(crate) struct Paused<P>(P);
 

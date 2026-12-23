@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import '../canvas/app/values.dart';
 import '../theme/brand.dart';
 
-/// Asks what to do when the latest changes could not be saved on the way out: try the save again
-/// or leave without it. Null when the dialog is dismissed, which stays on the canvas.
 Future<UnsavedLeaveAction?> askLeaveUnsaved(BuildContext context) => showDialog<UnsavedLeaveAction>(
   context: context,
   builder: (ctx) => AlertDialog(

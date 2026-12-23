@@ -150,7 +150,6 @@ void main() {
     await _pumpRealIo(tester);
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
-    // Simulated restart still prompts because no folder was chosen.
     await tester.pumpWidget(const SizedBox.shrink());
     final reloaded = await tester.runAsync(store.load);
     await tester.pumpWidget(buildApp(
@@ -167,7 +166,6 @@ void main() {
     final saved = await tester.runAsync(store.load);
     expect(saved!.canvasFolder, folder.path);
 
-    // Deleting the saved folder switches to FolderUnavailableScreen on next start.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => folder.delete(recursive: true));
     await tester.pumpWidget(buildApp(
@@ -223,7 +221,6 @@ void main() {
     await _pumpUntilFound(tester, find.text('Physics'));
     await _pumpRealIo(tester, 8);
 
-    // Folder row comes before canvas rows; statuses appear on unreadable files.
     expect(
       tester.getTopLeft(find.text('Physics')).dy,
       lessThan(tester.getTopLeft(find.text('Notes')).dy),
@@ -232,7 +229,6 @@ void main() {
     expect(find.text("Can't access"), findsOneWidget);
     expect(find.text('Newer version'), findsOneWidget);
 
-    // Tapping a corrupt canvas reports why and leaves its bytes untouched.
     final brokenBefore = File('${folder.path}/Broken.cnvl').readAsBytesSync();
     await tester.tap(find.text('Broken'));
     await _pumpRealIo(tester);
@@ -241,7 +237,6 @@ void main() {
     await _pumpRealIo(tester);
     expect(File('${folder.path}/Broken.cnvl').readAsBytesSync(), brokenBefore);
 
-    // New folder creates inside viewed folder cleanly.
     await tester.tap(find.byTooltip('New folder'));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.enterText(find.byType(TextField), 'Chemistry');
@@ -250,15 +245,12 @@ void main() {
     await _pumpUntilFound(tester, find.text('Chemistry'));
     expect(Directory('${folder.path}/Chemistry').existsSync(), isTrue);
 
-    // Back is not shown at root.
     expect(find.byTooltip('Back'), findsNothing);
 
-    // Enter subfolder Physics.
     await tester.tap(find.text('Physics'));
     await _pumpUntilFound(tester, find.text('Waves'));
     expect(find.byTooltip('Back'), findsOneWidget);
 
-    // 1-tap New canvas creates numbered canvas inside Physics.
     await tester.tap(find.text('New canvas'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
@@ -289,7 +281,6 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await _pumpUntilFound(tester, find.text('Untitled canvas'));
 
-    // Rename canvas via row menu.
     await tester.tap(find.byTooltip('More actions for Untitled canvas'));
     await _pumpUntilFound(tester, find.text('Rename canvas'));
     await tester.pump(const Duration(milliseconds: 350));
@@ -302,7 +293,6 @@ void main() {
     await _pumpUntilFound(tester, find.text('Optics'));
     expect(File('${folder.path}/Physics/Optics.cnvl').existsSync(), isTrue);
 
-    // Back at root, Open file opens external canvas and saves edits back in place.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('Notes'));
     final extPath = '${outsideFolder.path}/External.cnvl';
@@ -351,7 +341,6 @@ void main() {
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
 
-    // Restart with saved settings and confirm Settings retained.
     await tester.pumpWidget(const SizedBox.shrink());
     final reloaded = await tester.runAsync(store.load);
     expect(reloaded!.defaultToolPosition, ToolPosition.right);
@@ -361,7 +350,6 @@ void main() {
     await tester.pumpWidget(buildApp(reloaded, store));
     await _pumpUntilFound(tester, find.text('CanvasA'));
 
-    // Open CanvasA, set per-canvas dock to Bottom in More.
     await tester.tap(find.text('CanvasA'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
@@ -377,7 +365,6 @@ void main() {
     await _pumpRealIo(tester);
     expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
-    // CanvasA keeps Bottom override across reopen; CanvasB still uses Right default.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasB'));
     await tester.tap(find.text('CanvasB'));
@@ -461,12 +448,10 @@ void main() {
     await tester.tap(find.text('Notes'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
 
-    // Finger stroke does not open the pen popup.
     await _drawOnScreen(tester, kind: PointerDeviceKind.touch, pointer: 10);
     await tester.pump();
     expect(find.text('Pen detected'), findsNothing);
 
-    // First pen stroke draws on the canvas AND opens the one-time popup.
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 11);
     await _pumpRealIo(tester);
@@ -483,12 +468,10 @@ void main() {
     expect(updated!.penPopupShown, isTrue);
     expect(updated.fingerToPan, isFalse);
 
-    // Second pen stroke does not reopen the popup.
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 12);
     await _pumpRealIo(tester);
     expect(find.text('Pen detected'), findsNothing);
 
-    // Restarted session with saved settings does not show popup again.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(buildApp(updated, store));
     await _pumpUntilFound(tester, find.text('Notes'));
@@ -524,7 +507,6 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = vp.size;
 
-      // Check shell entry screens at each viewport size.
       await tester.pumpWidget(MaterialApp(
         home: FirstRunScreen(onChooseFolder: () async {}),
       ));
@@ -570,7 +552,6 @@ void main() {
       await _pumpRealIo(tester);
       checkMinTargets(find.byType(IconButton));
 
-      // Check all 4 toolbar positions on CanvasScreen at each viewport size.
       for (final position in ToolPosition.values) {
         final canvasSettings = DeviceSettings(
           canvasFolder: folder.path,
@@ -672,7 +653,6 @@ void main() {
       expect(tester.getSize(retryButton).height, greaterThanOrEqualTo(48));
       expect(tester.getSize(leaveButton).height, greaterThanOrEqualTo(48));
 
-      // Dismissing stays on the canvas, and tapping Back opens the warning again.
       await tester.tapAt(const Offset(5, 5));
       await _pumpUntilGone(tester, find.text('Unsaved ink'));
       expect(find.byType(CanvasScreen), findsOneWidget);
@@ -682,7 +662,6 @@ void main() {
 
       if (size == const Size(1440, 900)) {
         final bytesBeforeRetry = File(path).readAsBytesSync();
-        // Restoring writability and choosing Try again saves ink and navigates back.
         await tester.runAsync(() => _chmod(path, '600'));
         await tester.tap(retryButton);
         await _pumpUntilFound(tester, find.byType(CanvasesScreen));
@@ -717,7 +696,6 @@ void main() {
     await tester.tap(find.text('Notes'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
 
-    // Pen lift starts a penPopupShown save; immediately toggle Palm rejection before it settles.
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 21);
     await tester.pump();
     expect(find.text('Pen detected'), findsOneWidget);
@@ -730,7 +708,6 @@ void main() {
     expect(saved!.penPopupShown, isTrue);
     expect(saved.palmRejection, isFalse);
 
-    // Go back and toggle two switches rapidly in SettingsSheet without waiting in between.
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     await tester.tap(find.byTooltip('Settings'));
@@ -782,7 +759,6 @@ void main() {
       expect(find.byTooltip('Back'), findsOneWidget, reason: 'size=$size');
       expect(find.text('Math'), findsWidgets);
 
-      // Opening a canvas inside the subfolder and going back stays in Math.
       await tester.tap(find.text('Calculus'));
       await _pumpUntilFound(tester, find.byType(CanvasScreen));
       await tester.tap(find.byTooltip('Back'));
@@ -837,7 +813,6 @@ void main() {
     await _pumpRealIo(tester);
     expect(checks, 1, reason: 'rebuilds from settings toggles must not re-list the canvas root');
 
-    // Unreadable root on startup shows FolderUnavailableScreen, then Retry re-checks.
     await tester.pumpWidget(const SizedBox.shrink());
     checks = 0;
     readable = false;
@@ -858,7 +833,6 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(checks, 2);
 
-    // Making the root folder unreadable at runtime triggers onRootMissing on reload.
     await tester.runAsync(() => _chmod(folder.path, '000'));
     await tester.pumpWidget(const SizedBox.shrink());
     var rootMissingCalls = 0;

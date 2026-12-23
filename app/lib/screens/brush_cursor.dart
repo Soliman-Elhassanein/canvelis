@@ -8,10 +8,8 @@ import 'package:flutter/services.dart';
 import '../src/rust/api.dart' show SelectMode;
 import 'canvas_dock.dart';
 
-/// Screen-pixel diameter matching the core's `ERASER_RADIUS_PX` (8.0 px).
 const double eraserCursorDiameterPx = 16.0;
 
-/// Method channel implemented by desktop runners that support native bitmap cursors.
 const MethodChannel canvasCursorChannel = MethodChannel('canvelis/cursor');
 
 const double _selectionCursorSizePx = 24.0;
@@ -19,10 +17,8 @@ const Offset _selectionHotspot = Offset(12.0, 12.0);
 const double _minBrushRadiusPx = 2.5;
 const int _maxBitmapCacheEntries = 24;
 
-/// Tool cursor variants rendered over the canvas.
 enum CanvasCursorKind { brush, selectLasso, selectRectangle }
 
-/// Straight-alpha RGBA bitmap cursor descriptor passed to native runners.
 class CursorBitmap {
   const CursorBitmap({
     required this.bytes,
@@ -41,7 +37,6 @@ class CursorBitmap {
   final int scale;
 }
 
-/// Tracks whether the current platform uses a software fallback overlay for canvas cursors.
 class NativeCanvasCursor {
   NativeCanvasCursor._();
 
@@ -59,7 +54,6 @@ class NativeCanvasCursor {
   }
 }
 
-/// Native OS cursor backed by an anti-aliased RGBA surface with an automatic software fallback.
 @immutable
 class CanvasImageCursor extends MouseCursor {
   CanvasImageCursor.brush({required double diameter, int scale = 1})
@@ -243,7 +237,6 @@ _SelectionGeometry _buildRectangleGeometry() {
   );
 }
 
-/// Synchronously rasterizes a contrast cursor bitmap into straight RGBA bytes.
 CursorBitmap rasterizeCanvasCursor(
   CanvasCursorKind kind, {
   double diameter = 0.0,
@@ -452,7 +445,6 @@ void _srcOverPixel(Uint8List rgba, int idx, int sr, int sg, int sb, double sa) {
   rgba[idx + 3] = (outA * 255.0).round().clamp(0, 255);
 }
 
-/// Software cursor overlay used only on runners that do not support [CanvasImageCursor].
 class BrushCursorOverlay extends StatelessWidget {
   const BrushCursorOverlay({
     super.key,
@@ -580,9 +572,6 @@ class _BrushCursorPainter extends CustomPainter {
       oldDelegate.diameter != diameter;
 }
 
-/// The canvas's mouse cursor, and the cursor drawn over the canvas for it when there is one: none
-/// while an overlay is open, a closed hand while panning, an open hand for the hand tool, then the
-/// select cursor while [selecting] and the brush cursor of [brushDiameter] for a [brush] tool.
 ({CanvasCursorKind? kind, MouseCursor cursor}) canvasCursorFor({
   required bool overlayOpen,
   required bool grabbing,

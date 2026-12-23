@@ -2,9 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Files outside the bridge adapters that import the Rust bridge for more than types (no
-/// type-only `show` clause). The list only shrinks: when a file stops, delete its entry and lower
-/// [legacyCeiling] to the new length.
 const legacyBridgeCallers = [
   'canvas_folder.dart',
   'embeds/add_images.dart',
@@ -29,7 +26,6 @@ class _Import {
 
   final String uri;
 
-  /// The imported file relative to `lib/`, or null for SDK and other packages.
   final String? target;
   final String clause;
   final int line;
@@ -60,7 +56,6 @@ List<_Import> _imports(String file, String source) => [
 
 bool _under(String? target, String folder) => target != null && target.startsWith(folder);
 
-/// Breaks of the folder rules in one file under `lib/`, named by file and line.
 List<String> layerErrors(String file, String source) {
   final errors = <String>[];
   void fail(_Import i, String rule) => errors.add("lib/$file:${i.line}: imports '${i.uri}'; $rule");
@@ -96,8 +91,6 @@ bool _mayCallBridge(String file) =>
     file.startsWith('canvas/render/') ||
     file.startsWith('canvas/app/');
 
-/// Files that import the bridge without a type-only `show` clause where only adapters may, each
-/// with its first such import.
 Map<String, String> bridgeCallers(Map<String, String> sources) => {
   for (final MapEntry(key: file, value: source) in sources.entries)
     if (!_mayCallBridge(file))
@@ -105,7 +98,6 @@ Map<String, String> bridgeCallers(Map<String, String> sources) => {
         file: "lib/$file:${i.line}: imports '${i.uri}'${i.clause.trimRight()}",
 };
 
-/// Breaks of the shrinking legacy list for [sources] (file under `lib/` to its text).
 List<String> legacyErrors(Map<String, String> sources, List<String> allowed, int ceiling) {
   final callers = bridgeCallers(sources);
   return [

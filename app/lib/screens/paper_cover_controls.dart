@@ -8,9 +8,6 @@ import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
-/// Reusable paper color, ruling, custom-pattern, and image background picker controls.
-/// [spec] switched to [pattern]. Only image paper keeps its image; the core rejects an image on
-/// any other paper.
 PaperSpecOut paperWithPattern(PaperSpecOut spec, PaperPattern pattern) => PaperSpecOut(
   pattern: pattern,
   paperColor: spec.paperColor,
@@ -289,7 +286,6 @@ class PaperPickerControls extends StatelessWidget {
   }
 }
 
-/// Reusable cover picker showing None, built-in cover designs, and local image import.
 class CoverPickerControls extends StatelessWidget {
   const CoverPickerControls({
     super.key,
@@ -530,7 +526,6 @@ class _ColorSwatchTarget extends StatelessWidget {
   }
 }
 
-/// A paper style shown as a small sheet drawn with that pattern and color, named underneath.
 class _PaperCard extends StatelessWidget {
   const _PaperCard({
     super.key,

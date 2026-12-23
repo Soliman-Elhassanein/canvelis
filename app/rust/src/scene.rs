@@ -36,9 +36,7 @@ pub struct VisibleTile {
     pub id: u64,
     pub transform: Transform,
     pub changed_mesh: Option<Mesh>,
-    /// How to paint `changed_mesh`, in draw order; sent with it.
     pub changed_styles: Option<Vec<StyleRun>>,
-    /// Screen rectangle (left, top, right, bottom) holding all of the tile's ink.
     pub bounds: Vec<f32>,
     pub content_generation: Option<u64>,
     pub cloned_from: Option<u64>,
@@ -73,8 +71,6 @@ pub(crate) fn drawn(tiles: &[VisibleTile], cache: &mut HashMap<u64, Mesh>) -> Ve
     }).collect()
 }
 
-/// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
-/// run; every highlighter stroke gets its own, so it can be blended as one layer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleRun {
     pub color: u32,
@@ -84,8 +80,6 @@ pub struct StyleRun {
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,
-    /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
-    /// mesh coordinates, to size its blend layer; empty for a pen.
     pub bounds: Vec<f32>,
 }
 
@@ -100,16 +94,13 @@ impl From<canvas_mesh::StyleRun> for StyleRun {
 
 #[flutter_rust_bridge::frb(mirror(MinimapStroke))]
 pub struct _MinimapStroke {
-    /// Flat normalized `(x, y)` pairs in `[0, 1]` relative to the minimap extent.
     pub points: Vec<f32>,
     pub color: u32,
     pub is_highlighter: bool,
-    /// Mean stroke width as a fraction of the minimap extent width.
     pub width_norm: f32,
     pub group: u32,
 }
 
-/// Every committed stroke of `scene` in draw order, as tile, offset, points and style.
 #[cfg(test)]
 pub(crate) fn ink(scene: &canvas_model::scene::Scene)
     -> Vec<(usize, [f32; 2], Vec<canvas_model::stroke::Point>, canvas_model::stroke::StrokeStyle)> {

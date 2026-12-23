@@ -15,7 +15,6 @@ String _sha256(List<int> bytes) {
   return out.split(' ').first;
 }
 
-/// A tiny release host: serves latest.json, its signature and one download, with Range support.
 class _Host {
   _Host._(this._server);
 

@@ -1,8 +1,3 @@
-//! A seeded editing session over the bridge API. After every step the saved document bytes and the
-//! selection are hashed; the hashes must equal the trace recorded before the core was split into
-//! crates. Record again only with `SESSION_TRACE_WRITE=1` and only when a change is meant to alter
-//! documents or selection.
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -22,8 +17,6 @@ const OPS: &[&str] = &[
     "add-image", "float", "pin", "reorder", "undo", "undo", "redo", "add-page", "move-page",
 ];
 
-/// A closed loop written out, so the script does no trigonometry whose last bits differ between
-/// math libraries.
 const OCTAGON: [[f64; 2]; 9] = [
     [1.0, 0.0], [0.75, 0.75], [0.0, 1.0], [-0.75, 0.75], [-1.0, 0.0], [-0.75, -0.75], [0.0, -1.0], [0.75, -0.75], [1.0, 0.0],
 ];
@@ -97,7 +90,6 @@ impl Session {
         self.gesture(&points);
     }
 
-    /// Drags a handle of the selection box: the center moves, a corner resizes, the knob above rotates.
     fn drag_handle(&mut self, handle: &str) {
         let Some([l, t, r, b]) = self.selection_box() else { return };
         set_tool(Tool::Select);
@@ -125,7 +117,6 @@ impl Session {
         (!embeds.is_empty()).then(|| embeds[self.rng.below(embeds.len() as u64) as usize].clone())
     }
 
-    /// Runs one step: its name, the saved document's hash, the selection count and the selection's hash.
     fn step(&mut self, pages: bool) -> (&'static str, String, u32, String) {
         let op = loop {
             let op = OPS[self.rng.below(OPS.len() as u64) as usize];
@@ -224,7 +215,6 @@ fn configure(kind: SpaceKind) {
     });
 }
 
-/// The trace text and the steps that changed the document or the selection.
 fn trace() -> (String, Vec<&'static str>) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures/embeds/clean");
     let images = ["opaque.png", "transparent.png", "baseline.jpg", "1x1.png"]

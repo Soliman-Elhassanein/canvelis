@@ -1,6 +1,5 @@
 use crate::stroke::Point;
 
-/// The area an eraser sweeps between two samples, in one stroke's local units.
 #[derive(Clone, Copy, Debug)]
 pub struct Eraser {
     pub a: [f64; 2],
@@ -23,14 +22,10 @@ impl Eraser {
         (p[0] - self.a[0] - d[0] * t).hypot(p[1] - self.a[1] - d[1] * t)
     }
 
-    /// Negative where the eraser touches the ink drawn around `p`.
     fn clearance(&self, p: Point) -> f64 {
         self.distance([f64::from(p.x), f64::from(p.y)]) - self.radius - f64::from(p.width) / 2.0
     }
 
-    /// The part of segment `a`→`b` the eraser touches, as parameters in 0..=1. The clearance
-    /// along a segment is convex (distance to a convex set minus a linear width), so the
-    /// touched part is a single interval around its minimum.
     fn covered(&self, a: Point, b: Point) -> Option<(f64, f64)> {
         let reach = self.radius + f64::from(a.width.max(b.width)) / 2.0;
         let e = self.bounds();
@@ -69,8 +64,6 @@ impl Eraser {
         }
     }
 
-    /// The pieces of `points` left after erasing, or `None` when the eraser misses them.
-    /// Untouched points are kept as they are; each cut adds one interpolated point.
     pub fn cut(&self, points: &[Point]) -> Option<Vec<Vec<Point>>> {
         let first = *points.first()?;
         if points.len() == 1 {

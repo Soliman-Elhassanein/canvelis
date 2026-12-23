@@ -2,8 +2,6 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The gate every change must pass. The pre-push hook and the Gates workflow on GitHub both run it.
-// When the app gets a new build, lint or test command, add it to STEPS.
 const STEPS = [
   { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs" "packaging/**/*.test.mjs"' },
   { name: 'rust core', cmd: 'cargo test --workspace --manifest-path app/rust/Cargo.toml' },

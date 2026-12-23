@@ -131,7 +131,6 @@ void main() {
     await tester.pumpWidget(buildApp(store, settings));
     await _pumpUntilFound(tester, find.text('Physics'));
 
-    // Open Corrupt row menu: Rename/Move/Copy/Delete are present (no Open).
     await _settleAnimations(tester);
     await tester.tap(find.byTooltip('More actions for Broken'));
     await _pumpUntilFound(tester, find.text('Rename canvas'));
@@ -145,7 +144,6 @@ void main() {
     await _pumpUntilGone(tester, find.text('Move'));
     await _settleAnimations(tester);
 
-    // Rename folder Physics -> Science.
     await _tapMenu(tester, 'More actions for Physics', 'Rename folder');
     await _pumpUntilFound(tester, find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'Science');
@@ -154,7 +152,6 @@ void main() {
     await _pumpUntilFound(tester, find.text('Science'));
     expect(Directory('${folder.path}/Science').existsSync(), isTrue);
 
-    // Move folder picker disables moving Science into itself and its child, allows Archive.
     await _tapMenu(tester, 'More actions for Science', 'Move');
     await _pumpUntilFound(tester, find.byType(FolderPickerDialog));
     await _pumpUntilFound(tester, find.text("Can't move into itself"));
@@ -180,7 +177,6 @@ void main() {
     await _settleAnimations(tester);
     expect(Directory('${folder.path}/Archive/Science').existsSync(), isTrue);
 
-    // Enter Archive -> Science and copy Waves into Archive (collides -> Waves 2).
     await tester.tap(find.text('Archive'));
     await _pumpUntilFound(tester, find.text('Science'));
     await tester.tap(find.text('Science'));
@@ -226,7 +222,6 @@ void main() {
     await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
     await _pumpUntilFound(tester, find.text('Draft'));
 
-    // Delete Draft -> Undo restores immediately.
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
     await _pumpUntilFound(tester, find.text('Moved "Draft" to Trash'));
     expect(find.text('Draft'), findsNothing);
@@ -235,7 +230,6 @@ void main() {
     await _pumpUntilFound(tester, find.text('Draft'));
     expect(File('${folder.path}/Draft.cnvl').existsSync(), isTrue);
 
-    // Delete Draft & Physics -> open Trash, inspect rows, test permanent confirmation + restore.
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
     await _pumpUntilGone(tester, find.text('Draft'));
     await _pumpUntilFound(tester, find.byTooltip('More actions for Physics'));
@@ -251,14 +245,12 @@ void main() {
     expect(find.text('Folder · From Canvases'), findsOneWidget);
     expect(find.text('30 days left'), findsNWidgets(2));
 
-    // Tapping a trashed item shows dialog and never opens the canvas editor.
     await tester.tap(find.text('Draft'));
     await _pumpUntilFound(tester, find.textContaining('cannot be opened for drawing'));
     expect(find.byType(CanvasScreen), findsNothing);
     await tester.tap(find.text('Cancel'));
     await _pumpUntilGone(tester, find.textContaining('cannot be opened for drawing'));
 
-    // Permanent delete asks confirmation first; Cancel preserves, confirm removes.
     await tester.tap(find.byTooltip('Delete Draft permanently'));
     await _pumpUntilFound(tester, find.text('Delete permanently?'));
     await tester.tap(find.text('Cancel'));
@@ -270,7 +262,6 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Delete permanently'));
     await _pumpUntilGone(tester, find.text('Draft'));
 
-    // Restore Physics -> appears back on Canvases screen after Back.
     await _pumpUntilFound(tester, find.byTooltip('Restore Physics'));
     await _settleAnimations(tester);
     await tester.tap(find.byTooltip('Restore Physics'));
@@ -317,7 +308,6 @@ void main() {
     await tester.tap(find.text('Physics'));
     await _pumpUntilFound(tester, find.text('Waves Lab'));
 
-    // Trigger Search with Ctrl+F.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -329,14 +319,12 @@ void main() {
     expect(find.text('Organic Lab'), findsNothing);
     expect(find.text('Trashed Lab'), findsNothing);
 
-    // Enable Search all -> shows Organic Lab too (still excluding Trash).
     await tester.tap(find.byType(Switch));
     await _pumpUntilFound(tester, find.text('Organic Lab'));
     expect(find.text('Waves Lab'), findsOneWidget);
     expect(find.text('Trashed Lab'), findsNothing);
     expect(find.text('Search all'), findsOneWidget);
 
-    // Close search with Esc -> returns directly to Physics folder view.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _pumpUntilGone(tester, find.text('Search all'));
     await _pumpRealIo(tester);
@@ -345,7 +333,6 @@ void main() {
     expect(find.text('Organic Lab'), findsNothing);
     expect(find.text('Physics'), findsWidgets);
 
-    // Search -> tap matching folder navigates into it cleanly.
     await tester.tap(find.byTooltip('Search'));
     await _pumpUntilFound(tester, find.text('Search all'));
     await tester.tap(find.byType(Switch));
@@ -408,20 +395,17 @@ void main() {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
 
-        // 1. Canvases screen with populated folder & Trash badge.
         await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
         await _pumpUntilFound(tester, find.text('Physics'));
         await _pumpRealIo(tester);
         verifyButtonsAndSemantics(size, 'Canvases');
 
-        // 2. Folder picker dialog.
         await _tapMenu(tester, 'More actions for Physics', 'Move');
         await _pumpUntilFound(tester, find.byType(FolderPickerDialog));
         verifyButtonsAndSemantics(size, 'FolderPickerDialog');
         await tester.tap(find.text('Cancel'));
         await _pumpUntilGone(tester, find.byType(FolderPickerDialog));
 
-        // 3. Search view inside subfolder.
         await tester.tap(find.text('Physics'));
         await _pumpUntilFound(tester, find.text('Waves'));
         await tester.tap(find.byTooltip('Search'));
@@ -432,7 +416,6 @@ void main() {
         await tester.tap(find.byTooltip('Close search'));
         await _pumpUntilGone(tester, find.text('Search all'));
 
-        // 4. Trash screen + permanent delete confirmation + Empty Trash confirmation dialog.
         await tester.tap(find.byTooltip('Trash'));
         await _pumpUntilFound(tester, find.byType(TrashScreen));
         await _pumpUntilFound(tester, find.text('Old'));
@@ -456,7 +439,6 @@ void main() {
         await tester.tap(find.byTooltip('Back'));
         await _pumpUntilFound(tester, find.byType(CanvasesScreen));
 
-        // 5. Undo snackbar on 375px phone alongside FAB.
         if (size.width == 375) {
           await _settleAnimations(tester);
           await tester.tap(find.byTooltip('Back'));

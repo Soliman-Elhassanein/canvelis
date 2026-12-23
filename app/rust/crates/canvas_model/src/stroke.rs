@@ -13,7 +13,6 @@ pub enum BrushKind {
     Highlight,
 }
 
-/// How a stroke is painted: its brush and its opaque ARGB color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StrokeStyle {
     pub kind: BrushKind,
@@ -31,7 +30,6 @@ pub struct Point {
     pub width: f32,
 }
 
-/// Samples on each side of a point that full smoothing strength averages over.
 pub const MAX_SMOOTHING: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -42,7 +40,6 @@ pub struct Stroke {
     points: Vec<Point>,
     pub bounds: [f32; 4],
     base_width: f32,
-    /// Screen pixels per local unit when the stroke started; the predictor works in pixels.
     px_per_unit: f64,
     smoothing: usize,
     pressure: Option<f32>,
@@ -68,8 +65,6 @@ impl Stroke {
         self
     }
 
-    /// Averages each point with up to `samples` raw neighbors per side. The window shrinks
-    /// near both ends, so the endpoints stay on their raw samples while the pen moves.
     pub fn smoothed(mut self, samples: usize) -> Self {
         self.smoothing = samples;
         self

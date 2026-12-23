@@ -4,9 +4,6 @@ import '../theme/brand.dart';
 
 enum InspectorSection { paper, pages, view, cover, bookmarks, embeds }
 
-/// Canvas settings in one panel with no dark overlay, so changes show on the canvas as you pick:
-/// a side panel on wide windows, a bottom sheet on narrow ones that drags between 60% and full
-/// height and closes when dragged down.
 class Inspector extends StatefulWidget {
   const Inspector({
     super.key,

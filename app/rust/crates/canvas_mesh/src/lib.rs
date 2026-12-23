@@ -1,6 +1,3 @@
-//! The production tile producer: triangle meshes with outline contours, one per tile, and the
-//! style runs that say how to paint them.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -32,8 +29,6 @@ fn tile_mesh_bytes(tile: &MeshTile) -> usize {
             .sum::<usize>()
 }
 
-/// A slice of a mesh's indices painted one way. Neighboring pen strokes of one color share a
-/// run; every highlighter stroke gets its own, so it can be blended as one layer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleRun {
     pub color: u32,
@@ -43,14 +38,9 @@ pub struct StyleRun {
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,
-    /// For a highlighter, the rectangle (left, top, right, bottom) around the run's vertices in
-    /// mesh coordinates, to size its blend layer; empty for a pen.
     pub bounds: Vec<f32>,
 }
 
-/// Adds the geometry appended to `mesh` since `mark` to `runs` as one stroke painted with `style`.
-/// `same_stroke` marks a piece of the stroke drawn just before (an erase split it), so a
-/// highlighter piece joins its run and the stroke still blends as one layer.
 pub fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle, same_stroke: bool, mark: MeshMark) {
     let index_count = mesh.indices.len() - mark.index_start;
     if index_count == 0 { return; }
@@ -87,7 +77,6 @@ pub fn add_run(runs: &mut Vec<StyleRun>, mesh: &Mesh, style: StrokeStyle, same_s
     });
 }
 
-/// A tile's mesh and how to paint it.
 #[derive(Clone, Debug, Default)]
 pub struct MeshTile {
     pub mesh: Mesh,
@@ -287,7 +276,6 @@ impl TileProducer for MeshProducer {
     }
 }
 
-/// The triangles of `mesh` on screen under `transform`.
 pub fn triangles(mesh: &Mesh, t: Transform) -> impl Iterator<Item = [[f64; 2]; 3]> + '_ {
     let screen = move |i: u32| {
         let i = i as usize * 2;

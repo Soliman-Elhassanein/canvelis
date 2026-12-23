@@ -7,7 +7,6 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// A store whose writes fail while [failing] is set.
 class _Store implements CanvasStore {
   bool failing = true;
   int writes = 0;
@@ -32,7 +31,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  /// A canvas with an unsaved edit whose failure report throws, as a broken notice would.
   Future<(_Store, bool Function())> open(WidgetTester tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     final store = _Store();
@@ -50,7 +48,6 @@ void main() {
     return (store, () => left);
   }
 
-  /// Closes the screen with a working store, since closing saves too.
   Future<void> close(WidgetTester tester, _Store store) async {
     store.failing = false;
     await tester.pumpWidget(const SizedBox.shrink());

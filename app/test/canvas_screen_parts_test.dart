@@ -17,7 +17,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_engine.dart';
 
-/// The decisions the canvas screen hands to its parts, without the screen or the Rust library.
 void main() {
   group('CanvasPrefs', () {
     late List<DeviceSettings> saved;

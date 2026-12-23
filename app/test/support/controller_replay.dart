@@ -8,15 +8,8 @@ import 'controller_sequences.dart';
 import 'fake_engine.dart';
 import 'memory_store.dart';
 
-/// One replayed step: what the controller made the fake engine do next to what the screen did.
 typedef ReplayedStep = ({int index, String action, List<String> expected, List<String> actual});
 
-/// Replays every step of [sequence] on one [CanvasController] over a [FakeEngine] and an autosave
-/// over a [MemoryStore], in fake time: plain Dart, no Flutter binding. Commands make the controller
-/// calls the screen makes for that action; strokes feed the recorded pointer input and edit marks
-/// through the controller; waits advance the clock; closing ends the gesture and flushes. After each
-/// step pending microtasks and due timers run, as a frame would. The fake answers each call as the
-/// real engine did when the sequence was recorded, and autosave lines land in the same log.
 List<ReplayedStep> replay(String scenario, Sequence sequence) => fakeAsync((time) {
   final engine = FakeEngine();
   final controller = CanvasController(engine, autosave: NotedAutosave(engine.log.add));
@@ -41,8 +34,6 @@ List<ReplayedStep> replay(String scenario, Sequence sequence) => fakeAsync((time
   return replayed;
 });
 
-/// Feeds a recorded stroke's input through the controller: its pointer samples, the edit mark the
-/// screen sets for each frame of queued input, and the clipboard read a press makes.
 void _input(CanvasController c, List<String> calls) {
   for (final call in calls) {
     final name = call.substring(0, call.indexOf(RegExp(r'[( ]|$')));
@@ -66,7 +57,6 @@ void _input(CanvasController c, List<String> calls) {
   }
 }
 
-/// What the screen knows that the controller does not yet: its settings and the page in view.
 class _Screen {
   _Screen(String scenario) : pages = scenario == 'pages';
 
@@ -77,8 +67,6 @@ class _Screen {
   bool prediction = false;
 }
 
-/// The arguments the screen passed, read from a recorded call such as `paste(600.0, 400.0)`. They
-/// are input (where the pointer was, which color was picked), not decisions.
 List<String> _argsOf(List<String> calls, String method) {
   final line = calls.firstWhere((c) => c.startsWith('$method('));
   return line.substring(method.length + 1, line.indexOf(')')).split(', ');
@@ -90,7 +78,6 @@ void _act(CanvasController c, FakeEngine engine, _Screen screen, SequenceStep st
   final args = step.args;
   double number(String key) => (args[key]! as num).toDouble();
 
-  // The screen ends any live gesture through its input sink before switching tools or moving the view.
   void endGesture() => engine.finishStroke();
 
   void switchTool(CanvasTool? tool) {
@@ -150,7 +137,6 @@ void _act(CanvasController c, FakeEngine engine, _Screen screen, SequenceStep st
       c.resizeSelection(number('px'));
     case 'cut':
       c.cutSelection();
-      // The screen reads the count again to decide whether to announce the cut.
       c.selectionCount;
     case 'delete' || 'deleteButton':
       c.deleteSelection();

@@ -133,7 +133,6 @@ void main() {
     var lifts = 0;
     final input = CanvasInput(sink, onFirstPenLift: () => lifts++);
 
-    // Finger stroke in progress is cancelled when pen touches down.
     input.consume(_s(1, InputKind.down, pointer: 1, x: 5));
     input.consume(_s(2, InputKind.down, pointer: 2, device: InputDevice.pen, x: 30));
     expect(lifts, 0);
@@ -143,7 +142,6 @@ void main() {
     expect(lifts, 1);
     expect(sink.calls, ['touch:down', 'cancel', 'pen:down', 'pen:move', 'pen:move', 'pen:up']);
 
-    // Second pen stroke does not fire callback again.
     input.consume(_s(5, InputKind.down, pointer: 3, device: InputDevice.pen, x: 10));
     input.consume(_s(6, InputKind.up, pointer: 3, device: InputDevice.pen, x: 10));
     expect(lifts, 1);
@@ -155,7 +153,6 @@ void main() {
     const tPenUp = 100_000;
     const afterQuiet = tPenUp + 300_000;
 
-    // Touch while pen is down -> ignored.
     input.consume(_s(1, InputKind.down, pointer: 10, device: InputDevice.pen, timeUs: 10_000));
     input.consume(_s(2, InputKind.down, pointer: 1, timeUs: 12_000));
     input.consume(_s(3, InputKind.move, pointer: 1, x: 50, timeUs: 14_000));
@@ -163,14 +160,12 @@ void main() {
     input.consume(_s(5, InputKind.up, pointer: 10, device: InputDevice.pen, timeUs: tPenUp));
     expect(sink.calls, ['pen:down', 'pen:move', 'pen:up']);
 
-    // Touch within quiet window -> ignored.
     sink.calls.clear();
     input.consume(_s(6, InputKind.down, pointer: 2, timeUs: tPenUp + 10_000));
     input.consume(_s(7, InputKind.move, pointer: 2, x: 40, timeUs: tPenUp + 20_000));
     input.consume(_s(8, InputKind.up, pointer: 2, timeUs: tPenUp + 30_000));
     expect(sink.calls, isEmpty);
 
-    // After quiet window: 1 finger pans, 2 fingers pinch/pan.
     input.consume(_s(9, InputKind.down, pointer: 3, x: 0, timeUs: afterQuiet));
     input.consume(_s(10, InputKind.move, pointer: 3, x: 15, y: -5, timeUs: afterQuiet + 1000));
     input.consume(_s(11, InputKind.up, pointer: 3, timeUs: afterQuiet + 2000));

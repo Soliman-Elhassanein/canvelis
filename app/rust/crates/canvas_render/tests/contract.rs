@@ -1,7 +1,3 @@
-//! The render port contract: obligations P1 to P5 of every `TileProducer` and S1 to S8 of the
-//! scheduler, run once for the production `MeshProducer` and once for `CoverageProducer`, a test
-//! producer that only records what it was asked to draw.
-
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,12 +18,8 @@ use canvas_render::{
 const W: f64 = 1920.0;
 const H: f64 = 1080.0;
 
-/// A producer under contract, and how to read back what its content draws.
 trait Subject: TileProducer<Content: Send> + Default + Send + 'static {
-    /// Which of `candidates` (points and the shift they are drawn with) `content` draws, in its
-    /// order; `None` when it draws anything else.
     fn draws(content: &Self::Content, candidates: &[(&[Point], [f32; 2])]) -> Option<Vec<usize>>;
-    /// The largest coordinate in `content`.
     fn reach(content: &Self::Content) -> f32;
 }
 
@@ -55,8 +47,6 @@ impl Subject for MeshProducer {
     }
 }
 
-/// Content that is the strokes it was asked for: their points and the shift they would get, and
-/// the scale it was built for. Unlike a mesh it is valid at that scale only, as a raster would be.
 #[derive(Clone, Debug, PartialEq)]
 struct Coverage(Vec<(Vec<Point>, [f32; 2])>, f64);
 
@@ -108,7 +98,6 @@ impl Subject for CoverageProducer {
     }
 }
 
-/// The job a piece of content was built for.
 #[derive(Clone, Debug)]
 struct Job {
     revision: TileRevision,
@@ -117,7 +106,6 @@ struct Job {
     scale: f64,
 }
 
-/// Wraps a producer, tagging each content with its job and counting what it builds.
 #[derive(Default)]
 struct Recorder<P> {
     inner: P,
@@ -153,7 +141,6 @@ impl<P: TileProducer> TileProducer for Recorder<P> {
 
 type Content<P> = (Job, <P as TileProducer>::Content);
 
-/// What the bridge reads from the session for one frame, under the session lock.
 struct Read {
     events: Vec<SceneEvent>,
     document: Arc<DocumentSnapshot>,
@@ -172,7 +159,6 @@ fn read(session: &mut Session) -> Read {
     }
 }
 
-/// A session and a scheduler composed the way the bridge composes them.
 struct Canvas<P: Subject> {
     session: Session,
     scheduler: Scheduler<Recorder<P>>,
@@ -223,8 +209,6 @@ impl<P: Subject> Canvas<P> {
         self.gesture(id, &[[l, t], [r, t], [r, b], [l, b], [l, t + 1.0]], &mut |_, _| {});
     }
 
-    /// Adds a straight stroke from screen point `at`, `reach` pixels long, `width` pixels wide,
-    /// straight to the infinite canvas: strokes within 256 pixels of each other share a tile.
     fn add(&mut self, at: [f64; 2], reach: [f64; 2], width: f32) {
         let camera = self.session.view.camera.clone();
         let anchor = camera.screen_to_canvas(at[0], at[1], W, H).at_level(camera.view_level);
@@ -235,7 +219,6 @@ impl<P: Subject> Canvas<P> {
         self.session.publish();
     }
 
-    /// Strokes added straight to the infinite canvas in a grid, as a loaded canvas holds them.
     fn loaded(count: usize) -> Self {
         let mut canvas = Self::new();
         let columns = (count as f64 * W / H).sqrt().ceil() as usize;
@@ -272,14 +255,12 @@ fn find<C>(tiles: &[PlannedTile<C>], id: TileId) -> Option<&PlannedTile<C>> {
     tiles.iter().find(|tile| tile.id == id)
 }
 
-/// The strokes of tile `id` as a centered job at `center` shifts them.
 fn candidates(document: &DocumentSnapshot, id: usize, center: [f32; 2]) -> Vec<(&[Point], [f32; 2])> {
     document.scene.tiles()[id].strokes.iter()
         .map(|stroke| (&stroke.points()[..], [0, 1].map(|axis| stroke.offset[axis] - center[axis])))
         .collect()
 }
 
-/// Checks P1 and P2 for every new content of a plan of the infinite canvas.
 fn assert_covers<P: Subject>(document: &DocumentSnapshot, tiles: &[PlannedTile<Content<P>>]) -> usize {
     let mut checked = 0;
     for tile in tiles {
@@ -605,7 +586,6 @@ fn page_config() -> canvas_editor::pages::CanvasConfig {
     }
 }
 
-/// Blocks in its first `produce` until the test lets it go.
 struct Blocking<P> {
     inner: P,
     entered: Option<mpsc::Sender<()>>,

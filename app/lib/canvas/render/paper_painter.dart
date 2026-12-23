@@ -6,15 +6,11 @@ import 'package:flutter/material.dart';
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/scene.dart' show InfinitePatternFrame;
 
-/// Neutral backdrop color painted behind fixed pages.
-/// The thin edge drawn around a page sheet: darker on light paper, lighter on dark paper.
 ui.Color pageEdgeColor({required bool darkPaper}) =>
     darkPaper ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2);
 
-/// Whether paper background luminance falls below light-mode contrast threshold.
 bool isDarkPaper(int argb) => ui.Color(argb).computeLuminance() < 0.35;
 
-/// Human-readable label for a [core.PaperPattern].
 String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
   core.PaperPattern.blank => 'Blank',
   core.PaperPattern.lined => 'Lined',
@@ -37,7 +33,6 @@ double _stepVisibility(double stepPx) {
   return (stepPx - 1.8) / 3.2;
 }
 
-/// Paints paper background fill, optional rulings, or imported background image inside [pageRect].
 void paintPagePaper(
   ui.Canvas canvas,
   ui.Rect pageRect,
@@ -318,7 +313,6 @@ void _drawDotGrid(
   canvas.drawPoints(ui.PointMode.points, points, paint);
 }
 
-/// Paints adaptive base-4 octave background markings across [viewport] for an infinite canvas.
 void paintInfinitePaper(
   ui.Canvas canvas,
   ui.Size viewport,
@@ -516,7 +510,6 @@ void _paintInfiniteMusic(
   }
 }
 
-/// Thumbnail widget displaying a fixed sheet or infinite paper preview.
 class PaperPreviewCard extends StatelessWidget {
   const PaperPreviewCard({
     super.key,

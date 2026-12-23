@@ -12,10 +12,8 @@ use crate::history::{EmbedChange, UndoAction};
 use crate::images::IntakeItem;
 use crate::session::{embed_lists, page_rects_for, Session};
 
-/// A selection box is never drawn smaller than this, so its handles never overlap.
 pub const SELECTION_MIN_PX: f64 = 96.0;
 const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
-/// The rotate handle sits this far above the box's top edge.
 pub const ROTATE_HANDLE_PX: f64 = 40.0;
 const TAP_PX: f64 = 8.0;
 pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
@@ -31,8 +29,6 @@ pub enum Drag { Move, Resize, Rotate }
 
 pub enum Selecting {
     Lasso { id: u64, points: Vec<[f64; 2]>, target_page_id: Option<u64> },
-    /// While dragged, frames leave the selection out and draw a floating copy that follows the
-    /// pointer. `serial` is new for every drag.
     Drag { id: u64, serial: u64, kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64 },
 }
 
@@ -42,8 +38,6 @@ impl Selecting {
 
 pub fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
 
-/// A pinned place scaled by `k` around the screen point `pivot`, then moved `d` screen px. The
-/// origin is refined to the view's level first, so a small move keeps its precision when zoomed in.
 fn moved_place(
     origin: &CanvasPos, size: [f64; 2], cam: &Camera, [w, h]: [f64; 2], pivot: [f64; 2], k: f64, d: [f64; 2],
 ) -> Option<EmbedPlace> {
@@ -84,7 +78,6 @@ impl Session {
         }
     }
 
-    /// Selects pinned embeds of one scene, as after an add; ids in other scenes are left out.
     pub fn select_embeds(&mut self, ids: &[u32]) {
         if !self.idle() {
             return;
@@ -98,7 +91,6 @@ impl Session {
         self.bump_nav();
     }
 
-    /// The selected pinned embeds with their exact screen rectangles.
     pub fn selected_embed_rects(&self) -> Vec<(u32, [f64; 4])> {
         if self.interaction.selected_embeds.is_empty() {
             return vec![];
@@ -109,8 +101,6 @@ impl Session {
             .map(|(e, r)| (e.id, r)).collect()
     }
 
-    /// The selection box and its unpadded size. A box with an embed is its exact outline, so the
-    /// corner handles sit on the picture's corners.
     pub fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
         if self.interaction.selection.is_empty() && self.interaction.selected_embeds.is_empty() {
             return None;
@@ -294,7 +284,6 @@ impl Session {
         self.record_action(UndoAction::Edit { strokes, embeds });
     }
 
-    /// Moves the selection by screen pixels, as one undo step (arrow keys).
     pub fn nudge_selection(&mut self, dx: f64, dy: f64) {
         if self.embeds_idle() && dx.is_finite() && dy.is_finite() {
             self.transform_selection([0.0; 2], 1.0, 0.0, [dx, dy]);
@@ -385,7 +374,6 @@ impl Session {
         true
     }
 
-    /// Copies, then deletes only what was copied, so strokes too small to copy are never lost.
     pub fn cut_selection(&mut self) {
         if !self.embeds_idle() {
             return;
@@ -432,7 +420,6 @@ impl Session {
         self.paste_clips(&clips, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
     }
 
-    /// Pastes the clipboard with its box's top-left corner at screen point (x, y).
     pub fn paste(&mut self, x: f64, y: f64) {
         if !self.embeds_idle() || !x.is_finite() || !y.is_finite() {
             return;
@@ -512,7 +499,6 @@ impl Session {
         self.record_edit(changes, added);
     }
 
-    /// Recolors or resizes the width of selected strokes of one kind only.
     pub fn restyle_selection(&mut self, highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {
         if !self.idle() {
             return;

@@ -9,7 +9,6 @@ import 'canvas_controls.dart' show CanvasTopBar;
 import 'canvas_layout.dart';
 import 'pages_panel.dart' show PullToAddPageIndicator;
 
-/// Places the dock along the edge the user chose.
 class DockSlot extends StatelessWidget {
   const DockSlot({super.key, required this.layout, required this.child});
 
@@ -32,7 +31,6 @@ class DockSlot extends StatelessWidget {
   }
 }
 
-/// The open tool controls, beside the dock.
 class ToolControlsSlot extends StatelessWidget {
   const ToolControlsSlot({super.key, required this.layout, required this.child});
 
@@ -57,8 +55,6 @@ class ToolControlsSlot extends StatelessWidget {
   );
 }
 
-/// The dock's More menu, next to its button: [button] and [dock] are where they are on the canvas,
-/// null until measured.
 class DockMoreSlot extends StatelessWidget {
   const DockMoreSlot({super.key, required this.layout, required this.button, required this.dock, required this.child});
 
@@ -82,8 +78,6 @@ class DockMoreSlot extends StatelessWidget {
   );
 }
 
-/// The pull-to-add-page indicator below the last page, whose bottom is at [lastPageBottomY] when
-/// known, else above the bottom edge.
 class PagePullSlot extends StatelessWidget {
   const PagePullSlot({
     super.key,
@@ -124,7 +118,6 @@ class PagePullSlot extends StatelessWidget {
   }
 }
 
-/// Screen reader targets on the selection's handles, which the canvas paints.
 List<Widget> selectionHandleLabels(Rect box, {required bool image, required int selected}) => [
   for (final (at, label) in [
     (box.topLeft, 'Resize from top left corner'),
@@ -143,7 +136,6 @@ List<Widget> selectionHandleLabels(Rect box, {required bool image, required int 
     ),
 ];
 
-/// The canvas toast, below the top bar and clear of the dock.
 class CanvasToastSlot extends StatelessWidget {
   const CanvasToastSlot({super.key, required this.layout, required this.child});
 
@@ -162,7 +154,6 @@ class CanvasToastSlot extends StatelessWidget {
   }
 }
 
-/// A floating image's Layer menu below [anchor], closed by a press outside it.
 class LayerMenuSlot extends StatelessWidget {
   const LayerMenuSlot({super.key, required this.anchor, required this.focus, required this.onDismiss, required this.child});
 
@@ -249,7 +240,6 @@ class _DockMoreMenuLayout extends SingleChildLayoutDelegate {
       textDirection != oldDelegate.textDirection;
 }
 
-/// Places a menu below [anchor], or above it when there is no room, kept 8 px inside the screen.
 class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
   const _AnchoredMenuLayout(this.anchor);
 
@@ -272,7 +262,6 @@ class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
   bool shouldRelayout(_AnchoredMenuLayout old) => old.anchor != anchor;
 }
 
-/// Centers the view lock pill, when there is one, at the top of the free canvas area.
 class ViewLockSlot extends StatelessWidget {
   const ViewLockSlot({super.key, required this.layout, this.child});
 
@@ -291,7 +280,6 @@ class ViewLockSlot extends StatelessWidget {
   );
 }
 
-/// Places the zoom gauge on its side of the canvas.
 class GaugeSlot extends StatelessWidget {
   const GaugeSlot({super.key, required this.layout, required this.child});
 
@@ -307,14 +295,12 @@ class GaugeSlot extends StatelessWidget {
   );
 }
 
-/// The id, text and key of the one-time hint for the Pen's or the Highlighter's menu.
 ({String id, String text, Key key}) toolMenuHint({required bool highlighter}) => highlighter
     ? (id: 'highlighterMenuHint', text: 'Press or press and hold to open the highlighter menu',
         key: const ValueKey('highlighter-menu-hint'))
     : (id: 'penMenuHint', text: 'Press or press and hold to open the pen menu',
         key: const ValueKey('pen-menu-hint'));
 
-/// Places a one-time hint: centered under the top dock, or [bottom], above the bottom dock.
 class HintSlot extends StatelessWidget {
   const HintSlot({super.key, required this.layout, required this.child}) : bottom = false;
   const HintSlot.bottom({super.key, required this.layout, required this.child}) : bottom = true;

@@ -11,9 +11,6 @@ import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
 
-/// Writes [geometry] as a standalone SVG document sized in screen pixels. Paper rulings, page
-/// edges and strokes are emitted as vector paths; clean stroke outlines are used when present,
-/// falling back to consistently wound mesh triangles.
 Uint8List writeSvg(
   ExportGeometry geometry, {
   required HighlighterOverlap overlap,
@@ -350,7 +347,6 @@ String _strokeAttrs(int argb, double width, {ui.StrokeCap cap = ui.StrokeCap.but
   return ' fill="none" stroke="${_hex(argb)}" stroke-width="${_n(width)}"$opacity$capAttr';
 }
 
-/// Number formatted with at most three decimals and no trailing zeros.
 String _n(double value) {
   if (!value.isFinite) return '0';
   final thousandths = (value * 1000).round();
@@ -367,7 +363,6 @@ String _n(double value) {
   return '$sign$whole.$digits';
 }
 
-/// Lets the screen's paper painter draw vector rulings and grids into an SVG stream.
 class _SvgCanvas implements ui.Canvas {
   _SvgCanvas(this._body, this._addClip, ui.Rect clip) : _clip = clip;
 

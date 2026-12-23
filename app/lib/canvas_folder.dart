@@ -343,7 +343,6 @@ class CanvasFolder {
     return [...folders, ...files];
   }
 
-  /// Lists immediate child folders without reading canvas files for fast picker navigation.
   static Future<List<FolderEntry>> listSubfolders(String rootPath, String currentPath) async {
     final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
     final realCurrent = normalizeDir(await Directory(currentPath).resolveSymbolicLinks());
@@ -535,7 +534,6 @@ class CanvasFolder {
     return dest;
   }
 
-  /// Atomically moves [sourcePath] into [destDirReal] under [storedName], numbering on collisions.
   static Future<({String path, String finalName, bool renamed})> moveNoReplaceWithNumbering(
     String sourcePath,
     String destDirReal,
@@ -713,7 +711,6 @@ class CanvasFolder {
       }
     }
 
-    // Snapshot subdirectories and regular files first so copying into self never recurses.
     final relDirs = <String>[];
     final files = <_CopiedFile>[];
     final queue = <(String dirPath, String relPrefix)>[(cleanSource, '')];
@@ -768,7 +765,6 @@ class CanvasFolder {
     }
   }
 
-  /// Recursively deletes [targetPath] using `followLinks: false` strictly within [boundaryRealPath].
   static Future<void> safeDeleteInside(String boundaryRealPath, String targetPath) async {
     final realBoundary = _resolveDir(boundaryRealPath);
     final cleanTarget = normalizeDir(targetPath);
@@ -802,7 +798,6 @@ class CanvasFolder {
     }
   }
 
-  /// Fast case-insensitive substring search by entry name without reading `.cnvl` bytes.
   static Future<List<SearchMatch>> search(
     String rootPath,
     String scopePath,

@@ -22,14 +22,12 @@ pub enum _ExportFormat {
     Canvelis,
 }
 
-/// Points for PDF; screen pixels for SVG and PNG.
 #[flutter_rust_bridge::frb(mirror(ExportUnit))]
 pub enum _ExportUnit {
     Pt,
     Px,
 }
 
-/// The canvas as it was when Export was pressed. Later edits do not reach it.
 #[flutter_rust_bridge::frb(opaque)]
 pub struct ExportSnapshotHandle(pub(crate) Arc<canvas_export::ExportSnapshot>);
 
@@ -37,21 +35,17 @@ impl ExportSnapshotHandle {
     pub(crate) fn new(snapshot: canvas_export::ExportSnapshot) -> Self { Self(Arc::new(snapshot)) }
 }
 
-/// What the Export sheet shows before anything is written.
 #[flutter_rust_bridge::frb(mirror(ExportSurvey))]
 pub struct _ExportSurvey {
     pub has_ink: bool,
-    /// Items in the range too small for other apps to draw.
     pub deep_ink_count: u32,
     pub has_deep_embed: bool,
     pub floating_left_out: u32,
     pub png_width: u32,
     pub png_height: u32,
-    /// The image is smaller than it would be because of this device's pixel cap.
     pub png_limited: bool,
 }
 
-/// The paper of an infinite canvas behind a page, its pattern in screen pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportInfinitePaper {
     pub paper: PaperSpecOut,
@@ -64,7 +58,6 @@ impl From<canvas_export::ExportInfinitePaper> for ExportInfinitePaper {
     }
 }
 
-/// One page sheet drawn on an export page, in export units.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSheet {
     pub left: f64,
@@ -74,7 +67,6 @@ pub struct ExportSheet {
     pub width_mm: f64,
     pub height_mm: f64,
     pub paper: PaperSpecOut,
-    /// Draw the thin page edge around the sheet, as the screen does.
     pub edge: bool,
 }
 
@@ -85,21 +77,17 @@ impl From<canvas_export::ExportSheet> for ExportSheet {
     }
 }
 
-/// A run of the page mesh painted one way: neighboring pens of one color, or one highlighter.
 #[flutter_rust_bridge::frb(mirror(ExportStroke))]
 pub struct _ExportStroke {
     pub color: u32,
     pub highlighter: bool,
-    /// The sheet this ink belongs to and is clipped to; none on an infinite canvas.
     pub sheet: Option<u32>,
-    /// Some of it lies outside its sheet, where the screen shows it faint.
     pub overflow: bool,
     pub index_start: u32,
     pub index_count: u32,
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,
-    /// Left, top, right, bottom around the run's vertices.
     pub bounds: Vec<f32>,
 }
 
@@ -107,15 +95,12 @@ pub struct _ExportStroke {
 pub struct ExportPage {
     pub width: f64,
     pub height: f64,
-    /// Where this page sits when every page is drawn on one image.
     pub left: f64,
     pub top: f64,
-    /// The backdrop filling the page behind its sheets.
     pub desk: Option<u32>,
     pub infinite_paper: Option<ExportInfinitePaper>,
     pub sheets: Vec<ExportSheet>,
     pub embeds: Vec<ExportEmbed>,
-    /// Triangles in export units from the page's top left.
     pub mesh: Mesh,
     pub strokes: Vec<ExportStroke>,
 }
@@ -170,9 +155,7 @@ impl From<canvas_export::ExportImage> for ExportImage {
 pub struct ExportGeometry {
     pub pages: Vec<ExportPage>,
     pub dropped_deep_ink: u32,
-    /// Export units per screen pixel; paper patterns and page edges are sized in screen pixels.
     pub unit_per_px: f64,
-    /// The size of one image holding every page, stacked with the screen's gap.
     pub stack_width: f64,
     pub stack_height: f64,
     pub images: Vec<ExportImage>,

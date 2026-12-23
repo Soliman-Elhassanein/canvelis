@@ -21,7 +21,6 @@ import '../theme/brand.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
 
-/// Lists folders and canvases inside the chosen canvas folder.
 class CanvasesScreen extends StatefulWidget {
   const CanvasesScreen({
     super.key,
@@ -43,7 +42,6 @@ class CanvasesScreen extends StatefulWidget {
 
   final String rootPath;
   final DeviceSettings settings;
-  /// Opens a canvas; [origin] is the tapped sheet's place on screen, for the canvas to zoom out of.
   final Future<void> Function(String path, {Rect? origin}) onOpenCanvas;
   final Future<void> Function(String folderPath) onNewCanvas;
   final Future<void> Function(String folderPath)? onSetupNewCanvas;
@@ -73,7 +71,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   List<FolderEntry> _entries = const [];
 
-  /// Recent canvases that still exist, most recent first; refreshed with each folder load.
   List<FolderEntry> _recent = const [];
   final Map<String, PreviewResult> _previewByPath = {};
   bool _loading = true;
@@ -1981,8 +1978,6 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
   }
 }
 
-/// A canvas on the Desk: its real preview as a sheet (or a notebook when it has a cover), with the
-/// title and last-edited date under it and a menu at its corner.
 class _DeskSheet extends StatelessWidget {
   const _DeskSheet({
     super.key,
@@ -1997,10 +1992,8 @@ class _DeskSheet extends StatelessWidget {
   final VoidCallback onTap;
   final ValueChanged<_EntryMenuAction> onMenuAction;
 
-  /// Widest a grid cell gets; with 20 px gaps this gives 2 columns at 375 px and 5+ at 1440 px.
   static const maxExtent = 200.0;
 
-  /// Cell width over height: the sheet plus two lines of text.
   static const cellAspect = 0.62;
 
   static const recentHeight = 236.0;
@@ -2182,7 +2175,6 @@ class _SpaceBadge extends StatelessWidget {
   }
 }
 
-/// A folder on the Desk, drawn as a stack of sheets with its name on a tab.
 class _DeskStack extends StatefulWidget {
   const _DeskStack({
     super.key,

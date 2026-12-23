@@ -3,8 +3,6 @@ import 'package:flutter/widgets.dart';
 const _superscripts = '⁰¹²³⁴⁵⁶⁷⁸⁹⁻';
 const _plain = '0123456789-';
 
-/// Splits a core zoom readout such as `2.5×10³` into its base (`2.5×10`) and plain-digit
-/// exponent (`3`). The exponent is empty when the readout has no superscript.
 (String, String) splitZoomReadout(String readout) {
   final runes = readout.runes.toList();
   final start = runes.indexWhere((r) => _superscripts.contains(String.fromCharCode(r)));
@@ -17,8 +15,6 @@ const _plain = '0123456789-';
   return (base, exponent);
 }
 
-/// Shows a zoom readout from the core. The brand typefaces have no superscript digits, so the
-/// exponent is drawn as small raised plain digits instead of Unicode superscripts.
 class ZoomLabel extends StatelessWidget {
   const ZoomLabel(this.readout, {super.key, this.style});
 

@@ -150,7 +150,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _syncRetainedAcks();
   }
 
-  /// Current viewport bounds in logical pixels, synced before [paint].
   ui.Size get viewport => _viewport;
   @override
   set viewport(ui.Size size) {
@@ -160,17 +159,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   ui.Size _viewport = ui.Size.zero;
 
-  /// The theme's desk color, shown behind page sheets.
   @override
   ui.Color deskColor = BrandTokens.light.desk;
 
-  /// Physical page size in millimeters for fixed-page rulings.
   @override
   double pageWidthMm = 210.0;
   @override
   double pageHeightMm = 297.0;
 
-  /// Decoded image assets keyed by Rust image asset ID.
   @override
   Map<int, ui.Image> assets = const {};
 
@@ -1152,12 +1148,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
     }
 
-    // Pass 1: neutral desk backdrop.
     if (viewportRect != null) {
       canvas.drawRect(viewportRect, ui.Paint()..color = deskColor);
     }
 
-    // Pass 2: faint (~32%) ink overflow layer for pages that extend outside page edges.
     for (final page in frame.pages) {
       if (!page.hasOverflow && page.activeTransform == null) continue;
       final dark = isDarkPaper(page.paper.paperColor);
@@ -1167,7 +1161,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       canvas.restore();
     }
 
-    // Pass 3: opaque clipped sheets with paper fill, rulings/image, 100% interior ink, and border.
     for (final page in frame.pages) {
       final r = page.rectScreen;
       if (r.length != 4) continue;
@@ -1440,13 +1433,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 }
 
-/// How far above the selection box the rotate handle sits; the core's `ROTATE_HANDLE_PX`.
 const selectionRotateHandle = 40.0;
 
-/// Paints one highlighter stroke with `draw`. With [HighlighterOverlap.blend] the tint keeps
-/// whichever is darker, itself or what is under it, so overlapping highlights of one color stay
-/// even. With [HighlighterOverlap.darken] the stroke multiplies in one layer over `bounds`, so it
-/// tints evenly where it overlaps itself but darkens other highlights.
 void paintHighlighter(
   ui.Canvas canvas,
   ui.Rect? bounds,
@@ -1471,8 +1459,6 @@ void paintHighlighter(
   draw(paint);
   canvas.restore();
 }
-
-/// Paints `mesh` run by run. Without runs, it is all default dark ink.
 
 class RecordingPainter extends CustomPainter {
   RecordingPainter(this.picture);

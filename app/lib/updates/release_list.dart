@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-/// Which download a copy of Canvelis needs. The names are the keys in `latest.json`.
 enum PackageKey {
   windowsInstaller('windows-installer'),
   windowsZip('windows-zip'),
@@ -21,11 +20,9 @@ class ReleaseDownload {
   final Uri url;
   final int size;
 
-  /// 64 lowercase hex digits.
   final String sha256;
 }
 
-/// The newest release, as listed in a signed `latest.json`.
 class ReleaseList {
   const ReleaseList({required this.version, required this.notesUrl, required this.published, required this.files});
 
@@ -39,9 +36,6 @@ const _repo = 'https://github.com/Soliman-Elhassanein/canvelis';
 final _version = RegExp(r'^\d+\.\d+\.\d+$');
 final _sha256 = RegExp(r'^[0-9a-f]{64}$');
 
-/// Reads `latest.json` bytes whose signature has already been checked. Returns null when any rule in
-/// the release-list contract fails, so a bad list is ignored whole. Downloads must sit under the
-/// release's own GitHub folder, or under [testDownloadBase] in a test build.
 ReleaseList? parseReleaseList(List<int> verifiedBytes, {String? testDownloadBase}) {
   final Object? json;
   try {
@@ -79,8 +73,6 @@ ReleaseList? parseReleaseList(List<int> verifiedBytes, {String? testDownloadBase
   );
 }
 
-/// -1, 0 or 1 as [a] is older, the same as, or newer than [b]. Throws [FormatException] for anything
-/// but `major.minor.patch`.
 int compareVersions(String a, String b) {
   List<int> parts(String v) {
     if (!_version.hasMatch(v)) throw FormatException('Not a version: $v');

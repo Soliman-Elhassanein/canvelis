@@ -8,7 +8,6 @@ import '../theme/zoom_label.dart';
 
 enum CommandKind { canvas, folder, bookmark, command }
 
-/// One thing the command bar can find and run.
 class CommandItem {
   const CommandItem({
     required this.kind,
@@ -25,12 +24,9 @@ class CommandItem {
   final String? detail;
   final VoidCallback run;
 
-  /// 0 is the newest opened; null for never.
   final int? recencyIndex;
 }
 
-/// How well [item] matches [query]: lower is better, null for no match. Prefix beats word prefix
-/// beats substring beats keyword.
 int? matchScore(CommandItem item, String query) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return item.kind == CommandKind.command ? 3 : null;
@@ -42,7 +38,6 @@ int? matchScore(CommandItem item, String query) {
   return null;
 }
 
-/// Matching items grouped by kind (canvases, folders, bookmarks, commands), best first in each.
 List<CommandItem> rankCommands(String query, Iterable<CommandItem> items) {
   final scored = <(CommandItem, int)>[
     for (final item in items)
@@ -60,7 +55,6 @@ List<CommandItem> rankCommands(String query, Iterable<CommandItem> items) {
   return [for (final (item, _) in scored) item];
 }
 
-/// Opens the command bar. [search] adds canvases and folders for a query; [items] are always there.
 Future<void> showCommandBar({
   required BuildContext context,
   required List<CommandItem> items,

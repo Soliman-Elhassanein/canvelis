@@ -1,6 +1,3 @@
-//! The frame policy run through the scheduler with this crate's producer: what a frame lists, and
-//! when a tile's mesh is built again.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -17,10 +14,8 @@ use canvas_render::{FrameInput, PlacedStroke, PlannedTile, Scheduler, TileJob, T
 
 use super::*;
 
-/// Past this scale a tile with wide ink is drawn clipped to the view, in screen pixels.
 const MAGNIFIED: f64 = 1024.0;
 
-/// The mesh producer, counting the tiles it builds.
 #[derive(Default)]
 struct Counting {
     meshes: MeshProducer,
@@ -109,7 +104,6 @@ fn parts(scene: &Scene, camera: &Camera, width: f64, height: f64, hidden: &[(usi
     (document, view, interaction)
 }
 
-/// The tiles of the infinite canvas `scene` at `camera`; strokes in `hidden` are being dragged.
 fn frame(scene: &Scene, meshes: &mut Meshes, hidden: &[(usize, usize)], camera: &Camera, width: f64, height: f64,
     output: &mut Vec<Tile>) {
     let (document, view, interaction) = parts(scene, camera, width, height, hidden);

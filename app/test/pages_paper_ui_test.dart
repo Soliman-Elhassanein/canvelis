@@ -485,7 +485,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
     await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
 
-    // Pages mode always uses limited zoom, so the Infinite zoom toggle stays hidden there.
     expect(find.byKey(const ValueKey('setup-infinite-zoom-switch')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('setup-space-infinite')));
     await _pumpFrames(tester);
@@ -626,7 +625,6 @@ void main() {
     final horizAfter = firstPageRect();
     expect((horizAfter[0] + horizAfter[2]) / 2, closeTo((horizBefore[0] + horizBefore[2]) / 2, 1.0));
 
-    // Repeated wheel zoom and zoom steps stay horizontally centered and stop at limits.
     for (var i = 0; i < 6; i++) {
       await tester.sendEventToBinding(const PointerScrollEvent(
         position: Offset(960, 200),

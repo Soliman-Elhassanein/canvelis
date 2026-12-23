@@ -69,8 +69,6 @@ class _Window with WidgetsBindingObserver {
 
   final WidgetTester tester;
   final RunRecords records;
-  /// Pins the canvas to this size at the window's top-left, so a window manager
-  /// that sizes the window differently cannot change the fixture's geometry.
   final Size? canvasSize;
   final canvas = find.byWidgetPredicate((widget) =>
     widget is CustomPaint && widget.painter is CanvasPainter);
@@ -195,9 +193,6 @@ class _Window with WidgetsBindingObserver {
     return compareRenders(exact, await render(), size.width.ceil(), gridOrigin);
   }
 
-  /// Exact vectors drawn at the origin and again translated by -[origin], the way
-  /// a region is baked, compared over the area both cover. No cache is involved,
-  /// so any difference comes from rasterizing the same triangles at another offset.
   Future<Map<String, Object?>> shiftedVectors(Offset origin) async {
     raster!.requireVectors();
     raster!.useRaster = false;
@@ -741,7 +736,6 @@ void main() {
 
   if (rasterMode) {
     testWidgets('100000 raster reopen', (tester) async {
-      // The 8 differing / 3 missing-ink residue was measured on this canvas size.
       const reopenCanvas = Size(1235, 1343);
       const viewportBake = bool.fromEnvironment('CANVAS_VIEWPORT_BAKE');
       expect(kProfileMode, isTrue, reason: 'Run native timing in profile mode');
@@ -853,7 +847,6 @@ void main() {
         if (window.raster!.regions.isNotEmpty) throw StateError('Closed cache kept its images');
       }
 
-      /// The known zero-pan residue is 8 differing and 3 missing-ink pixels, none on seams.
       Map<String, Object?> noNewDifferences(Map<String, Object?> parity) {
         if ((parity['differing_pixels']! as int) > 8 || (parity['missing_ink_pixels']! as int) > 3 ||
             parity['seam_differing_pixels'] != 0) {
@@ -862,8 +855,6 @@ void main() {
         return parity;
       }
 
-      /// Frame and input rows after [from], with FrameTiming joined, and the
-      /// harness time (when the test looked) kept apart from frame timestamps.
       Future<List<Map<String, Object?>>> timedRows(_Window window, int from, int start) async {
         final observedUs = developer.Timeline.now - start;
         await window.records.drainTimings(pump: (delay) async {
@@ -885,8 +876,6 @@ void main() {
 
       ByteData? liftRender;
 
-      /// One gesture sent right after the first frame, before any harness wait.
-      /// A draw keeps the cached render of its lift frame in [liftRender].
       Future<Map<String, Object?>> firstGesture(_Window window, {required bool draw}) async {
         final raster = window.raster!;
         final at = draw ? editBox!.center : window.clip.center;
@@ -895,7 +884,6 @@ void main() {
         final gesture = await tester.startGesture(window.origin + at,
           kind: draw ? PointerDeviceKind.stylus : PointerDeviceKind.mouse,
           buttons: draw ? kPrimaryButton : kMiddleMouseButton);
-        // A pen stroke spans several frames; a pan sends one move.
         final steps = draw ? 8 : 1;
         for (var step = 0; step < steps; step++) {
           await gesture.moveBy(move / steps.toDouble());

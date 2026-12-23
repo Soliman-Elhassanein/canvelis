@@ -98,7 +98,7 @@ void main() {
 
   testWidgets('AppScaleWrapper hit-tests corners cleanly at 0.75x and 1.50x', (tester) async {
     tester.view.devicePixelRatio = 2.0;
-    tester.view.physicalSize = const Size(1600, 1200); // 800x600 logical
+    tester.view.physicalSize = const Size(1600, 1200);
     addTearDown(tester.view.reset);
 
     var topLeftHits = 0;
@@ -205,7 +205,6 @@ void main() {
     await tester.pump();
     await gesture.moveTo(Offset(box.right - 20, box.center.dy));
     await tester.pump();
-    // Mid-drag updates the readout preview without firing persistence callbacks yet.
     expect(saves, isEmpty);
     expect(find.text('100%'), findsNothing);
 
@@ -219,7 +218,6 @@ void main() {
     expect(saves.last, 1.0);
     expect(find.text('100%'), findsOneWidget);
 
-    // Narrow phone viewport (375px) shows the cap in the readout when 150% is requested.
     tester.view.physicalSize = const Size(375, 740);
     await tester.pumpWidget(
       MaterialApp(

@@ -12,13 +12,9 @@ import 'ink_layer.dart';
 import 'records.dart';
 import 'src/rust/api.dart' show FrameOut, ScreenPoint;
 
-/// The input one frame takes: the queued samples, what gesture each started as, and its timings.
 typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, int cutoffUs, int vsyncUs,
     int intervalUs, int inputUs});
 
-/// The canvas's input and frame path. Pointer events queue up as they arrive; each frame takes the
-/// queue, applies it through [CanvasInput], gets the frame from the engine and records it through
-/// the presenter, noting timings in [RunRecords]. Quiet mode fades the chrome while a stroke draws.
 class CanvasFeed {
   CanvasFeed({
     required this.controller,
@@ -36,10 +32,8 @@ class CanvasFeed {
   final InkLayer ink;
   final FramePresenter presenter;
 
-  /// The engine's frame for a canvas area of that size.
   final FrameOut Function(double width, double height, int intervalUs) frameOf;
 
-  /// A stroke started drawing.
   final VoidCallback onStrokeStart;
 
   final _queue = InputQueue();
@@ -47,15 +41,12 @@ class CanvasFeed {
   final _finishedCutoffs = <int>[];
   bool _firstStroke = true;
 
-  /// The pen or finger drawing the session's first stroke, until it lifts.
   int? firstStrokePointer;
 
-  /// Quiet mode: chrome fades 150 ms into a stroke and returns when the pen lifts.
   final quiet = ValueNotifier<bool>(false);
   Timer? _quietTimer;
   int? _quietPointer;
 
-  /// The last frame as the presenter recorded it, and its size.
   ui.Picture? recording;
 
   ui.Picture? recordingAbove;
@@ -73,14 +64,12 @@ class CanvasFeed {
   final _coreWatch = Stopwatch();
   final _drawWatch = Stopwatch();
 
-  /// Notes a tick of the screen's ticker, for the frame interval when the display has no refresh rate.
   void tick(Duration elapsed) {
     final previous = _previousTick;
     if (previous != null) _tickIntervalUs = (elapsed - previous).inMicroseconds;
     _previousTick = elapsed;
   }
 
-  /// The app went to the background: ticks restart, and while it is away no stroke stays live.
   void pause({required bool away}) {
     _previousTick = null;
     if (!away) return;
@@ -89,7 +78,6 @@ class CanvasFeed {
     firstStrokePointer = null;
   }
 
-  /// Queues [event], which arrived at [arrivalUs], for the next frame. The [hand] pans with it.
   void enqueue(PointerEvent event, InputKind kind, int arrivalUs,
       {required double refreshHz, required bool prediction, required bool hand}) {
     final device = inputDeviceOf(event.kind);
@@ -113,7 +101,6 @@ class CanvasFeed {
     ));
   }
 
-  /// Clears the native ink once the frame that finished its stroke is built.
   void inkTimings(List<ui.FrameTiming> timings) {
     for (final timing in timings) {
       final start = timing.timestampInMicroseconds(ui.FramePhase.buildStart);
@@ -124,8 +111,6 @@ class CanvasFeed {
     }
   }
 
-  /// Ends any live gesture and applies the queued edits now, instead of at the next frame. Drained
-  /// input counts as an edit, so a following flush saves it.
   void drain({bool keepPenContact = false}) {
     final samples = _queue.takeCutoff();
     for (final sample in samples) {
@@ -139,7 +124,6 @@ class CanvasFeed {
     if (samples.isNotEmpty) controller.edited();
   }
 
-  /// Drops queued input and the stroke in progress, as if every pointer had lifted.
   void cancel() {
     _queue.takeCutoff();
     input.cancel();
@@ -168,8 +152,6 @@ class CanvasFeed {
     }
   }
 
-  /// Takes the input queued until now and applies it. On a new [size] the presenter first gets a
-  /// frame of that size. [refreshRate] is the display's, 0 when unknown.
   FrameInput takeInput(Size size, {required double refreshRate, required double pixelRatio}) {
     final cutoffUs = records.nowUs();
     final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
@@ -208,8 +190,6 @@ class CanvasFeed {
     }
   }
 
-  /// After this frame, notes whether the canvas at [key] starts on a whole device pixel of a window
-  /// with [windowRatio], so frames can paint pixel-aligned.
   void alignTo(GlobalKey key, double windowRatio) {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       final box = key.currentContext?.findRenderObject();
@@ -219,7 +199,6 @@ class CanvasFeed {
     });
   }
 
-  /// Runs [run], counted as engine time in the frame's record.
   T core<T>(T Function() run) {
     _coreWatch.start();
     try {
@@ -229,8 +208,6 @@ class CanvasFeed {
     }
   }
 
-  /// Puts [frame] on screen: the presenter takes it, with [assets] for paper and cover images and
-  /// [deskColor] around the pages, and records it into [recording].
   void present(FrameOut frame, Size size, {required Map<int, ui.Image> assets, required Color deskColor}) {
     _drawWatch.start();
     if (size != _recordingSize || pixelRatio != _recordingRatio ||
@@ -275,7 +252,6 @@ class CanvasFeed {
     visibleFrame = null;
   }
 
-  /// Notes [frame] and the [taken] input in the records, marking the session's first stroke.
   void record(FrameOut frame, FrameInput taken, {required double refreshHz, required bool prediction}) {
     final FrameInput(:samples, :gestures) = taken;
     for (final sample in samples) {

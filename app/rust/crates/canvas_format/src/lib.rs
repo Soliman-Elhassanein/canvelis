@@ -14,16 +14,12 @@ use canvas_model::paper::{
 use canvas_model::scene::{Scene, TileData, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
-/// One saved tile: its exact origin and its committed strokes, in overlap order.
-/// The origin offset is always zero.
 #[derive(Clone, Debug)]
 pub struct DocumentTile {
     pub origin: CanvasPos,
     pub strokes: Vec<DocumentStroke>,
 }
 
-/// One saved stroke; its offset is relative to the tile origin. Pieces an erase left of one
-/// drawn stroke share its `group`.
 #[derive(Clone, Debug)]
 pub struct DocumentStroke {
     pub style: StrokeStyle,
@@ -34,11 +30,6 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-/// Version 2 adds each stroke's brush, color and group; version 3 appends saved bookmarks;
-/// version 4 adds space mode, immutable page dimensions, per-page papers and tiles, covers,
-/// infinite-zoom state, page-anchored bookmarks, and embedded PNG/JPEG image assets;
-/// version 5 stores each stroke's drawn zoom.
-/// Version 1 strokes open as the default pen, each in its own group.
 pub const FORMAT_VERSION: u16 = 6;
 pub use canvas_model::document::{MAX_BOOKMARKS, MAX_BOOKMARK_NAME_BYTES};
 
@@ -189,7 +180,6 @@ pub fn classify(bytes: &[u8]) -> DocumentClass {
     }
 }
 
-/// Returns a copy of readable bytes with the 16-byte canvas identity replaced.
 pub fn replace_canvas_id(bytes: &[u8], new_id: &[u8]) -> Option<Vec<u8>> {
     if new_id.len() != ID_BYTES || classify(bytes) != DocumentClass::Readable {
         return None;
@@ -574,7 +564,6 @@ impl Reader<'_> {
     }
 }
 
-/// Encodes a document snapshot with the camera and canvas id.
 pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8]) -> Result<Vec<u8>, String> {
     let DocumentSnapshot { scene, pages, bookmarks, assets, .. } = document;
     let tiles = scene.tiles();
@@ -686,7 +675,6 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     Ok(writer.bytes)
 }
 
-/// The document a parse describes, as a new snapshot.
 pub fn snapshot_of(tiles: Vec<DocumentTile>, bookmarks: Vec<DocumentBookmark>, meta: DocumentMeta) -> DocumentSnapshot {
     DocumentSnapshot {
         revision: DocumentRevision::next(),
@@ -719,8 +707,6 @@ fn scene_of(tiles: Vec<DocumentTile>, embeds: Vec<Embed>) -> Scene {
     }), embeds)
 }
 
-/// Decodes format version 1, 2, 3, or 4 bytes into the canvas id, camera, tiles, bookmarks, and metadata.
-/// Rejects unknown versions and anything malformed without changing any state.
 pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
     let mut reader = Reader { bytes };
     if reader.take(4)? != MAGIC {
@@ -783,7 +769,6 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             return Err("paged canvas contains invalid top-level tiles".to_string());
         }
         let infinite_zoom = reader.bool()?;
-        // Asset existence is checked after decoding the asset table later in this payload.
         let default_pattern = paper_pattern_from_tag(reader.u8()?)?;
         let default_color = reader.u32()?;
         let default_base = paper_pattern_from_tag(reader.u8()?)?;
@@ -1078,7 +1063,6 @@ mod tests {
         assert_eq!(parse(&pdf_bytes).unwrap().meta.cover, CoverKind::PdfPage { page_index: 4 });
     }
 
-    /// The same document written in format 1, which had no brush or color per stroke.
     fn version_one(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
         let mut writer = Writer { bytes: Vec::new() };
         writer.bytes.extend_from_slice(&MAGIC);
@@ -1105,7 +1089,6 @@ mod tests {
         writer.bytes
     }
 
-    /// The same document written in format 2, which had no bookmark list.
     fn version_two(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
         let mut writer = Writer { bytes: Vec::new() };
         writer.bytes.extend_from_slice(&MAGIC);
@@ -1118,7 +1101,6 @@ mod tests {
         writer.bytes
     }
 
-    /// Version 3 document (with bookmarks, before v4 pages/paper metadata).
     fn version_three(
         tiles: &[DocumentTile],
         camera: &Camera,
@@ -1566,7 +1548,6 @@ mod tests {
         assert_eq!(parsed.tiles[0].strokes[0].drawn_zoom, 1.0);
         assert_eq!(parsed.tiles[0].strokes[1].drawn_zoom, 2.0);
 
-        // Real v4 bytes without stroke drawn_zoom still decode cleanly.
         let mut v4_writer = Writer { bytes: Vec::new() };
         v4_writer.bytes.extend_from_slice(&MAGIC);
         v4_writer.u16(4);

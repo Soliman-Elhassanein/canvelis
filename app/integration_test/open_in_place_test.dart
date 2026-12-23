@@ -223,7 +223,6 @@ void main() {
     final targetPath = '${outsideDir.path}/thousand.cnvl';
     await createSampleCanvas(targetPath, strokes: 1000);
 
-    // Warm-up open.
     final warm = await core.canvasFileOpen(path: targetPath);
     await core.openDocument(bytes: warm.bytes);
 
@@ -247,7 +246,6 @@ void main() {
 
     final store = LocalStore(directory: dataDir.path);
     final id = LocalStore.newCanvasId();
-    // Warm-up saves.
     await store.write(await core.saveDocument(canvasId: id));
     final warmSave = await core.canvasFileSave(
       handle: handle,

@@ -4,24 +4,19 @@ import 'install_kind.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
 
-/// Where this copy of Canvelis lives, so an update can be swapped in beside it.
 class InstallPaths {
   const InstallPaths({required this.executable, this.appImage});
 
-  /// `Platform.resolvedExecutable`.
   final String executable;
 
-  /// The `APPIMAGE` variable, for an AppImage.
   final String? appImage;
 
-  /// The folder that holds the executable: the tarball folder, or the Windows install folder.
   String get appFolder => File(executable).parent.path;
 
   static InstallPaths current() =>
       InstallPaths(executable: Platform.resolvedExecutable, appImage: Platform.environment['APPIMAGE']);
 }
 
-/// What `main()` does after [UpdateInstaller.onStart].
 enum StartAction { carryOn, exitNow }
 
 typedef StartDetached = Future<void> Function(String executable, List<String> arguments);
@@ -29,8 +24,6 @@ typedef StartDetached = Future<void> Function(String executable, List<String> ar
 Future<void> _spawnDetached(String executable, List<String> arguments) =>
     Process.start(executable, arguments, mode: ProcessStartMode.detached);
 
-/// Installs a ready update when the app closes, proves it on the next start, and rolls it back when it
-/// fails to reach its first screen twice.
 class UpdateInstaller {
   UpdateInstaller({
     required this.kind,
@@ -49,13 +42,10 @@ class UpdateInstaller {
   final StartDetached _startDetached;
   final bool Function() _otherCopiesRunning;
 
-  /// Failed starts (no first frame, no clean exit) after which the previous version comes back.
   static const failedStartsBeforeRollback = 2;
 
   String get _previousFolder => '${stateStore.folder}/previous';
 
-  /// Run first thing in `main()`. Counts this start of an unproven update, rolls back after two failed
-  /// starts, and applies an update that was ready when the app last stopped without closing cleanly.
   Future<StartAction> onStart() async {
     if (!kind.selfUpdating) return StartAction.carryOn;
     var state = stateStore.loadSync();
@@ -69,7 +59,6 @@ class UpdateInstaller {
       return StartAction.carryOn;
     }
     if (pending != null) {
-      // Running something else than the pending version: the swap never happened or was undone.
       state = state.copyWith(clearPending: true, launchAttempts: 0);
       stateStore.saveSync(state);
     }
@@ -80,7 +69,6 @@ class UpdateInstaller {
     return StartAction.carryOn;
   }
 
-  /// The first Desk or canvas frame: the running update works. Drops the kept copy.
   void markHealthy() {
     final state = stateStore.loadSync();
     final pending = state.pending;
@@ -89,7 +77,6 @@ class UpdateInstaller {
     stateStore.saveSync(state.copyWith(clearPending: true, launchAttempts: 0, justUpdatedTo: pending.version));
   }
 
-  /// The user closed the app. A clean exit is never a failed start, and a ready update installs now.
   Future<void> onCleanExit() async {
     var state = stateStore.loadSync();
     if (state.launchAttempts != 0) {
@@ -168,7 +155,6 @@ class UpdateInstaller {
           _delete('$folder.failed');
         }
       case InstallKind.windowsUser:
-        // The running copy holds its own files open, so a helper copies the old files back once it exits.
         final script = 'Start-Sleep -Seconds 2; '
             "robocopy '${pending.previousPath}' '${paths.appFolder}' /MIR /NFL /NDL /NJH /NJS; "
             "Start-Process '${paths.executable}'";
@@ -209,7 +195,6 @@ class UpdateInstaller {
     }
   }
 
-  /// Another Canvelis process started from the same AppImage or folder.
   static bool _linuxOtherCopiesRunning(InstallPaths paths) {
     if (!Platform.isLinux) return false;
     for (final entry in Directory('/proc').listSync(followLinks: false)) {

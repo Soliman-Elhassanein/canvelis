@@ -11,7 +11,6 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 
-/// The visible ink, overlap order and view of a frame, for exact comparisons.
 List<Object?> snapshot() {
   core.invalidateTiles();
   final frame = core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
@@ -44,7 +43,6 @@ class Session {
     core.pointerUp(id: BigInt.from(id), tUs: BigInt.from(points.length));
   }
 
-  /// Begins a stroke and leaves it unfinished, as a pen still on the glass.
   void start(List<double> point) {
     core.setTool(tool: core.Tool.draw);
     final id = ++pointer;
@@ -55,8 +53,6 @@ class Session {
         pressure: 0.5, tUs: BigInt.from(index));
     }
   }
-  /// Begins an erase over the stroke and leaves the gesture held, as a pen still
-  /// sweeping the eraser across the glass.
   void startErase(List<List<double>> points) {
     core.setTool(tool: core.Tool.erasePart);
     final id = ++pointer;
@@ -69,7 +65,6 @@ class Session {
   }
 }
 
-/// A store whose writes wait for the test, to edit while a save is running.
 class ControlledStore extends LocalStore {
   ControlledStore(String directory) : super(directory: directory);
 
@@ -119,7 +114,6 @@ void main() {
   test('a saved canvas reopens with the same ink, order and view after mixed edits', () async {
     final store = LocalStore(directory: root.path);
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
-    // Thirty mixed actions: crossing strokes, erases, undo and redo at several depths.
     for (var index = 0; index < 24; index++) {
       final y = 200.0 + (index % 4) * 100;
       pen.stroke([[200.0 + index * 20, y], [400.0 + index * 20, y + 80], [600.0 + index * 20, y]],
@@ -202,17 +196,14 @@ void main() {
     final newerState = snapshot();
     expect(newerState, isNot(equals(olderState)));
 
-    // Interrupted mid-write: a partial temporary exists, the canvas file keeps the older state.
     await File('${store.path}.tmp').writeAsBytes(newer.sublist(0, newer.length - 20));
     await core.openDocument(bytes: (await store.read())!);
     expect(snapshot(), olderState);
 
-    // Interrupted after a complete temporary write but before the rename.
     await File('${store.path}.tmp').writeAsBytes(newer, flush: true);
     await core.openDocument(bytes: (await store.read())!);
     expect(snapshot(), olderState);
 
-    // After the atomic rename, the newer complete state is there.
     await File('${store.path}.tmp').rename(store.path!);
     await core.openDocument(bytes: (await store.read())!);
     expect(snapshot(), newerState);
@@ -266,7 +257,6 @@ void main() {
     while (store.writes.isEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
-    // The first save is now waiting inside its write: an edit lands while it runs.
     pen.stroke([[300.0, 500.0], [400.0, 500.0]]);
     autosave.edited();
     firstWriteGate.complete();
@@ -318,7 +308,6 @@ void main() {
     expect(snapshot(), settled, reason: 'the file saved mid-erase reopens with the committed ink');
   });
 
-  /// Pumps the app the way the app itself does, with the Linux platform the app runs on.
   Future<void> pumpApp(WidgetTester tester, Autosave? autosave) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     await tester.pumpWidget(SpikeApp(autosave: autosave));
@@ -430,7 +419,6 @@ void main() {
     final autosave = Autosave(store, onFailure: (error) => failure = error);
     try {
       await pumpApp(tester, autosave);
-      // Pointer events sit in the queue with no frame to consume them.
       final gesture = await tester.startGesture(const Offset(300, 400),
         kind: PointerDeviceKind.stylus);
       await gesture.moveTo(const Offset(340, 400));

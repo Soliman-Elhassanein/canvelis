@@ -1,24 +1,15 @@
-//! Update checks: is a release list really signed by the developers, and is a download the file the
-//! list describes? Everything else about updates lives in Dart.
-
 use std::fs::File;
 use std::io::Read;
 
 use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
 
-/// The developers' release-signing public key (minisign). Only its private half can sign a release
-/// list the app will trust.
 pub const RELEASE_PUBLIC_KEY: &str = "RWQHzkZ/r8T8RXTsNv7AGRnRSIzK9pmax3c67nlzoQ7SEijVnm5pFydj";
 
-/// True when `signature` (the full text of a `.minisig` file) is a valid signature of exactly `data`
-/// by the release key.
 pub fn verify_signature(data: &[u8], signature: &str) -> bool {
     verify_signature_with_key(RELEASE_PUBLIC_KEY, data, signature)
 }
 
-/// As [`verify_signature`] with another public key. Callers outside tests reach it only in test
-/// builds of the core (see `api::update_verify_signature_with_key`).
 pub fn verify_signature_with_key(public_key: &str, data: &[u8], signature: &str) -> bool {
     let (Ok(key), Ok(sig)) = (PublicKey::from_base64(public_key), Signature::decode(signature)) else {
         return false;
@@ -26,8 +17,6 @@ pub fn verify_signature_with_key(public_key: &str, data: &[u8], signature: &str)
     key.verify(data, &sig, false).is_ok()
 }
 
-/// True when the file at `path` is exactly `size` bytes long and its SHA-256 is `sha256` (64 hex
-/// digits). Reads the file in pieces, never all at once.
 pub fn verify_file(path: &str, size: u64, sha256: &str) -> bool {
     let Ok(mut file) = File::open(path) else { return false };
     if file.metadata().map(|m| m.len()).ok() != Some(size) {

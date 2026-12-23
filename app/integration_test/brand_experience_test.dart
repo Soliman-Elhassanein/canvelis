@@ -1,5 +1,3 @@
-// Walks the redesigned app at four sizes in light and dark and fails on any Flutter error or
-// overflow. With --dart-define=SHOT_DIR=<folder> it also saves a screenshot of each step.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;

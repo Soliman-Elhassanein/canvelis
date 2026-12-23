@@ -4,7 +4,6 @@ import '../theme/brand.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
 
-/// Shown on first run until the user picks a folder for their canvases.
 class FirstRunScreen extends StatefulWidget {
   const FirstRunScreen({
     super.key,
@@ -97,7 +96,6 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
   }
 }
 
-/// Shown when the saved canvas folder is missing or unreadable.
 class FolderUnavailableScreen extends StatefulWidget {
   const FolderUnavailableScreen({
     super.key,

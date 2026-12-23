@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 
-/// Prepared PNG or JPEG bytes ready for registration into a canvas document.
 class ImportedImageAsset {
   const ImportedImageAsset({
     required this.bytes,
@@ -39,7 +38,6 @@ bool _isPng(Uint8List bytes) =>
 bool _isJpeg(Uint8List bytes) =>
     bytes.length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
 
-/// Decodes raw PNG or JPEG bytes into a `ui.Image`. Caller owns disposal.
 Future<ui.Image?> decodeUiImage(Uint8List bytes, {int? targetWidth}) async {
   ui.Codec? codec;
   try {
@@ -88,7 +86,6 @@ Future<Uint8List?> _encodeScaledPng(
   }
 }
 
-/// Picks a local PNG or JPEG image and downscales it proportionally within [maxDimensionPx].
 Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
   required int maxDimensionPx,
   Future<String?> Function()? pickImagePath,

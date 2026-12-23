@@ -5,13 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../settings.dart';
 
-/// Minimum logical short-side extent preserved when scaling up chrome on narrow viewports.
 const double minScaledLogicalShortSide = 300.0;
 
-/// Returns the effective UI scale factor for a window of [width] by [height].
-///
-/// Scales at or below `1.0` are always respected; upward scaling is capped so
-/// the scaled logical short side never shrinks below [minScaledLogicalShortSide].
 double effectiveUiScale(double requested, double width, double height) {
   final normalized = normalizeUiScale(requested);
   if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
@@ -23,7 +18,6 @@ double effectiveUiScale(double requested, double width, double height) {
   return normalized.clamp(minUiScale, maxForViewport).toDouble();
 }
 
-/// Exposes the active [scale], [requestedScale], and [maxScale] for this viewport.
 class AppScale extends InheritedWidget {
   const AppScale({
     super.key,
@@ -42,7 +36,6 @@ class AppScale extends InheritedWidget {
 
   static double of(BuildContext context) => maybeOf(context)?.scale ?? defaultUiScale;
 
-  /// Returns the highest UI scale factor the current viewport permits without overflow.
   static double maxFor(BuildContext context) {
     final inherited = maybeOf(context);
     if (inherited != null) return inherited.maxScale;
@@ -58,10 +51,6 @@ class AppScale extends InheritedWidget {
       maxScale != oldWidget.maxScale;
 }
 
-/// Scales [child] around the top-left origin so all app chrome shrinks or grows cleanly.
-///
-/// Places `OverflowBox` outside `Transform.scale` so pointer hit-testing works across
-/// the entire window bounds even when scaling below `1.0` expands logical dimensions.
 class AppScaleWrapper extends StatelessWidget {
   const AppScaleWrapper({
     super.key,

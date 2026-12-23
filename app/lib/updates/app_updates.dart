@@ -11,7 +11,6 @@ import 'update_service.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
 
-/// The app's one entry point to updates: start-up checks, the daily check, install on close.
 class AppUpdates {
   AppUpdates(this.service, this.installer, {this.androidInstaller});
 
@@ -20,7 +19,6 @@ class AppUpdates {
   final UpdateService service;
   final UpdateInstaller installer;
 
-  /// The "Install updates automatically" setting; off means check and ask first.
   bool autoUpdate = true;
   Timer? _firstCheck;
   Timer? _hourly;
@@ -28,8 +26,6 @@ class AppUpdates {
   ValueListenable<UpdateStatus> get status => service.status;
   UpdateStateStore get stateStore => service.stateStore;
 
-  /// Call first in `main()`. Returns null when this build has nowhere to keep update state, and
-  /// `exitNow` when an update or a rollback just took over and this process must end.
   static Future<(AppUpdates?, StartAction)> start() async {
     final androidPaths = Platform.isAndroid
         ? await androidUpdates.invokeMapMethod<String, String>('directories')
@@ -76,7 +72,6 @@ class AppUpdates {
     }
   }
 
-  /// The first Desk or canvas frame: the running version works, and automatic checks may begin.
   void onFirstFrame() {
     installer.markHealthy();
     if (kind == InstallKind.development || kind == InstallKind.store) return;
@@ -90,7 +85,6 @@ class AppUpdates {
     if (autoUpdate && service.shouldInstallAutomatically(result)) await service.download();
   }
 
-  /// The user is closing the app: a ready update installs now.
   Future<void> onExit() async {
     _firstCheck?.cancel();
     _hourly?.cancel();

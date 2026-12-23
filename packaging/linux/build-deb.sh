@@ -1,5 +1,4 @@
 #!/bin/sh
-# Packages the Linux release bundle as a .deb: sh packaging/linux/build-deb.sh <version> <bundle-dir> <out-dir>
 set -eu
 
 version="$1"; bundle="$2"; out="$3"

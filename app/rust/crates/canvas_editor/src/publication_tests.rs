@@ -1,5 +1,3 @@
-//! The published snapshot changes once per committed document change and at no other time.
-
 use std::sync::Arc;
 
 use canvas_model::asset::{sha256, ImageMime};
@@ -34,7 +32,6 @@ fn image() -> IntakeItem {
     }
 }
 
-/// Asserts the snapshot is still `before`, shared, and nothing was published.
 fn unchanged(s: &Session, before: &Arc<canvas_model::document::DocumentSnapshot>, publishes: u64) {
     assert!(Arc::ptr_eq(&s.snapshot(), before));
     assert_eq!(s.publishes, publishes);

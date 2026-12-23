@@ -153,8 +153,6 @@ Future<Uint8List> _addedImage(Uint8List source) async {
   }
 }
 
-/// Pixels as the canvas shows them: drawn through a picture, so a source profile is applied.
-/// `toByteData` on the decoded image alone can return the source's unconverted values.
 Future<(int, int, Uint8List)> _decoded(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
   ui.Image? image;
@@ -655,8 +653,6 @@ void _benchmarks(IntegrationTestWidgetsFlutterBinding binding) {
   }
 }
 
-/// Time until an added photo is visible, and decoder peak memory, for the files in
-/// EMBED_PHOTO_BENCH_DIR: photo12mp.jpg, big100mp.png and huge50mb.jpg.
 void _photoBench(String dir) {
   testWidgets('Photo add time to visible and decoder peak memory', (_) async {
     for (final name in ['photo12mp.jpg', 'big100mp.png', 'huge50mb.jpg']) {
@@ -690,8 +686,6 @@ void _photoBench(String dir) {
 const _floatSettings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left,
     seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
-/// Opens a canvas screen with the Select tool on a new canvas of [kind] at [size] and [zoom], with
-/// one image pinned at [rect] on screen (placed by floating it, moving it there and pinning it).
 Future<int> _floatingCanvas(WidgetTester tester, core.SpaceKind kind, Size size, double zoom, Rect rect,
     {int pages = 1}) async {
   tester.view.devicePixelRatio = 1;
@@ -740,7 +734,6 @@ Rect? _pinnedOnScreen(Size size) {
 double _change(Rect a, Rect b) => [a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height]
     .map((d) => d.abs()).reduce(math.max);
 
-/// The float and pin switch set, and the steadiness run.
 void _floating(IntegrationTestWidgetsFlutterBinding binding) {
   testWidgets('Float and pin switch within 100 ms without moving the picture, and Undo returns it', (tester) async {
     final policy = binding.framePolicy;
@@ -751,8 +744,6 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
     binding.addTimingsCallback(timings.addAll);
     addTearDown(() => binding.removeTimingsCallback(timings.addAll));
 
-    /// Taps [button], then waits for the first frame built after the tap; its raster end less the
-    /// tap time is the switch time.
     Future<int> timedTap(Finder button) async {
       final before = timings.length;
       final tapped = developer.Timeline.now;
@@ -774,7 +765,6 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
     var slowest = 0, floats = 0, pins = 0;
     var largest = 0.0, largestUndo = 0.0;
     for (final (i, (size, kind, zoom)) in combos.indexed) {
-      // Off center, between the dock and the zoom gauge, so the fit leaves it as chosen.
       final rect = Rect.fromCenter(center: Offset(size.width / 2 + (size.width < 600 ? -20 : 20), size.height / 2),
           width: 160, height: 120);
       final id = await _floatingCanvas(tester, kind, size, zoom, rect);
@@ -1071,7 +1061,6 @@ void _finalRegressionCases() {
   });
 }
 
-/// Saves the open canvas by running [_save].
 class _SaveTo implements CanvasStore {
   _SaveTo(this._save);
 

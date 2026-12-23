@@ -101,7 +101,6 @@ void main() {
         expect(find.byKey(const ValueKey('exit-confirm-dialog')), findsNothing);
         expect(find.text('Notes'), findsOneWidget);
 
-        // Escape dismisses and cancels exit too.
         final escapeExit = tester.binding.handleRequestAppExit();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -110,7 +109,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(await escapeExit, ui.AppExitResponse.cancel);
 
-        // Duplicate request while dialog is open stays at one dialog and returns cancel.
         final confirmExit = tester.binding.handleRequestAppExit();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
@@ -135,7 +133,6 @@ void main() {
       await tester.tap(find.text('Notes').first);
       await _pumpUntilFound(tester, find.byType(CanvasScreen));
 
-      // Queue a stroke before exit confirmation.
       final gesture = await tester.startGesture(const Offset(300, 320), kind: PointerDeviceKind.mouse);
       await tester.pump(const Duration(milliseconds: 16));
       await gesture.moveTo(const Offset(420, 380));

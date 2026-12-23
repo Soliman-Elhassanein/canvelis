@@ -41,7 +41,6 @@ ExportStroke _run(int color, int start, int count, {bool highlighter = false, in
       bounds: Float32List(4),
     );
 
-/// Two triangles of a square, the second wound the other way.
 Mesh _square(double x, double y, double size) => Mesh(
   vertices: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
   indices: Uint32List.fromList([0, 1, 2, 0, 3, 2]),
@@ -80,7 +79,6 @@ ExportGeometry _geometry(List<ExportPage> pages) => ExportGeometry(
   images: const [],
 );
 
-/// A written PDF read back: its objects by number, with stream data inflated.
 class _Pdf {
   _Pdf(this.bytes) {
     text = latin1.decode(bytes);
@@ -135,7 +133,6 @@ class _Pdf {
   }
 }
 
-/// Every triangle drawn as `m l l h`, as its three corners.
 List<List<double>> _triangles(String content) => [
   for (final m in RegExp(r'(\S+) (\S+) m\n(\S+) (\S+) l\n(\S+) (\S+) l\nh\n').allMatches(content))
     [for (var i = 1; i <= 6; i++) double.parse(m.group(i)!)],

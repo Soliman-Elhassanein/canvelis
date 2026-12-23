@@ -6,11 +6,8 @@ import '../src/rust/api.dart' show ZoomGaugeOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
-/// Actions in the gauge's menu.
 enum GaugeAction { zoomIn, zoomOut, home, fitAll, viewBack, fitPage, fitWidth, bookmarks }
 
-/// A slim ruler on the canvas edge. On an Infinite canvas it shows how deep you are, with a flag for
-/// each bookmark; on a Pages canvas it shows page numbers. The minimap opens from its top handle.
 class DepthGauge extends StatelessWidget {
   const DepthGauge({
     super.key,
@@ -38,7 +35,6 @@ class DepthGauge extends StatelessWidget {
   final ZoomGaugeOut gauge;
   final List<String> bookmarkNames;
 
-  /// Pages on a Pages canvas; null on an Infinite canvas.
   final int? pageCount;
   final int activePage;
   final bool canViewBack;
@@ -52,14 +48,12 @@ class DepthGauge extends StatelessWidget {
   final ValueChanged<GaugeAction> onAction;
   final void Function(double log10, {required bool recordHistory})? onZoomToLog10;
 
-  /// Labels and the marker sit on the canvas side: left of a right-edge gauge, right of a left one.
   final bool labelsOnLeft;
 
   static const width = 48.0;
   static const _button = 48.0;
   static const _maxPageLabels = 12;
 
-  /// The pages whose numbers show: all up to 12, else 12 evenly spaced that include [active].
   static List<int> visiblePages(int count, int active) {
     if (count <= _maxPageLabels) return [for (var i = 0; i < count; i++) i];
     final picks = <int>{for (var k = 0; k < _maxPageLabels - 1; k++) (k * (count - 1) / (_maxPageLabels - 2)).round()};
@@ -73,8 +67,6 @@ class DepthGauge extends StatelessWidget {
     return sorted;
   }
 
-  /// The log10 range the scale spans. With Infinite zoom off it's the canvas's real limits;
-  /// with it on, it grows to cover the current depth and every bookmark, plus one decade.
   static (double, double) range(ZoomGaugeOut g) {
     final lo = g.minLog10;
     final hi = g.maxLog10;
@@ -83,7 +75,6 @@ class DepthGauge extends StatelessWidget {
     return (math.min(-1.0, values.reduce(math.min)), math.max(math.log(16) / math.ln10, values.reduce(math.max)) + 1);
   }
 
-  /// Labeled ticks evenly distributed inside `[lo, hi]`, up to [maxTicks] (clamped to 2..7).
   static List<double> displayTicks(double lo, double hi, {int maxTicks = 7}) {
     final limit = maxTicks.clamp(2, 7);
     final base = ticks(lo, hi, maxTicks: limit);
@@ -109,7 +100,6 @@ class DepthGauge extends StatelessWidget {
     return [lo, ...keep, hi];
   }
 
-  /// Labeled ticks evenly distributed inside `[lo, hi]`, up to [maxTicks] (clamped to 2..7).
   static List<double> ticks(double lo, double hi, {int maxTicks = 7}) {
     final limit = maxTicks.clamp(2, 7);
     if (!lo.isFinite || !hi.isFinite) return const [0.0];

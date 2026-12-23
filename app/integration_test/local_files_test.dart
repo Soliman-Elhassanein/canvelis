@@ -18,7 +18,6 @@ double percentile(List<int> values, double fraction) {
   return sorted[((sorted.length - 1) * fraction).round()].toDouble();
 }
 
-/// Our synchronous work per frame, the part a background save could slow down.
 List<int> frameWork(RunRecords records) => records.lines
   .where((line) => line['kind'] == 'frame')
   .map<int>((frame) =>
@@ -26,8 +25,6 @@ List<int> frameWork(RunRecords records) => records.lines
   .where((total) => total > 0)
   .toList();
 
-/// The stated latency metric: our processing from the frame cutoff to the frame's
-/// handoff, from the FrameTimings the run records matched.
 Map<String, List<int>> cutoffToHandoff(RunRecords records) {
   final timings = <Object?, int>{};
   for (final line in records.lines) {
@@ -140,7 +137,6 @@ void main() {
     core.loadScene(seed: BigInt.from(42), strokes: 100_000);
     await pumpScreen(tester, saving);
     var writes = 0;
-    // Autosave fires at most once a second; the replay runs with saves at that cadence.
     final background = () async {
       for (var index = 0; index < 6; index++) {
         await store.write(await core.saveDocument(canvasId: id));

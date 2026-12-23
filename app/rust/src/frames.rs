@@ -1,7 +1,3 @@
-//! The frame path: the scheduler with the mesh producer, the live stroke, and the `FrameOut` each
-//! frame sends to Dart. A bridge call reads the session into a `FrameRead` under the session lock,
-//! releases it, and only then takes the frame path's lock, so the two are never held together.
-
 use std::sync::Arc;
 
 use canvas_editor::{SceneEvent, Session};
@@ -19,8 +15,6 @@ use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpec
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
-/// What one frame path call reads from the session, taken under the session lock. It holds no
-/// lock and no reference into the session.
 pub(crate) struct FrameRead {
     events: Vec<SceneEvent>,
     presentation_history_epoch: u64,
@@ -42,7 +36,6 @@ impl FrameRead {
         }
     }
 
-    /// Fits the view to the frame's size and tracks the page in view first, as every frame does.
     pub(crate) fn for_frame(session: &mut Session, width: f64, height: f64) -> Self {
         session.set_viewport(width, height);
         session.track_active_page();
@@ -54,7 +47,6 @@ impl FrameRead {
     }
 }
 
-/// Frames read the published snapshot, so every change to the document must publish it.
 #[cfg(test)]
 fn assert_published(session: &Session) {
     use canvas_model::document::Space;
@@ -75,7 +67,6 @@ fn assert_published(session: &Session) {
         "the document changed without `Session::publish`");
 }
 
-/// Selected embed ids of one scene, and the live drag's pivot, scale and move.
 type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 
 fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, marks: EmbedMarks) -> Vec<EmbedFrame> {
@@ -108,7 +99,6 @@ pub(crate) fn on_screen(bounds: [f32; 4], offset: [f64; 2], scale: f64, width: f
         && bounds[1] as f64 * scale + offset[1] <= height
 }
 
-/// The live stroke's predicted tip and last point on screen.
 fn tip_and_last(live: &LiveStroke, cam: &Camera, width: f64, height: f64, frame_interval_us: u64)
     -> Option<(ScreenPoint, ScreenPoint)> {
     let stroke = &live.stroke;
@@ -123,7 +113,6 @@ fn tip_and_last(live: &LiveStroke, cam: &Camera, width: f64, height: f64, frame_
     Some((screen(tip), screen(last)))
 }
 
-/// The run painting all of the live stroke's mesh.
 fn live_style(mesh: &Mesh, live: &LiveStroke) -> Option<StyleRun> {
     let mut runs = Vec::with_capacity(1);
     add_run(&mut runs, mesh, live.stroke.style, false, Mesh::default().mark());
@@ -161,7 +150,6 @@ impl Frames {
         }
     }
 
-    /// Drops or repaints the caches the session's scene events name.
     fn catch_up(&mut self, events: &[SceneEvent]) {
         for event in events {
             match *event {
@@ -407,7 +395,6 @@ impl Frames {
     }
 }
 
-/// A session with a frame path of its own, for checks that must leave the shared canvas alone.
 #[derive(Default)]
 pub(crate) struct Canvas {
     pub(crate) session: Session,

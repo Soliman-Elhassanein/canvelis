@@ -32,7 +32,6 @@ for ch in "Canvelıs":
         bounds = BoundsPen(glyphs)
         glyphs[name].draw(bounds)
         dot_x = x + (bounds.bounds[0] + bounds.bounds[2]) / 2
-    # flip y so the SVG's y axis points down, baseline at y = 0
     glyphs[name].draw(TransformPen(pen, (1, 0, 0, -1, x, 0)))
     x += hmtx[name][0] + TRACKING_EM * upm
 

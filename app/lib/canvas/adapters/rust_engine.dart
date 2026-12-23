@@ -5,10 +5,6 @@ import '../../src/rust/export.dart' show ExportSnapshotHandle;
 import '../app/ports.dart';
 import '../app/values.dart';
 
-/// The Rust canvas engine behind [CanvasEngine]: each method is one bridge call.
-///
-/// The methods after the port's read what the screen shows (frames, readouts, lists) or edit with
-/// bridge values (paper, cover), so widgets reach the bridge only through this adapter.
 class RustEngine implements CanvasEngine {
   const RustEngine();
 
@@ -137,7 +133,6 @@ class RustEngine implements CanvasEngine {
   @override
   void minimapEndNavigation() => core.minimapEndNavigation();
 
-  /// Replaces the canvas with an empty endless one.
   void loadBlank() => core.loadScene(seed: BigInt.zero, strokes: 0);
 
   @override
@@ -207,8 +202,6 @@ class RustEngine implements CanvasEngine {
   ExportSnapshotHandle exportSnapshot(double viewportW, double viewportH) =>
       core.exportSnapshot(viewportW: viewportW, viewportH: viewportH);
 
-  // Pages, paper, cover and bookmarks. Paper and cover specs are bridge values, so their edits
-  // come here rather than through the port; the caller marks them as edits on the controller.
   core.CanvasSpaceInfo canvasSpaceInfo() => core.canvasSpaceInfo();
   List<core.PageSummaryOut> listPages() => core.listPages();
   String? setPaper(core.PaperSpecOut spec, {required bool allPages}) => core.setPaper(spec: spec, allPages: allPages);

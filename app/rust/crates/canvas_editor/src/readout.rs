@@ -119,7 +119,6 @@ mod tests {
         assert!(up_labels.contains(&"1/999.9×".to_string()) || up_labels.contains(&"1×10⁻³".to_string()));
         assert!(up_labels.contains(&"1×10³".to_string()));
 
-        // Reverse sweep hits labels in exact reverse order.
         let mut down_labels = Vec::new();
         let start_reverse = cam.clone();
         let mut rev = start_reverse;
@@ -136,7 +135,6 @@ mod tests {
             rev.zoom_at(0.0, 0.0, 1.0 / step, 0.0, 0.0);
         }
 
-        // Levels past f64::MAX (~10^308) produce finite exact powers.
         let huge_in = Camera { view_level: 1000, zoom: 1.0, ..Camera::default() };
         assert!(huge_in.zoom > 0.0);
         assert_eq!(zoom_readout(&huge_in), "3×10⁴⁸¹⁶");

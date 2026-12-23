@@ -14,12 +14,9 @@ use crate::{
 };
 
 const MAGNIFIED: f64 = 1024.0;
-/// Tile meshes are centered on their ink, so a tile whose ink reaches at most this far from its
-/// center on screen keeps every vertex within 2^-24 of it: f32 places it within 1/256 px.
 const F32_SAFE_PX: f64 = 65_536.0;
 
 const REUSE_MARGIN: f64 = 0.5;
-/// A page whose rectangle comes this close to the screen is planned.
 const PAGE_MARGIN_PX: f64 = 48.0;
 
 fn within_budget(kept: usize, needed: usize) -> bool {
@@ -31,14 +28,10 @@ fn holds(kept: &[usize], needed: &[usize]) -> bool {
     needed.iter().all(|want| kept.any(|have| have == want))
 }
 
-/// What the renderer last got for each tile of one scene.
 #[derive(Default)]
 pub struct TileCache {
     tiles: Vec<CachedTile>,
-    /// Tiles whose content is not built while another source draws them; they stay uncached, so
-    /// the first frame after leaving this set sends their content.
     deferred: HashSet<u64>,
-    /// The newest revision when `deferred` was set: a tile changed after it is drawn again.
     deferred_at: TileRevision,
 }
 
@@ -59,7 +52,6 @@ struct CachedTile {
     geometry_revision: TileRevision,
     content_generation: u64,
     visible: Vec<usize>,
-    /// The scale the cached content was built at.
     scale: f64,
     min_stroke_extent: f64,
     all_strokes: bool,
@@ -69,7 +61,6 @@ struct CachedTile {
 }
 
 impl CachedTile {
-    /// The renderer no longer holds this tile's content, so nothing about it is kept.
     fn release(&mut self) {
         self.cached = false;
         self.lifted_retained = false;
@@ -95,7 +86,6 @@ impl TileCache {
         self.tiles.iter_mut().for_each(CachedTile::invalidate);
     }
 
-    /// The scene left the plan and the renderer dropped all it got for it; deferral still holds.
     fn drop_tiles(&mut self) {
         self.tiles = Vec::new();
     }
@@ -105,7 +95,6 @@ impl TileCache {
     }
 }
 
-/// Strokes a frame leaves out because a drag draws them elsewhere: one flag per stroke, by tile.
 struct Hidden(BTreeMap<usize, Vec<bool>>);
 
 static NOTHING_HIDDEN: Hidden = Hidden(BTreeMap::new());
@@ -128,16 +117,12 @@ impl Hidden {
     }
 }
 
-/// The selection drag the scheduler has seen: its id, the dragged strokes plans leave out, and
-/// what floats in their place until a frame takes it.
 struct Lift<C> {
     id: u64,
     hidden: Hidden,
     floating: Option<Floating<C>>,
 }
 
-/// Plans frames for one canvas: keeps, per scene (by page id, 0 for the infinite canvas), what
-/// the renderer last got, and asks its producer only for tiles that need new content.
 pub struct Scheduler<P: TileProducer> {
     caches: HashMap<u64, TileCache>,
     retained_acks: HashMap<u64, u64>,
@@ -169,26 +154,22 @@ impl<P: TileProducer> Scheduler<P> {
         &self.producer
     }
 
-    /// The scenes with a cache, by page id.
     pub fn caches(&self) -> &HashMap<u64, TileCache> {
         &self.caches
     }
 
-    /// The document was replaced: page ids may repeat in the new one.
     pub fn clear(&mut self) {
         self.caches.clear();
         self.retained_acks.clear();
         self.producer.clear();
     }
 
-    /// A page left the document.
     pub fn forget(&mut self, page: u64) {
         self.caches.remove(&page);
         let page_prefix = (page & 0xFFFF_FFFF) << 32;
         self.retained_acks.retain(|&id, _| (id & 0xFFFF_FFFF_0000_0000) != page_prefix);
     }
 
-    /// Every tile of `page` is sent again, as after its paper changed.
     pub fn invalidate_page(&mut self, page: u64) {
         self.caches.entry(page).or_default().invalidate();
         if page == 0 {
@@ -199,7 +180,6 @@ impl<P: TileProducer> Scheduler<P> {
         }
     }
 
-    /// Every tile of every scene is sent again.
     pub fn invalidate(&mut self, input: &FrameInput) {
         self.sync(input);
         for cache in self.caches.values_mut() {
@@ -208,7 +188,6 @@ impl<P: TileProducer> Scheduler<P> {
         self.retained_acks.clear();
     }
 
-    /// Content for these tiles is not built until they leave the set; page tiles by composite id.
     pub fn defer(&mut self, input: &FrameInput, tiles: Vec<u64>) {
         self.sync(input);
         let document = input.document;
@@ -233,8 +212,6 @@ impl<P: TileProducer> Scheduler<P> {
         }
     }
 
-    /// Catches up with the interaction: when a new selection drag has begun, lifts its strokes
-    /// out of the plans and decides what floats in their place. Call before any cache is read.
     pub fn sync(&mut self, input: &FrameInput) {
         let interaction = input.interaction;
         let Some(drag) = &interaction.drag else {
@@ -265,13 +242,10 @@ impl<P: TileProducer> Scheduler<P> {
         self.lift = Some(Lift { id: drag.id, hidden: Hidden::new(&interaction.hidden), floating });
     }
 
-    /// What the drag in progress shows in place of its strokes, once per drag.
     pub fn take_floating(&mut self) -> Option<Floating<P::Content>> {
         self.lift.as_mut().and_then(|lift| lift.floating.take())
     }
 
-    /// The frame: the infinite canvas, or every page near the screen, with new content for each
-    /// tile whose last content is missing or stale.
     pub fn plan(&mut self, input: &FrameInput) -> RenderPlan<P::Content> {
         self.sync(input);
         let document = input.document;
@@ -319,7 +293,6 @@ impl<P: TileProducer> Scheduler<P> {
         RenderPlan { scenes }
     }
 
-    /// The tiles of every scene at the view, page tiles by composite id, with any new content.
     pub fn tiles(&mut self, input: &FrameInput) -> Vec<PlannedTile<P::Content>> {
         self.sync(input);
         let document = input.document;
@@ -360,7 +333,6 @@ struct PlanView<'a> {
     prefix: u64,
 }
 
-/// The scene a selection belongs to and the camera it is seen with.
 fn selection_scene<'a>(input: &FrameInput<'a>) -> Option<(&'a Scene, Camera)> {
     let document: &'a DocumentSnapshot = input.document;
     let camera = &input.view.camera;
@@ -388,8 +360,6 @@ fn screen_center(tile: &TileData, center: [f32; 2], camera: &Camera, width: f64,
     camera.canvas_to_screen(&tile.origin.shifted_from_level(center.map(f64::from), tile.origin.level), width, height)
 }
 
-/// The selected tiles at their transforms, when the selection is exactly every stroke of tiles
-/// whose last sent content holds all of them at this view; otherwise `None`.
 fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCache, camera: &Camera,
     [width, height]: [f64; 2], selection: &[(usize, usize)]) -> Option<Vec<PlannedTile<P::Content>>> {
     let mut picked: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -427,8 +397,6 @@ fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCa
     }).collect()
 }
 
-/// The tiles of `scene` to draw at `camera`, with new content for each one whose cached content
-/// is missing or stale. Strokes flagged in `hidden` are left out. Ids are tile indices under `prefix`.
 fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained_acks: &HashMap<u64, u64>,
     hidden: &Hidden, view: PlanView<'_>) -> Vec<PlannedTile<P::Content>> {
     let PlanView { scene, camera, viewport: [width, height], prefix } = view;

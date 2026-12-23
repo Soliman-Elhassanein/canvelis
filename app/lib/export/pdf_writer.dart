@@ -12,8 +12,6 @@ import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
 
-/// A page background image for a PDF: JPEG bytes passed through as they are, or straight
-/// (not premultiplied) RGBA pixels.
 class PdfImage {
   const PdfImage.jpeg(this.bytes, this.width, this.height, {required this.components}) : rgba = false;
   const PdfImage.rgba(this.bytes, this.width, this.height) : rgba = true, components = 4;
@@ -25,7 +23,6 @@ class PdfImage {
   final int components;
 }
 
-/// The color channels of a baseline or progressive JPEG, or null when they cannot be read.
 int? jpegComponents(Uint8List bytes) {
   if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
   var i = 2;
@@ -44,12 +41,8 @@ int? jpegComponents(Uint8List bytes) {
   return null;
 }
 
-/// Whether a JPEG can go into a PDF untouched: gray or RGB.
 bool jpegFitsPdf(Uint8List bytes) => switch (jpegComponents(bytes)) { 1 || 3 => true, _ => false };
 
-/// Writes [geometry] as a PDF: one PDF page per export page, sized in points. Paper and ink are
-/// vector paths; each stroke run is one path of its triangles filled with the nonzero rule.
-/// [images] holds the background images by asset id.
 Uint8List writePdf(
   ExportGeometry geometry, {
   required HighlighterOverlap overlap,
@@ -145,8 +138,6 @@ class _PdfFile {
   }
 }
 
-/// One PDF page. Each drawn item has its own entry point: [_desk], [_infinitePaper],
-/// [_overflow], [_sheet] and [_stroke].
 class _PageWriter {
   _PageWriter(this.file, this.page, this.unitPerPx, this.overlap, this.images, this.imageRefs);
 
@@ -324,7 +315,6 @@ class _PageWriter {
       ..raw('W n\n${_n(whole.width)} 0 0 ${_n(-whole.height)} ${_n(whole.left)} ${_n(whole.bottom)} cm /$name Do Q\n');
   }
 
-  /// One stroke run as one filled path of its triangles, all turned the same way.
   void _stroke(_Ops ops, ExportStroke run, {required bool darkPaper, bool clip = true}) {
     final mesh = page.mesh;
     final sheet = clip && run.sheet != null ? page.sheets[run.sheet!] : null;
@@ -364,7 +354,6 @@ class _PageWriter {
   }
 }
 
-/// Content stream text with numbers to three decimals.
 class _Ops {
   final _text = StringBuffer();
 
@@ -392,7 +381,6 @@ class _Ops {
 String _rgb(int argb) =>
     [16, 8, 0].map((shift) => _n(((argb >> shift) & 0xFF) / 255)).join(' ');
 
-/// A number with at most three decimals and no trailing zeros.
 String _n(double value) {
   if (!value.isFinite) return '0';
   final thousandths = (value * 1000).round();
@@ -409,9 +397,6 @@ String _n(double value) {
   return '$sign$whole.$digits';
 }
 
-/// Lets the screen's paper painter draw into a PDF content stream. It takes the calls paper
-/// painting makes (rectangles, lines, dots, clips, scale and translate) and cuts each to the
-/// current clip so no far-off coordinates reach the file.
 class _PdfCanvas implements ui.Canvas {
   _PdfCanvas(this._ops, this._state, ui.Rect clip) : _clip = clip;
 
@@ -517,7 +502,6 @@ class _PdfCanvas implements ui.Canvas {
       throw UnsupportedError('Paper painting into a PDF does not support ${invocation.memberName}');
 }
 
-/// The part of the segment a–b inside [box], or null when none of it is.
 (ui.Offset, ui.Offset)? _cutLine(ui.Offset a, ui.Offset b, ui.Rect box) {
   var t0 = 0.0, t1 = 1.0;
   final d = b - a;

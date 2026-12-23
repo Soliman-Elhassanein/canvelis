@@ -1,6 +1,5 @@
 import '../src/rust/api.dart' show SkipReason;
 
-/// The messages when nothing was added for one reason.
 const _single = {
   SkipReason.notImage: 'Canvelis can add PNG and JPEG images.',
   SkipReason.damaged: "That image is damaged and can't be opened.",
@@ -22,8 +21,6 @@ String _phrase(SkipReason reason, int n) => switch (reason) {
   SkipReason.byteLimit => '$n because this canvas has no room for more images',
 };
 
-/// One message for an add of [total] files that added [added] and skipped the counts in
-/// [skipped], with reasons in [SkipReason] order; null when nothing was skipped.
 String? addMessage(int added, int total, Map<SkipReason, int> skipped) {
   final reasons = [
     for (final reason in SkipReason.values)
@@ -45,12 +42,9 @@ String? addMessage(int added, int total, Map<SkipReason, int> skipped) {
   return 'Added $added of $total. Skipped $list.';
 }
 
-/// Read out after an add that needed no message.
 String addedAnnouncement(int added) =>
     'Added ${_plural(added, 'image', 'images')}, pinned and selected.';
 
-/// Read out when Cancel stops an add.
 const addCancelledAnnouncement = 'Adding cancelled. Nothing was added.';
 
-/// The progress toast's text.
 String addingMessage(int images) => 'Adding ${_plural(images, 'image', 'images')}…';

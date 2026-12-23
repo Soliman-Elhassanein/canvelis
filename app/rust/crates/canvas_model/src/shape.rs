@@ -1,13 +1,8 @@
 use crate::stroke::Point;
 
-/// Joins turning this much or more are round; gentler ones keep a miter within 1.08 half-widths.
-/// One degree under 45° so float error cannot leave a 45° turn mitered.
 const ROUND_JOIN_TURN: f32 = 44.0_f32.to_radians();
-/// Corners turning this much or more split the spline so sharp turns stay crisp without overshoot.
 const SHARP_CORNER_TURN: f32 = 75.0_f32.to_radians();
-/// A curved piece strays at most this fraction of the stroke width from its true curve.
 const CURVE_TOLERANCE: f32 = 0.02;
-/// A gentle turn never splits into more pieces than one per this much turning.
 const CURVE_STEP_TURN: f32 = 2.0_f32.to_radians();
 const MAX_CURVE_PIECES: u32 = 24;
 
@@ -425,9 +420,6 @@ fn union_point_bounds(bounds: &mut [f32; 4], p: Point, offset: [f32; 2]) {
     bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
 }
 
-/// Interpolates smooth chains through every recorded sample with centripetal Catmull-Rom (`alpha = 0.5`),
-/// splitting at sharp corners so corners keep exact straight approaches and zero overshoot. Straight spans
-/// and dense curves add zero intermediate vertices.
 fn curved(points: &[Point]) -> Vec<Point> {
     let unique = dedup_points(points);
     if unique.len() < 3 {
@@ -497,7 +489,6 @@ pub(crate) fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {
             break;
         }
         if want_from - chain_start >= 4 {
-            // Only the 2 samples left of want_from are needed unless a sharp corner split closer.
             break;
         }
         chain_start -= 1;

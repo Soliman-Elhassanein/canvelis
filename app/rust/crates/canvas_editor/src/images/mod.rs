@@ -1,5 +1,3 @@
-//! Image commands: add, pin, float, move, reorder, copy and delete, and the intake checks.
-
 pub mod intake;
 
 use std::sync::Arc;
@@ -22,7 +20,6 @@ pub enum AddAt {
     Point(f64, f64),
 }
 
-/// Where and into which canvas an add goes, fixed when the add begins.
 #[derive(Clone)]
 pub struct AddTicket {
     canvas_generation: u64,
@@ -35,7 +32,6 @@ pub struct AddTicket {
 }
 
 
-/// An image that passed intake, ready to add.
 #[derive(Clone)]
 pub struct IntakeItem {
     pub bytes: Arc<[u8]>,
@@ -81,7 +77,6 @@ pub struct EmbedListItem {
     pub state: Option<FloatingState>,
     pub asset_id: u32,
     pub damaged: bool,
-    /// Counted from the top of its group: open floating embeds, or the pinned ones of one scene.
     pub layer_index: u32,
     pub layer_count: u32,
 }
@@ -245,8 +240,6 @@ impl Session {
                 let list = self.embed_list_mut(src);
                 let old = list.iter().position(|e| e.id == *id).unwrap();
                 let mut e = list.remove(old);
-                // Open, minimized and closed are not undo steps: a floating embed keeps its state, and
-                // one coming back from the canvas opens.
                 let kept = match e.place { EmbedPlace::Floating { state, .. } => state, _ => FloatingState::Open };
                 e.place = place.clone();
                 if let EmbedPlace::Floating { state, .. } = &mut e.place { *state = kept; }
@@ -259,7 +252,6 @@ impl Session {
         }
     }
 
-    /// Idle, and no floating embed is being dragged: undo, redo and embed edits wait for both.
     pub(crate) fn embeds_idle(&self) -> bool { self.idle() && self.interaction.floating_drag.is_none() }
 
     pub fn find_embed(&self, id: u32) -> Option<(Option<u64>, usize)> {
@@ -293,8 +285,6 @@ impl Session {
         true
     }
 
-    /// Pins at the shown screen rectangle; on Pages, on the page under its center, or moved the
-    /// shortest way onto the nearest page.
     pub fn pin_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4]) -> bool {
         if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !canvas_model::embed::valid_size([w, h]) {
             return false;
@@ -324,8 +314,6 @@ impl Session {
         true
     }
 
-    /// A live drag changes the rectangle only; the commit records one undo step from where the
-    /// drag began.
     pub fn move_floating_embed(&mut self, id: u32, rect: [f64; 4], commit: bool) -> bool {
         if !rect.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size([rect[2], rect[3]]) { return false; }
         let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
@@ -349,8 +337,6 @@ impl Session {
         true
     }
 
-    /// Open, minimized or closed; no undo step. A drag on an embed that leaves the screen ends where
-    /// it is, as one move.
     pub fn set_floating_embed_state(&mut self, id: u32, state: FloatingState) -> bool {
         let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
         let EmbedPlace::Floating { state: current, rect } = self.document.floating_embeds[index].place else { return false; };
@@ -365,8 +351,6 @@ impl Session {
         true
     }
 
-    /// Moves a pinned embed among the embeds of its scene, or an open floating one among the open
-    /// floating ones. Nothing else changes the order.
     pub fn reorder_embed(&mut self, id: u32, step: LayerStep) -> bool {
         if !self.embeds_idle() { return false; }
         let Some((scene, index)) = self.find_embed(id) else { return false; };
@@ -388,7 +372,6 @@ impl Session {
         true
     }
 
-    /// Floating first, then pinned by page; front to back in each group.
     pub fn list_embeds(&self) -> Vec<EmbedListItem> {
         let mut items = Vec::new();
         let groups = std::iter::once((None, None, self.document.floating_embeds.as_slice())).chain(

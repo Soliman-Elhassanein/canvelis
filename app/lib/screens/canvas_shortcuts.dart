@@ -4,8 +4,6 @@ import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
 import '../src/rust/api.dart' show Tool;
 
-/// What each canvas key does. Keys that act on images ([delete], [copy], [cut], [duplicate],
-/// [layer], [nudge], [resize]) reach the focused floating image first, then the selection.
 class CanvasKeyActions {
   const CanvasKeyActions({
     required this.delete,
@@ -28,7 +26,6 @@ class CanvasKeyActions {
 
   final VoidCallback delete;
 
-  /// Closes the topmost thing open, or clears the selection.
   final VoidCallback closeOrClear;
   final VoidCallback previousView;
   final VoidCallback fitAll;
@@ -46,11 +43,6 @@ class CanvasKeyActions {
   final void Function(double step) resize;
 }
 
-/// The keys the user set for each canvas action, from [overrides] over the defaults. [eraser] is the
-/// eraser the Eraser key picks.
-///
-/// Build it again on every build, so a change on the Keyboard page reaches the canvas on the next
-/// rebuild; caching this map would freeze the user's own keys in place.
 Map<ShortcutActivator, VoidCallback> canvasShortcuts(
   Map<String, List<StoredKey>> overrides, {
   required Tool eraser,
