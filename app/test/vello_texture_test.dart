@@ -921,7 +921,7 @@ void main() {
       expect((texture.covering, texture.coversFloating), (true, false));
     });
 
-    test('a floating mesh is sent once, and highlighter ink keeps the painter', () async {
+    test('a floating mesh is sent once, and the painter draws new highlighter ink above', () async {
       final mesh = square(-5, -5, 5, 5);
       final tiles = [tile(1), tile(2, x: 40, y: 10)];
       presenter.update(drag(mesh: mesh, tiles: tiles));
@@ -945,24 +945,31 @@ void main() {
           pivot: Float32List.fromList([45, 15]), scale: 1, angle: 0, moved: Float32List.fromList([20, 0]));
       final highlighted = infinite(tiles, selection: glow);
       presenter.update(highlighted);
-      expect((texture.covering, texture.coversFloating), (false, false),
-          reason: 'a highlighter blends with what is below, so nothing is left above');
-      final painted = await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]);
-      expect(painted.every((color) => color != paper), isTrue);
-      expect(presenter.leftAbove, isFalse);
+      expect((texture.covering, texture.coversFloating), (true, false));
+      expect(await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]),
+          [paper, paper]);
+      final above = await colors(presenter.paintAbove, [(65, 15), (5, 5)]);
+      expect([above[0] != clear, above[1]], [true, clear], reason: 'it blends with the texture from the layer above');
     });
 
-    test('lifted highlighter ink keeps the painter too', () async {
-      presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10, highlighter: true)]));
-      await pumpEventQueue();
-      presenter.update(infinite([tile(1), tile(2, x: 40, y: 10)]));
-      expect(texture.covering, isTrue);
-      for (final tiles in [[tile(1)], const <VisibleTile>[]]) {
-        final grab = drag(lifted: [tile(2, x: 40, y: 10)], tiles: tiles, view: 1);
-        presenter.update(grab);
-        expect((texture.covering, texture.coversFloating), (false, false));
-      }
-    });
+    for (final (name, color, tint) in [
+      ('light', 0xffffffff, VelloTint.darken),
+      ('dark', 0xff1c1c1e, VelloTint.normal),
+    ]) {
+      test('lifted highlighters are tinted for $name paper', () async {
+        final spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: color, basePattern: PaperPattern.blank,
+            spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: color, imageCoverFit: true);
+        final from = drag(mesh: square(-5, -5, 5, 5)).selection!;
+        final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
+            styles: _ink(9, color: 0xfff5c518, highlighter: true).changedStyles, pivot: from.pivot, scale: 1, angle: 0,
+            moved: from.moved);
+        presenter.update(infinite([tile(1)], paper: spec, selection: glow));
+        await pumpEventQueue();
+        presenter.update(infinite([tile(1)], paper: spec, selection: drag().selection));
+        await pumpEventQueue();
+        expect(core.of(1).single.changed.single.runs.single.tint, tint);
+      });
+    }
 
     Mesh rings(int contours, int points) => Mesh(
           vertices: Float32List(0),
@@ -1258,6 +1265,63 @@ void main() {
         presenter.update(again);
         expect((texture.exactCovering, texture.floatingLayer), (true, null));
       });
+
+      for (final again in [false, true]) {
+        test('highlighters stay with the image that shows their pens${again ? ' when grabbed again' : ''}', () async {
+          const spots = [(45, 15), (67, 15)];
+          Future<List<bool>> glows(FrameOut frame) async {
+            final base = await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), spots);
+            final between = presenter.leftBetween ? await colors(presenter.paintBetween, spots) : [clear, clear];
+            return [for (final color in base) color != paper, for (final color in between) color != clear];
+          }
+
+          VisibleTile glow(double x) => _ink(2, x: x, y: 10, color: 0xfff5c518, highlighter: true);
+          final grab = drag(lifted: [tile(2, x: 40, y: 10)], dx: 0, view: 1);
+          const none = [false, false], left = [true, false], right = [false, true];
+          await settle(still(tiles: [tile(1), glow(40)]));
+          await settle(still());
+          expect(await glows(still()), [...left, ...none]);
+
+          core.answer = null;
+          presenter.update(grab);
+          expect(texture.coversFloating, isTrue);
+          expect(await glows(grab), [...left, ...none], reason: 'the grab holds the whole screen');
+          core.answer = (_) => VelloDirectStatus.ready;
+          await pumpEventQueue();
+          for (final render in [...core.renders]) {
+            if (!render.done.isCompleted) core.finish(render);
+          }
+          for (var i = 0; i < 6; i++) {
+            presenter.update(part(dx: 22));
+            await glows(part(dx: 22));
+            await pumpEventQueue();
+          }
+          presenter.update(part(dx: 22));
+          expect(texture.floatingLayer, isNotNull);
+          expect(await glows(part(dx: 22)), [...none, ...right], reason: 'the drag carries it above the committed ink');
+
+          core.answer = null;
+          final drop = still(rested: away, tiles: [tile(1), glow(62)]);
+          presenter.update(drop);
+          expect(texture.floatingLayer, isNotNull);
+          expect(await glows(drop), [...none, ...right], reason: 'the drop holds both images');
+          await pumpEventQueue();
+          if (again) {
+            final regrab = infinite([tile(1)], view: 1, rested: away, selection: selected(
+                lifted: [tile(2, x: 62, y: 10)], bounds: [62, 10, 72, 20], pivot: [67, 15], dx: 0));
+            presenter.update(regrab);
+            expect((texture.holdsScreen, texture.floatingLayer != null), (true, true));
+            expect(await glows(regrab), [...none, ...right], reason: 'the new grab starts from the held images');
+            return;
+          }
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final rested = still(rested: away, tiles: [tile(1), tile(2, x: 62, y: 10)]);
+          presenter.update(rested);
+          expect((texture.exactCovering, texture.floatingLayer), (true, null));
+          expect(await glows(rested), [...right, ...none], reason: 'the merged image takes over');
+        });
+      }
 
       for (final (what, pose) in [
         ('turned', const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1)),

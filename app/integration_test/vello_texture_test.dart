@@ -948,6 +948,30 @@ void main() {
       CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
       final pictures = painter().presenter as TilePictures;
       final direct = pictures.vello! as DirectVelloTiles;
+      Future<void> matches(String step) async {
+        final ratio = tester.view.devicePixelRatio;
+        final width = (size.width * ratio).round();
+        final shown = await _screen(tester, size);
+        final recorder = ui.PictureRecorder();
+        pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame);
+        final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
+        final drawn = (await image.toByteData())!;
+        image.dispose();
+        var all = 0, near = 0, far = 0, worst = 0;
+        for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
+          for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+            final gap = _gap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
+            all++;
+            if (gap > 2) near++;
+            if (gap > 40) far++;
+            worst = math.max(worst, gap);
+          }
+        }
+        debugPrint('highlighters $step: over 2 ${(near / all * 100).toStringAsFixed(2)}%, over 40 $far of $all, worst $worst');
+        expect(near / all, lessThan(0.025), reason: '$step: only soft edges may differ');
+        expect(far / all, lessThan(0.002), reason: step);
+      }
+
       for (final color in [0xfffdfbf5, 0xff1c1c1e]) {
         for (final pattern in [core.PaperPattern.blank, core.PaperPattern.dotted, core.PaperPattern.lined]) {
           for (final overlap in HighlighterOverlap.values) {
@@ -962,27 +986,58 @@ void main() {
             }
             expect(direct.usedInLastPaint, isTrue, reason: step);
             expect(pictures.lastInkPath, InkPresentationPath.gpuDirect, reason: step);
-            final ratio = tester.view.devicePixelRatio;
-            final width = (size.width * ratio).round();
-            final shown = await _screen(tester, size);
-            final recorder = ui.PictureRecorder();
-            pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame);
-            final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
-            final drawn = (await image.toByteData())!;
-            image.dispose();
-            var all = 0, near = 0, far = 0, worst = 0;
-            for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-              for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-                final gap = _gap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
-                all++;
-                if (gap > 2) near++;
-                if (gap > 40) far++;
-                worst = math.max(worst, gap);
-              }
+            await matches(step);
+          }
+        }
+      }
+
+      final texture = direct.texture!;
+      Future<void> until(bool Function() done, String why) async {
+        for (var i = 0; i < 200 && !done(); i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(done(), isTrue, reason: why);
+      }
+
+      core.setTool(tool: core.Tool.select);
+      core.setSelectMode(mode: core.SelectMode.rectangle);
+      var t = (next + 10) * 1000000;
+      for (final color in [0xfffdfbf5, 0xff1c1c1e]) {
+        for (final overlap in HighlighterOverlap.values) {
+          for (final (what, top, right) in [('a part', 340.0, 150.0), ('everything', 330.0, 300.0)]) {
+            final step = '$what ${overlap.name} on ${color.toRadixString(16)} at $size';
+            expect(core.setPaper(spec: paper(core.PaperPattern.lined, color), allPages: true), isNull);
+            pictures.overlap = overlap;
+            core.clearSelection();
+            final select = BigInt.from(++next);
+            core.pointerDown(id: select, x: right, y: 600, tUs: BigInt.from(t += 8333));
+            core.pointerMove(id: select, x: 10, y: top, tUs: BigInt.from(t += 8333));
+            core.pointerUp(id: select, tUs: BigInt.from(t += 8333));
+            await tester.pump();
+            await until(() => direct.usedInLastPaint && texture.exactCovering, '$step is on the texture');
+            expect(core.selectionCount(), greaterThan(1), reason: step);
+            final bounds = painter().frame.selection!.bounds;
+            final (x, y) = ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2);
+            final pointer = BigInt.from(++next);
+            core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
+            await tester.pump(const Duration(milliseconds: 8));
+            if (what == 'everything') await matches('$step, grabbed');
+            await until(() => texture.floatingLayer != null, '$step has its own image');
+            for (var n = 1; n <= 6; n++) {
+              core.pointerMove(id: pointer, x: x + n * 2, y: y + n, tUs: BigInt.from(t += 8333));
+              await tester.pump(const Duration(milliseconds: 8));
+              expect(direct.usedInLastPaint && texture.coversFloating, isTrue, reason: '$step, frame $n');
+              if (n == 3) await matches('$step, dragged');
             }
-            debugPrint('highlighters $step: over 2 ${(near / all * 100).toStringAsFixed(2)}%, over 40 $far of $all, worst $worst');
-            expect(near / all, lessThan(0.025), reason: '$step: only soft edges may differ');
-            expect(far / all, lessThan(0.002), reason: step);
+            await until(() => texture.floatingExact, '$step held still');
+            await matches('$step, held');
+            core.pointerUp(id: pointer, tUs: BigInt.from(t += 8333));
+            await tester.pump(const Duration(milliseconds: 8));
+            expect(direct.usedInLastPaint, isTrue, reason: '$step ends on the texture');
+            if (what == 'everything') await matches('$step, dropped');
+            await until(() => direct.usedInLastPaint && texture.exactCovering, '$step settles');
+            await matches('$step, settled');
+            core.undo();
           }
         }
       }

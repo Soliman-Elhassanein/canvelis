@@ -31,6 +31,10 @@ abstract interface class FramePresenter {
 }
 
 abstract interface class LayeredPresenter {
+  bool get leftBetween;
+
+  void paintBetween(ui.Canvas canvas);
+
   bool get leftAbove;
 
   void paintAbove(ui.Canvas canvas);

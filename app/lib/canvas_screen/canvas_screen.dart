@@ -622,6 +622,10 @@ class _CanvasScreenState extends State<CanvasScreen>
           ),
           if (_direct case final direct? when direct.usedInLastPaint) ...[
             if (direct.texture?.layer case final layer?) Positioned.fill(child: layer),
+            if (_feed.recordingBetween case final between?)
+              Positioned.fill(
+                child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(between))),
+              ),
             if (direct.texture?.floatingLayer case final layer?) Positioned.fill(child: layer),
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),

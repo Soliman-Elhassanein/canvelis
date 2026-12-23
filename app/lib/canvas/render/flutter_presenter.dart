@@ -24,6 +24,9 @@ import '../../theme/brand.dart';
 export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
+typedef _Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
+typedef _ShownGlow = ({List<_Glow> under, List<_Glow> floating, InkPose pose});
+
 class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   TilePictures({
     EmbedImages? embeds,
@@ -55,6 +58,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final Map<BigInt, _RetainedInk> _pictures = {};
   final _above = <void Function(ui.Canvas)>[];
   ui.Picture? _screenAbove;
+  _ShownGlow? _shownGlow;
+  _ShownGlow? _lastGlow;
 
   @override
   bool get leftAbove => _screenAbove != null || _above.isNotEmpty;
@@ -359,6 +364,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         break;
       }
     }
+    if (_isFloatingDarkPaper(frame)) dark.addAll([for (final piece in _pieces ?? const <core.VisibleTile>[]) piece.id]);
     vello.update(
       [
         for (final tile in tiles)
@@ -386,6 +392,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   void update(FrameOut frame) {
     _alive();
+    _lastGlow = _shownGlow;
+    _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
     _lastCompositionPath = CompositionPresentationPath.unknown;
     _lastChangedMeshTiles = 0;
@@ -746,8 +754,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         infinite &&
         frame.tiles.isNotEmpty &&
         deviceAligned &&
-        cache?.coversCommittedWithTexture == true &&
-        (!floating || directFloating || _floatingCanDrawAbove(frame));
+        cache?.coversCommittedWithTexture == true;
     final recorder = ui.PictureRecorder();
     final base = ui.Canvas(recorder);
     final inkRecorder = direct ? ui.PictureRecorder() : null;
@@ -957,14 +964,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     return true;
   }
 
-  bool _floatingCanDrawAbove(FrameOut frame) {
-    final dark = _isFloatingDarkPaper(frame);
-    bool sourceOver(_RetainedInk? content) =>
-        content?.inkFor(overlap, dark)?.layers.every((layer) => layer.blend == ui.BlendMode.srcOver) == true;
-    if (_floatingMesh case final mesh?) return sourceOver(mesh);
-    return _pieces?.every((piece) => sourceOver(_lifted[piece.id]?.picture)) == true;
-  }
-
   void _paintSyncFloating(ui.Canvas canvas, FrameOut frame, SelectionOut selection, ScreenInk ink) {
     if (selection.pivot.length != 2 || selection.moved.length != 2) {
       throw const ScreenInkBudgetExceeded();
@@ -1023,7 +1022,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (!composed) background(canvas);
     beforeTiles?.call(canvas);
     final tiles = vello;
-    final edges = tiles?.coversCommittedWithTexture == true && _paintUnderTexture(canvas, frame, ratio);
+    final edges =
+        (tiles?.coversCommittedWithTexture == true || tiles?.showsFloating == true) &&
+        _paintUnderTexture(canvas, frame, ratio);
     if (tiles != null) {
       for (final tile in frame.tiles) {
         _withTransform(
@@ -1057,26 +1058,84 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     );
   }
 
-  bool _paintUnderTexture(ui.Canvas canvas, FrameOut frame, double ratio) {
-    final dark = _isFloatingDarkPaper(frame);
-    final kept = vello?.keptByTexture;
-    final inks = [
-      for (final tile in frame.tiles)
-        if (_pictures[tile.id] case final picture?) (tile.transform, picture),
-    ];
-    canvas.save();
-    if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
-    for (final (transform, picture) in inks) {
-      final glow = picture.highlightersFor(overlap, dark);
-      if (glow.isEmpty) continue;
+  void _paintGlow(ui.Canvas canvas, List<_Glow> glow) {
+    for (final (transform, paths) in glow) {
       _withTransform(canvas, transform, () {
-        for (final (path, paint) in glow) {
+        for (final (path, paint) in paths) {
           canvas.drawPath(path, paint);
         }
       });
     }
+  }
+
+  @override
+  bool get leftBetween => _shownGlow?.floating.isNotEmpty ?? false;
+
+  @override
+  void paintBetween(ui.Canvas canvas) {
+    final (:floating, pose: (x, y, angle, scale), under: _) = _shownGlow!;
+    canvas
+      ..translate(x, y)
+      ..rotate(angle)
+      ..scale(scale);
+    _paintGlow(canvas, floating);
+  }
+
+  List<_Glow> _glowOf(Iterable<(core.Transform, _RetainedInk)> inks, bool dark) => [
+    for (final (transform, picture) in inks)
+      if (picture.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
+  ];
+
+  _ShownGlow _glowOn(VelloTiles texture, FrameOut frame) {
+    final dark = _isFloatingDarkPaper(frame);
+    final last = _lastGlow;
+    final under = !texture.coversCommittedWithTexture
+        ? const <_Glow>[]
+        : texture.holdsScreen && last != null
+        ? last.under
+        : _glowOf([
+            for (final tile in frame.tiles)
+              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+          ], dark);
+    if (last != null) {
+      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose);
+    }
+    final selection = frame.selection;
+    if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
+      return (under: under, floating: const [], pose: (0, 0, 0, 1));
+    }
+    return (
+      under: under,
+      floating: _glowOf([
+        if (_floatingMesh case final mesh?)
+          (_identity, mesh)
+        else
+          for (final piece in _pieces ?? const <core.VisibleTile>[])
+            if (_lifted[piece.id]?.picture case final picture?) (piece.transform, picture),
+      ], dark),
+      pose: (
+        selection.pivot[0] + selection.moved[0],
+        selection.pivot[1] + selection.moved[1],
+        selection.angle,
+        selection.scale,
+      ),
+    );
+  }
+
+  bool _paintUnderTexture(ui.Canvas canvas, FrameOut frame, double ratio) {
+    final texture = vello!;
+    final kept = texture.keptByTexture;
+    final shown = _shownGlow = _glowOn(texture, frame);
+    canvas.save();
+    if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
+    _paintGlow(canvas, shown.under);
     canvas.restore();
     if (kept == null) return false;
+    final dark = _isFloatingDarkPaper(frame);
+    final inks = [
+      for (final tile in frame.tiles)
+        if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+    ];
     var rendered = false;
     for (final edge in [
       ui.Rect.fromLTRB(0, 0, viewport.width, kept.top),

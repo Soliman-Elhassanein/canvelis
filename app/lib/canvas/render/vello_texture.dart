@@ -637,6 +637,8 @@ class VelloTexture {
   bool _grabWaits = false;
   bool _dropHeld = false;
   bool _regrabbed = false;
+  bool _held = false;
+  InkPose? _draggedPose;
   _Key? _merging;
 
   bool get covering => _main.covering != null || (_dropHeld && _float.covering != null);
@@ -646,6 +648,12 @@ class VelloTexture {
   bool get exactCovering => _main.covering != null && _mainTransform == null && !coversFloating;
 
   bool get coversFloating => _float.covering != null || (_grabHeld && _main.covering != null);
+
+  bool get holdsScreen => _held;
+
+  bool get showsFloating => _float.covering != null;
+
+  InkPose? get draggedPose => _draggedPose;
 
   bool get floatingExact => _float.covering != null && _floatTransform == null;
 
@@ -743,7 +751,7 @@ class VelloTexture {
       };
       _ink.removeWhere((id, _) => !seen.contains(id));
     }
-    final drawable = pieces.every((piece) => switch (_ink[piece.id]) { final ink? => ink.tile != null && ink.glow == null, _ => false });
+    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null);
     final main = _main..covering = null;
     _mainTransform = null;
     _mainFilter = ui.FilterQuality.none;
@@ -751,7 +759,9 @@ class VelloTexture {
     main.wanted = drawable ? _keyFor(visible, ratio, resting: [for (final piece in pieces) piece.id]) : null;
     if (main.wanted == null) main.busyReplies = 0;
     _float.covering = null;
-    if (_holdScreen(visible, ratio, floating, rested, view, drawable: drawable)) return;
+    _draggedPose = null;
+    _held = _holdScreen(visible, ratio, floating, rested, view);
+    if (_held) return;
     final shown = main.shown;
     if (shown != null && shown.key.same(main.wanted)) {
       _mainSettle?.cancel();
@@ -796,8 +806,7 @@ class VelloTexture {
     _rememberScreen(floating, view);
   }
 
-  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view,
-      {required bool drawable}) {
+  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view) {
     _grabHeld = false;
     _grabWaits = false;
     _dropHeld = false;
@@ -806,7 +815,7 @@ class VelloTexture {
     final merging = _merging;
     _merging = null;
     var screen = _screen;
-    if (screen == null || view != screen.view || !drawable) return false;
+    if (screen == null || view != screen.view) return false;
     if (floating != null && merging != null && merging.same(_main.shown?.key)) {
       screen = (main: _main.shown, transform: null, filter: ui.FilterQuality.none, float: null, view: screen.view);
       _screen = screen;
@@ -845,6 +854,7 @@ class VelloTexture {
     _float.covering = image..used = true;
     _floatTransform = placement.$1;
     _floatFilter = placement.$2;
+    _draggedPose = rested;
     return true;
   }
 
@@ -1553,6 +1563,15 @@ class DirectVelloTiles extends VelloTiles {
 
   @override
   ui.Rect? get keptByTexture => texture?.kept;
+
+  @override
+  bool get holdsScreen => texture?.holdsScreen ?? false;
+
+  @override
+  bool get showsFloating => texture?.showsFloating ?? false;
+
+  @override
+  InkPose? get draggedPose => texture?.draggedPose;
 
   @visibleForTesting
   int skippedTiles = 0;

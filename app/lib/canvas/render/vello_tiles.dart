@@ -935,6 +935,12 @@ class VelloTiles {
 
   ui.Rect? get keptByTexture => null;
 
+  bool get holdsScreen => false;
+
+  bool get showsFloating => false;
+
+  InkPose? get draggedPose => null;
+
   bool hasRetainedInk(
     BigInt id, {
     HighlighterOverlap overlap = HighlighterOverlap.blend,
