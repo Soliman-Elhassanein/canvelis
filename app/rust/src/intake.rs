@@ -1,6 +1,6 @@
 use std::io::Read;
 
-use canvas_editor::images::intake::{parse, probe, AddBudget, Outcome, SkipReason::*};
+use canvas_editor::embeds::images::intake::{parse, probe, AddBudget, Outcome, SkipReason::*};
 use canvas_model::embed::MAX_INPUT_BYTES;
 
 pub(crate) fn file(path: &str, budget: &AddBudget, icc: Option<&[u8]>) -> Outcome {
@@ -27,7 +27,7 @@ pub(crate) fn file(path: &str, budget: &AddBudget, icc: Option<&[u8]>) -> Outcom
 }
 
 pub(crate) fn finish(rgba: Vec<u8>, width: u32, height: u32, jpeg: bool, name: String, budget: &AddBudget) -> Outcome {
-    canvas_editor::images::intake::finish(rgba, width, height, jpeg, name, budget, canvas_export::encode_jpeg)
+    canvas_editor::embeds::images::intake::finish(rgba, width, height, jpeg, name, budget, canvas_export::encode_jpeg)
 }
 
 #[cfg(test)]

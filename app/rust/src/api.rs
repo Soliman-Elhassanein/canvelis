@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
-use canvas_editor::images::{self, AddAt};
+use canvas_editor::embeds::images::{self, AddAt};
 use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
@@ -20,8 +20,9 @@ use crate::export::{
 };
 use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
-pub use canvas_editor::images::intake::{AddBudget, DecodeImage, SkipReason};
-pub use canvas_editor::images::{AddOutcome, AddStatus, EmbedListItem, LayerStep};
+pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
+pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
+pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
 pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate, ZoomGaugeOut};
 pub use canvas_editor::pages::ImageAssetIn;
 pub use canvas_editor::{SelectMode, Tool};
@@ -1264,7 +1265,7 @@ pub fn deep_zoom_checks() -> Vec<CheckResult> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use canvas_editor::images::IntakeItem;
+    use canvas_editor::embeds::images::IntakeItem;
     use canvas_editor::{Clip, ClipContent, Selecting, ERASER_RADIUS_PX, ROTATE_HANDLE_PX};
     use canvas_model::coords::Camera;
     use canvas_model::embed::{EmbedPlace, MAX_EMBEDS};
@@ -1345,7 +1346,7 @@ mod tests {
         select_picture_and_ink(&mut core);
         let original_embed = core.infinite_scene().embeds[0].clone();
         let original_ink = crate::scene::ink(core.infinite_scene());
-        let ink_bounds = |core: &Canvas| core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, &core.interaction.selection);
+        let ink_bounds = |core: &Canvas| core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, core.interaction.select.strokes());
         let original_ink_bounds = ink_bounds(&core);
         let history = core.history.undo.len();
         let original_bounds = [468.0, 376.0, 532.0, 424.0];
@@ -1356,7 +1357,7 @@ mod tests {
         near_screen(core.selection_box().unwrap().0, original_bounds);
         let rotate = [500.0, original_bounds[1] - ROTATE_HANDLE_PX];
         core.start_select(9, rotate);
-        assert!(matches!(core.interaction.selecting, Some(Selecting::Lasso { .. })));
+        assert!(matches!(core.interaction.select.gesture(), Some(Selecting::Lasso { .. })));
         core.cancel_stroke();
         selection_tests::gesture(&mut core, &[[500.0, 400.0], [520.0, 435.0]]);
         near_screen(core.selection_box().unwrap().0, [488.0, 411.0, 552.0, 459.0]);
@@ -1627,7 +1628,7 @@ mod tests {
         let camera = live.view.camera.clone();
         let viewport = live.view.viewport;
         let prediction = live.tools.prediction;
-        let active = live.interaction.active.as_ref().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec()));
+        let active = live.interaction.pen.stroke().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec()));
         let vertices = live_frames.active_mesh.vertices.clone();
         let indices = live_frames.active_mesh.indices.clone();
         assert_eq!(deep_zoom_checks().len(), 9);
@@ -1636,7 +1637,7 @@ mod tests {
         assert_eq!(live.view.camera.zoom, camera.zoom);
         assert_eq!(live.view.viewport, viewport);
         assert_eq!(live.tools.prediction, prediction);
-        assert_eq!(live.interaction.active.as_ref().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec())), active);
+        assert_eq!(live.interaction.pen.stroke().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec())), active);
         assert_eq!(live_frames.active_mesh.vertices, vertices);
         assert_eq!(live_frames.active_mesh.indices, indices);
     }
@@ -1680,9 +1681,9 @@ mod tests {
         core.set_prediction(true);
         let frame = core.frame(1000.0, 800.0, 16_667);
         assert_eq!(frame.active_mesh.indices.len(), 1000 * 6 + 54);
-        assert_eq!(core.interaction.active.as_ref().unwrap().1.points().len(), 1000);
+        assert_eq!(core.interaction.pen.stroke().unwrap().1.points().len(), 1000);
         core.pointer_up(2, 100_000);
-        assert!(core.interaction.active.is_some());
+        assert!(core.interaction.pen.stroke().is_some());
         core.finish_stroke();
         let frame = core.frame(1000.0, 800.0, 16_667);
         assert!(frame.active_mesh.indices.is_empty());
@@ -1754,7 +1755,7 @@ mod tests {
             let max_x = frame.active_mesh.vertices.as_chunks::<2>().0.iter()
                 .map(|point| point[0]).fold(f32::NEG_INFINITY, f32::max);
             assert!((f64::from(max_x) - (tip - 400.0) - 1.5).abs() < 0.1);
-            assert_eq!(core.interaction.active.as_ref().unwrap().1.points().len(), 31);
+            assert_eq!(core.interaction.pen.stroke().unwrap().1.points().len(), 31);
         }
         core.set_prediction(false);
         assert_eq!(core.frame(1000.0, 800.0, 8_333).active_tip.unwrap().x, 520.0);
@@ -1859,7 +1860,7 @@ mod tests {
         let input = noisy_line(5);
         core.pointer_down(1, input[0][0], input[0][1], None, 0);
         for (i, p) in input.iter().enumerate().skip(1) { core.pointer_move(1, p[0], p[1], None, i as u64 * 4_000); }
-        let live = core.interaction.active.as_ref().unwrap().1.points().to_vec();
+        let live = core.interaction.pen.stroke().unwrap().1.points().to_vec();
         core.pointer_up(1, 1_000_000);
         assert_eq!(committed(&core)[0].2, live);
     }
@@ -2183,8 +2184,7 @@ mod tests {
             for i in 0..20 {
                 core.pointer_move(4, 400.0 + i as f64 * 16.0, 420.0, None, i * 100);
             }
-            let erasing = core.interaction.erasing.as_ref().unwrap();
-            assert!(!erasing.changes.is_empty(), "the live gesture has erased ink");
+            assert!(!core.interaction.eraser.changes().is_empty(), "the live gesture has erased ink");
             let bytes = core.save_document(&id).unwrap();
             if cancelled {
                 core.cancel_stroke();
@@ -2207,7 +2207,7 @@ mod tests {
         core.pointer_down(4, 500.0, 350.0, None, 0);
         core.pointer_move(4, 500.0, 360.0, None, 10_000);
         core.pointer_up(4, 20_000);
-        assert!(!core.interaction.erasing.is_some() && core.can_undo());
+        assert!(!core.interaction.eraser.is_erasing() && core.can_undo());
         let erased = committed(&core);
         let bytes = core.save_document(&id).unwrap();
         core.cancel_stroke();
@@ -2309,7 +2309,7 @@ mod tests {
         for (i, p) in input.iter().enumerate().skip(1) {
             core.pointer_move(1, p[0], p[1], None, i as u64 * 4_000);
         }
-        let live_points = core.interaction.active.as_ref().unwrap().1.points().to_vec();
+        let live_points = core.interaction.pen.stroke().unwrap().1.points().to_vec();
         let live_indices = core.frame(1000.0, 800.0, 16_667).active_mesh.indices.len();
 
         let last = *input.last().unwrap();
@@ -2357,7 +2357,7 @@ mod selection_tests {
     }
 
     fn bounds(core: &Canvas) -> [f64; 4] {
-        core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, &core.interaction.selection)
+        core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, core.interaction.select.strokes())
     }
 
     fn near(a: [f64; 4], b: [f64; 4]) {
@@ -2390,7 +2390,7 @@ mod selection_tests {
     fn saving_mid_drag_writes_the_document_as_it_was_before_the_drag() {
         let mut core = three_lines();
         lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
-        let [(tile, _)] = core.interaction.selection[..] else { panic!("one line is selected") };
+        let [(tile, _)] = core.interaction.select.strokes()[..] else { panic!("one line is selected") };
         let drawn = |frame: &FrameOut| frame.tiles.iter().find(|t| t.id == tile as u64)
             .map(|t| t.changed_mesh.as_ref().map(|mesh| mesh.indices.len()));
         let full = drawn(&core.frame(W, H, 0)).flatten().expect("the tile is sent");
@@ -2460,7 +2460,7 @@ mod selection_tests {
         core.set_tool(Tool::Select);
         lasso(&mut core, 380.0, 380.0, 620.0, 520.0);
         assert_eq!(core.selection_count(), 2, "the stroke too small to see is still selected");
-        let tiny = vec![*core.interaction.selection.iter().max().unwrap()];
+        let tiny = vec![*core.interaction.select.strokes().iter().max().unwrap()];
         let before = core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, &tiny);
         gesture(&mut core, &[[500.0, 400.0], [600.0, 400.0]]);
         let after = core.infinite_scene().screen_bounds(&core.view.camera, core.view.viewport, &tiny);
@@ -2494,10 +2494,10 @@ mod selection_tests {
         core.copy_selection();
         let last = crate::scene::ink(core.infinite_scene()).last().unwrap().0;
         core.paste(400.0, 498.5);
-        let pasted: HashSet<usize> = core.interaction.selection.iter().map(|&(tile, _)| tile).collect();
+        let pasted: HashSet<usize> = core.interaction.select.strokes().iter().map(|&(tile, _)| tile).collect();
         assert!(!pasted.contains(&last), "pasted onto the last stroke's spot, still a tile of its own");
         let after = crate::scene::ink(core.infinite_scene());
-        assert!(after.iter().filter(|s| pasted.contains(&s.0)).count() == core.interaction.selection.len());
+        assert!(after.iter().filter(|s| pasted.contains(&s.0)).count() == core.interaction.select.strokes().len());
         core.set_tool(Tool::Draw);
         gesture(&mut core, &[[400.0, 520.0], [600.0, 520.0]]);
         assert!(!pasted.contains(&crate::scene::ink(core.infinite_scene()).last().unwrap().0), "nor with later ink");
@@ -2509,7 +2509,7 @@ mod selection_tests {
         lasso(&mut core, 380.0, 280.0, 620.0, 420.0);
         core.clone_selection();
         let shown = core.frame(W, H, 0).tiles;
-        let cloned: HashSet<u64> = core.interaction.selection.iter().map(|&(tile, _)| tile as u64).collect();
+        let cloned: HashSet<u64> = core.interaction.select.strokes().iter().map(|&(tile, _)| tile as u64).collect();
         assert!(!cloned.contains(&0), "the clone starts its own tile");
         let before = crate::scene::ink(core.infinite_scene());
         let (b, _) = core.selection_box().unwrap();
@@ -2549,8 +2549,8 @@ mod selection_tests {
         assert_eq!(cloned.len(), 1);
         assert_eq!(crate::scene::ink(core.infinite_scene()).iter().filter(|s| s.0 == clone_tile).count(), 2, "both clones share their tile");
         lasso(&mut core, 380.0, 360.0, 620.0, 390.0);
-        assert_eq!(core.interaction.selection.len(), 1);
-        assert_eq!(core.interaction.selection[0].0, clone_tile);
+        assert_eq!(core.interaction.select.strokes().len(), 1);
+        assert_eq!(core.interaction.select.strokes()[0].0, clone_tile);
         core.frame(W, H, 0);
         let (b, _) = core.selection_box().unwrap();
         let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
@@ -2602,11 +2602,11 @@ mod selection_tests {
         let view = |core: &Canvas| (core.view.camera.clone(), core.view.viewport);
         let screen = |core: &Canvas| {
             let (camera, viewport) = view(core);
-            core.infinite_scene().screen_strokes(&camera, viewport, &core.interaction.selection, [0.0; 2])
+            core.infinite_scene().screen_strokes(&camera, viewport, core.interaction.select.strokes(), [0.0; 2])
         };
         let points = |core: &Canvas| -> Vec<Arc<[canvas_model::stroke::Point]>> {
             let tiles = core.infinite_scene().tiles();
-            core.interaction.selection.iter().map(|&(t, i)| tiles[t].strokes[i].shared_points().root().clone()).collect()
+            core.interaction.select.strokes().iter().map(|&(t, i)| tiles[t].strokes[i].shared_points().root().clone()).collect()
         };
         let (source, source_points) = (screen(&core), points(&core));
         let close = |a: &[canvas_model::scene::ScreenStroke], b: &[canvas_model::scene::ScreenStroke], shift: f32| {
@@ -2930,7 +2930,7 @@ mod selection_tests {
 mod pages_paper_tests {
     use super::selection_tests::{gesture, lasso, H, W};
     use super::*;
-    use canvas_editor::images::IntakeItem;
+    use canvas_editor::embeds::images::IntakeItem;
     use canvas_editor::{pages_margin_fraction, Selecting};
     use canvas_model::asset::MAX_TOTAL_ASSET_BYTES;
     use canvas_model::coords::{cell_scale, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
@@ -3749,7 +3749,7 @@ mod pages_paper_tests {
         let before = image_frame(&mut core).rect;
         core.pointer_down(9, 500.,400., None, 0);
         core.pointer_move(9, 560.,420., None, 4000);
-        assert!(matches!(core.interaction.selecting, Some(Selecting::Lasso { .. })));
+        assert!(matches!(core.interaction.select.gesture(), Some(Selecting::Lasso { .. })));
         core.pointer_up(9,8000);
         assert_eq!(image_frame(&mut core).rect, before);
         gesture(&mut core, &[[500.,400.]]);
@@ -4219,7 +4219,7 @@ mod pages_paper_tests {
             assert_eq!(core.view.view_history.len(), history);
             assert!(core.go_to_embed(id, W - 320.0, H, [-160.0, 0.0]));
             assert_eq!(core.view.view_history.len(), history + 1);
-            assert_eq!(core.interaction.selected_embeds, [id]);
+            assert_eq!(core.interaction.select.embeds(), [id]);
             let [x, y, w, h] = core.selected_embed_rects()[0].1;
             assert!(x >= 0.0 && y >= 0.0 && x + w <= W - 320.0 && y + h <= H);
             assert_eq!(core.history.undo.len(), undo);
@@ -4250,7 +4250,7 @@ mod pages_paper_tests {
         assert!(!core.go_to_embed(id, W, H, [0.0; 2]));
         assert!(core.copy_floating_embed(id, false));
         core.paste(100.0, 200.0);
-        let copy = core.interaction.selected_embeds[0];
+        let copy = core.interaction.select.embeds()[0];
         assert_ne!(copy, id);
         let rect = pinned_rect(&mut core, copy).unwrap();
         assert!(near(rect, [100.0, 200.0, 64.0, 48.0], 0.01));
@@ -4700,7 +4700,7 @@ mod affine_duplicate_tests {
         let box_before_squeeze = core.infinite_scene().screen_bounds(
             &core.view.camera,
             [W, H],
-            &core.interaction.selection,
+            core.interaction.select.strokes(),
         );
 
         let right_edge = box_before_squeeze[2];
@@ -4709,7 +4709,7 @@ mod affine_duplicate_tests {
         let box_after_squeeze = core.infinite_scene().screen_bounds(
             &core.view.camera,
             [W, H],
-            &core.interaction.selection,
+            core.interaction.select.strokes(),
         );
         assert!(
             (box_after_squeeze[2] - right_edge).abs() < 1.0,
@@ -5118,7 +5118,7 @@ mod snapshot_tests {
         }
         core.set_tool(Tool::Select);
         lasso(&mut core, 50.0, 50.0, 950.0, 750.0);
-        let touched: BTreeSet<usize> = core.interaction.selection.iter().map(|&(tile, _)| tile).collect();
+        let touched: BTreeSet<usize> = core.interaction.select.strokes().iter().map(|&(tile, _)| tile).collect();
         assert!(touched.len() >= 4, "the selection spans {touched:?}");
         let revisions = |document: &DocumentSnapshot| -> Vec<TileRevision> {
             touched.iter().map(|&i| document.scene.tiles()[i].revision).collect()

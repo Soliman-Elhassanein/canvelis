@@ -138,7 +138,7 @@ impl Session {
     }
 
     pub fn pan(&mut self, dx: f64, dy: f64) {
-        if self.interaction.selecting.is_none() {
+        if self.interaction.select.gesture().is_none() {
             self.view.needs_initial_fit = false;
             self.view.camera.pan(dx, dy);
             self.clamp_pages_camera();
@@ -155,7 +155,7 @@ impl Session {
     }
 
     pub fn set_zoom_log10(&mut self, target_log10: f64, keep_history: bool) -> bool {
-        if self.interaction.selecting.is_some() || !target_log10.is_finite() {
+        if self.interaction.select.gesture().is_some() || !target_log10.is_finite() {
             return false;
         }
         let clamped_log10 = if !self.document.infinite_zoom {
@@ -199,7 +199,7 @@ impl Session {
     }
 
     pub(crate) fn zoom_view(&mut self, x: f64, y: f64, factor: f64, keep_history: bool) -> bool {
-        if self.interaction.selecting.is_some() || !factor.is_finite() || factor <= 0.0 {
+        if self.interaction.select.gesture().is_some() || !factor.is_finite() || factor <= 0.0 {
             return false;
         }
         self.view.needs_initial_fit = false;
@@ -232,7 +232,7 @@ impl Session {
     }
 
     pub fn home(&mut self) {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return;
         }
         self.view.needs_initial_fit = false;
@@ -250,7 +250,7 @@ impl Session {
     }
 
     pub fn fit_all(&mut self) {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return;
         }
         self.view.needs_initial_fit = false;
@@ -324,7 +324,7 @@ impl Session {
     }
 
     pub fn view_back(&mut self) -> bool {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return false;
         }
         let Some((previous, framed_embed)) = self.view.view_history.pop() else { return false; };
@@ -752,7 +752,7 @@ impl Session {
     }
 
     pub fn minimap_begin_navigation(&mut self, aspect: f64) {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return;
         }
         self.view.needs_initial_fit = false;
@@ -762,7 +762,7 @@ impl Session {
     }
 
     pub fn minimap_jump_normalized(&mut self, nx: f64, ny: f64) {
-        if self.interaction.selecting.is_some() || !nx.is_finite() || !ny.is_finite() {
+        if self.interaction.select.gesture().is_some() || !nx.is_finite() || !ny.is_finite() {
             return;
         }
         let (ref_origin, ref_level, ref_zoom, extent) = self
@@ -859,7 +859,7 @@ impl Session {
     }
 
     pub fn jump_to_bookmark(&mut self, index: u32) -> bool {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return false;
         }
         let Some(bookmark) = self.document.bookmarks.get(index as usize).cloned() else {

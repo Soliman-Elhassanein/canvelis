@@ -50,7 +50,7 @@ impl FrameRead {
 #[cfg(test)]
 fn assert_published(session: &Session) {
     use canvas_model::document::Space;
-    if session.interaction.erasing.is_some() || session.interaction.floating_drag.is_some() {
+    if session.has_uncommitted_edit() {
         return;
     }
     let published = session.snapshot();

@@ -1,23 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use canvas_model::coords::{cell_scale, Camera, CanvasPos};
+use canvas_model::coords::Camera;
 use canvas_model::document::Space;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
-use canvas_model::pdf::PdfEmbed;
+use canvas_model::interaction::DragState;
 use canvas_model::paper::page_camera_for;
-use canvas_model::scene::{Change, Scene, ScreenInstance, StrokeEdit, TileStroke};
+use canvas_model::scene::{Change, Scene, StrokeEdit, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
+use crate::embeds::{embed_lists, Clip, CLONE_SHIFT_PX};
 use crate::history::{EmbedChange, UndoAction};
-use crate::images::IntakeItem;
-use crate::session::{embed_lists, page_rects_for, Session};
+use crate::session::{page_rects_for, Session};
 
 pub const SELECTION_MIN_PX: f64 = 96.0;
 const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
 pub const ROTATE_HANDLE_PX: f64 = 40.0;
 const TAP_PX: f64 = 8.0;
-pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectMode {
@@ -37,49 +35,94 @@ impl Selecting {
     pub fn id(&self) -> u64 { match self { Self::Lasso { id, .. } | Self::Drag { id, .. } => *id } }
 }
 
+#[derive(Default)]
+pub struct SelectState {
+    gesture: Option<Selecting>,
+    strokes: Arc<[(usize, usize)]>,
+    embeds: Vec<u32>,
+    page_id: u64,
+    drags: u64,
+}
+
+impl SelectState {
+    pub fn gesture(&self) -> Option<&Selecting> { self.gesture.as_ref() }
+    pub fn strokes(&self) -> &Arc<[(usize, usize)]> { &self.strokes }
+    pub fn embeds(&self) -> &[u32] { &self.embeds }
+    pub fn page_id(&self) -> u64 { self.page_id }
+
+    pub(crate) fn owns(&self, id: u64) -> bool { self.gesture.as_ref().is_some_and(|gesture| gesture.id() == id) }
+
+    pub(crate) fn reset(&mut self) { *self = Self { drags: self.drags, ..Self::default() }; }
+}
+
 pub fn corners(a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] { [a, [b[0], a[1]], b, [a[0], b[1]]] }
-
-fn moved_place(
-    origin: &CanvasPos, size: [f64; 2], cam: &Camera, [w, h]: [f64; 2], pivot: [f64; 2], k: f64, d: [f64; 2],
-) -> Option<EmbedPlace> {
-    let level = origin.level.max(cam.view_level);
-    let units = cell_scale(origin.level, level, 1.0);
-    let origin = origin.at_level(level);
-    let scale = cell_scale(level, cam.view_level, cam.zoom);
-    let p = cam.canvas_to_screen(&origin, w, h);
-    let delta: [f64; 2] = std::array::from_fn(|i| ((k - 1.0) * (p[i] - pivot[i]) + d[i]) / scale);
-    let size = size.map(|side| side * units * k);
-    (delta.iter().chain(&size).all(|v| v.is_finite()) && size.iter().all(|v| *v > 0.0))
-        .then(|| EmbedPlace::Pinned { origin: origin.shifted(delta), size })
-}
-
-pub enum Clip {
-    Ink(ScreenInstance),
-    Embed { source_id: u32, name: String, rect: [f64; 4], content: ClipContent },
-}
-
-pub enum ClipContent {
-    Image(Option<IntakeItem>),
-    Pdf(Arc<PdfEmbed>),
-}
 
 impl Session {
     pub fn set_select_mode(&mut self, mode: SelectMode) { self.tools.select_mode = mode; }
 
-    pub fn selection_count(&self) -> u32 { (self.interaction.selection.len() + self.interaction.selected_embeds.len()) as u32 }
+    pub fn active_selection_context(&self) -> Option<(&Scene, Camera)> {
+        match &self.document.space {
+            Space::Infinite { scene, .. } => Some((scene, self.view.camera.clone())),
+            Space::Pages { pages, .. } => {
+                let rects = page_rects_for(pages);
+                pages
+                    .iter()
+                    .zip(rects)
+                    .find(|(p, _)| p.id == self.interaction.select.page_id)
+                    .map(|(p, rect)| (&p.scene, page_camera_for(&self.view.camera, rect)))
+            }
+        }
+    }
+
+    pub(crate) fn deselect_embed(&mut self, id: u32) { self.interaction.select.embeds.retain(|selected| *selected != id); }
+
+    pub(crate) fn select_to(&mut self, at: [f64; 2]) {
+        match &mut self.interaction.select.gesture {
+            Some(Selecting::Lasso { points, .. }) => {
+                if self.tools.select_mode == SelectMode::Rectangle {
+                    points.truncate(1);
+                }
+                points.push(at);
+            }
+            Some(Selecting::Drag { now, .. }) => *now = at,
+            None => {}
+        }
+    }
+
+    pub(crate) fn cancel_select(&mut self) {
+        if self.interaction.select.gesture.take().is_some() {
+            self.bump_nav();
+        }
+    }
+
+    pub(crate) fn select_preview(&self) -> (Vec<[f64; 2]>, Option<DragState>) {
+        match &self.interaction.select.gesture {
+            Some(Selecting::Lasso { points, .. }) => {
+                let rectangle = self.tools.select_mode == SelectMode::Rectangle && points.len() > 1;
+                (if rectangle { corners(points[0], points[points.len() - 1]).to_vec() } else { points.clone() }, None)
+            }
+            Some(Selecting::Drag { serial, kind, pivot, start, now, size, .. }) => {
+                let (scale, angle, moved) = Self::drag_amount(*kind, *pivot, *start, *now, *size);
+                (Vec::new(), Some(DragState { id: *serial, pivot: *pivot, scale, angle, moved }))
+            }
+            None => (Vec::new(), None),
+        }
+    }
+
+    pub fn selection_count(&self) -> u32 { (self.interaction.select.strokes.len() + self.interaction.select.embeds.len()) as u32 }
 
     pub fn can_paste(&self) -> bool { !self.clipboard.is_empty() }
 
     pub fn clear_selection(&mut self) {
         self.history.restyled = false;
-        self.interaction.selecting = None;
-        if !self.interaction.selected_embeds.is_empty() {
-            self.interaction.selected_embeds.clear();
+        self.interaction.select.gesture = None;
+        if !self.interaction.select.embeds.is_empty() {
+            self.interaction.select.embeds.clear();
             self.bump_nav();
         }
-        if !self.interaction.selection.is_empty() {
-            self.interaction.selection = Arc::default();
-            self.interaction.selection_page_id = 0;
+        if !self.interaction.select.strokes.is_empty() {
+            self.interaction.select.strokes = Arc::default();
+            self.interaction.select.page_id = 0;
             self.bump_nav();
         }
     }
@@ -92,30 +135,30 @@ impl Session {
         let Some((Some(pid), list)) = embed_lists(&self.document.space, &[])
             .find(|(_, list)| list.iter().any(|e| ids.contains(&e.id)))
         else { return; };
-        self.interaction.selected_embeds = list.iter().filter(|e| ids.contains(&e.id)).map(|e| e.id).collect();
-        self.interaction.selection_page_id = pid;
+        self.interaction.select.embeds = list.iter().filter(|e| ids.contains(&e.id)).map(|e| e.id).collect();
+        self.interaction.select.page_id = pid;
         self.bump_nav();
     }
 
     pub fn selected_embed_rects(&self) -> Vec<(u32, [f64; 4])> {
-        if self.interaction.selected_embeds.is_empty() {
+        if self.interaction.select.embeds.is_empty() {
             return vec![];
         }
         let Some((scene, cam)) = self.active_selection_context() else { return vec![]; };
         scene.embed_rects(&cam, self.view.viewport)
-            .filter(|(e, _)| self.interaction.selected_embeds.contains(&e.id))
+            .filter(|(e, _)| self.interaction.select.embeds.contains(&e.id))
             .map(|(e, r)| (e.id, r)).collect()
     }
 
     pub fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
-        if self.interaction.selection.is_empty() && self.interaction.selected_embeds.is_empty() {
+        if self.interaction.select.strokes.is_empty() && self.interaction.select.embeds.is_empty() {
             return None;
         }
         let (scene, cam) = self.active_selection_context()?;
-        let mut b = if self.interaction.selection.is_empty() {
+        let mut b = if self.interaction.select.strokes.is_empty() {
             [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]
         } else {
-            scene.screen_bounds(&cam, self.view.viewport, &self.interaction.selection)
+            scene.screen_bounds(&cam, self.view.viewport, &self.interaction.select.strokes)
         };
         let rects = self.selected_embed_rects();
         for (_, [x, y, w, h]) in &rects {
@@ -136,7 +179,7 @@ impl Session {
             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
             let near = |h: [f64; 2]| (at[0] - h[0]).abs() <= HANDLE_REACH_PX && (at[1] - h[1]).abs() <= HANDLE_REACH_PX;
             let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-            let grab = if self.interaction.selected_embeds.is_empty() && near([c[0], b[1] - ROTATE_HANDLE_PX]) {
+            let grab = if self.interaction.select.embeds.is_empty() && near([c[0], b[1] - ROTATE_HANDLE_PX]) {
                 Some((Drag::Rotate, c))
             } else if let Some(i) = (0..4).find(|&i| near(corners[i])) {
                 Some((Drag::Resize, corners[(i + 2) % 4]))
@@ -147,9 +190,9 @@ impl Session {
             };
             if let Some((kind, pivot)) = grab {
                 if self.active_selection_context().is_some() {
-                    self.interaction.drags += 1;
-                    self.interaction.selecting = Some(Selecting::Drag {
-                        id, serial: self.interaction.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
+                    self.interaction.select.drags += 1;
+                    self.interaction.select.gesture = Some(Selecting::Drag {
+                        id, serial: self.interaction.select.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
                     });
                     self.bump_nav();
                     return;
@@ -160,7 +203,7 @@ impl Session {
             Space::Infinite { .. } => Some(0),
             Space::Pages { .. } => self.hit_page_at(at[0], at[1]).map(|(_, pid, _)| pid),
         };
-        self.interaction.selecting = Some(Selecting::Lasso { id, points: vec![at], target_page_id });
+        self.interaction.select.gesture = Some(Selecting::Lasso { id, points: vec![at], target_page_id });
     }
 
     pub fn drag_amount(kind: Drag, pivot: [f64; 2], start: [f64; 2], now: [f64; 2], size: f64) -> (f64, f64, [f64; 2]) {
@@ -177,8 +220,9 @@ impl Session {
         }
     }
 
-    pub(crate) fn finish_select(&mut self, selecting: Selecting) {
-        match selecting {
+    pub(crate) fn finish_select(&mut self) {
+        let Some(gesture) = self.interaction.select.gesture.take() else { return; };
+        match gesture {
             Selecting::Lasso { points, target_page_id, .. } => {
                 let start = points[0];
                 let tap = points.iter().all(|p| (p[0] - start[0]).hypot(p[1] - start[1]) < TAP_PX);
@@ -217,9 +261,9 @@ impl Session {
                         }),
                 };
                 if let Some((pid, (ink, embeds))) = picked {
-                    self.interaction.selection_page_id = pid;
-                    self.interaction.selection = ink.into();
-                    self.interaction.selected_embeds = embeds;
+                    self.interaction.select.page_id = pid;
+                    self.interaction.select.strokes = ink.into();
+                    self.interaction.select.embeds = embeds;
                     self.bump_nav();
                 }
             }
@@ -252,42 +296,19 @@ impl Session {
             return;
         }
         let is_uniform_unrotated = m01 == 0.0 && m10 == 0.0 && m00 > 0.0 && (m00 - m11).abs() <= 1e-9;
-        if !is_uniform_unrotated && !self.interaction.selected_embeds.is_empty() {
+        if !is_uniform_unrotated && !self.interaction.select.embeds.is_empty() {
             return;
         }
-        let pid = self.interaction.selection_page_id;
-        let sel = self.interaction.selection.clone();
-        let ids = self.interaction.selected_embeds.clone();
+        let pid = self.interaction.select.page_id;
+        let sel = self.interaction.select.strokes.clone();
+        let ids = self.interaction.select.embeds.clone();
         let vp = self.view.viewport;
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
+        let placed = if is_uniform_unrotated { self.move_pinned(pid, &ids, &cam, pivot, m00, d) } else { Vec::new() };
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
-        let mut placed = Vec::new();
-        if is_uniform_unrotated {
-            let k = m00;
-            for (index, e) in scene.embeds.iter_mut().enumerate() {
-                let EmbedPlace::Pinned { origin, size } = &e.place else { continue; };
-                if !ids.contains(&e.id) {
-                    continue;
-                }
-                if let Some(after) = moved_place(origin, *size, &cam, vp, pivot, k, d) {
-                    let before = std::mem::replace(&mut e.place, after.clone());
-                    placed.push(EmbedChange::Placed {
-                        id: e.id, before, after, before_scene: Some(pid), after_scene: Some(pid),
-                        before_index: index, after_index: index,
-                    });
-                }
-            }
-        }
         let changes = scene.transform_affine(&cam, vp, &sel, pivot, linear, d);
         let strokes: Vec<_> = changes.into_iter().map(|c| (pid, c)).collect();
         self.record_edit(strokes, placed);
-    }
-
-    pub(crate) fn record_edit(&mut self, strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange>) {
-        if embeds.is_empty() {
-            return self.record_strokes(strokes);
-        }
-        self.record_action(UndoAction::Edit { strokes, embeds });
     }
 
     pub fn nudge_selection(&mut self, dx: f64, dy: f64) {
@@ -310,23 +331,18 @@ impl Session {
         if !self.embeds_idle() {
             return;
         }
-        let pid = self.interaction.selection_page_id;
-        let sel = self.interaction.selection.clone();
+        let pid = self.interaction.select.page_id;
+        let sel = self.interaction.select.strokes.clone();
         let vp = self.view.viewport;
-        let ids = std::mem::take(&mut self.interaction.selected_embeds);
+        let ids = std::mem::take(&mut self.interaction.select.embeds);
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
+        let removed = self.remove_pinned(pid, &ids);
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
-        let mut removed = Vec::new();
-        for index in (0..scene.embeds.len()).rev() {
-            if ids.contains(&scene.embeds[index].id) {
-                removed.push(EmbedChange::Removed(Some(pid), index, scene.embeds.remove(index)));
-            }
-        }
         let changes = scene.edit(&cam, vp, &sel, [0.0; 2], |_, _, _| StrokeEdit::Delete);
         let wrapped = changes.into_iter().map(|c| (pid, c)).collect();
         self.record_edit(wrapped, removed);
-        self.interaction.selection = Arc::default();
-        self.interaction.selection_page_id = 0;
+        self.interaction.select.strokes = Arc::default();
+        self.interaction.select.page_id = 0;
     }
 
     pub(crate) fn copied(&self) -> (Vec<Clip>, Vec<(usize, usize)>, [f64; 2]) {
@@ -336,44 +352,14 @@ impl Session {
         let Some((b, [w, h])) = self.selection_box() else { return (vec![], vec![], [0.0; 2]); };
         let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
         let (copied, mut clips): (Vec<_>, Vec<_>) = scene
-            .screen_instances(&cam, self.view.viewport, &self.interaction.selection, at)
+            .screen_instances(&cam, self.view.viewport, &self.interaction.select.strokes, at)
             .into_iter()
             .map(|s| (s.tile_index, Clip::Ink(s)))
             .unzip();
         clips.extend(scene.embed_rects(&cam, self.view.viewport)
-            .filter(|(e, [_, _, w, h])| self.interaction.selected_embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
+            .filter(|(e, [_, _, w, h])| self.interaction.select.embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
             .map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
         (clips, copied, at)
-    }
-
-    pub fn copy_floating_embed(&mut self, id: u32, cut: bool) -> bool {
-        if !self.embeds_idle() {
-            return false;
-        }
-        let Some(embed) = self.document.floating_embeds.iter().find(|embed| embed.id == id) else {
-            return false;
-        };
-        let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open } = embed.place else {
-            return false;
-        };
-        let clip = self.embed_clip(embed, [0.0, 0.0, width, height]);
-        if cut && !self.delete_embed(id) {
-            return false;
-        }
-        self.clipboard = vec![clip];
-        true
-    }
-
-    pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Clip {
-        let content = match &embed.content {
-            EmbedContent::Image { asset_id } => ClipContent::Image(
-                self.document.assets.iter().find(|a| a.id == *asset_id && !embed.damaged).map(|a| IntakeItem {
-                    bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
-                    name: embed.name.clone(), sha256: a.sha256,
-                })),
-            EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
-        };
-        Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content }
     }
 
     pub fn copy_selection(&mut self) -> bool {
@@ -391,10 +377,10 @@ impl Session {
         if clips.is_empty() {
             return;
         }
-        self.interaction.selected_embeds.retain(|id| clips.iter().any(|clip|
+        self.interaction.select.embeds.retain(|id| clips.iter().any(|clip|
             matches!(clip, Clip::Embed { source_id, .. } if source_id == id)));
         self.clipboard = clips;
-        self.interaction.selection = copied.into();
+        self.interaction.select.strokes = copied.into();
         self.delete_selection();
     }
 
@@ -402,12 +388,12 @@ impl Session {
         if !self.embeds_idle() {
             return;
         }
-        let pid = self.interaction.selection_page_id;
-        if self.interaction.selected_embeds.is_empty() && !self.interaction.selection.is_empty() {
+        let pid = self.interaction.select.page_id;
+        if self.interaction.select.embeds.is_empty() && !self.interaction.select.strokes.is_empty() {
             if let (Some(cam), Some((b, [w, h]))) = (self.page_camera_for_id(pid), self.selection_box()) {
                 let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
                 let viewport = self.view.viewport;
-                let selection = self.interaction.selection.clone();
+                let selection = self.interaction.select.strokes.clone();
                 if let Some(scene) = self.scene_by_id_mut(pid) {
                     let has_hidden = scene.selection_has_hidden(&cam, viewport, &selection, at);
                     if selection.len() >= 64 || has_hidden {
@@ -416,8 +402,8 @@ impl Session {
                         if !tile_changes.is_empty() {
                             let changes = tile_changes.into_iter().map(|c| (pid, c)).collect();
                             self.clear_selection();
-                            self.interaction.selection = new_sel.into();
-                            self.interaction.selection_page_id = pid;
+                            self.interaction.select.strokes = new_sel.into();
+                            self.interaction.select.page_id = pid;
                             self.record_edit(changes, Vec::new());
                             return;
                         }
@@ -449,51 +435,14 @@ impl Session {
         if clips.is_empty() { return; }
         let Some(pid) = target_page_id else { return; };
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
-        let [w, h] = self.view.viewport;
-        let mut places = Vec::new();
-        for clip in clips {
-            let Clip::Embed { name, rect: [x, y, width, height], content, .. } = clip else { continue; };
-            let point = [at[0] + x, at[1] + y];
-            let size = [width / cam.zoom, height / cam.zoom];
-            if !point.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size(size) { return; }
-            let origin = cam.screen_to_canvas(point[0], point[1], w, h).at_level(cam.view_level);
-            places.push((name, EmbedPlace::Pinned { origin, size }, content));
-        }
-        if !places.is_empty() {
-            if !self.can_add_embed_copies(places.len()) { return; }
-            let budget = self.add_budget();
-            let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
-            let bytes: usize = places.iter()
-                .filter_map(|(_, _, content)| match content {
-                    ClipContent::Image(asset) => asset.as_ref(),
-                    ClipContent::Pdf(_) => None,
-                })
-                .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
-            if bytes > budget.bytes_left as usize { return; }
-        }
+        let Some(places) = self.place_embed_clips(clips, at, &cam) else { return; };
         self.clear_selection();
-        let mut added = Vec::new();
-        for (name, place, content) in places {
-            let damaged = matches!(content, ClipContent::Image(None));
-            let content = match content {
-                ClipContent::Image(Some(asset)) => EmbedContent::Image {
-                    asset_id: self.register_asset_internal(asset, false).expect("validated clipboard image"),
-                },
-                ClipContent::Image(None) => {
-                    let asset_id = self.allocate_asset_id();
-                    self.missing_asset_ids.insert(asset_id);
-                    EmbedContent::Image { asset_id }
-                }
-                ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
-            };
-            let id = self.next_embed_id as u32;
-            self.next_embed_id += 1;
-            let embed = Embed { id, name: name.clone(), place, content, damaged };
-            let list = self.embed_list_mut(Some(pid));
-            added.push(EmbedChange::Added(Some(pid), list.len(), embed.clone()));
-            list.push(embed);
-            self.interaction.selected_embeds.push(id);
-        }
+        let added = self.add_embed_clips(pid, places);
+        self.interaction.select.embeds = added.iter().filter_map(|change| match change {
+            EmbedChange::Added(_, _, embed) => Some(embed.id),
+            _ => None,
+        }).collect();
+        let [w, h] = self.view.viewport;
         let anchor = cam.screen_to_canvas(at[0], at[1], w, h).at_level(cam.view_level);
         let zoom = cam.zoom as f32;
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };
@@ -510,8 +459,8 @@ impl Session {
             changes.push((pid, change));
         }
         scene.start_fresh_tile();
-        self.interaction.selection = sel.into();
-        self.interaction.selection_page_id = pid;
+        self.interaction.select.strokes = sel.into();
+        self.interaction.select.page_id = pid;
         self.record_edit(changes, added);
     }
 
@@ -522,8 +471,8 @@ impl Session {
         let kind = if highlighter { BrushKind::Highlight } else { BrushKind::Pen };
         let color = color.map(|c| c | 0xFF00_0000);
         let width_px = width_px.filter(|w| w.is_finite() && *w > 0.0);
-        let pid = self.interaction.selection_page_id;
-        let sel = self.interaction.selection.clone();
+        let pid = self.interaction.select.page_id;
+        let sel = self.interaction.select.strokes.clone();
         let vp = self.view.viewport;
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
         let Some(scene) = self.scene_by_id_mut(pid) else { return; };

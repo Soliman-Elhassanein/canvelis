@@ -1,0 +1,155 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+
+import '../canvas/adapters/rust_engine.dart';
+import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
+import '../input.dart';
+import '../screens/canvas_pointers.dart';
+import '../screens/hold_to_paste.dart';
+import '../src/rust/api.dart' show Tool;
+import 'canvas_host.dart';
+
+class CanvasPointerInput {
+  CanvasPointerInput(
+    this._host, {
+    required this.activate,
+    required this.selectionBox,
+    required this.mayPaste,
+    required this.canPaste,
+    required this.paste,
+    required this.pressTaken,
+  });
+
+  final CanvasHost _host;
+  final void Function(Tool? tool) activate;
+  final Rect? Function() selectionBox;
+  final bool Function() mayPaste;
+  final Future<bool> Function() canPaste;
+  final Future<void> Function(Offset at) paste;
+  final bool Function(PointerDownEvent event) pressTaken;
+
+  final _pointers = CanvasPointers();
+  late final _hold = HoldToPaste(
+    canPaste: canPaste,
+    stillWanted: () => _host.mounted() && _selecting && ModalRoute.of(_host.context())?.isCurrent != false,
+    open: (at) async {
+      _cancelInput();
+      final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+      if (await showPasteMenu(_host.context(), canvas, at) && _host.mounted()) await paste(at);
+    },
+  );
+
+  bool get _hand => _host.controller.handSelected;
+  Tool get _tool => _host.controller.tool.bridge;
+  bool get _selecting => !_hand && _tool == Tool.select;
+
+  ValueNotifier<Offset?> get position => _pointers.position;
+  Offset? get hover => _pointers.hover;
+  bool get panning => _pointers.middlePan != null;
+  bool get grabbing => panning || (_hand && _pointers.handDragging);
+  bool get quickSelecting => _pointers.quickSelect != null;
+
+  void toolChanging() {
+    cancelHold();
+    drain(keepPenContact: true);
+    _host.feed
+      ..endQuiet()
+      ..firstStrokePointer = null;
+    _pointers
+      ..quickSelect = null
+      ..handDragging = false
+      ..quickSelectTool = null;
+  }
+
+  void cancelHold() => _hold.cancel();
+
+  void drain({bool keepPenContact = false}) {
+    _pointers.dropMiddle();
+    _host.feed.drain(keepPenContact: keepPenContact);
+  }
+
+  void _cancelInput() {
+    _pointers.dropMiddle();
+    _host.feed.cancel();
+  }
+
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) => _host.feed.enqueue(event, kind, arrivalUs,
+      refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand);
+
+  void _down(PointerDownEvent event) {
+    if (pressTaken(event)) return;
+    final press = _pointers.down(event, hand: _hand, selectTool: _tool == Tool.select);
+    if (press == CanvasPress.ignore) return;
+    if (press == CanvasPress.quickSelect) {
+      final previousTool = _tool;
+      activate(Tool.select);
+      _pointers
+        ..quickSelect = event.pointer
+        ..quickSelectTool = previousTool;
+    }
+    if (_pointers.hold(event, hand: _hand)) _host.refresh();
+    _enqueue(event, InputKind.down, _host.records.nowUs());
+    if (press != CanvasPress.quickSelect) _startLongPress(event);
+  }
+
+  void _move(PointerMoveEvent event) {
+    final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
+    if (move.changed) _host.refresh();
+    if (!move.follow) return;
+    _enqueue(event, InputKind.move, _host.records.nowUs());
+    _hold.track(event);
+  }
+
+  void _release(PointerEvent event) {
+    final release = _pointers.release(event);
+    if (release.changed) _host.refresh();
+    if (!release.held) return;
+    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, _host.records.nowUs());
+    if (release.quick) return;
+    _hold.track(event);
+    if (release.selectHand && !_hand) activate(null);
+  }
+
+  void _startLongPress(PointerDownEvent event) {
+    _hold.cancel();
+    final at = event.localPosition;
+    final box = selectionBox();
+    final onSelection = box != null && (box.inflate(24).contains(at) || Rect.fromCenter(
+      center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48).contains(at));
+    if (!_selecting || onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste()) return;
+    if (event.kind == PointerDeviceKind.touch && _host.input.gestureFor(InputSample(
+      id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
+      x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
+      return;
+    }
+    _hold.start(at);
+  }
+
+  void restoreQuickSelectTool() {
+    bool waiting(Tool tool) => _pointers.quickSelectTool == tool && _pointers.quickSelect == null &&
+        _host.controller.selectionCount == 0;
+    final tool = _pointers.quickSelectTool;
+    if (tool == null || !waiting(tool)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_host.mounted() && !_pointers.anyHeld && waiting(tool)) activate(tool);
+    });
+  }
+
+  Widget surface({required MouseCursor cursor, required Widget child}) => Positioned.fill(child: CanvasPointerSurface(
+    pointers: _pointers,
+    cursor: cursor,
+    onDown: _down,
+    onMove: _move,
+    onRelease: _release,
+    onSignal: (event) {
+      final arrival = _host.records.nowUs();
+      if (event is PointerScrollEvent) {
+        GestureBinding.instance.pointerSignalResolver.register(
+          event, (event) => _enqueue(event, InputKind.wheel, arrival));
+      }
+    },
+    child: child,
+  ));
+
+  void dispose() => _pointers.dispose();
+}
