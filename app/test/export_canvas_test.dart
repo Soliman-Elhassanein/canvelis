@@ -46,8 +46,10 @@ void main() {
   });
 
   Future<void> finish(WidgetTester tester) async {
-    for (var i = 0; i < 30; i++) {
-      await tester.pump();
+    bool exporting() => find.byKey(const ValueKey('export-button')).evaluate().isNotEmpty ||
+        find.textContaining('Exporting ').evaluate().isNotEmpty || find.byType(CanvasToast).evaluate().isEmpty;
+    for (var i = 0; i < 30 || (i < 1000 && exporting()); i++) {
+      await tester.pump(const Duration(milliseconds: 20));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     }
     await tester.pump(const Duration(milliseconds: 400));
