@@ -186,6 +186,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('the highlighter sample lies on the paper of the open canvas', (tester) async {
+    await open(tester, desktop, settings);
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    int paper() => tester.widget<DrawingStylePopover>(popover).paperColor;
+    expect(paper(), 0xFFFFFFFF);
+    core.setPaper(spec: const core.PaperSpecOut(
+      pattern: core.PaperPattern.blank,
+      paperColor: PaperPalette.darkCharcoal,
+      basePattern: core.PaperPattern.grid,
+      spacingMm: 8,
+      marginEnabled: false,
+      marginMm: 25,
+      lineColor: 0xFFCBD5E1,
+      imageCoverFit: false,
+    ), allPages: true);
+    await tester.tap(find.byTooltip('Green'));
+    await tester.pump();
+    expect(paper(), PaperPalette.darkCharcoal);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a tap outside the controls closes them', (tester) async {
     await open(tester, desktop, settings);
     await tester.tap(find.byTooltip('Pen'));

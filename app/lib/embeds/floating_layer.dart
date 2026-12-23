@@ -245,7 +245,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     drag.moved = true;
     final from = drag.from;
     if (drag.pull == _Pull.scale) {
-      drag.rect = _scaledFromLeft(from, d);
+      drag.rect = _scaledFromLeft(from, d, window: drag.window);
     } else if (drag.pull == _Pull.resize && drag.window) {
       drag.rect = Rect.fromLTWH(from.left, from.top, math.max(embedWindowMin.width, from.width + d.dx),
           math.max(embedWindowMin.height, from.height + d.dy));
@@ -259,10 +259,12 @@ class FloatingLayerState extends State<FloatingLayer> {
     widget.onMove(drag.id, drag.rect, false);
   }
 
-  Rect _scaledFromLeft(Rect from, Offset by) {
+  Rect _scaledFromLeft(Rect from, Offset by, {required bool window}) {
     final wanted = 1 + (from.height * by.dy - from.width * by.dx) / (from.width * from.width + from.height * from.height);
     final most = math.min((from.right - widget.area.left) / from.width, (widget.area.bottom - from.top) / from.height);
-    final least = math.max(embedWindowMin.width / from.width, embedWindowMin.height / from.height);
+    final least = window
+        ? math.max(embedWindowMin.width / from.width, embedWindowMin.height / from.height)
+        : floatingMinSide / from.longestSide;
     final k = math.max(least, math.min(wanted, most));
     return Rect.fromLTWH(from.right - from.width * k, from.top, from.width * k, from.height * k);
   }
@@ -372,6 +374,8 @@ class FloatingLayerState extends State<FloatingLayer> {
             child: _keyboardTarget(embed.id, embed.kind == EmbedKind.image ? _image(embed, focused, t) : _window(embed, focused, t),
                 node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
+          _corner(embed, _Pull.resize, rect.width),
+          _corner(embed, _Pull.scale, rect.width),
           Positioned(
             left: rect.width / 2 - 24,
             top: 0,
@@ -409,20 +413,18 @@ class FloatingLayerState extends State<FloatingLayer> {
               ),
             ))), 0.4),
           ),
-          _corner(embed, _Pull.resize),
-          if (embed.kind != EmbedKind.image) _corner(embed, _Pull.scale),
         ]),
       ),
     );
   }
 
-  Widget _corner(FloatingEmbedOut embed, _Pull pull) {
+  Widget _corner(FloatingEmbedOut embed, _Pull pull, double room) {
     final left = pull == _Pull.scale;
     return Positioned(
       left: left ? 0 : null,
       right: left ? null : 0,
       bottom: 0,
-      width: 48,
+      width: (room / 3).clamp(math.min(24, room / 2), 48).toDouble(),
       height: 48,
       child: widget.controls(_input(embed, Semantics(
         label: left ? 'Resize ${embed.name}, keeping its shape' : 'Resize ${embed.name}',

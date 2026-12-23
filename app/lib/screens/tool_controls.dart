@@ -191,10 +191,11 @@ class ToolControls extends ChangeNotifier {
 }
 
 class ToolControlsPopover extends StatelessWidget {
-  const ToolControlsPopover({super.key, required this.controls, required this.tool});
+  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor});
 
   final ToolControls controls;
   final Tool tool;
+  final int paperColor;
 
   @override
   Widget build(BuildContext context) {
@@ -228,6 +229,7 @@ class ToolControlsPopover extends StatelessWidget {
           ? null : controls.addSize,
       adding: controls.addingColor,
       onAdding: controls.setAdding,
+      paperColor: paperColor,
     );
   }
 }

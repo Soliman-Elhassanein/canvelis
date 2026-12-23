@@ -373,6 +373,49 @@ void main() {
     }
   }));
 
+  testWidgets('the lower left corner scales a picture and keeps its shape and its right edge', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    core.moveFloatingEmbed(id: id, rect: [500, 300, 240, 160], commit: true);
+    await tester.pump();
+    final before = pictureRect(tester, id);
+    Future<Rect> pull(Offset by) async {
+      await tester.dragFrom(pictureRect(tester, id).bottomLeft + const Offset(10, -10), by, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final after = pictureRect(tester, id);
+      expect(after.width / after.height, closeTo(1.5, 1e-3));
+      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
+      return after;
+    }
+
+    expect((await pull(const Offset(-60, 40))).width, closeTo(300, 0.01));
+    expect((await pull(const Offset(900, -900))).width, closeTo(floatingMinSide, 0.01));
+  }));
+
+  testWidgets('the smallest pictures still move from their middle and grip, and grow from both corners',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    for (final size in const [Size(96, 96), Size(96, 64), Size(96, 54), Size(96, 30), Size(54, 96), Size(44, 96)]) {
+      final start = const Offset(600, 400) & size;
+      Future<Rect> drag(Offset from, Offset by) async {
+        core.moveFloatingEmbed(id: id, rect: [start.left, start.top, start.width, start.height], commit: true);
+        await tester.pump(const Duration(seconds: 1));
+        expect(pictureRect(tester, id), rectMoreOrLessEquals(start, epsilon: 0.01));
+        await tester.dragFrom(from, by, kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        return pictureRect(tester, id);
+      }
+
+      const by = Offset(30, 20);
+      for (final from in [start.center.translate(0, -2), start.topCenter.translate(0, -12)]) {
+        expect(await drag(from, by), rectMoreOrLessEquals(start.shift(by), epsilon: 0.01), reason: '$size from $from');
+      }
+      expect((await drag(start.bottomRight.translate(-6, -6), by)).width, greaterThan(start.width), reason: '$size');
+      expect((await drag(start.bottomLeft.translate(6, -6), const Offset(-30, 20))).width, greaterThan(start.width), reason: '$size');
+    }
+  }));
+
   testWidgets('actions of a lower picture show above the one over it, and touching never reorders',
       (tester) => onLinux(() async {
     await openCanvas(tester);
@@ -384,7 +427,7 @@ void main() {
     final order = floatingOrder();
     expect(order, [lower, upper]);
 
-    final visible = Offset(520, pictureRect(tester, lower).center.dy + 60);
+    final visible = Offset(520, pictureRect(tester, lower).center.dy + 20);
     await tester.dragFrom(visible, const Offset(10, 0));
     await tester.pump();
     expect(floatingOrder(), order);
@@ -419,9 +462,9 @@ void main() {
 
     final second = await floatImage(tester, zoom: 1, at: const Offset(300, 300));
     expect(floatingOrder(), [first, second]);
-    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump();
     await tester.tap(find.byTooltip('Layer: move up or down'));
     await tester.pump();

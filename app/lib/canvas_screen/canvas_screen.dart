@@ -34,7 +34,7 @@ import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' show Tool;
+import '../src/rust/api.dart' show FrameOut, Tool;
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
 import 'bookmarks.dart';
@@ -571,6 +571,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     super.dispose();
   }
 
+  int _paperColor(FrameOut frame) => (frame.infinitePaper ??
+      frame.pages.where((page) => page.pageNumber == frame.activePageIndex + 1).firstOrNull?.paper)?.paperColor ?? 0xFFFFFFFF;
+
   @override
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
@@ -688,7 +691,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onSignal: _pointers.zoomFromMinimap,
             ),
           _drawing.palette(layout),
-          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
+          ?_drawing.popover(layout, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
               onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
           ?_drawing.menuHint(layout),
           if (_inspector case final section?)

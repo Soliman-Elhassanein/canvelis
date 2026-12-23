@@ -151,7 +151,10 @@ void main() {
           final reference = await _pixels(recorder.endRecording(), width, (size.height * ratio).round());
           final inner = rect.deflate(8);
           final controls = [
-            for (final mark in find.byKey(const ValueKey('floating-resize')).evaluate())
+            for (final mark in [
+              ...find.byKey(const ValueKey('floating-resize')).evaluate(),
+              ...find.byKey(const ValueKey('floating-scale')).evaluate(),
+            ])
               if (mark.renderObject case final RenderBox box)
                 (box.localToGlobal(Offset.zero) & box.size).inflate(2),
           ];

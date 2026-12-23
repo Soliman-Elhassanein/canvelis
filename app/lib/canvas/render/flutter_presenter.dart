@@ -9,7 +9,6 @@ import 'package:flutter/rendering.dart';
 
 import 'embed_images.dart';
 import 'frame_presenter.dart';
-import 'highlighter.dart';
 import 'paper_painter.dart';
 import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
@@ -1580,31 +1579,6 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }
-}
-
-void paintHighlighter(
-  ui.Canvas canvas,
-  ui.Rect? bounds,
-  int color,
-  HighlighterOverlap overlap,
-  void Function(ui.Paint paint) draw, {
-  bool darkPaper = false,
-}) {
-  if (darkPaper) {
-    final alpha = darkPaperHighlighterAlpha(overlap);
-    canvas.saveLayer(bounds, ui.Paint()..color = ui.Color.fromARGB(alpha, 255, 255, 255));
-    draw(ui.Paint()..color = ui.Color(color));
-    canvas.restore();
-    return;
-  }
-  final paint = ui.Paint()..color = highlighterInk(color);
-  if (overlap == HighlighterOverlap.blend) {
-    draw(paint..blendMode = ui.BlendMode.darken);
-    return;
-  }
-  canvas.saveLayer(bounds, ui.Paint()..blendMode = ui.BlendMode.multiply);
-  draw(paint);
-  canvas.restore();
 }
 
 class RecordingPainter extends CustomPainter {
