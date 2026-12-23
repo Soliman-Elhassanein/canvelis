@@ -11,6 +11,7 @@ pub use canvas_model::embed::FloatingState;
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
+use canvas_model::pdf::{PageRange, PdfLink, PdfMark, PdfShape, PdfTextMark, PdfView};
 use canvas_model::scene::Scene;
 use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
@@ -20,6 +21,8 @@ use crate::export::{
 };
 use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
+use crate::pdf_copy;
+use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
 pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
@@ -215,6 +218,7 @@ impl From<PageSummary> for PageSummaryOut {
 pub struct EmbedFrame {
     pub id: u32,
     pub asset_id: u32,
+    pub pdf: bool,
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
@@ -273,9 +277,19 @@ pub struct SelectionOut {
     pub has_ink: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestedInk {
+    pub x: f32,
+    pub y: f32,
+    pub angle: f32,
+    pub scale: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct FrameOut {
     pub presentation_epoch: Option<u64>,
+    pub view_revision: Option<u32>,
+    pub rested: Option<RestedInk>,
     pub pinned_embeds: Vec<EmbedFrame>,
     pub floating_embeds: Vec<FloatingEmbedOut>,
     pub tiles: Vec<VisibleTile>,
@@ -394,6 +408,149 @@ pub fn add_images(ticket: &AddTicket, items: Vec<IntakeItem>) -> AddOutcome {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn embeds_left() -> u32 { session().add_budget().embeds_left }
+
+fn pdf_link(original: bool, link: String) -> PdfLink {
+    if original { PdfLink::Original { path: link } } else { PdfLink::Copy { file_name: link } }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_pdf(name: String, original: bool, link: String, pages: Vec<(u32, u32)>, rect: Vec<f64>) -> Option<u32> {
+    let pages = pages.into_iter().map(|(first, count)| PageRange { first, count }).collect();
+    session().add_pdf(&name, pdf_link(original, link), pages, rect.try_into().ok()?)
+}
+
+pub struct PdfEmbedOut {
+    pub original: bool,
+    pub link: String,
+    pub pages: Vec<(u32, u32)>,
+    pub page: u32,
+    pub down: f64,
+    pub across: f64,
+    pub zoom: f64,
+    pub width: f64,
+    pub height: f64,
+    pub marks_stay: bool,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
+    let session = session();
+    let (pdf, [width, height]) = session.pdf_embed(id)?;
+    Some(PdfEmbedOut {
+        original: matches!(pdf.link, PdfLink::Original { .. }),
+        link: pdf.link.text().into(),
+        pages: pdf.pages.iter().map(|range| (range.first, range.count)).collect(),
+        page: pdf.view.page,
+        down: pdf.view.down.into(),
+        across: pdf.view.across.into(),
+        zoom: pdf.view.zoom.into(),
+        width, height,
+        marks_stay: pdf.marks_stay,
+    })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pdf_view(id: u32, page: u32, down: f64, across: f64, zoom: f64) -> bool {
+    session().set_pdf_view(id, PdfView { page, down: down as f32, across: across as f32, zoom: zoom as f32 })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfMarkKind { Highlight, Underline, StrikeOut, Pen, Highlighter, Note }
+
+pub struct PdfMarkData {
+    pub page: u32,
+    pub color: u32,
+    pub kind: PdfMarkKind,
+    pub places: Vec<f32>,
+    pub width: f32,
+    pub text: String,
+}
+
+impl From<&PdfMark> for PdfMarkData {
+    fn from(mark: &PdfMark) -> Self {
+        let (kind, places, width, text) = match &mark.shape {
+            PdfShape::Text { kind, lines, words } => (match kind {
+                PdfTextMark::Highlight => PdfMarkKind::Highlight,
+                PdfTextMark::Underline => PdfMarkKind::Underline,
+                PdfTextMark::StrikeOut => PdfMarkKind::StrikeOut,
+            }, lines.as_flattened().to_vec(), 0.0, words.to_string()),
+            PdfShape::Ink { highlighter, width, points } => (
+                if *highlighter { PdfMarkKind::Highlighter } else { PdfMarkKind::Pen },
+                points.as_flattened().to_vec(), *width, String::new()),
+            PdfShape::Note { at, text } => (PdfMarkKind::Note, at.to_vec(), 0.0, text.to_string()),
+        };
+        Self { page: mark.page, color: mark.color, kind, places, width, text }
+    }
+}
+
+impl From<PdfMarkData> for PdfMark {
+    fn from(data: PdfMarkData) -> Self {
+        let words = |kind| PdfShape::Text { kind, lines: data.places.as_chunks().0.into(), words: data.text.as_str().into() };
+        let shape = match data.kind {
+            PdfMarkKind::Highlight => words(PdfTextMark::Highlight),
+            PdfMarkKind::Underline => words(PdfTextMark::Underline),
+            PdfMarkKind::StrikeOut => words(PdfTextMark::StrikeOut),
+            PdfMarkKind::Pen | PdfMarkKind::Highlighter => PdfShape::Ink {
+                highlighter: data.kind == PdfMarkKind::Highlighter, width: data.width, points: data.places.as_chunks().0.into() },
+            PdfMarkKind::Note => PdfShape::Note {
+                at: data.places.as_chunks().0.first().copied().unwrap_or([f32::NAN; 2]),
+                text: data.text.as_str().into(),
+            },
+        };
+        Self { page: data.page, color: data.color, shape }
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
+    session().pdf_embed(id).map_or_else(Vec::new, |(pdf, _)| pdf.marks.iter().map(PdfMarkData::from).collect())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn change_pdf_marks(id: u32, remove: Vec<u32>, add: Vec<PdfMarkData>) -> bool {
+    session().change_pdf_marks(id, &remove, add.into_iter().map(PdfMark::from).collect())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn relink_pdf(id: u32, original: bool, link: String) -> bool { session().relink_pdf(id, pdf_link(original, link)) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn keep_pdf_marks_in_canvas(id: u32, stay: bool) -> bool { session().keep_pdf_marks_in_canvas(id, stay) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn record_outside_change() -> u64 { session().record_outside_change() }
+
+pub struct OutsideStep {
+    pub step: u64,
+    pub redone: bool,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn take_outside_steps() -> Vec<OutsideStep> {
+    session().take_outside_steps().into_iter().map(|(step, redone)| OutsideStep { step, redone }).collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfCopyProblem { CannotRead, NoSpace, CannotWrite }
+
+pub struct PdfCopyOut {
+    pub file_name: Option<String>,
+    pub problem: Option<PdfCopyProblem>,
+}
+
+pub fn copy_pdf(source: String, folder: String) -> PdfCopyOut {
+    match pdf_copy::copy(source.as_ref(), folder.as_ref()) {
+        Ok(file_name) => PdfCopyOut { file_name: Some(file_name), problem: None },
+        Err(problem) => PdfCopyOut { file_name: None, problem: Some(problem) },
+    }
+}
+
+pub fn unused_pdfs(root: String, folder: String) -> Result<Vec<String>, String> {
+    pdf_use::unused(root.as_ref(), folder.as_ref()).map_err(|error| error.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn delete_embed(id: u32) -> bool { session().delete_embed(id) }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -415,6 +572,7 @@ pub enum _LayerStep { Up, Down, Top, Bottom }
 pub struct FloatingEmbedOut {
     pub id: u32,
     pub asset_id: u32,
+    pub pdf: bool,
     pub name: String,
     pub rect: Vec<f64>,
     pub state: FloatingState,
@@ -429,6 +587,7 @@ pub struct _EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
+    pub pdf: bool,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
@@ -551,7 +710,7 @@ fn session() -> MutexGuard<'static, Session> {
 
 fn frames() -> MutexGuard<'static, Frames> {
     static FRAMES: OnceLock<Mutex<Frames>> = OnceLock::new();
-    FRAMES.get_or_init(|| Mutex::new(Frames::default())).lock().unwrap()
+    FRAMES.get_or_init(|| Mutex::new(Frames::for_painter())).lock().unwrap()
 }
 
 fn on_frame_path<T>(read: impl FnOnce(&mut Session) -> FrameRead, plan: impl FnOnce(&mut Frames, FrameRead) -> T) -> T {
@@ -837,7 +996,12 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
-    on_frame_path(|session| FrameRead::for_frame(session, width, height), |frames, read| frames.frame(read, frame_interval_us))
+    let mut frame = on_frame_path(
+        |session| FrameRead::for_frame(session, width, height),
+        |frames, read| frames.frame(read, frame_interval_us),
+    );
+    frame.keep_outlines_only();
+    frame
 }
 
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -1266,7 +1430,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use canvas_editor::embeds::images::IntakeItem;
-    use canvas_editor::{Clip, Selecting, ERASER_RADIUS_PX, ROTATE_HANDLE_PX};
+    use canvas_editor::{Clip, ClipContent, Selecting, ERASER_RADIUS_PX, ROTATE_HANDLE_PX};
     use canvas_model::coords::Camera;
     use canvas_model::embed::{EmbedPlace, MAX_EMBEDS};
     use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle, PEN_WIDTH_PX};
@@ -1443,7 +1607,7 @@ mod tests {
         let frame = core.frame(1000.0, 800.0, 0);
         assert!(frame.floating_embeds.is_empty());
         assert_eq!(frame.pinned_embeds[0].rect, [200.0, 300.0, 64.0, 48.0]);
-        let Clip::Embed { asset: Some(item), .. } = &core.clipboard[1] else { panic!("image clipboard"); };
+        let Clip::Embed { content: ClipContent::Image(Some(item)), .. } = &core.clipboard[1] else { panic!("image clipboard"); };
         assert!(std::sync::Arc::ptr_eq(&core.document.assets[0].bytes, &item.bytes));
         assert_eq!(core.history.undo.len(), 1);
         core.delete_selection();
@@ -2362,6 +2526,98 @@ mod selection_tests {
 
     fn near(a: [f64; 4], b: [f64; 4]) {
         assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn a_frame_says_where_dragged_ink_came_to_rest_until_the_ink_changes() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let rested = |core: &mut Canvas| core.frame(W, H, 0).rested.map(|r| (r.x, r.y, r.angle, r.scale));
+        let grab = |core: &mut Canvas, id: u64, at: [f64; 2], to: [f64; 2]| {
+            core.pointer_down(id, at[0], at[1], None, 0);
+            core.pointer_move(id, to[0], to[1], None, 0);
+        };
+        assert_eq!(rested(&mut core), None);
+        let [left, top, right, bottom] = bounds(&core);
+        let home = (((left + right) / 2.0) as f32, ((top + bottom) / 2.0) as f32, 0.0, 1.0);
+
+        grab(&mut core, 50, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "nothing rests while it moves");
+        core.cancel_stroke();
+        assert_eq!(rested(&mut core), Some(home), "a cancelled drag rests where it began");
+
+        grab(&mut core, 51, [500.0, 400.0], [530.0, 440.0]);
+        let carried = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), carried, "the same ink grabbed again carries its old image along");
+        core.pointer_up(51, 0);
+        let dropped = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), dropped);
+        assert_eq!(rested(&mut core), dropped, "it holds for every frame until the ink changes");
+        core.undo();
+        assert_eq!(rested(&mut core), None, "undo puts the ink elsewhere");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        assert_eq!(rested(&mut core), Some(home), "a click on the selection moves nothing");
+        core.nudge_selection(5.0, 0.0);
+        assert_eq!(rested(&mut core), None, "a later edit ends it");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        assert!(rested(&mut core).is_some(), "picking ink moves nothing");
+        grab(&mut core, 52, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "a new selection has no image yet");
+    }
+
+    #[test]
+    fn a_frame_sent_to_the_painter_has_outlines_and_only_the_triangles_it_needs() {
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        core.pointer_down(60, 500.0, 400.0, None, 0);
+        let mut frame = core.frame(W, H, 0);
+        let outlines = |frame: &FrameOut| {
+            let floating = frame.selection.as_ref().unwrap().mesh.as_ref().unwrap();
+            let tile = frame.tiles[0].changed_mesh.as_ref().unwrap();
+            [floating, tile].map(|mesh| (mesh.outline_points.clone(), mesh.outline_counts.clone()))
+        };
+        let before = outlines(&frame);
+        assert!(before.iter().all(|(points, counts)| !points.is_empty() && !counts.is_empty()));
+
+        let mut painted = three_lines();
+        painted.frames = Frames::for_painter();
+        lasso(&mut painted, 380.0, 380.0, 620.0, 420.0);
+        painted.pointer_down(60, 500.0, 400.0, None, 0);
+        let painted = painted.frame(W, H, 0);
+        assert_eq!(outlines(&painted), before);
+        assert!(painted.tiles[0].changed_mesh.as_ref().unwrap().vertices.is_empty(), "no triangles are built for the painter");
+        assert!(painted.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
+        frame.keep_outlines_only();
+        assert_eq!(outlines(&frame), before);
+        assert!(frame.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty());
+        assert!(frame.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        let mut bare = core.frame(W, H, 0);
+        bare.tiles[0].changed_styles.as_mut().unwrap()[0].outline_count = 0;
+        bare.keep_outlines_only();
+        assert!(!bare.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty(), "ink without outlines keeps its triangles");
+    }
+
+    #[test]
+    fn the_view_revision_changes_only_with_the_camera_or_the_viewport() {
+        let mut core = three_lines();
+        let first = core.frame(W, H, 0).view_revision;
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 500.0]]);
+        assert_eq!(core.frame(W, H, 0).view_revision, first);
+        core.pan(10.0, 0.0);
+        let panned = core.frame(W, H, 0).view_revision;
+        assert_ne!(panned, first);
+        assert_ne!(core.frame(W + 1.0, H, 0).view_revision, panned);
     }
 
     #[test]
@@ -5277,8 +5533,15 @@ pub struct VelloDirectTarget {
     pub budget_bytes: u64,
 }
 
+pub enum VelloTint {
+    Normal,
+    Darken,
+    Multiply,
+}
+
 pub struct VelloInkRun {
     pub color: u32,
+    pub tint: Option<VelloTint>,
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,

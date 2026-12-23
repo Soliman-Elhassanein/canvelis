@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -22,6 +23,7 @@ void openCanvasExport(
   required CanvasPrefs prefs,
   required String title,
   required String? canvasPath,
+  required Future<ui.Image?> Function(int id, int side)? drawPdf,
   required PickSaveLocation pickLocation,
   required ShowCanvasToast onToast,
   required VoidCallback onPrefsChanged,
@@ -31,6 +33,7 @@ void openCanvasExport(
     snapshot: engine.exportSnapshot(viewport.width, viewport.height),
     pages: pages,
     overlap: settings.highlighterOverlap,
+    drawPdf: drawPdf,
     screenPng: !pages && !engine.listEmbeds().any((embed) => !embed.floating)
         ? () => screenPng(presenter, frame, viewport, overlap: settings.highlighterOverlap)
         : null,

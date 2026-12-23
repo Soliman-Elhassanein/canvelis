@@ -35,6 +35,11 @@ impl Selecting {
     pub fn id(&self) -> u64 { match self { Self::Lasso { id, .. } | Self::Drag { id, .. } => *id } }
 }
 
+struct Rested {
+    drag: DragState,
+    strokes: Arc<[(usize, usize)]>,
+}
+
 #[derive(Default)]
 pub struct SelectState {
     gesture: Option<Selecting>,
@@ -42,6 +47,7 @@ pub struct SelectState {
     embeds: Vec<u32>,
     page_id: u64,
     drags: u64,
+    rested: Option<Rested>,
 }
 
 impl SelectState {
@@ -51,6 +57,15 @@ impl SelectState {
     pub fn page_id(&self) -> u64 { self.page_id }
 
     pub(crate) fn owns(&self, id: u64) -> bool { self.gesture.as_ref().is_some_and(|gesture| gesture.id() == id) }
+
+    pub(crate) fn rested(&self, drag: Option<&DragState>) -> Option<DragState> {
+        let rested = &self.rested.as_ref()?.drag;
+        Some(drag.map_or_else(|| rested.clone(), |drag| rested.carried_by(drag)))
+    }
+
+    pub(crate) fn forget_rest(&mut self) { self.rested = None; }
+
+    fn rest(&mut self, drag: DragState) { self.rested = Some(Rested { drag, strokes: Arc::clone(&self.strokes) }); }
 
     pub(crate) fn reset(&mut self) { *self = Self { drags: self.drags, ..Self::default() }; }
 }
@@ -90,7 +105,10 @@ impl Session {
     }
 
     pub(crate) fn cancel_select(&mut self) {
-        if self.interaction.select.gesture.take().is_some() {
+        if let Some(gesture) = self.interaction.select.gesture.take() {
+            if let Selecting::Drag { serial, pivot, .. } = gesture {
+                self.interaction.select.rest(DragState::at_home(serial, pivot));
+            }
             self.bump_nav();
         }
     }
@@ -190,9 +208,11 @@ impl Session {
             };
             if let Some((kind, pivot)) = grab {
                 if self.active_selection_context().is_some() {
-                    self.interaction.select.drags += 1;
-                    self.interaction.select.gesture = Some(Selecting::Drag {
-                        id, serial: self.interaction.select.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
+                    let select = &mut self.interaction.select;
+                    select.drags += 1;
+                    select.rested.take_if(|rested| !Arc::ptr_eq(&rested.strokes, &select.strokes));
+                    select.gesture = Some(Selecting::Drag {
+                        id, serial: select.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
                     });
                     self.bump_nav();
                     return;
@@ -267,10 +287,16 @@ impl Session {
                     self.bump_nav();
                 }
             }
-            Selecting::Drag { kind, pivot, start, now, size, .. } => {
+            Selecting::Drag { serial, kind, pivot, start, now, size, .. } => {
                 self.bump_nav();
-                let (k, theta, d) = Self::drag_amount(kind, pivot, start, now, size);
-                self.transform_selection(pivot, k, theta, d);
+                let (scale, angle, moved) = Self::drag_amount(kind, pivot, start, now, size);
+                let before = self.snapshot();
+                self.transform_selection(pivot, scale, angle, moved);
+                self.interaction.select.rest(if Arc::ptr_eq(&before, &self.snapshot()) {
+                    DragState::at_home(serial, pivot)
+                } else {
+                    DragState { id: serial, pivot, scale, angle, moved }
+                });
             }
         }
     }

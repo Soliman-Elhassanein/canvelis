@@ -5,6 +5,15 @@ import '../src/rust/api.dart' show EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 
+String embedCount(Iterable<bool> pdfs) {
+  final pdfCount = pdfs.where((pdf) => pdf).length;
+  final pictures = pdfs.length - pdfCount;
+  return [
+    if (pictures > 0) pictures == 1 ? '1 picture' : '$pictures pictures',
+    if (pdfCount > 0) pdfCount == 1 ? '1 PDF' : '$pdfCount PDFs',
+  ].join(' and ');
+}
+
 class EmbedThumbnail extends StatelessWidget {
   const EmbedThumbnail({
     super.key,
@@ -35,7 +44,7 @@ class EmbedThumbnail extends StatelessWidget {
               ? Icon(
                   unavailable
                       ? Icons.broken_image_outlined
-                      : Icons.image_outlined,
+                      : id < 0 ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
                   size: 18,
                   color: t.graphite,
                 )
@@ -97,7 +106,7 @@ class EmbedsList extends StatelessWidget {
             child: Semantics(
               button: true,
               enabled: true,
-              label: 'Image, ${item.name}, ${mode.toLowerCase()}, $place',
+              label: '${item.pdf ? 'PDF' : 'Image'}, ${item.name}, ${mode.toLowerCase()}, $place',
               hint: 'Go to ${item.name}',
               onTap: () => onGoTo(item),
               child: Tooltip(
@@ -113,7 +122,7 @@ class EmbedsList extends StatelessWidget {
                         children: [
                           EmbedThumbnail(
                             images: images,
-                            id: item.assetId,
+                            id: item.picture,
                             damaged: item.damaged,
                           ),
                           const SizedBox(width: 8),
@@ -190,7 +199,7 @@ class EmbedsList extends StatelessWidget {
           child: Text(
             items.isEmpty
                 ? 'No pictures yet. Add one with More options → Add image.'
-                : '${items.length} ${items.length == 1 ? 'picture' : 'pictures'}, front to back. Tap one to go to it.',
+                : '${embedCount(items.map((item) => item.pdf))}, front to back. Tap one to go to it.',
           ),
         ),
         for (final item in items) _row(context, item),

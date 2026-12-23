@@ -4,14 +4,14 @@ use canvas_editor::{SceneEvent, Session};
 use canvas_mesh::{add_run, MeshProducer, MeshTile};
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
-use canvas_model::embed::{EmbedContent, EmbedPlace};
+use canvas_model::embed::EmbedPlace;
 use canvas_model::interaction::{InteractionSnapshot, LiveStroke};
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{large_enough, Scene};
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
-use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, ScreenPoint, SelectionOut};
+use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
@@ -72,13 +72,12 @@ type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, marks: EmbedMarks) -> Vec<EmbedFrame> {
     let (marked, ids, drag) = marks;
     scene.visible_embeds(camera, viewport).into_iter().map(|(embed, mut rect)| {
-        let EmbedContent::Image { asset_id } = embed.content;
         let selected = marked == pid && ids.contains(&embed.id);
         if let (true, Some((p, k, d))) = (selected, drag) {
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
         EmbedFrame {
-            id: embed.id, asset_id, damaged: embed.damaged, selected,
+            id: embed.id, asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
         }
     }).collect()
@@ -87,8 +86,7 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
 fn floating_frames(document: &DocumentSnapshot) -> Vec<FloatingEmbedOut> {
     document.floating_embeds.iter().filter_map(|e| {
         let EmbedPlace::Floating { rect, state } = e.place else { return None; };
-        let EmbedContent::Image { asset_id } = e.content;
-        Some(FloatingEmbedOut { id: e.id, asset_id, name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
+        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
     }).collect()
 }
 
@@ -136,9 +134,18 @@ pub(crate) struct Frames {
     scheduler: Scheduler<Producer>,
     pub(crate) active_mesh: Mesh,
     presentation_scene_epoch: u64,
+    shown_view: Option<(Camera, [f64; 2])>,
+    view_revision: u32,
 }
 
 impl Frames {
+    pub(crate) fn for_painter() -> Self {
+        let producer = MeshProducer::outlines_only();
+        #[cfg(feature = "lock-hooks")]
+        let producer = crate::lock_hooks::Paused::new(producer);
+        Self { scheduler: Scheduler::new(producer), ..Self::default() }
+    }
+
     pub(crate) fn cached_mesh_bytes(&self) -> (usize, usize) {
         #[cfg(not(feature = "lock-hooks"))]
         {
@@ -215,9 +222,25 @@ impl Frames {
         (active_mesh, active_style, active_transform, positions)
     }
 
+    fn view_revision(&mut self, view: &ViewState) -> u32 {
+        let shown = (view.camera.clone(), view.viewport);
+        if self.shown_view.as_ref() != Some(&shown) {
+            self.shown_view = Some(shown);
+            self.view_revision = self.view_revision.wrapping_add(1);
+        }
+        self.view_revision
+    }
+
     pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64) -> FrameOut {
         self.catch_up(&read.events);
         let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
+        let view_revision = Some(self.view_revision(&read.view));
+        let rested = read.interaction.rested.as_ref().map(|drag| RestedInk {
+            x: (drag.pivot[0] + drag.moved[0]) as f32,
+            y: (drag.pivot[1] + drag.moved[1]) as f32,
+            angle: drag.angle as f32,
+            scale: drag.scale as f32,
+        });
         let plan = self.scheduler.plan(&read.input());
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
@@ -236,6 +259,8 @@ impl Frames {
             let selection = self.selection_out(interaction);
             return FrameOut {
                 presentation_epoch,
+                view_revision,
+                rested,
                 pinned_embeds,
                 floating_embeds: floating_frames(document),
                 tiles,
@@ -348,6 +373,8 @@ impl Frames {
         let selection = self.selection_out(interaction);
         FrameOut {
             presentation_epoch,
+            view_revision,
+            rested,
             pinned_embeds: vec![],
             floating_embeds: floating_frames(document),
             tiles: Vec::new(),
@@ -392,6 +419,27 @@ impl Frames {
         let has_embed = !interaction.selected_embeds.is_empty();
         let has_ink = !interaction.selection.is_empty();
         Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink })
+    }
+}
+
+fn keep_outlines_only(mesh: &mut Mesh, styles: &[StyleRun]) {
+    if !styles.is_empty() && styles.iter().all(|run| run.outline_count > 0) {
+        mesh.vertices = Vec::new();
+        mesh.indices = Vec::new();
+    }
+}
+
+impl FrameOut {
+    pub(crate) fn keep_outlines_only(&mut self) {
+        let tiles = self.tiles.iter_mut().chain(self.pages.iter_mut().flat_map(|page| &mut page.tiles));
+        for tile in tiles {
+            if let (Some(mesh), Some(styles)) = (&mut tile.changed_mesh, &tile.changed_styles) {
+                keep_outlines_only(mesh, styles);
+            }
+        }
+        if let Some(SelectionOut { mesh: Some(mesh), styles: Some(styles), .. }) = &mut self.selection {
+            keep_outlines_only(mesh, styles);
+        }
     }
 }
 

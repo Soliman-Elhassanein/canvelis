@@ -632,3 +632,68 @@ fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
     assert_eq!(stroke_bytes, 0);
     assert!(tile_bytes <= MAX_CACHED_TILE_MESH_BYTES);
 }
+
+#[test]
+fn tiles_built_together_match_tiles_built_one_by_one_in_order() {
+    let mut scene = Scene::default();
+    for at in 0..24 {
+        for row in 0..40 {
+            let from = CanvasPos::default().shifted([f64::from(at) * 9.0, f64::from(row) * 7.0]);
+            let mut stroke = Stroke::new(from, 2.0 + at as f32 / 8.0, 1.0);
+            (0..60).for_each(|i| stroke.push(i as f32 * 3.0, ((i * at) % 11) as f32, None, i as u64 * 4_000));
+            scene.add(stroke);
+        }
+        scene.start_fresh_tile();
+    }
+    let pasted = scene.tiles()[5].strokes[0].shared_points()
+        .mapped(canvas_model::scene::PointMap::Paste { scale: 1.5, base: [10.0, 0.0], zoom: 1.0 });
+    scene.insert_shared(&CanvasPos::default(), BLUE, 9_999, 1.0, pasted, &mut Vec::new());
+    let all: Vec<Vec<usize>> = scene.tiles().iter()
+        .enumerate()
+        .map(|(at, tile)| (at % 3..tile.strokes.len()).collect())
+        .collect();
+    let jobs: Vec<_> = scene.tiles().iter().zip(&all).enumerate().map(|(id, (tile, strokes))| TileJob {
+        id: id as u64, revision: tile.revision, tile, placement: Placement::Centered { center: [1.0, 2.0] }, scale: 1.0, strokes,
+    }).collect();
+    assert!(jobs.len() >= 24 && jobs.iter().any(shares_stroke_meshes), "the scene mixes plain and pasted ink");
+    let same = |a: &MeshTile, b: &MeshTile| a.mesh == b.mesh && a.runs == b.runs;
+    let mut producer = MeshProducer::default();
+    let together = producer.produce_all(&jobs);
+    let mut one = MeshProducer::default();
+    for (job, tile) in jobs.iter().zip(&together) {
+        assert!(same(tile, &one.produce(job)), "tile {}", job.id);
+    }
+    assert_eq!(producer.cached_mesh_bytes(), one.cached_mesh_bytes());
+    assert!(producer.produce_all(&jobs).iter().zip(&together).all(|(a, b)| same(a, b)));
+    assert!(producer.produce_all(&[]).is_empty());
+
+    let mut bare = MeshProducer::outlines_only();
+    for (outline, tile) in bare.produce_all(&jobs).iter().zip(&together) {
+        assert!(outline.mesh.vertices.is_empty() && outline.mesh.indices.is_empty() && !bare.is_blank(outline));
+        assert_eq!(outline.mesh.outline_points, tile.mesh.outline_points);
+        assert_eq!(outline.mesh.outline_counts, tile.mesh.outline_counts);
+        let drawn = |tile: &MeshTile| {
+            tile.runs.iter().map(|r| (r.color, r.outline_start, r.outline_count, r.outline_point_start)).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(outline), drawn(tile));
+    }
+}
+
+#[test]
+fn a_floating_selection_built_in_parts_matches_one_built_whole() {
+    let points: Vec<Vec<Point>> = (0..700).map(|at| {
+        (0..60).map(|i| Point { x: (at + i * 3) as f32, y: ((i * at) % 11) as f32, width: 2.0 }).collect()
+    }).collect();
+    let style = |at: usize| match at / 90 % 3 { 0 => StrokeStyle::DEFAULT_PEN, 1 => BLUE, _ => MARKER };
+    let strokes: Vec<_> = points.iter().enumerate().map(|(at, points)| PlacedStroke {
+        style: style(at), group: at as u32 / 40, points,
+    }).collect();
+    for mut producer in [MeshProducer::default(), MeshProducer::outlines_only()] {
+        for count in [0, 1, 31, 33, 700] {
+            let whole = floating_part(&strokes[..count], producer.outlines_only);
+            let parts = producer.floating(&strokes[..count], [0.0; 2]);
+            assert_eq!(parts.mesh, whole.mesh, "{count} strokes");
+            assert_eq!(parts.runs, whole.runs, "{count} strokes");
+        }
+    }
+}

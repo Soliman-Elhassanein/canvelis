@@ -427,7 +427,7 @@ VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scal
 }
 
 EmbedFrame pinned(int id, int asset, List<double> ltwh) =>
-    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), damaged: false, selected: false);
+    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), pdf: false, damaged: false, selected: false);
 
 SelectionOut selected({
   Mesh? mesh,
@@ -464,7 +464,11 @@ FrameOut infinite(
   Mesh? live,
   PaperSpecOut? paper = white,
   InfinitePatternFrame? pattern,
+  int? view,
+  RestedInk? rested,
 }) => FrameOut(
+  viewRevision: view,
+  rested: rested,
   floatingEmbeds: const [],
   pinnedEmbeds: images,
   tiles: tiles,
@@ -1213,7 +1217,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
   'F7: a damaged image keeps its placeholder, painted by Flutter': (p) async {
     p.viewport = const ui.Size(48, 48);
     final frame = infinite([tile(1, mesh: square(30, 30, 40, 40))], images: [
-      EmbedFrame(id: 1, assetId: _assets[0], rect: f32([4, 4, 40, 40]), damaged: true, selected: false),
+      EmbedFrame(id: 1, assetId: _assets[0], rect: f32([4, 4, 40, 40]), pdf: false, damaged: true, selected: false),
     ]);
     p.update(frame);
     for (final ratio in [null, 1.0]) {

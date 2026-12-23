@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
+import '../canvas_folder.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
 import '../embeds/embeds_list.dart';
@@ -12,6 +16,11 @@ import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
 import '../embeds/minimized_button.dart';
+import '../embeds/pdf_import.dart';
+import '../embeds/pdf_pages_view.dart' show PdfPress;
+import '../embeds/pdf_popup.dart';
+import '../embeds/pdf_troubles.dart';
+import '../embeds/pdf_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
@@ -102,6 +111,118 @@ class CanvasEmbeds {
     await _intake.pick();
   }
 
+  String? _pdfFolder() => switch (_host.settings.canvasFolder) {
+    final folder? => CanvasFolder.pdfFolder(folder),
+    null => null,
+  };
+
+  late final PdfTroubles _troubles = PdfTroubles(
+    engine: _host.engine,
+    windows: () => _windows,
+    context: _host.context,
+    alive: _host.mounted,
+    toast: _host.toasts.show,
+    folder: _pdfFolder,
+  );
+
+  late final PdfWindows _windows = PdfWindows(
+    engine: _host.engine,
+    controller: _host.controller,
+    images: _host.images,
+    folder: _pdfFolder,
+    refresh: _host.refresh,
+    press: _pressOnPdf,
+    cursor: () => switch (_host.controller) {
+      CanvasController(handSelected: true) => SystemMouseCursors.grab,
+      CanvasController(tool: CanvasTool.select) => SystemMouseCursors.text,
+      _ => SystemMouseCursors.precise,
+    },
+    pen: () => (
+      color: _host.prefs.brushColor,
+      width: _host.prefs.brushWidth,
+      highlighter: _host.controller.tool == CanvasTool.highlight,
+    ),
+    saveFailed: _troubles.saveFailed,
+    find: _troubles.find,
+    cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
+  );
+
+  void followHistory() => _windows.followHistory();
+
+  Future<void> savePdfs() => _windows.save();
+
+  Future<bool> mayLeavePdfs(Future<UnsavedLeaveAction?> Function() ask) async {
+    await savePdfs();
+    if (_troubles.asking) return false;
+    if (!_windows.unsaved) return true;
+    final action = await ask();
+    if (action != UnsavedLeaveAction.retry) return action == UnsavedLeaveAction.leave;
+    _windows.askAgain();
+    await savePdfs();
+    return !_troubles.asking && !_windows.unsaved;
+  }
+
+  PdfPress _pressOnPdf(PointerDownEvent event) {
+    if (!_accepts(event)) return PdfPress.ignore;
+    if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0 || _host.controller.handSelected) {
+      return PdfPress.scroll;
+    }
+    return switch (_host.controller.tool) {
+      CanvasTool.select => PdfPress.select,
+      CanvasTool.draw || CanvasTool.highlight => PdfPress.draw,
+      _ => PdfPress.erase,
+    };
+  }
+
+  bool _copyText() {
+    final text = _windows.picked?.picker.text;
+    if (text == null || text.isEmpty) return false;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    _host.announce('Text copied.');
+    return true;
+  }
+
+  Widget? pdfPopup() => switch (_windows.picked) {
+    final reading? => Positioned.fill(child: PdfPopup(
+      reading: reading,
+      windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
+      copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
+      onCopy: _copyText,
+      highlight: () => _host.settings.highlighterColor,
+      speaker: _windows.speaker,
+    )),
+    null => null,
+  };
+
+  bool _accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
+    id: 0,
+    kind: InputKind.down,
+    pointer: event.pointer,
+    device: inputDeviceOf(event.kind),
+    timeUs: event.timeStamp.inMicroseconds,
+  ));
+
+  void settlePdfs() => _windows.settle();
+
+  late final _pdfs = PdfImport(
+    engine: _host.engine,
+    controller: _host.controller,
+    context: _host.context,
+    alive: _host.mounted,
+    toast: _host.toasts.show,
+    area: () => actions.area,
+    phone: () => actions.phone,
+    remember: _windows.remember,
+  );
+
+  VoidCallback? get addPdf => switch (_host.settings.canvasFolder) {
+    final folder? => () {
+      clearPopovers();
+      unawaited(_pdfs.start(CanvasFolder.pdfFolder(folder)));
+    },
+    null => null,
+  };
+
   String? get selectedName => switch (actions.selected) {
     final id? => actions.item(id)?.name,
     null => null,
@@ -112,7 +233,7 @@ class CanvasEmbeds {
   bool clone() => actions.onKeyboardTarget(actions.clone);
 
   bool copy({required bool cut}) =>
-      actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
+      !cut && _copyText() || actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
 
   bool step({Offset move = Offset.zero, double resize = 0}) =>
       actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
@@ -122,6 +243,7 @@ class CanvasEmbeds {
   }
 
   bool dismissMenus() {
+    if (_windows.unpick()) return true;
     if (actions.layerMenu != null) {
       actions.dismissLayerMenu();
     } else if (actions.actionsFor case final id?) {
@@ -136,6 +258,7 @@ class CanvasEmbeds {
   }
 
   void unfocus() {
+    _windows.unpick();
     if (actions.unfocus()) _host.focus.requestFocus();
   }
 
@@ -154,9 +277,11 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
-  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) =>
-      actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
+  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
+    _windows.follow(frame.floatingEmbeds);
+    actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
+  }
 
   Widget panel() => EmbedsList(
     items: _host.engine.listEmbeds(),
@@ -186,13 +311,8 @@ class CanvasEmbeds {
       pixelRatio: _host.feed.pixelRatio,
       actionsFor: actions.actionsFor,
       focused: actions.focused,
-      accepts: (event) => _host.input.acceptsOffCanvas(InputSample(
-        id: 0,
-        kind: InputKind.down,
-        pointer: event.pointer,
-        device: inputDeviceOf(event.kind),
-        timeUs: event.timeStamp.inMicroseconds,
-      )),
+      accepts: _accepts,
+      pdfWindow: _windows.window,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: actions.focus,
@@ -245,5 +365,8 @@ class CanvasEmbeds {
 
   void cancelIntake() => _intake.cancel();
 
-  void dispose() => actions.dispose();
+  void dispose() {
+    _windows.dispose();
+    actions.dispose();
+  }
 }

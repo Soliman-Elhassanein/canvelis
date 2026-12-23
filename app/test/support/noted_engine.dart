@@ -1,3 +1,6 @@
+import 'package:canvelis/canvas/app/pdf_layout.dart';
+import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/app/values.dart';
 
@@ -156,6 +159,33 @@ abstract class NotedEngine implements CanvasEngine {
 
   @override
   int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));
+
+  @override
+  int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
+      required List<double> rect}) =>
+      answer('addPdf($name, $link, $original, $pages, $rect)',
+          (e) => e.addPdf(name, link: link, original: original, pages: pages, rect: rect));
+
+  @override
+  bool setPdfView(int id, PdfPlace place) => answer('setPdfView($id, $place)', (e) => e.setPdfView(id, place));
+
+  @override
+  bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
+      answer('changePdfMarks($id, $remove, ${add.length})', (e) => e.changePdfMarks(id, remove: remove, add: add));
+
+  @override
+  bool relinkPdf(int id, {required String link, required bool original}) =>
+      answer('relinkPdf($id, $link, $original)', (e) => e.relinkPdf(id, link: link, original: original));
+
+  @override
+  bool keepPdfMarksInCanvas(int id, {required bool stay}) =>
+      answer('keepPdfMarksInCanvas($id, $stay)', (e) => e.keepPdfMarksInCanvas(id, stay: stay));
+
+  @override
+  int recordOutsideChange() => answer('recordOutsideChange()', (e) => e.recordOutsideChange());
+
+  @override
+  List<({int step, bool redone})> takeOutsideSteps() => answer('takeOutsideSteps()', (e) => e.takeOutsideSteps());
 
   @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));

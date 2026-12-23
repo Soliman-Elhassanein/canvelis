@@ -14,6 +14,7 @@ abstract class ExportSnapshotHandle implements RustOpaqueInterface {}
 
 class ExportEmbed {
   final int assetId;
+  final int? pdf;
   final double left;
   final double top;
   final double right;
@@ -24,6 +25,7 @@ class ExportEmbed {
 
   const ExportEmbed({
     required this.assetId,
+    this.pdf,
     required this.left,
     required this.top,
     required this.right,
@@ -36,6 +38,7 @@ class ExportEmbed {
   @override
   int get hashCode =>
       assetId.hashCode ^
+      pdf.hashCode ^
       left.hashCode ^
       top.hashCode ^
       right.hashCode ^
@@ -50,6 +53,7 @@ class ExportEmbed {
       other is ExportEmbed &&
           runtimeType == other.runtimeType &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           left == other.left &&
           top == other.top &&
           right == other.right &&

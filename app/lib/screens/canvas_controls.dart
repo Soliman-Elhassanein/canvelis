@@ -1455,12 +1455,14 @@ class DockMoreOptionsPopover extends StatelessWidget {
   const DockMoreOptionsPopover({
     super.key,
     this.onAddImage,
+    this.onAddPdf,
     this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
   });
 
   final VoidCallback? onAddImage;
+  final VoidCallback? onAddPdf;
   final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
@@ -1511,8 +1513,27 @@ class DockMoreOptionsPopover extends StatelessWidget {
                     ),
                   ),
                 ),
-                Divider(height: 9, thickness: 1, color: t.line),
               ],
+              if (onAddPdf case final addPdf?)
+                Semantics(
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('dock-add-pdf'),
+                    onTap: addPdf,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(children: [
+                          Icon(Icons.picture_as_pdf, size: 24, color: t.ink),
+                          const SizedBox(width: 12),
+                          Text('Add PDF', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              if (onAddImage != null || onAddPdf != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
                   minTileHeight: 48,

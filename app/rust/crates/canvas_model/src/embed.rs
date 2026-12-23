@@ -1,7 +1,9 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
+use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
@@ -20,9 +22,19 @@ pub struct Embed {
     pub damaged: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EmbedContent {
     Image { asset_id: u32 },
+    Pdf(Arc<PdfEmbed>),
+}
+
+impl EmbedContent {
+    pub fn asset_id(&self) -> Option<u32> {
+        match self {
+            Self::Image { asset_id } => Some(*asset_id),
+            Self::Pdf(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,10 +65,10 @@ pub fn pinned_rects<'a>(
     })
 }
 
-pub fn image_name(name: &str, number: u32) -> String {
+pub fn embed_name(kind: &str, name: &str, number: u32) -> String {
     let name = name.trim();
     if name.is_empty() {
-        return format!("Image {number}");
+        return format!("{kind} {number}");
     }
     name[..name.floor_char_boundary(MAX_NAME_BYTES)].trim_end().to_owned()
 }
@@ -182,13 +194,13 @@ mod tests {
 
     #[test]
     fn names_trim_and_stop_at_utf8_boundaries() {
-        assert_eq!(image_name("  \t", 7), "Image 7");
-        assert_eq!(image_name("  photo.png  ", 1), "photo.png");
+        assert_eq!(embed_name("Image", "  \t", 7), "Image 7");
+        assert_eq!(embed_name("Image", "  photo.png  ", 1), "photo.png");
         let full = "a".repeat(255);
-        assert_eq!(image_name(&full, 1), full);
+        assert_eq!(embed_name("Image", &full, 1), full);
         let prefix = "é".repeat(127);
-        assert_eq!(image_name(&format!("{prefix}🌊"), 2), prefix);
-        assert_eq!(image_name(&format!("{prefix} x"), 2), prefix);
+        assert_eq!(embed_name("Image", &format!("{prefix}🌊"), 2), prefix);
+        assert_eq!(embed_name("Image", &format!("{prefix} x"), 2), prefix);
     }
 
     #[test]

@@ -4,6 +4,7 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private var cursorChannel: FlutterMethodChannel?
   private var velloTextureChannel: VelloTextureChannel?
+  private var speech: Speech?
   private var activeCustomCursor: NSCursor?
 
   override func awakeFromNib() {
@@ -36,6 +37,7 @@ class MainFlutterWindow: NSWindow {
     }
     self.cursorChannel = channel
     self.velloTextureChannel = VelloTextureChannel(engine: flutterViewController.engine)
+    self.speech = Speech(messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }

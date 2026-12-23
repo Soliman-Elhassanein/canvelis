@@ -185,6 +185,7 @@ class CanvasExport {
     required this.pages,
     required this.overlap,
     required this.screenPng,
+    this.drawPdf,
     int? pixelCap,
   }) : pixelCap = pixelCap ?? pngPixelCap;
 
@@ -193,6 +194,7 @@ class CanvasExport {
   final HighlighterOverlap overlap;
 
   final Future<Uint8List> Function()? screenPng;
+  final Future<ui.Image?> Function(int id, int side)? drawPdf;
   final int pixelCap;
 
   Future<ExportSummary> summary(ExportChoice choice) async {
@@ -222,39 +224,65 @@ class CanvasExport {
     ExportFormat.canvelis => canvelisCopy(),
   };
 
-  Future<Uint8List> _png(ExportChoice choice) async {
-    final survey = await summary(choice);
+  static const _pdfSharpness = 3;
+  static const _mostPdfPixels = 4096;
+
+  Future<geo.ExportGeometry> _geometry(ExportChoice choice, geo.ExportUnit unit) async {
     final geometry = await core.exportGeometry(
       snapshot: snapshot,
       range: _range(choice.range),
       pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
       pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
-      unit: geo.ExportUnit.px,
+      unit: unit,
     );
+    final sides = <(int, int), double>{};
+    for (final embed in geometry.pages.expand((page) => page.embeds)) {
+      if (embed.pdf case final id?) {
+        final side = math.max(embed.right - embed.left, embed.bottom - embed.top) / geometry.unitPerPx;
+        sides.update((id, embed.assetId), (other) => math.max(other, side), ifAbsent: () => side);
+      }
+    }
+    return geo.ExportGeometry(
+      pages: geometry.pages,
+      droppedDeepInk: geometry.droppedDeepInk,
+      unitPerPx: geometry.unitPerPx,
+      stackWidth: geometry.stackWidth,
+      stackHeight: geometry.stackHeight,
+      images: [
+        ...geometry.images,
+        for (final MapEntry(key: (id, assetId), value: side) in sides.entries)
+          ?await _pdfPicture(id, assetId, (side * _pdfSharpness).ceil().clamp(1, _mostPdfPixels)),
+      ],
+    );
+  }
+
+  Future<geo.ExportImage?> _pdfPicture(int id, int assetId, int side) async {
+    final image = await drawPdf?.call(id, side);
+    if (image == null) return null;
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data == null ? null : geo.ExportImage(assetId: assetId, jpeg: false, widthPx: image.width,
+        heightPx: image.height, bytes: Uint8List.sublistView(data));
+    } finally {
+      image.dispose();
+    }
+  }
+
+  Future<Uint8List> _png(ExportChoice choice) async {
+    final survey = await summary(choice);
+    final geometry = await _geometry(choice, geo.ExportUnit.px);
     return geometryPng(geometry, survey.pngSize, overlap);
   }
 
   Future<Uint8List> _pdf(ExportChoice choice) async {
-    final geometry = await core.exportGeometry(
-      snapshot: snapshot,
-      range: _range(choice.range),
-      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
-      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
-      unit: geo.ExportUnit.pt,
-    );
+    final geometry = await _geometry(choice, geo.ExportUnit.pt);
     final images = await pdfImages(geometry.images);
     final overlap = this.overlap;
     return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images));
   }
 
   Future<Uint8List> _svg(ExportChoice choice) async {
-    final geometry = await core.exportGeometry(
-      snapshot: snapshot,
-      range: _range(choice.range),
-      pageFrom: choice.range == ExportRange.pageRange ? choice.pageFrom : null,
-      pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
-      unit: geo.ExportUnit.px,
-    );
+    final geometry = await _geometry(choice, geo.ExportUnit.px);
     final overlap = this.overlap;
     return Isolate.run(() => writeSvg(geometry, overlap: overlap));
   }

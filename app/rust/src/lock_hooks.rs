@@ -45,6 +45,10 @@ pub(crate) fn pause(stage: Stage) {
 pub(crate) struct Paused<P>(P);
 
 impl<P> Paused<P> {
+    pub(crate) fn new(producer: P) -> Self {
+        Self(producer)
+    }
+
     pub(crate) fn inner(&self) -> &P {
         &self.0
     }

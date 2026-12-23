@@ -54,6 +54,9 @@ pub struct PlacedStroke<'a> {
 pub trait TileProducer {
     type Content;
     fn produce(&mut self, job: &TileJob<'_>) -> Self::Content;
+    fn produce_all(&mut self, jobs: &[TileJob<'_>]) -> Vec<Self::Content> {
+        jobs.iter().map(|job| self.produce(job)).collect()
+    }
     fn floating(&mut self, strokes: &[PlacedStroke<'_>], pivot: [f64; 2]) -> Self::Content;
     fn is_blank(&self, _content: &Self::Content) -> bool {
         false

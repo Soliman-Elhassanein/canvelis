@@ -1,0 +1,298 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../canvas/app/pdf_layout.dart';
+import '../canvas/app/pdf_marks.dart';
+import '../canvas/app/pdf_pages.dart';
+import '../canvas/app/pdf_selection.dart';
+import '../canvas/app/pdf_text.dart';
+import 'embed_clipboard.dart';
+import 'open_pdf.dart';
+import 'pdf_finder.dart';
+import 'pdf_marking.dart';
+import 'pdf_picker.dart';
+import 'pdf_rasters.dart';
+
+class PdfChrome extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
+
+class PdfReading extends ChangeNotifier {
+  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled, required this.onPick,
+      required PdfMarkStore marks}) {
+    marking = PdfMarking(this, marks);
+    pdf.addListener(_opened);
+  }
+
+  static const settleTime = Duration(milliseconds: 200);
+
+  final OpenPdf pdf;
+  final List<PdfPages> parts;
+  final void Function(PdfPlace place) onSettled;
+  final VoidCallback onPick;
+  final viewKey = GlobalKey();
+  final focus = FocusNode(debugLabel: 'PDF pages');
+  late final PdfMarking marking;
+
+  PdfPlace _place;
+  PdfScroll? _scroll;
+  Size _size = Size.zero;
+  double _pixelRatio = 1;
+  double _drawnScale = 0;
+  Timer? _settle;
+
+  PdfScroll? get scroll => _scroll;
+
+  PdfPlace get place => _scroll?.place ?? _place;
+
+  double get pixelRatio => _pixelRatio;
+
+  int get page => _scroll?.currentPage ?? _place.page;
+
+  final chrome = PdfChrome();
+  bool _panelOpen = false;
+  bool get panelOpen => _panelOpen;
+  set panelOpen(bool open) {
+    _panelOpen = open;
+    if (open) picker.clear();
+    chrome.changed();
+  }
+
+  bool _panelMarks = false;
+  bool get panelMarks => _panelMarks;
+  set panelMarks(bool marks) {
+    _panelMarks = marks;
+    chrome.changed();
+  }
+
+  PdfFinder? _finder;
+  PdfFinder? get finder => _finder;
+
+  void find() {
+    final pages = _scroll?.layout.pages;
+    if (_finder != null || pages == null) return;
+    _finder = PdfFinder(path: pdf.path, pages: pages, startPage: () => page, show: (match) => reveal(match.page, match.lines))
+      ..addListener(notifyListeners);
+    chrome.changed();
+  }
+
+  void closeFinder() {
+    _finder?.dispose();
+    _finder = null;
+    chrome.changed();
+    notifyListeners();
+  }
+
+  void reveal(int page, List<PdfPart> lines) {
+    final scroll = _scroll;
+    final index = scroll?.layout.indexOf(page);
+    if (index == null) return;
+    if (lines.isEmpty) return goTo(page);
+    if (scroll!.reveal(index, lines.first)) _moved();
+  }
+
+  late final picker = PdfPicker(
+    read: (index) => pdf.text(_scroll!.layout.pages[index]),
+    changed: redraw,
+    picked: (text) => unawaited(offerSelectedText(text)),
+  );
+
+  List<({int page, String text})> get pickedTexts => [
+    for (final index in picker.spans.keys) (page: _scroll!.layout.pages[index], text: picker.textOn(index)),
+  ];
+
+  ({int page, String text}) get textFromPicked {
+    final (:index, :text) = picker.textFromStart;
+    return (page: _scroll!.layout.pages[index], text: text);
+  }
+
+  PdfAt? placeAt(Offset at) {
+    final spots = _scroll?.visible;
+    if (spots == null || spots.isEmpty) return null;
+    double away(PdfSpot spot) => math.max(spot.top - at.dy, at.dy - spot.top - spot.height);
+    final spot = spots.reduce((a, b) => away(b) < away(a) ? b : a);
+    return (index: spot.index, x: (at.dx - spot.left) / spot.width, y: (at.dy - spot.top) / spot.height);
+  }
+
+  PdfSpot? spotOf(int index) => _scroll?.visible.where((spot) => spot.index == index).firstOrNull;
+
+  PdfAt? placeOn(Offset at) => switch (placeAt(at)) {
+    final place? when place.x >= 0 && place.x <= 1 && place.y >= 0 && place.y <= 1 => place,
+    _ => null,
+  };
+
+  void redraw() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void pick(Offset at, {bool words = false}) {
+    final place = placeAt(at);
+    if (place == null) return;
+    onPick();
+    picker.begin(place, words: words);
+  }
+
+  void pickTo(Offset at) {
+    final place = placeAt(at);
+    if (place != null) picker.extend(place);
+  }
+
+  Rect? get noteRect {
+    final note = marking.note;
+    final spot = note == null ? null : spotOf(note.at.index);
+    if (spot == null) return null;
+    final side = pdfNoteSide * spot.width / pdf.contents!.sizes[_scroll!.layout.pages[spot.index]].width;
+    return Rect.fromLTWH(spot.left + note!.at.x * spot.width, spot.top + note.at.y * spot.height, side, side);
+  }
+
+  Rect? get pickedRect {
+    final view = Offset.zero & _size;
+    final shown = [
+      for (final spot in _scroll?.visible ?? const <PdfSpot>[])
+        for (final line in picker.lines[spot.index] ?? const <PdfPart>[])
+          if (pdfPartRect(line, Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height)) case final rect
+              when rect.overlaps(view)) rect.intersect(view),
+    ];
+    if (shown.isEmpty) return null;
+    return Rect.fromLTRB(shown.first.left, shown.first.top, shown.first.right, shown.last.bottom);
+  }
+
+  void _opened() {
+    _start();
+    notifyListeners();
+  }
+
+  void _start() {
+    final contents = pdf.contents;
+    if (_scroll != null || contents == null || _size.isEmpty) return;
+    _scroll = PdfScroll(pdfLayoutOf(parts, contents.sizes), _place, width: _size.width, height: _size.height);
+    _drawnScale = _scale;
+    _want();
+  }
+
+  double get _scale => (_scroll?.zoom ?? 1) * _size.width * _pixelRatio;
+
+  void show(Size size, double pixelRatio) {
+    if (size == _size && pixelRatio == _pixelRatio || size.isEmpty) return;
+    _size = size;
+    _pixelRatio = pixelRatio;
+    if (_scroll case final scroll?) {
+      scroll.resize(size.width, size.height);
+      _follow();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) notifyListeners();
+      });
+    } else {
+      _start();
+    }
+  }
+
+  void scrollBy(double dx, double dy) {
+    if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
+  }
+
+  void zoomAt(Offset at, double factor) {
+    if (_scroll?.zoomAt(at.dx, at.dy, factor) ?? false) _moved();
+  }
+
+  void goTo(int page, {double down = 0}) {
+    final next = (page: page, down: down, across: place.across, zoom: place.zoom);
+    if (_scroll case final scroll?) {
+      scroll.goTo(next);
+      _moved();
+    } else {
+      _place = next;
+    }
+  }
+
+  bool _unsaved = false;
+  bool _disposed = false;
+
+  void _moved() {
+    _unsaved = true;
+    _follow();
+    notifyListeners();
+  }
+
+  void _follow() {
+    _want();
+    _settle?.cancel();
+    _settle = Timer(settleTime, _settled);
+  }
+
+  void _settled() {
+    _settle = null;
+    if (_drawnScale != _scale) {
+      _drawnScale = _scale;
+      _want();
+      notifyListeners();
+    }
+    if (!_unsaved) return;
+    _unsaved = false;
+    onSettled(place);
+  }
+
+  void settleNow() {
+    if (_settle == null) return;
+    _settle!.cancel();
+    _settled();
+  }
+
+  void _want() {
+    final scroll = _scroll;
+    final rasters = pdf.rasters;
+    if (scroll == null || rasters == null || _drawnScale <= 0) return;
+    final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
+    final spots = scroll.visible;
+    pdf.wantMarks([for (final spot in spots) scroll.layout.pages[spot.index]]);
+    rasters.want(this, [
+      for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
+      if (_drawnScale == _scale)
+        for (final spot in spots) ...tilesOf(scroll, spot, rasters, _pixelRatio),
+      if (spots.isNotEmpty)
+        for (final near in [spots.last.index + 1, spots.first.index - 1])
+          if (near >= 0 && near < scroll.layout.pages.length) rasters.wholeKey(scroll.layout.pages[near], width),
+    ]);
+  }
+
+  @override
+  void dispose() {
+    settleNow();
+    _disposed = true;
+    _finder?.dispose();
+    pdf
+      ..removeListener(_opened)
+      ..rasters?.release(this);
+    chrome.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+}
+
+Rect pdfPartRect(PdfPart part, Rect page) => Rect.fromLTRB(
+  page.left + part.left * page.width,
+  page.top + part.top * page.height,
+  page.left + part.right * page.width,
+  page.top + part.bottom * page.height,
+);
+
+PdfLayout pdfLayoutOf(List<PdfPages> parts, List<PdfPageSize> sizes) {
+  final pages = pdfPageList(parts, sizes.length);
+  final shown = pages.isEmpty ? [for (var page = 0; page < sizes.length; page++) page] : pages;
+  return PdfLayout(shown, [for (final page in shown) sizes[page]]);
+}
+
+List<PdfRasterKey> tilesOf(PdfScroll scroll, PdfSpot spot, PdfRasters rasters, double pixelRatio) {
+  final page = scroll.layout.pages[spot.index];
+  final width = math.max(1, (spot.width * pixelRatio).round());
+  if (rasters.wholeWidth(page, width) >= width) return const [];
+  final height = rasters.heightOf(page, width);
+  int tile(double at, int side) => (at * pixelRatio).clamp(0, side - 1).toInt() ~/ pdfTileSide;
+  return [
+    for (var row = tile(-spot.top, height); row <= tile(scroll.height - spot.top, height); row++)
+      for (var column = tile(-spot.left, width); column <= tile(scroll.width - spot.left, width); column++)
+        (page: page, width: width, column: column, row: row),
+  ];
+}

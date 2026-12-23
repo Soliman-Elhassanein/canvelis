@@ -20,7 +20,7 @@ List<Object?> _snapshot() {
         'bounds': tile.bounds.toList(),
         'mesh': tile.changedMesh == null
             ? null
-            : [tile.changedMesh!.vertices.toList(), tile.changedMesh!.indices.toList()],
+            : [tile.changedMesh!.outlinePoints.toList(), tile.changedMesh!.outlineCounts.toList()],
       },
   ];
 }

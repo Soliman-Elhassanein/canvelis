@@ -5,9 +5,11 @@ use canvas_model::embed::{Embed, EmbedPlace};
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
+use crate::embeds::MarkChange;
 use crate::session::{move_slot, SceneEvent, Session};
 
 pub enum EmbedChange {
+    Marked(MarkChange),
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
     Placed {
@@ -19,6 +21,7 @@ pub enum EmbedChange {
 }
 
 pub enum UndoAction {
+    Outside(u64),
     Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
         edits: Vec<(u64, PaperSpec, PaperSpec)>,
@@ -59,6 +62,7 @@ impl Session {
 
     pub(crate) fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
         match action {
+            UndoAction::Outside(step) => self.history.outside_steps.push((*step, forward)),
             UndoAction::Edit { strokes, embeds } => {
                 self.apply_stroke_changes(strokes, forward);
                 if forward {
@@ -187,6 +191,15 @@ impl Session {
         }
     }
 
+
+    pub fn record_outside_change(&mut self) -> u64 {
+        self.history.outside_count += 1;
+        let step = self.history.outside_count;
+        self.record_action(UndoAction::Outside(step));
+        step
+    }
+
+    pub fn take_outside_steps(&mut self) -> Vec<(u64, bool)> { std::mem::take(&mut self.history.outside_steps) }
 
     pub(crate) fn record_strokes(&mut self, changes: Vec<(u64, Change)>) {
         if changes.is_empty() {

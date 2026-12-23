@@ -194,14 +194,25 @@ static void clipboard_method_call_cb(FlMethodChannel*, FlMethodCall* call,
     fl_method_call_respond_success(call, available, nullptr);
     return;
   }
+  GdkDisplay* display = self->view == nullptr
+                            ? nullptr
+                            : gtk_widget_get_display(GTK_WIDGET(self->view));
+  if (std::strcmp(method, "selectText") == 0) {
+    FlValue* text = fl_method_call_get_args(call);
+    if (display != nullptr && text != nullptr &&
+        fl_value_get_type(text) == FL_VALUE_TYPE_STRING) {
+      gtk_clipboard_set_text(
+          gtk_clipboard_get_for_display(display, GDK_SELECTION_PRIMARY),
+          fl_value_get_string(text), -1);
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+    return;
+  }
   if (std::strcmp(method, "availableFormats") != 0) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
   }
 
-  GdkDisplay* display = self->view == nullptr
-                            ? nullptr
-                            : gtk_widget_get_display(GTK_WIDGET(self->view));
   GtkClipboard* clipboard = display == nullptr
                                 ? nullptr
                                 : gtk_clipboard_get_for_display(

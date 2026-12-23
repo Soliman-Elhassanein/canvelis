@@ -170,9 +170,11 @@ class _TrashScreenState extends State<TrashScreen> {
         surfaceTintColor: Colors.transparent,
         title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: Text(
-          item.kind == TrashItemKind.canvas
-              ? 'Canvases in Trash cannot be opened for drawing. Restore it to open it again.'
-              : 'Folders in Trash cannot be browsed here. Restore it to open it again.',
+          switch (item.kind) {
+            TrashItemKind.canvas => 'Canvases in Trash cannot be opened for drawing. Restore it to open it again.',
+            TrashItemKind.folder => 'Folders in Trash cannot be browsed here. Restore it to open it again.',
+            TrashItemKind.pdf => 'No canvas uses this PDF any more. Restore it to use it in a canvas again.',
+          },
         ),
         actions: [
           TextButton(
@@ -376,8 +378,11 @@ class _TrashRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isFolder = item.kind == TrashItemKind.folder;
-    final kindLabel = isFolder ? 'Folder' : 'Canvas';
+    final (kindLabel, icon) = switch (item.kind) {
+      TrashItemKind.canvas => ('Canvas', null),
+      TrashItemKind.folder => ('Folder', Icons.folder_outlined),
+      TrashItemKind.pdf => ('PDF', Icons.picture_as_pdf_outlined),
+    };
     final expiresSoon = item.daysLeft <= 1;
 
     return Semantics(
@@ -405,7 +410,7 @@ class _TrashRow extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                       child: Row(
                         children: [
-                          if (isFolder)
+                          if (icon != null)
                             Container(
                               width: 50,
                               height: 64,
@@ -416,7 +421,7 @@ class _TrashRow extends StatelessWidget {
                               ),
                               alignment: Alignment.center,
                               child: Icon(
-                                Icons.folder_outlined,
+                                icon,
                                 size: 24,
                                 color: BrandTokens.of(context).ink,
                               ),

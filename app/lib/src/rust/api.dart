@@ -11,8 +11,8 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -24,6 +24,79 @@ AddOutcome addImages({
   required AddTicket ticket,
   required List<IntakeItem> items,
 }) => RustLib.instance.api.crateApiAddImages(ticket: ticket, items: items);
+
+int embedsLeft() => RustLib.instance.api.crateApiEmbedsLeft();
+
+int? addPdf({
+  required String name,
+  required bool original,
+  required String link,
+  required List<(int, int)> pages,
+  required List<double> rect,
+}) => RustLib.instance.api.crateApiAddPdf(
+  name: name,
+  original: original,
+  link: link,
+  pages: pages,
+  rect: rect,
+);
+
+PdfEmbedOut? pdfEmbed({required int id}) =>
+    RustLib.instance.api.crateApiPdfEmbed(id: id);
+
+bool setPdfView({
+  required int id,
+  required int page,
+  required double down,
+  required double across,
+  required double zoom,
+}) => RustLib.instance.api.crateApiSetPdfView(
+  id: id,
+  page: page,
+  down: down,
+  across: across,
+  zoom: zoom,
+);
+
+List<PdfMarkData> pdfMarks({required int id}) =>
+    RustLib.instance.api.crateApiPdfMarks(id: id);
+
+bool changePdfMarks({
+  required int id,
+  required List<int> remove,
+  required List<PdfMarkData> add,
+}) => RustLib.instance.api.crateApiChangePdfMarks(
+  id: id,
+  remove: remove,
+  add: add,
+);
+
+bool relinkPdf({
+  required int id,
+  required bool original,
+  required String link,
+}) => RustLib.instance.api.crateApiRelinkPdf(
+  id: id,
+  original: original,
+  link: link,
+);
+
+bool keepPdfMarksInCanvas({required int id, required bool stay}) =>
+    RustLib.instance.api.crateApiKeepPdfMarksInCanvas(id: id, stay: stay);
+
+BigInt recordOutsideChange() =>
+    RustLib.instance.api.crateApiRecordOutsideChange();
+
+List<OutsideStep> takeOutsideSteps() =>
+    RustLib.instance.api.crateApiTakeOutsideSteps();
+
+Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
+    RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
+
+Future<List<String>> unusedPdfs({
+  required String root,
+  required String folder,
+}) => RustLib.instance.api.crateApiUnusedPdfs(root: root, folder: folder);
 
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
@@ -951,6 +1024,7 @@ class DecodeImage {
 class EmbedFrame {
   final int id;
   final int assetId;
+  final bool pdf;
   final Float32List rect;
   final bool damaged;
   final bool selected;
@@ -958,6 +1032,7 @@ class EmbedFrame {
   const EmbedFrame({
     required this.id,
     required this.assetId,
+    required this.pdf,
     required this.rect,
     required this.damaged,
     required this.selected,
@@ -967,6 +1042,7 @@ class EmbedFrame {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
       selected.hashCode;
@@ -978,6 +1054,7 @@ class EmbedFrame {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           rect == other.rect &&
           damaged == other.damaged &&
           selected == other.selected;
@@ -990,6 +1067,7 @@ class EmbedListItem {
   final int? pageIndex;
   final FloatingState? state;
   final int assetId;
+  final bool pdf;
   final bool damaged;
   final int layerIndex;
   final int layerCount;
@@ -1001,6 +1079,7 @@ class EmbedListItem {
     this.pageIndex,
     this.state,
     required this.assetId,
+    required this.pdf,
     required this.damaged,
     required this.layerIndex,
     required this.layerCount,
@@ -1014,6 +1093,7 @@ class EmbedListItem {
       pageIndex.hashCode ^
       state.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       damaged.hashCode ^
       layerIndex.hashCode ^
       layerCount.hashCode;
@@ -1029,6 +1109,7 @@ class EmbedListItem {
           pageIndex == other.pageIndex &&
           state == other.state &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           damaged == other.damaged &&
           layerIndex == other.layerIndex &&
           layerCount == other.layerCount;
@@ -1039,6 +1120,7 @@ enum FileClass { readable, corrupt, newerVersion }
 class FloatingEmbedOut {
   final int id;
   final int assetId;
+  final bool pdf;
   final String name;
   final Float64List rect;
   final FloatingState state;
@@ -1047,6 +1129,7 @@ class FloatingEmbedOut {
   const FloatingEmbedOut({
     required this.id,
     required this.assetId,
+    required this.pdf,
     required this.name,
     required this.rect,
     required this.state,
@@ -1057,6 +1140,7 @@ class FloatingEmbedOut {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
+      pdf.hashCode ^
       name.hashCode ^
       rect.hashCode ^
       state.hashCode ^
@@ -1069,6 +1153,7 @@ class FloatingEmbedOut {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
+          pdf == other.pdf &&
           name == other.name &&
           rect == other.rect &&
           state == other.state &&
@@ -1079,6 +1164,8 @@ enum FloatingState { open, minimized, closed }
 
 class FrameOut {
   final BigInt? presentationEpoch;
+  final int? viewRevision;
+  final RestedInk? rested;
   final List<EmbedFrame> pinnedEmbeds;
   final List<FloatingEmbedOut> floatingEmbeds;
   final List<VisibleTile> tiles;
@@ -1098,6 +1185,8 @@ class FrameOut {
 
   const FrameOut({
     this.presentationEpoch,
+    this.viewRevision,
+    this.rested,
     required this.pinnedEmbeds,
     required this.floatingEmbeds,
     required this.tiles,
@@ -1119,6 +1208,8 @@ class FrameOut {
   @override
   int get hashCode =>
       presentationEpoch.hashCode ^
+      viewRevision.hashCode ^
+      rested.hashCode ^
       pinnedEmbeds.hashCode ^
       floatingEmbeds.hashCode ^
       tiles.hashCode ^
@@ -1142,6 +1233,8 @@ class FrameOut {
       other is FrameOut &&
           runtimeType == other.runtimeType &&
           presentationEpoch == other.presentationEpoch &&
+          viewRevision == other.viewRevision &&
+          rested == other.rested &&
           pinnedEmbeds == other.pinnedEmbeds &&
           floatingEmbeds == other.floatingEmbeds &&
           tiles == other.tiles &&
@@ -1505,6 +1598,24 @@ class OpenFileOut {
 
 enum OpenStatus { ok, notFound, denied, other }
 
+class OutsideStep {
+  final BigInt step;
+  final bool redone;
+
+  const OutsideStep({required this.step, required this.redone});
+
+  @override
+  int get hashCode => step.hashCode ^ redone.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OutsideStep &&
+          runtimeType == other.runtimeType &&
+          step == other.step &&
+          redone == other.redone;
+}
+
 class PageFrameOut {
   final List<EmbedFrame> pinnedEmbeds;
   final BigInt pageId;
@@ -1664,6 +1775,122 @@ class PaperSpecOut {
           imageCoverFit == other.imageCoverFit;
 }
 
+class PdfCopyOut {
+  final String? fileName;
+  final PdfCopyProblem? problem;
+
+  const PdfCopyOut({this.fileName, this.problem});
+
+  @override
+  int get hashCode => fileName.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfCopyOut &&
+          runtimeType == other.runtimeType &&
+          fileName == other.fileName &&
+          problem == other.problem;
+}
+
+enum PdfCopyProblem { cannotRead, noSpace, cannotWrite }
+
+class PdfEmbedOut {
+  final bool original;
+  final String link;
+  final List<(int, int)> pages;
+  final int page;
+  final double down;
+  final double across;
+  final double zoom;
+  final double width;
+  final double height;
+  final bool marksStay;
+
+  const PdfEmbedOut({
+    required this.original,
+    required this.link,
+    required this.pages,
+    required this.page,
+    required this.down,
+    required this.across,
+    required this.zoom,
+    required this.width,
+    required this.height,
+    required this.marksStay,
+  });
+
+  @override
+  int get hashCode =>
+      original.hashCode ^
+      link.hashCode ^
+      pages.hashCode ^
+      page.hashCode ^
+      down.hashCode ^
+      across.hashCode ^
+      zoom.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      marksStay.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfEmbedOut &&
+          runtimeType == other.runtimeType &&
+          original == other.original &&
+          link == other.link &&
+          pages == other.pages &&
+          page == other.page &&
+          down == other.down &&
+          across == other.across &&
+          zoom == other.zoom &&
+          width == other.width &&
+          height == other.height &&
+          marksStay == other.marksStay;
+}
+
+class PdfMarkData {
+  final int page;
+  final int color;
+  final PdfMarkKind kind;
+  final Float32List places;
+  final double width;
+  final String text;
+
+  const PdfMarkData({
+    required this.page,
+    required this.color,
+    required this.kind,
+    required this.places,
+    required this.width,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      color.hashCode ^
+      kind.hashCode ^
+      places.hashCode ^
+      width.hashCode ^
+      text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfMarkData &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          color == other.color &&
+          kind == other.kind &&
+          places == other.places &&
+          width == other.width &&
+          text == other.text;
+}
+
+enum PdfMarkKind { highlight, underline, strikeOut, pen, highlighter, note }
+
 class RenameFileOut {
   final RenameStatus status;
   final CanvasHandle? handle;
@@ -1685,6 +1912,33 @@ class RenameFileOut {
 }
 
 enum RenameStatus { ok, taken, invalid, unsupported, failed }
+
+class RestedInk {
+  final double x;
+  final double y;
+  final double angle;
+  final double scale;
+
+  const RestedInk({
+    required this.x,
+    required this.y,
+    required this.angle,
+    required this.scale,
+  });
+
+  @override
+  int get hashCode => x.hashCode ^ y.hashCode ^ angle.hashCode ^ scale.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RestedInk &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y &&
+          angle == other.angle &&
+          scale == other.scale;
+}
 
 class RetainedTileAck {
   final BigInt id;
@@ -1914,12 +2168,14 @@ class VelloDirectTarget {
 
 class VelloInkRun {
   final int color;
+  final VelloTint? tint;
   final int outlineStart;
   final int outlineCount;
   final int outlinePointStart;
 
   const VelloInkRun({
     required this.color,
+    this.tint,
     required this.outlineStart,
     required this.outlineCount,
     required this.outlinePointStart,
@@ -1928,6 +2184,7 @@ class VelloInkRun {
   @override
   int get hashCode =>
       color.hashCode ^
+      tint.hashCode ^
       outlineStart.hashCode ^
       outlineCount.hashCode ^
       outlinePointStart.hashCode;
@@ -1938,6 +2195,7 @@ class VelloInkRun {
       other is VelloInkRun &&
           runtimeType == other.runtimeType &&
           color == other.color &&
+          tint == other.tint &&
           outlineStart == other.outlineStart &&
           outlineCount == other.outlineCount &&
           outlinePointStart == other.outlinePointStart;
@@ -2044,6 +2302,8 @@ class VelloRaster {
           top == other.top &&
           gpu == other.gpu;
 }
+
+enum VelloTint { normal, darken, multiply }
 
 class ZoomGaugeOut {
   final double currentLog10;

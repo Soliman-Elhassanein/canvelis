@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val REQUEST_CREATE_EXPORT = 4501
         private const val REQUEST_STORAGE_ACCESS = 4502
+        private const val REQUEST_PICK_PDF = 4503
     }
 
     private data class Point(val x: Float, val y: Float, val pressure: Float)
@@ -54,8 +55,10 @@ class MainActivity : FlutterActivity() {
     private var cursorChannel: MethodChannel? = null
     private var exportChannel: MethodChannel? = null
     private var velloTextureChannel: VelloTextureChannel? = null
+    private var speech: Speech? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
+    private var pendingPdf: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
@@ -76,6 +79,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        speech = Speech(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/updates")
             .setMethodCallHandler { call, result ->
                 try {
@@ -136,6 +140,20 @@ class MainActivity : FlutterActivity() {
                         finishStorageAccess()
                         pendingStorageAccess = result
                         requestStorageAccess()
+                    }
+                    "pickPdf" -> {
+                        pendingPdf?.success(null)
+                        pendingPdf = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/pdf"
+                        }
+                        try {
+                            startActivityForResult(intent, REQUEST_PICK_PDF)
+                        } catch (error: ActivityNotFoundException) {
+                            pendingPdf = null
+                            result.error("picker_unavailable", error.message, null)
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -317,6 +335,22 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQUEST_STORAGE_ACCESS) {
             finishStorageAccess()
+            return
+        }
+        if (requestCode == REQUEST_PICK_PDF) {
+            val pending = pendingPdf ?: return
+            pendingPdf = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pending.success(null)
+                return
+            }
+            exportExecutor.execute {
+                val picked = runCatching { PickedPdf(this).open(uri) }
+                runOnUiThread {
+                    picked.fold(pending::success) { pending.error("cannot_read", it.message, null) }
+                }
+            }
             return
         }
         if (requestCode == REQUEST_CREATE_EXPORT) {
@@ -576,6 +610,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         pendingStorageAccess = null
+        pendingPdf = null
         pendingCreateDocument?.success(null)
         pendingCreateDocument = null
         exportChannel?.setMethodCallHandler(null)
@@ -583,6 +618,8 @@ class MainActivity : FlutterActivity() {
         exportExecutor.shutdown()
         renderer?.release(cancelPending = true)
         renderer = null
+        speech?.dispose()
+        speech = null
         velloTextureChannel?.dispose()
         velloTextureChannel = null
         cursorChannel?.setMethodCallHandler(null)

@@ -560,6 +560,7 @@ void main() {
     texture.update(
       [bgTile],
       1,
+      view: 1,
       floating: VelloFloating(
         [fgTile],
         at: const ui.Offset(40, 40),
@@ -572,6 +573,7 @@ void main() {
     texture.update(
       [VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds)],
       1,
+      view: 1,
       floating: VelloFloating(
         [VisibleTile(id: fgTile.id, transform: fgTile.transform, bounds: fgTile.bounds)],
         at: const ui.Offset(60, 55),
@@ -595,6 +597,8 @@ void main() {
         ),
       ],
       1,
+      view: 1,
+      rested: (60, 55, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.coversFloating, isTrue);
@@ -612,6 +616,8 @@ void main() {
         ),
       ],
       1,
+      view: 1,
+      rested: (60, 55, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.exactCovering, isTrue);

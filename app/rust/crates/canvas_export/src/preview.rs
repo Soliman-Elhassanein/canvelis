@@ -1,7 +1,7 @@
 use canvas_format::{DocumentClass, DocumentStroke, DocumentTile, ParsedDocument};
 use canvas_model::asset::ImageAsset;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
-use canvas_model::embed::{pinned_rects, Embed, EmbedContent};
+use canvas_model::embed::{pinned_rects, Embed};
 use canvas_model::paper::{CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::stroke::BrushKind;
 
@@ -110,7 +110,7 @@ fn preview_embeds(
     let mut accept_new_assets = true;
     for (embed, preview) in visible.iter_mut().rev() {
         if embed.damaged { continue; }
-        let EmbedContent::Image { asset_id } = embed.content;
+        let Some(asset_id) = embed.content.asset_id() else { continue; };
         if let Some(i) = image_ids.iter().position(|id| *id == asset_id) {
             preview.image = Some(i as u32);
         } else if accept_new_assets && images.len() < MAX_IMAGES {
@@ -323,7 +323,7 @@ mod tests {
         Embed {
             id,
             name: format!("Image {id}"),
-            content: EmbedContent::Image { asset_id },
+            content: canvas_model::embed::EmbedContent::Image { asset_id },
             place: canvas_model::embed::EmbedPlace::Pinned {
                 origin: CanvasPos::default().shifted([x, 0.0]),
                 size: [20.0, 10.0],

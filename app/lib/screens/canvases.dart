@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -179,7 +180,21 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
+  bool _pdfsTidied = false;
+
+  Future<void> _tidyPdfs() async {
+    try {
+      await _trash.trashUnusedPdfs(widget.rootPath);
+    } catch (error, stack) {
+      developer.log('Moving unused PDFs to Trash failed', error: error, stackTrace: stack);
+    }
+  }
+
   Future<void> _refreshTrashCount([int? gen]) async {
+    if (!_pdfsTidied) {
+      _pdfsTidied = true;
+      await _tidyPdfs();
+    }
     try {
       final count = await _trash.count(widget.rootPath);
       if (!mounted || (gen != null && gen != _generation)) return;

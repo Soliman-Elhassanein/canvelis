@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show StyleRun, VisibleTile;
@@ -194,12 +195,15 @@ VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlight
     transform: base.transform,
     changedMesh: base.changedMesh,
     changedStyles: [
-      StyleRun(color: color, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: 0,
+      StyleRun(color: color, isHighlighter: highlighter, indexStart: 0, indexCount: 0, outlineStart: 0,
           outlineCount: run.outlineCount, outlinePointStart: 0, bounds: run.bounds),
     ],
     bounds: base.bounds,
   );
 }
+
+int _darkest(int a, int b) => [for (final shift in [0, 8, 16, 24]) math.min((a >> shift) & 0xff, (b >> shift) & 0xff) << shift]
+    .reduce((x, y) => x | y);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -293,7 +297,7 @@ void main() {
     expect(texture.covering, isTrue);
 
     texture.update([tile(1, x: 5)], 1);
-    expect(texture.covering, isFalse, reason: 'the old image is at the old placement');
+    expect(texture.kept, const ui.Rect.fromLTRB(6, 0, 100, 50), reason: 'ink cut off at the left edge is drawn afresh');
     await pumpEventQueue();
     expect(core.renders.last.changed, isEmpty, reason: 'Rust already holds the tile');
     expect(core.renders.last.placements.single.dx, 5);
@@ -307,7 +311,7 @@ void main() {
     final texture = await opened();
     texture.update([_ink(1)], 1);
     await pumpEventQueue();
-    texture.update([tile(1, x: 5)], 1);
+    texture.update([tile(1, scale: 3)], 1);
     await pumpEventQueue();
     expect(transport.presented.last.drop, [(0, 1)]);
     expect(transport.presented.last.retire, isEmpty);
@@ -318,18 +322,18 @@ void main() {
     core.answer = null;
     texture.update([_ink(1)], 1);
     await pumpEventQueue();
-    texture.update([tile(1, x: 9)], 1);
+    texture.update([tile(1, scale: 3)], 1);
     core.finish(core.renders.single);
     await pumpEventQueue();
     expect(core.discarded, [(0, 1)]);
     expect(texture.lateFrames, 1);
     expect(transport.presented, isEmpty);
     expect(core.renders, hasLength(2), reason: 'the wanted frame renders next');
-    expect(core.renders.last.placements.single.dx, 9);
+    expect(core.renders.last.placements.single.scale, 3);
     core.finish(core.renders.last);
     await pumpEventQueue();
     expect(transport.presented.single.generation, 2);
-    texture.update([tile(1, x: 9)], 1);
+    texture.update([tile(1, scale: 3)], 1);
     expect(texture.covering, isTrue);
   });
 
@@ -348,7 +352,6 @@ void main() {
     texture.orderAllows = false;
     texture.update([_ink(1)], 1);
     texture.orderAllows = true;
-    texture.update([_ink(2, highlighter: true)], 1);
     texture.update([_ink(3, color: 0x80112233)], 1);
     texture.viewport = const ui.Size(100.5, 50);
     texture.update([_ink(4)], 1);
@@ -393,13 +396,42 @@ void main() {
     final triangle = core.renders.last.changed.single;
     expect(triangle.counts, [3, 3], reason: 'each triangle becomes a contour');
     expect([for (final r in triangle.runs) (r.outlineStart, r.outlineCount)], [(0, 2)]);
-    for (final ineligible in [
-      [run(0x80202020, outlines: 2)],
-      [run(0xfff5c518, outlines: 2, highlighter: true)],
-    ]) {
-      texture.update([tileOf(ineligible)], 1);
-      expect(texture.eligible, isFalse, reason: 'translucent and highlighter ink stay with the painter');
+    texture.update([tileOf([run(0x80202020, outlines: 2)])], 1);
+    expect(texture.eligible, isFalse, reason: 'translucent pen ink stays with the painter');
+
+    final glow = [run(0xff1565c0, outlines: 1), run(0xfff5c518, outlines: 1, start: 1, points: 8, highlighter: true)];
+    Future<List<(int, VelloTint?)>> sentAs(VisibleTile content, VelloStyle style) async {
+      texture.update([content], 1, style: style);
+      await pumpEventQueue();
+      return [for (final r in core.renders.last.changed.single.runs) (r.color, r.tint)];
     }
+
+    final light = highlighterInk(0xfff5c518).toARGB32();
+    expect(await sentAs(tileOf(glow), const VelloStyle()), [(0xff1565c0, null), (light, VelloTint.darken)]);
+    expect(await sentAs(tile(1), const VelloStyle(overlap: HighlighterOverlap.darken)),
+        [(0xff1565c0, null), (light, VelloTint.multiply)], reason: 'a new overlap setting sends the kept ink again');
+    expect(await sentAs(tile(1), VelloStyle(overlap: HighlighterOverlap.darken, darkPaper: {BigInt.one})),
+        [(0xff1565c0, null), (0x70f5c518, VelloTint.normal)], reason: 'so does dark paper');
+  });
+
+  test('a tile with hundreds of highlighter strokes still goes to the texture', () async {
+    final texture = await opened();
+    VisibleTile crowded(int strokes) => VisibleTile(
+          id: BigInt.one,
+          transform: tile(1).transform,
+          changedMesh: square(0, 0, 4, 4, copies: strokes),
+          changedStyles: [
+            for (var i = 0; i < strokes; i++)
+              StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: i,
+                  outlineCount: 1, outlinePointStart: i * 8, bounds: Float32List(4)),
+          ],
+          bounds: Float32List(4),
+        );
+    texture.update([crowded(1000)], 1);
+    await pumpEventQueue();
+    expect(core.renders.single.changed.single.runs, hasLength(1000));
+    texture.update([crowded(1025)], 1);
+    expect(texture.eligible, isFalse, reason: 'the GPU takes at most 1,024 runs in a tile');
   });
 
   test('order holds only on the infinite canvas without live ink or a selection', () {
@@ -428,27 +460,29 @@ void main() {
     expect(transport.presented, hasLength(1));
   });
 
+  const scales = [1.0, 3.0, 9.0, 27.0];
+
   test('a full ring reclaims the bound image that never entered a layer tree', () async {
     final texture = await opened();
     texture.update([_ink(1)], 1);
     await pumpEventQueue();
     for (var i = 0; i < 2; i++) {
-      texture.update([tile(1, x: i.toDouble())], 1);
+      texture.update([tile(1, scale: scales[i])], 1);
       expect(texture.layer, isNotNull);
-      texture.update([tile(1, x: i + 1.0)], 1);
+      texture.update([tile(1, scale: scales[i + 1])], 1);
       await pumpEventQueue();
     }
 
     expect(transport.presented, hasLength(3));
     expect(texture.layer, isNull);
     core.answer = (_) => transport.dropped.isEmpty ? VelloDirectStatus.busy : null;
-    texture.update([tile(1, x: 3)], 1);
+    texture.update([tile(1, scale: 27)], 1);
     await pumpEventQueue();
     expect(transport.dropped, [(2, 3)]);
-    expect(core.renders.last.placements.single.dx, 3);
+    expect(core.renders.last.placements.single.scale, 27);
     core.finish(core.renders.last, VelloDirectStatus.ready, 2);
     await pumpEventQueue();
-    texture.update([tile(1, x: 3)], 1);
+    texture.update([tile(1, scale: 27)], 1);
     expect(texture.covering, isTrue);
     expect(transport.presented.last.slot, 2);
     expect(texture.failure, isNull);
@@ -460,10 +494,10 @@ void main() {
     texture.update([_ink(1)], 1);
     await tester.pump();
     for (var i = 0; i < 3; i++) {
-      texture.update([tile(1, x: i.toDouble())], 1);
+      texture.update([tile(1, scale: scales[i])], 1);
       expect(texture.layer, isNotNull);
       if (i == 2) core.answer = (_) => VelloDirectStatus.busy;
-      texture.update([tile(1, x: i + 1.0)], 1);
+      texture.update([tile(1, scale: scales[i + 1])], 1);
       expect(texture.covering, isFalse);
       await tester.pump();
     }
@@ -579,9 +613,102 @@ void main() {
             indexCount: 0, outlineStart: 0, outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([40, 10, 60, 30])),
         activeTransform: tile(1).transform, infinitePaper: moving.infinitePaper, spaceKind: SpaceKind.infinite,
         pages: const [], activePageIndex: 0, pageCount: 0);
-    expect(VelloTexture.keepsOrder(highlight, liveAbove: true), isFalse,
-        reason: 'a live highlighter blends with what is below and cannot sit above the texture');
+    texture.orderAllows = VelloTexture.keepsOrder(highlight, liveAbove: true);
+    presenter.update(highlight);
+    expect(await colors((c) => presenter.paint(c, highlight, pixelRatio: 1)), (paper, paper));
+    expect(presenter.leftAbove, isTrue);
+    final light = highlighterInk(0xfff5c518).toARGB32();
+    expect(await colors((c) {
+      c.drawColor(const ui.Color(0xff1565c0), ui.BlendMode.src);
+      presenter.paintAbove(c);
+    }), (0x1565c0ff, (_darkest(0xff1565c0, light) << 8 & 0xffffffff) | 0xff), reason: 'a live highlighter darkens what is below it');
   });
+
+  for (final (name, overlap, paperColor, onPaper) in [
+    ('light paper', HighlighterOverlap.blend, 0xffffffff, highlighterInk(0xfff5c518).toARGB32()),
+    ('light paper, darker overlaps', HighlighterOverlap.darken, 0xffffffff, highlighterInk(0xfff5c518).toARGB32()),
+    ('dark paper', HighlighterOverlap.blend, 0xff000000, 0xff5c4a09),
+  ]) {
+    test('a committed highlighter is painted under the texture on $name', () async {
+      final texture = await opened();
+      final presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)
+        ..viewport = const ui.Size(100, 50)
+        ..overlap = overlap;
+      final paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: paperColor, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: paperColor, imageCoverFit: true);
+      Future<List<int>> colors(FrameOut frame, List<(int, int)> at) async {
+        final recorder = ui.PictureRecorder();
+        presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+        final image = await recorder.endRecording().toImage(100, 50);
+        final bytes = (await image.toByteData())!;
+        image.dispose();
+        return [for (final (x, y) in at) bytes.getUint32((y * 100 + x) * 4) >>> 8 | 0xff000000];
+      }
+
+      presenter.update(infinite([_ink(1), _ink(2, x: 40, color: 0xfff5c518, highlighter: true)], paper: paper));
+      await pumpEventQueue();
+      final still = infinite([tile(1), tile(2, x: 40)], paper: paper);
+      presenter.update(still);
+      expect(texture.covering, isTrue);
+      final [pen, glow, empty] = await colors(still, [(5, 5), (45, 5), (80, 40)]);
+      expect((pen, empty), (paperColor, paperColor), reason: 'pen ink is left to the texture');
+      for (final shift in [0, 8, 16]) {
+        expect((glow >> shift) & 0xff, closeTo((onPaper >> shift) & 0xff, 1));
+      }
+      expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      expect(presenter.leftAbove, isFalse);
+
+      final panned = infinite([tile(1, x: 10), tile(2, x: 50)], paper: paper);
+      await pumpEventQueue();
+      presenter.update(panned);
+      await pumpEventQueue();
+      presenter.update(panned);
+      final [before, after] = await colors(panned, [(45, 5), (55, 5)]);
+      expect((before, after), (paperColor, glow), reason: 'it moves with the view');
+      presenter.dispose();
+    });
+  }
+
+  for (final overlap in HighlighterOverlap.values) {
+    test('a strip coming into view shows its highlighters over its pens when they ${overlap.name}', () async {
+      final texture = await opened();
+      final presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)
+        ..viewport = const ui.Size(100, 50)
+        ..overlap = overlap;
+      final painter = TilePictures()
+        ..viewport = const ui.Size(100, 50)
+        ..overlap = overlap;
+      const white = 0xffffffff;
+      const paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: white, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: white, imageCoverFit: true);
+      Future<List<int>> colors(TilePictures from, FrameOut frame) async {
+        final recorder = ui.PictureRecorder();
+        from.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+        final image = await recorder.endRecording().toImage(100, 50);
+        final bytes = (await image.toByteData())!;
+        image.dispose();
+        return [for (final (x, y) in [(3, 5), (3, 25), (45, 5), (98, 5)]) bytes.getUint32((y * 100 + x) * 4)];
+      }
+
+      VisibleTile pen(double x, {bool send = false}) => send ? _ink(1, x: x, color: 0xff2060c0) : tile(1, x: x);
+      VisibleTile glow(int id, double x, double y, {bool send = false}) =>
+          send ? _ink(id, x: x, y: y, color: 0xfff5c518, highlighter: true) : tile(id, x: x, y: y);
+      final first = infinite([pen(-8, send: true), glow(2, -8, 0, send: true), glow(3, 40, 0, send: true)], paper: paper);
+      presenter.update(first);
+      painter.update(first);
+      await pumpEventQueue();
+      presenter.update(infinite([pen(-8), glow(2, -8, 0), glow(3, 40, 0)], paper: paper));
+      core.answer = null;
+      final moved = infinite([pen(0), glow(2, 0, 0), glow(3, 48, 0), glow(4, -2, 20, send: true)], paper: paper);
+      presenter.update(moved);
+      painter.update(moved);
+      expect(texture.kept, const ui.Rect.fromLTRB(9, 0, 100, 50));
+      expect(await colors(presenter, moved), await colors(painter, moved));
+      expect(presenter.lastInkPath, InkPresentationPath.mixed);
+      presenter.dispose();
+      painter.dispose();
+    });
+  }
 
   group('selection drags', () {
     const paper = 0xffffffff, clear = 0;
@@ -602,8 +729,8 @@ void main() {
     ];
 
     FrameOut drag({List<VisibleTile>? lifted, Mesh? mesh, double angle = 0, double dx = 20, double scale = 1,
-            List<VisibleTile>? tiles}) =>
-        infinite(tiles ?? [tile(1)], selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
+            List<VisibleTile>? tiles, int? view}) =>
+        infinite(tiles ?? [tile(1)], view: view, selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
             pivot: [45, 15], dx: dx, angle: angle, scale: scale));
 
     setUp(() async {
@@ -794,7 +921,7 @@ void main() {
       expect((texture.covering, texture.coversFloating), (true, false));
     });
 
-    test('a floating mesh is sent once, and highlighter ink keeps the painter', () async {
+    test('a floating mesh is sent once, and the painter draws new highlighter ink above', () async {
       final mesh = square(-5, -5, 5, 5);
       final tiles = [tile(1), tile(2, x: 40, y: 10)];
       presenter.update(drag(mesh: mesh, tiles: tiles));
@@ -818,12 +945,31 @@ void main() {
           pivot: Float32List.fromList([45, 15]), scale: 1, angle: 0, moved: Float32List.fromList([20, 0]));
       final highlighted = infinite(tiles, selection: glow);
       presenter.update(highlighted);
-      expect((texture.covering, texture.coversFloating), (false, false),
-          reason: 'a highlighter blends with what is below, so nothing is left above');
-      final painted = await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]);
-      expect(painted.every((color) => color != paper), isTrue);
-      expect(presenter.leftAbove, isFalse);
+      expect((texture.covering, texture.coversFloating), (true, false));
+      expect(await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]),
+          [paper, paper]);
+      final above = await colors(presenter.paintAbove, [(65, 15), (5, 5)]);
+      expect([above[0] != clear, above[1]], [true, clear], reason: 'it blends with the texture from the layer above');
     });
+
+    for (final (name, color, tint) in [
+      ('light', 0xffffffff, VelloTint.darken),
+      ('dark', 0xff1c1c1e, VelloTint.normal),
+    ]) {
+      test('lifted highlighters are tinted for $name paper', () async {
+        final spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: color, basePattern: PaperPattern.blank,
+            spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: color, imageCoverFit: true);
+        final from = drag(mesh: square(-5, -5, 5, 5)).selection!;
+        final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
+            styles: _ink(9, color: 0xfff5c518, highlighter: true).changedStyles, pivot: from.pivot, scale: 1, angle: 0,
+            moved: from.moved);
+        presenter.update(infinite([tile(1)], paper: spec, selection: glow));
+        await pumpEventQueue();
+        presenter.update(infinite([tile(1)], paper: spec, selection: drag().selection));
+        await pumpEventQueue();
+        expect(core.of(1).single.changed.single.runs.single.tint, tint);
+      });
+    }
 
     Mesh rings(int contours, int points) => Mesh(
           vertices: Float32List(0),
@@ -993,6 +1139,382 @@ void main() {
       await colors((c) => presenter.paint(c, drag(dx: 25), pixelRatio: 1, selectionChrome: false), const []);
       final above = await colors(presenter.paintAbove, [(70, 15)]);
       expect(above.single != clear, isTrue, reason: 'the painter draws the floating ink above the texture');
+    });
+
+    group('holds the images it has', () {
+      const at = [(5, 5), (45, 15), (67, 15)];
+      const home = RestedInk(x: 45, y: 15, angle: 0, scale: 1);
+      const away = RestedInk(x: 67, y: 15, angle: 0, scale: 1);
+
+      Future<List<bool>> painted(FrameOut frame) async =>
+          [for (final color in await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), at))
+            color != paper];
+
+      FrameOut still({RestedInk? rested, List<VisibleTile>? tiles, int view = 1}) => infinite(
+          tiles ?? [tile(1), tile(2, x: 40, y: 10)], view: view, rested: rested,
+          selection: selected(bounds: [40, 10, 50, 20], pivot: []));
+
+      FrameOut part({Mesh? mesh, double dx = 0, int view = 1, double scale = 1, double angle = 0}) =>
+          drag(mesh: mesh, dx: dx, view: view, scale: scale, angle: angle);
+
+      Future<void> settle(FrameOut frame) async {
+        for (var i = 0; i < 6; i++) {
+          presenter.update(frame);
+          await pumpEventQueue();
+        }
+        presenter.update(frame);
+      }
+
+      Future<void> dragging() async {
+        await settle(still());
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        await settle(part(dx: 22));
+        expect((texture.covering, texture.coversFloating), (true, true));
+      }
+
+      setUp(() => settle(still()));
+
+      test('a grab keeps the screen on its last image until both new images are up', () async {
+        core.answer = null;
+        final grab = part(mesh: square(-5, -5, 5, 5));
+        presenter.update(grab);
+        expect(texture.floatingLayer, isNull);
+        expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+        expect(texture.layer, isNotNull);
+        await pumpEventQueue();
+        presenter.update(part(dx: 3));
+        await pumpEventQueue();
+        expect(core.of(0), hasLength(1), reason: 'the committed image waits, or it would replace the held one');
+        core.finish(core.of(1).single);
+        await pumpEventQueue();
+
+        presenter.update(part(dx: 6));
+        expect((texture.covering, texture.floatingLayer), (true, null), reason: 'the ink would show twice');
+        await pumpEventQueue();
+        expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)]);
+        core.finish(core.of(0).last);
+        await pumpEventQueue();
+        final both = part(dx: 9);
+        presenter.update(both);
+        expect(texture.floatingLayer, isNotNull);
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(0, 0)).dx, greaterThan(0));
+        expect(await painted(both), [false, false, false]);
+      });
+
+      test('a grab of everything switches as soon as the floating image is up', () async {
+        core.answer = null;
+        final lifted = [tile(1), tile(2, x: 40, y: 10)];
+        final grab = drag(lifted: lifted, tiles: [], dx: 0, view: 1);
+        presenter.update(grab);
+        expect(await painted(grab), [false, false, false]);
+        expect(texture.layer, isNotNull);
+        await pumpEventQueue();
+        presenter.update(drag(tiles: [], dx: 0, view: 1));
+        await pumpEventQueue();
+        core.finish(core.of(1).single);
+        await pumpEventQueue();
+        presenter.update(drag(tiles: [], dx: 4, view: 1));
+        expect((texture.layer, texture.floatingLayer != null), (null, true));
+      });
+
+      test('a grab that cannot reach the GPU goes to the painter', () async {
+        core.answer = (render) => render.target == 8 ? VelloDirectStatus.lost : VelloDirectStatus.ready;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        expect(texture.covering, isTrue);
+        await pumpEventQueue();
+        presenter.update(part(dx: 22));
+        await pumpEventQueue();
+        final after = part(dx: 22);
+        presenter.update(after);
+        expect(texture.floatingFailure, isNotNull);
+        await painted(after);
+        expect((await colors(presenter.paintAbove, at)).map((color) => color != clear), [false, false, true]);
+      });
+
+      test('a pan during a held grab goes to the painter', () async {
+        core.answer = null;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        expect(texture.covering, isTrue);
+        final panned = part(dx: 22, view: 2);
+        presenter.update(panned);
+        expect((texture.covering, texture.coversFloating), (false, false));
+        expect(await painted(panned), [true, false, true]);
+      });
+
+      test('a drop keeps both images, with the ink where it came to rest, until the merged one is up', () async {
+        await dragging();
+        presenter.update(part(dx: 24));
+        await pumpEventQueue();
+        core.answer = null;
+        List<VisibleTile> merged({bool sent = false}) => [
+              tile(1), sent ? tile(2, x: 62, y: 10) : _ink(2, x: 62, y: 10),
+            ];
+        final drop = still(rested: const RestedInk(x: 70, y: 15, angle: 0, scale: 1), tiles: merged());
+        presenter.update(drop);
+        expect((texture.covering, texture.coversFloating, texture.exactCovering), (true, true, false));
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(69, 15)).dx, 70);
+        expect(await painted(drop), [false, false, false]);
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+        await pumpEventQueue();
+        final again = still(rested: drop.rested, tiles: merged(sent: true));
+        presenter.update(again);
+        expect((texture.covering, texture.coversFloating), (true, true));
+        core.finish(core.of(0).last);
+        await pumpEventQueue();
+        presenter.update(again);
+        expect((texture.exactCovering, texture.floatingLayer), (true, null));
+      });
+
+      for (final again in [false, true]) {
+        test('highlighters stay with the image that shows their pens${again ? ' when grabbed again' : ''}', () async {
+          const spots = [(45, 15), (67, 15)];
+          Future<List<bool>> glows(FrameOut frame) async {
+            final base = await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), spots);
+            final between = presenter.leftBetween ? await colors(presenter.paintBetween, spots) : [clear, clear];
+            return [for (final color in base) color != paper, for (final color in between) color != clear];
+          }
+
+          VisibleTile glow(double x) => _ink(2, x: x, y: 10, color: 0xfff5c518, highlighter: true);
+          final grab = drag(lifted: [tile(2, x: 40, y: 10)], dx: 0, view: 1);
+          const none = [false, false], left = [true, false], right = [false, true];
+          await settle(still(tiles: [tile(1), glow(40)]));
+          await settle(still());
+          expect(await glows(still()), [...left, ...none]);
+
+          core.answer = null;
+          presenter.update(grab);
+          expect(texture.coversFloating, isTrue);
+          expect(await glows(grab), [...left, ...none], reason: 'the grab holds the whole screen');
+          core.answer = (_) => VelloDirectStatus.ready;
+          await pumpEventQueue();
+          for (final render in [...core.renders]) {
+            if (!render.done.isCompleted) core.finish(render);
+          }
+          for (var i = 0; i < 6; i++) {
+            presenter.update(part(dx: 22));
+            await glows(part(dx: 22));
+            await pumpEventQueue();
+          }
+          presenter.update(part(dx: 22));
+          expect(texture.floatingLayer, isNotNull);
+          expect(await glows(part(dx: 22)), [...none, ...right], reason: 'the drag carries it above the committed ink');
+
+          core.answer = null;
+          final drop = still(rested: away, tiles: [tile(1), glow(62)]);
+          presenter.update(drop);
+          expect(texture.floatingLayer, isNotNull);
+          expect(await glows(drop), [...none, ...right], reason: 'the drop holds both images');
+          await pumpEventQueue();
+          if (again) {
+            final regrab = infinite([tile(1)], view: 1, rested: away, selection: selected(
+                lifted: [tile(2, x: 62, y: 10)], bounds: [62, 10, 72, 20], pivot: [67, 15], dx: 0));
+            presenter.update(regrab);
+            expect((texture.holdsScreen, texture.floatingLayer != null), (true, true));
+            expect(await glows(regrab), [...none, ...right], reason: 'the new grab starts from the held images');
+            return;
+          }
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final rested = still(rested: away, tiles: [tile(1), tile(2, x: 62, y: 10)]);
+          presenter.update(rested);
+          expect((texture.exactCovering, texture.floatingLayer), (true, null));
+          expect(await glows(rested), [...right, ...none], reason: 'the merged image takes over');
+        });
+      }
+
+      for (final (what, pose) in [
+        ('turned', const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1)),
+        ('resized', const RestedInk(x: 45, y: 15, angle: 0, scale: 1.1)),
+      ]) {
+        test('$what ink is held at the pose it rests in', () async {
+          await dragging();
+          await settle(part(angle: pose.angle, scale: pose.scale));
+          core.answer = null;
+          presenter.update(still(rested: pose, tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+          expect((texture.covering, texture.floatingExact), (true, true));
+        });
+      }
+
+      test('a dropped selection of everything stays on its floating image', () async {
+        presenter.update(drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: [], dx: 0, view: 1));
+        await settle(drag(tiles: [], angle: 0.4, dx: 0, view: 1));
+        core.answer = null;
+        final drop = still(rested: const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1), tiles: [_ink(1), _ink(2, x: 41, y: 10)]);
+        presenter.update(drop);
+        expect((texture.covering, texture.layer, texture.floatingLayer != null), (true, null, true));
+        expect(await painted(drop), [false, false, false]);
+      });
+
+      test('a cancelled drag rests at home', () async {
+        await dragging();
+        core.answer = null;
+        presenter.update(still(rested: home, tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(67, 15)).dx, 45);
+      });
+
+      for (final (what, next) in [
+        ('an undo or another edit', () => still(tiles: [tile(1), tile(2, x: 40, y: 10)])),
+        ('a pan or a zoom', () => still(view: 2, rested: away, tiles: [tile(1), tile(2, x: 40, y: 10)])),
+      ]) {
+        test('$what right after a drop shows the ink of that frame', () async {
+          await dragging();
+          core.answer = null;
+          presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+          expect(texture.coversFloating, isTrue);
+          final frame = next();
+          presenter.update(frame);
+          expect((texture.covering, texture.floatingLayer), (false, null));
+          expect(await painted(frame), [true, true, false]);
+        });
+      }
+
+      test('a second grab right after a drop never shows the first drag\'s images', () async {
+        await dragging();
+        core.answer = null;
+        presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+        final grab = infinite([_ink(1)], view: 1, selection: selected(mesh: square(-5, -5, 5, 5),
+            bounds: [62, 10, 72, 20], pivot: [67, 15], dx: 0));
+        presenter.update(grab);
+        expect((texture.covering, texture.floatingLayer), (false, null));
+        expect(await painted(grab), [true, false, true]);
+      });
+
+      group('the same ink grabbed again right after a drop', () {
+        final dropped = [tile(1), tile(2, x: 62, y: 10)];
+        FrameOut again({Mesh? mesh, double dx = 0, double? carried, List<VisibleTile>? tiles, int view = 1}) =>
+            infinite(tiles ?? [tile(1)], view: view,
+                rested: RestedInk(x: 67 + (carried ?? dx), y: 15, angle: 0, scale: 1),
+                selection: selected(mesh: mesh, bounds: [62, 10, 72, 20], pivot: [67, 15], dx: dx));
+
+        setUp(() async {
+          await dragging();
+          core.answer = null;
+          presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+          await pumpEventQueue();
+        });
+
+        test('moves on its old image, then on its new one', () async {
+          final grab = again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]);
+          presenter.update(grab);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(shownAt(texture.floatingLayer!, const ui.Offset(67, 15)).dx, 71);
+          expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+          expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+          await pumpEventQueue();
+          for (final render in [...core.of(0)]) {
+            if (!render.done.isCompleted) core.finish(render);
+          }
+          await pumpEventQueue();
+          presenter.update(again(dx: 6));
+          expect((texture.covering, texture.coversFloating), (true, true));
+
+          final fresh = core.of(1).last;
+          core.finish(fresh);
+          await pumpEventQueue();
+          presenter.update(again(dx: 8));
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(shownAt(texture.floatingLayer!, ui.Offset(fresh.placements.single.dx, 15)).dx, 75);
+          await pumpEventQueue();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final settled = again(dx: 9);
+          presenter.update(settled);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)]);
+          expect(await painted(settled), [false, false, false]);
+        });
+
+        test('moves on its old image over ink that is already up', () async {
+          final grab = again(mesh: square(-5, -5, 5, 5), dx: 4);
+          presenter.update(grab);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(await painted(grab), [false, false, false]);
+        });
+
+        test('goes to the painter when it is dropped before its new image is up', () async {
+          presenter.update(again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]));
+          final drop = still(rested: const RestedInk(x: 71, y: 15, angle: 0, scale: 1),
+              tiles: [tile(1), _ink(2, x: 66, y: 10)]);
+          presenter.update(drop);
+          expect((texture.covering, texture.floatingLayer), (false, null));
+          expect(await painted(drop), [true, false, true]);
+        });
+
+        test('goes to the painter when the view moves', () async {
+          presenter.update(again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]));
+          presenter.update(again(dx: 4, view: 2));
+          expect((texture.covering, texture.floatingLayer), (false, null));
+        });
+
+        test('waits on the merged image when that came up just before the grab', () async {
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final grab = again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]);
+          presenter.update(grab);
+          expect((texture.covering, texture.floatingLayer), (true, null));
+          expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+          await pumpEventQueue();
+          core.finish(core.of(1).last);
+          await pumpEventQueue();
+          presenter.update(again(dx: 2));
+          await pumpEventQueue();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(again(dx: 3));
+          expect((texture.covering, texture.floatingLayer != null), (true, true));
+          final merged = core.of(0)[core.of(0).length - 2].generation;
+          expect(transport.presented.last.retire.map((image) => image.$2), [merged],
+              reason: 'the screen used the merged image, so its slot must be released and not dropped');
+          expect(transport.presented.last.drop, isEmpty);
+        });
+
+        test('waits on the merged image when that comes up during the grab', () async {
+          final gate = transport.presentGate = Completer<void>();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]));
+          expect((texture.covering, texture.floatingLayer != null), (true, true));
+          transport.presentGate = null;
+          gate.complete();
+          await pumpEventQueue();
+          final next = again(dx: 1);
+          presenter.update(next);
+          expect((texture.covering, texture.floatingLayer), (true, null));
+          expect(await painted(next), [false, false, false], reason: 'no ink is painted on the CPU');
+        });
+
+        test('waits on the screen it has when nothing changed since the drop settled', () async {
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(still(rested: away, tiles: dropped));
+          expect(texture.exactCovering, isTrue);
+          presenter.update(again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]));
+          expect((texture.covering, texture.floatingLayer), (true, null));
+        });
+      });
+
+      test('a drop before the grabbed images are up goes to the painter', () async {
+        core.answer = null;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        final drop = still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]);
+        presenter.update(drop);
+        expect(texture.covering, isFalse);
+        expect(await painted(drop), [true, false, true]);
+      });
+
+      test('losing the GPU during a held grab or drop hands the ink to the painter', () async {
+        await dragging();
+        core.answer = (_) => VelloDirectStatus.lost;
+        final drop = still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]);
+        presenter.update(drop);
+        expect(texture.covering, isTrue);
+        await pumpEventQueue();
+        final after = still(rested: away, tiles: [tile(1), tile(2, x: 62, y: 10)]);
+        presenter.update(after);
+        expect((texture.covering, texture.coversFloating), (false, false));
+        expect(await painted(after), [true, false, true]);
+      });
     });
   });
 
@@ -1229,10 +1751,10 @@ void main() {
     hook.update([one], 1);
     await tester.pump();
     for (var i = 0; i < 3; i++) {
-      hook.update([tile(1, x: i.toDouble())], 1);
+      hook.update([tile(1, scale: scales[i])], 1);
       expect(hook.paint(canvas, tile(1), 1), isTrue);
       if (i == 2) core.answer = (_) => VelloDirectStatus.busy;
-      hook.update([tile(1, x: i + 1.0)], 1);
+      hook.update([tile(1, scale: scales[i + 1])], 1);
       await tester.pump();
     }
     final skipped = hook.skippedTiles;
@@ -1241,7 +1763,7 @@ void main() {
     }
     expect(texture.failure, contains('did not retire'));
 
-    hook.update([tile(1, x: 3)], 1);
+    hook.update([tile(1, scale: 27)], 1);
     expect(fallback.updates, hasLength(6));
     expect(fallback.updates.last, hasLength(1));
     final meshBatch = fallback.updates.lastWhere(
@@ -1249,8 +1771,8 @@ void main() {
     );
     expect(meshBatch, hasLength(1));
     expect(meshBatch.single.changedMesh, same(one.changedMesh));
-    expect(meshBatch.single.transform.translateX, 3);
-    expect(hook.paint(canvas, tile(1, x: 3), 1), isTrue);
+    expect(meshBatch.single.transform.scale, 27);
+    expect(hook.paint(canvas, tile(1, scale: 27), 1), isTrue);
     expect((hook.usedInLastPaint, hook.skippedTiles), (false, skipped));
     expect(texture.layer, isNull);
     final renders = core.renders.length;
@@ -1262,10 +1784,10 @@ void main() {
     expect(core.closed, [7]);
     core.answer = (_) => VelloDirectStatus.ready;
     await tester.pump(const Duration(seconds: 10));
-    hook.update([tile(1, x: 3)], 1);
+    hook.update([tile(1, scale: 27)], 1);
     await tester.pump();
     expect(core.of(1), hasLength(1), reason: 'a new target recovers from the stall');
-    hook.update([tile(1, x: 3)], 1);
+    hook.update([tile(1, scale: 27)], 1);
     expect(texture.covering, isTrue);
     hook.dispose();
     await tester.pump();
@@ -1312,9 +1834,9 @@ void main() {
     expect(hook.usedInLastPaint, isTrue);
     expect(hook.skippedTiles, 1);
     expect(hook.ready, 1);
-    hook.update([tile(1, x: 2)], 1);
+    hook.update([tile(1, scale: 3)], 1);
     expect(hook.usedInLastPaint, isFalse);
-    expect(hook.paint(canvas, tile(1, x: 2), 1), isFalse);
+    expect(hook.paint(canvas, tile(1, scale: 3), 1), isFalse);
     hook.dispose();
     await pumpEventQueue();
     expect(hook.texture, isNull);
@@ -1869,14 +2391,14 @@ void main() {
       ..orderAllows = true;
     await texture.open();
 
-    texture.update([_ink(1, x: 0)], 1);
+    texture.update([_ink(1)], 1);
     await tester.pump();
-    texture.update([tile(1, x: 0)], 1);
+    texture.update([tile(1)], 1);
     expect(texture.covering, isTrue);
 
-    texture.update([tile(1, x: 5)], 1);
+    texture.update([tile(1, scale: 3)], 1);
     await tester.pump();
-    texture.update([tile(1, x: 10)], 1);
+    texture.update([tile(1, scale: 9)], 1);
     await tester.pump();
 
     expect(presentedSlots, [0, 1, 2], reason: 'distinct slots cycle without overwriting an active texture id');

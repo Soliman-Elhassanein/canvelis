@@ -139,6 +139,15 @@ void main() {
       }
     });
 
+    test('a PDF window keeps its own width and height inside the screen', () {
+      const chosen = Rect.fromLTWH(300, 200, 900, 300);
+      expect(fitFloating(chosen, area, phone: false, pdf: true).rect, chosen);
+      expect(fitFloating(chosen, area, phone: true, pdf: true).rect, chosen);
+      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, pdf: true).rect;
+      expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
+      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, pdf: true).rect.size, pdfWindowMin);
+    });
+
     test('the chosen rectangle returns when it fits again', () {
       const chosen = Rect.fromLTWH(900, 600, 300, 200);
       const small = Rect.fromLTRB(16, 70, 600, 500);

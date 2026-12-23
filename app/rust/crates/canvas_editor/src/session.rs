@@ -53,6 +53,8 @@ pub struct History {
     pub undo: Vec<UndoAction>,
     pub redo: Vec<UndoAction>,
     pub restyled: bool,
+    pub outside_count: u64,
+    pub outside_steps: Vec<(u64, bool)>,
 }
 
 pub struct Session {
@@ -99,7 +101,7 @@ impl Default for Session {
                 select_mode: SelectMode::Lasso,
             },
             interaction: Interaction::default(),
-            history: History { undo: Vec::new(), redo: Vec::new(), restyled: false },
+            history: History { undo: Vec::new(), redo: Vec::new(), restyled: false, outside_count: 0, outside_steps: Vec::new() },
             clipboard: Vec::new(),
             canvas_generation: 0,
             next_embed_id: 1,
@@ -443,6 +445,7 @@ impl Session {
 
     pub fn publish(&mut self) {
         self.published = Arc::new(self.document_now());
+        self.interaction.select.forget_rest();
         #[cfg(test)]
         {
             self.publishes += 1;
@@ -467,6 +470,7 @@ impl Session {
     pub fn interaction(&self) -> InteractionSnapshot {
         let (lasso, drag) = self.select_preview();
         let select = &self.interaction.select;
+        let rested = if self.interaction.eraser.is_erasing() { None } else { select.rested(drag.as_ref()) };
         let hidden = if drag.is_some() { Arc::clone(select.strokes()) } else { Arc::default() };
         InteractionSnapshot {
             live: self.interaction.pen.live(self.tools.prediction),
@@ -476,6 +480,7 @@ impl Session {
             selection_page: select.page_id(),
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,
+            rested,
             hidden,
         }
     }

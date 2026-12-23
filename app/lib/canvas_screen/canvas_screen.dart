@@ -307,15 +307,17 @@ class _CanvasScreenState extends State<CanvasScreen>
     _leaving = true;
     try {
       _pointers.drain();
+      _embeds.settlePdfs();
       _host.ink.clear();
+      Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
-        () async => mounted ? askLeaveUnsaved(context) : null,
+        ask,
         failed: (error, stack, {required retry}) => developer.log(
             retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
             error: error,
             stackTrace: stack),
       );
-      if (!mounted || !leave) return;
+      if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
       _prefs.saveWaitingBrushes();
       onBack();
     } finally {
@@ -381,6 +383,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         prefs: _prefs,
         title: widget.title,
         canvasPath: widget.canvasPath,
+        drawPdf: _host.images.drawPdf,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
         onPrefsChanged: () => setState(() {}));
@@ -430,6 +433,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
+    _embeds.followHistory();
     _feed.invalidatePresentation();
     _pages.resetPull();
     _host.space.revision++;
@@ -512,14 +516,17 @@ class _CanvasScreenState extends State<CanvasScreen>
     _feed.pause(away: away);
     if (away) {
       _pointers.drain();
+      _embeds.settlePdfs();
+      unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
     }
   }
 
   Future<void> _flushForQuit() async {
     _pointers.drain();
+    _embeds.settlePdfs();
     try {
-      await _controller.flush().timeout(_quitSaveTimeout);
+      await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
       developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
     }
@@ -622,9 +629,13 @@ class _CanvasScreenState extends State<CanvasScreen>
           ),
           if (_direct case final direct? when direct.usedInLastPaint) ...[
             if (direct.texture?.layer case final layer?) Positioned.fill(child: layer),
+            if (_feed.recordingBetween case final between?)
+              Positioned.fill(
+                child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(between))),
+              ),
             if (direct.texture?.floatingLayer case final layer?) Positioned.fill(child: layer),
             if (_feed.recordingAbove case final above?)
-              Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: RecordingPainter(above)))),
+              Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
           if (_embeds.external)
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
@@ -669,7 +680,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpBookmark: _bookmarks.jump,
             ),
           _drawing.palette(layout),
-          ?_drawing.popover(layout, onAddImage: _embeds.add, onEmbeds: _embeds.openList),
+          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onEmbeds: _embeds.openList),
           ?_drawing.menuHint(layout),
           if (_inspector case final section?)
             Positioned(
@@ -688,6 +699,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                 ),
               ),
             ),
+          ?_embeds.pdfPopup(),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),

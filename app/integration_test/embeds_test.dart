@@ -376,7 +376,7 @@ void main() {
     final pictures = TilePictures()..deskColor = Colors.black;
     addTearDown(pictures.dispose);
     final left = page.rectScreen.first;
-    final crossing = core.EmbedFrame(id: 1, assetId: 1, damaged: true, selected: false,
+    final crossing = core.EmbedFrame(id: 1, assetId: 1, pdf: false, damaged: true, selected: false,
         rect: Float32List.fromList([left - 30, 200, 60, 220]));
     final sample = core.FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [], tiles: const [], activeMesh: frame.activeMesh,
@@ -441,7 +441,7 @@ void main() {
       await File(output).create(exclusive: true);
       await File(output).writeAsBytes(saved, flush: true);
     }
-    final newer = Uint8List.fromList(saved)..[4] = 7;
+    final newer = Uint8List.fromList(saved)..[4] = 8;
     final copy = Uint8List.fromList(newer);
     expect(await core.inspectCanvasBytes(bytes: newer), core.FileClass.newerVersion);
     await expectLater(core.openDocument(bytes: newer), throwsA(anything));

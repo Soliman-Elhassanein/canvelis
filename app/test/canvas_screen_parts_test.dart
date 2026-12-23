@@ -305,7 +305,7 @@ void main() {
 
   test('a phone keeps the floating image opened last and closes the others', () {
     FloatingEmbedOut image(int id, FloatingState state) => FloatingEmbedOut(
-        id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, damaged: false);
+        id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, pdf: false, damaged: false);
     final actions = CanvasImageActions(
       controller: CanvasController(FakeEngine()),
       list: () => const [],

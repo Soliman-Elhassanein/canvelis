@@ -167,7 +167,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PaperSpecOut dco_decode_box_autoadd_paper_spec_out(dynamic raw);
 
   @protected
+  PdfCopyProblem dco_decode_box_autoadd_pdf_copy_problem(dynamic raw);
+
+  @protected
+  PdfEmbedOut dco_decode_box_autoadd_pdf_embed_out(dynamic raw);
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
+
+  @protected
+  RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
 
   @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
@@ -192,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster dco_decode_box_autoadd_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint dco_decode_box_autoadd_vello_tint(dynamic raw);
 
   @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw);
@@ -350,10 +362,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MinimapStroke> dco_decode_list_minimap_stroke(dynamic raw);
 
   @protected
+  List<OutsideStep> dco_decode_list_outside_step(dynamic raw);
+
+  @protected
   List<PageFrameOut> dco_decode_list_page_frame_out(dynamic raw);
 
   @protected
   List<PageSummaryOut> dco_decode_list_page_summary_out(dynamic raw);
+
+  @protected
+  List<PdfMarkData> dco_decode_list_pdf_mark_data(dynamic raw);
 
   @protected
   List<PreviewEmbed> dco_decode_list_preview_embed(dynamic raw);
@@ -390,6 +408,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(SkipReason, int)> dco_decode_list_record_skip_reason_u_32(dynamic raw);
+
+  @protected
+  List<(int, int)> dco_decode_list_record_u_32_u_32(dynamic raw);
 
   @protected
   List<RetainedTileAck> dco_decode_list_retained_tile_ack(dynamic raw);
@@ -486,7 +507,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PaperSpecOut? dco_decode_opt_box_autoadd_paper_spec_out(dynamic raw);
 
   @protected
+  PdfCopyProblem? dco_decode_opt_box_autoadd_pdf_copy_problem(dynamic raw);
+
+  @protected
+  PdfEmbedOut? dco_decode_opt_box_autoadd_pdf_embed_out(dynamic raw);
+
+  @protected
   (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
+
+  @protected
+  RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
 
   @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
@@ -513,6 +543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VelloRaster? dco_decode_opt_box_autoadd_vello_raster(dynamic raw);
 
   @protected
+  VelloTint? dco_decode_opt_box_autoadd_vello_tint(dynamic raw);
+
+  @protected
   Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw);
 
   @protected
@@ -525,6 +558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VisibleTile>? dco_decode_opt_list_visible_tile(dynamic raw);
 
   @protected
+  OutsideStep dco_decode_outside_step(dynamic raw);
+
+  @protected
   PageFrameOut dco_decode_page_frame_out(dynamic raw);
 
   @protected
@@ -535,6 +571,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut dco_decode_paper_spec_out(dynamic raw);
+
+  @protected
+  PdfCopyOut dco_decode_pdf_copy_out(dynamic raw);
+
+  @protected
+  PdfCopyProblem dco_decode_pdf_copy_problem(dynamic raw);
+
+  @protected
+  PdfEmbedOut dco_decode_pdf_embed_out(dynamic raw);
+
+  @protected
+  PdfMarkData dco_decode_pdf_mark_data(dynamic raw);
+
+  @protected
+  PdfMarkKind dco_decode_pdf_mark_kind(dynamic raw);
 
   @protected
   PreviewEmbed dco_decode_preview_embed(dynamic raw);
@@ -552,10 +603,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
 
   @protected
+  (int, int) dco_decode_record_u_32_u_32(dynamic raw);
+
+  @protected
   RenameFileOut dco_decode_rename_file_out(dynamic raw);
 
   @protected
   RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  RestedInk dco_decode_rested_ink(dynamic raw);
 
   @protected
   RetainedTileAck dco_decode_retained_tile_ack(dynamic raw);
@@ -628,6 +685,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster dco_decode_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint dco_decode_vello_tint(dynamic raw);
 
   @protected
   VisibleTile dco_decode_visible_tile(dynamic raw);
@@ -775,9 +835,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PdfCopyProblem sse_decode_box_autoadd_pdf_copy_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PdfEmbedOut sse_decode_box_autoadd_pdf_embed_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (double, double) sse_decode_box_autoadd_record_f_64_f_64(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RestedInk sse_decode_box_autoadd_rested_ink(SseDeserializer deserializer);
 
   @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
@@ -804,6 +877,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_box_autoadd_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_box_autoadd_vello_tint(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
@@ -982,6 +1058,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OutsideStep> sse_decode_list_outside_step(SseDeserializer deserializer);
+
+  @protected
   List<PageFrameOut> sse_decode_list_page_frame_out(
     SseDeserializer deserializer,
   );
@@ -990,6 +1069,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSummaryOut> sse_decode_list_page_summary_out(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PdfMarkData> sse_decode_list_pdf_mark_data(SseDeserializer deserializer);
 
   @protected
   List<PreviewEmbed> sse_decode_list_preview_embed(
@@ -1030,6 +1112,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(SkipReason, int)> sse_decode_list_record_skip_reason_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(int, int)> sse_decode_list_record_u_32_u_32(
     SseDeserializer deserializer,
   );
 
@@ -1144,7 +1231,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PdfCopyProblem? sse_decode_opt_box_autoadd_pdf_copy_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PdfEmbedOut? sse_decode_opt_box_autoadd_pdf_embed_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (double, double)? sse_decode_opt_box_autoadd_record_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RestedInk? sse_decode_opt_box_autoadd_rested_ink(
     SseDeserializer deserializer,
   );
 
@@ -1179,6 +1281,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  VelloTint? sse_decode_opt_box_autoadd_vello_tint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint32List? sse_decode_opt_list_prim_u_32_strict(
     SseDeserializer deserializer,
   );
@@ -1195,6 +1302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OutsideStep sse_decode_outside_step(SseDeserializer deserializer);
+
+  @protected
   PageFrameOut sse_decode_page_frame_out(SseDeserializer deserializer);
 
   @protected
@@ -1205,6 +1315,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PaperSpecOut sse_decode_paper_spec_out(SseDeserializer deserializer);
+
+  @protected
+  PdfCopyOut sse_decode_pdf_copy_out(SseDeserializer deserializer);
+
+  @protected
+  PdfCopyProblem sse_decode_pdf_copy_problem(SseDeserializer deserializer);
+
+  @protected
+  PdfEmbedOut sse_decode_pdf_embed_out(SseDeserializer deserializer);
+
+  @protected
+  PdfMarkData sse_decode_pdf_mark_data(SseDeserializer deserializer);
+
+  @protected
+  PdfMarkKind sse_decode_pdf_mark_kind(SseDeserializer deserializer);
 
   @protected
   PreviewEmbed sse_decode_preview_embed(SseDeserializer deserializer);
@@ -1224,10 +1349,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (int, int) sse_decode_record_u_32_u_32(SseDeserializer deserializer);
+
+  @protected
   RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
 
   @protected
   RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
+
+  @protected
+  RestedInk sse_decode_rested_ink(SseDeserializer deserializer);
 
   @protected
   RetainedTileAck sse_decode_retained_tile_ack(SseDeserializer deserializer);
@@ -1304,6 +1435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_vello_tint(SseDeserializer deserializer);
 
   @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
@@ -1476,8 +1610,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_pdf_copy_problem(
+    PdfCopyProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_pdf_embed_out(
+    PdfEmbedOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_record_f_64_f_64(
     (double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_rested_ink(
+    RestedInk self,
     SseSerializer serializer,
   );
 
@@ -1517,6 +1669,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_vello_raster(
     VelloRaster self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_vello_tint(
+    VelloTint self,
     SseSerializer serializer,
   );
 
@@ -1741,6 +1899,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_outside_step(
+    List<OutsideStep> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_page_frame_out(
     List<PageFrameOut> self,
     SseSerializer serializer,
@@ -1749,6 +1913,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_page_summary_out(
     List<PageSummaryOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pdf_mark_data(
+    List<PdfMarkData> self,
     SseSerializer serializer,
   );
 
@@ -1818,6 +1988,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_skip_reason_u_32(
     List<(SkipReason, int)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_u_32_u_32(
+    List<(int, int)> self,
     SseSerializer serializer,
   );
 
@@ -1961,8 +2137,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_pdf_copy_problem(
+    PdfCopyProblem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_pdf_embed_out(
+    PdfEmbedOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_record_f_64_f_64(
     (double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_rested_ink(
+    RestedInk? self,
     SseSerializer serializer,
   );
 
@@ -2006,6 +2200,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_vello_tint(
+    VelloTint? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_32_strict(
     Uint32List? self,
     SseSerializer serializer,
@@ -2030,6 +2230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_outside_step(OutsideStep self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_frame_out(PageFrameOut self, SseSerializer serializer);
 
   @protected
@@ -2043,6 +2246,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_paper_spec_out(PaperSpecOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_copy_out(PdfCopyOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_copy_problem(
+    PdfCopyProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pdf_embed_out(PdfEmbedOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_mark_data(PdfMarkData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pdf_mark_kind(PdfMarkKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_preview_embed(PreviewEmbed self, SseSerializer serializer);
@@ -2066,10 +2287,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_u_32_u_32((int, int) self, SseSerializer serializer);
+
+  @protected
   void sse_encode_rename_file_out(RenameFileOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rested_ink(RestedInk self, SseSerializer serializer);
 
   @protected
   void sse_encode_retained_tile_ack(
@@ -2157,6 +2384,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_vello_raster(VelloRaster self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vello_tint(VelloTint self, SseSerializer serializer);
 
   @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);

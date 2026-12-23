@@ -87,6 +87,8 @@ bool FlutterWindow::OnCreate() {
             reinterpret_cast<LONG_PTR>(&FlutterWindow::FlutterViewCursorProc)));
   }
   RegisterCursorChannel();
+  speech_ = std::make_unique<Speech>(
+      flutter_controller_->engine()->messenger(), GetHandle());
   FlutterDesktopPluginRegistrarRef plugin_registrar =
       flutter_controller_->engine()->GetRegistrarForPlugin(
           "CanvelisVelloTexture");
@@ -117,6 +119,7 @@ void FlutterWindow::OnDestroy() {
     cursor_channel_->SetMethodCallHandler(nullptr);
     cursor_channel_.reset();
   }
+  speech_.reset();
   vello_texture_channel_.reset();
   vello_plugin_registrar_.reset();
   if (flutter_view_hwnd_ != nullptr && ::IsWindow(flutter_view_hwnd_)) {
@@ -306,6 +309,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       custom_cursor_ != nullptr) {
     ::SetCursor(custom_cursor_);
     return TRUE;
+  }
+
+  if (message == kSpeechMessage && speech_) {
+    speech_->HandleEvents();
+    return 0;
   }
 
   // Give Flutter, including plugins, an opportunity to handle window messages.

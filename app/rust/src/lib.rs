@@ -7,6 +7,8 @@ mod export_tests;
 mod intake;
 #[cfg(feature = "lock-hooks")]
 pub mod lock_hooks;
+mod pdf_copy;
+mod pdf_use;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;

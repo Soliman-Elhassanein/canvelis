@@ -2,6 +2,7 @@ use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, Canvas
 use canvas_model::document::Space;
 use canvas_model::embed::{EmbedPlace, FloatingState};
 
+use crate::embeds::{pinned_part, window_around};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -35,6 +36,7 @@ impl Session {
 
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
+            EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
             EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
                 let list = self.embed_list_mut(*scene);
                 if forward == matches!(change, EmbedChange::Added(..)) {
@@ -82,7 +84,8 @@ impl Session {
         let Some(cam) = self.page_camera_for_id(pid) else { return false; };
         let vp = self.view.viewport;
         let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
-        let Some(rect) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(_, r)| r) else {
+        let Some(rect) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id)
+            .map(|(e, r)| window_around(e, r)) else {
             return false;
         };
         if !canvas_model::embed::valid_size([rect[2], rect[3]]) { return false; }
@@ -95,6 +98,7 @@ impl Session {
             return false;
         }
         let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
+        let [x, y, w, h] = pinned_part(&self.document.floating_embeds[found.1], [x, y, w, h]);
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;
         let (pid, shift) = match &self.document.space {

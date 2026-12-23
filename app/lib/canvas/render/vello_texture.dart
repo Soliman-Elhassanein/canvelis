@@ -181,14 +181,14 @@ class RustDirectCore implements DirectCore {
   @override
   Future<VelloDirectFrame> render(int target, int generation, int width, int height,
           List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) =>
-      velloDirectRender(
+      Future(() => velloDirectRender(
           target: frb.PlatformInt64Util.from(target),
           generation: frb.PlatformInt64Util.from(generation),
           width: width,
           height: height,
           changed: changed,
           keep: uint64ListFromBigInts(keep),
-          placements: placements);
+          placements: placements));
 
   @override
   VelloDirectStatus discard(int target, int slot, int generation) => velloDirectDiscard(
@@ -200,33 +200,60 @@ class RustDirectCore implements DirectCore {
   Future<void> close(int target) => velloDirectClose(target: frb.PlatformInt64Util.from(target));
 }
 
+typedef _Glow = ({VisibleTile source, HighlighterOverlap overlap, bool darkPaper});
+
 class _Ink {
-  _Ink(this.tile, this.version, this.bounds, this.generation)
+  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow)
       : extent = bounds == null ? 0.0 : bounds.topLeft.distance + bounds.bottomRight.distance;
 
   final VelloInkTile? tile;
   final int version;
   final ui.Rect? bounds;
   final BigInt? generation;
+  final _Glow? glow;
   final double extent;
+
+  bool reaches(ui.Rect area, _Placed at) {
+    final (_, _, scale, _, dx, dy) = at;
+    final near = ui.Rect.fromLTRB(
+        (area.left - dx) / scale, (area.top - dy) / scale, (area.right - dx) / scale, (area.bottom - dy) / scale);
+    if (!bounds!.overlaps(near)) return false;
+    final VelloInkTile(:points, :counts) = tile!;
+    var first = 0;
+    for (final count in counts) {
+      final end = first + count * 2;
+      var left = double.infinity, top = double.infinity;
+      var right = double.negativeInfinity, bottom = double.negativeInfinity;
+      for (var i = first; i < end; i += 2) {
+        left = math.min(left, points[i]);
+        top = math.min(top, points[i + 1]);
+        right = math.max(right, points[i]);
+        bottom = math.max(bottom, points[i + 1]);
+      }
+      if (right > near.left && left < near.right && bottom > near.top && top < near.bottom) return true;
+      first = end;
+    }
+    return false;
+  }
 }
 
 typedef _Placed = (BigInt, int, double, double, double, double);
 
-typedef _Pose = (double, double, double, double);
-
 class _Key {
   _Key(this.width, this.height, this.placed,
-      {this.resting = const [], this.pose, this.content = const [], this.fits = false, this.ratio = 1});
+      {this.inks = const [], this.resting = const [], this.pose, this.content = const [], this.fits = false, this.ratio = 1});
 
   final int width;
   final int height;
   final List<_Placed> placed;
+  final List<_Ink> inks;
   final List<BigInt> resting;
-  final _Pose? pose;
+  final InkPose? pose;
   final List<(BigInt, int, double, double, double)> content;
   final bool fits;
   final double ratio;
+
+  bool sameSize(_Key other) => width == other.width && height == other.height && ratio == other.ratio;
 
   bool same(_Key? other) =>
       other != null && width == other.width && height == other.height && listEquals(placed, other.placed);
@@ -244,6 +271,10 @@ class _Shown {
   final _Key key;
   bool used = false;
 }
+
+typedef _Motion = ({Matrix4 transform, ui.FilterQuality filter, ui.Rect? kept});
+
+typedef _Screen = ({_Shown? main, Matrix4? transform, ui.FilterQuality filter, _Shown? float, int view});
 
 class _Lane {
   _Lane({required this.floating});
@@ -319,6 +350,7 @@ class VelloTexture {
   _Key? _lastMotionWanted;
   Matrix4? _mainTransform;
   ui.FilterQuality _mainFilter = ui.FilterQuality.none;
+  ui.Rect? _mainKept;
 
   String? lastMotionRejectReason;
 
@@ -598,15 +630,32 @@ class VelloTexture {
   int get floatingRendered => _float.rendered;
   int floatingFrames = 0;
   int floatingPoses = 0;
-  _Pose? _lastFloatingPose;
+  InkPose? _lastFloatingPose;
 
-  bool get covering => _main.covering != null;
+  _Screen? _screen;
+  bool _grabHeld = false;
+  bool _grabWaits = false;
+  bool _dropHeld = false;
+  bool _regrabbed = false;
+  bool _held = false;
+  InkPose? _draggedPose;
+  _Key? _merging;
 
-  bool get exactCovering => covering && _mainTransform == null && _float.covering == null;
+  bool get covering => _main.covering != null || (_dropHeld && _float.covering != null);
 
-  bool get coversFloating => _float.covering != null;
+  ui.Rect? get kept => _main.covering == null ? null : _mainKept;
 
-  bool get floatingExact => coversFloating && _floatTransform == null;
+  bool get exactCovering => _main.covering != null && _mainTransform == null && !coversFloating;
+
+  bool get coversFloating => _float.covering != null || (_grabHeld && _main.covering != null);
+
+  bool get holdsScreen => _held;
+
+  bool get showsFloating => _float.covering != null;
+
+  InkPose? get draggedPose => _draggedPose;
+
+  bool get floatingExact => _float.covering != null && _floatTransform == null;
 
   bool hasRetainedInk(BigInt id) => _ink[id]?.tile != null;
 
@@ -627,10 +676,32 @@ class VelloTexture {
     if (frame.selection case final selection?) {
       if (!liveAbove || (live && selection.pivot.isNotEmpty)) return false;
     }
-    return !live || (liveAbove && !(frame.activeStyle?.isHighlighter ?? false));
+    return !live || liveAbove;
   }
 
-  void update(List<VisibleTile> visible, double ratio, {VelloFloating? floating}) {
+  bool _glowFits(_Glow? glow, VelloStyle style) =>
+      glow == null || (glow.overlap == style.overlap && glow.darkPaper == style.darkPaper.contains(glow.source.id));
+
+  _Ink? _onScreen(BigInt id, BigInt? generation, VelloStyle style) {
+    final shown = _main.shown?.key;
+    if (shown == null || generation == null) return null;
+    final at = shown.placed.indexWhere((placed) => placed.$1 == id);
+    if (at < 0) return null;
+    final ink = shown.inks[at];
+    return ink.generation == generation && _glowFits(ink.glow, style) ? ink : null;
+  }
+
+  _Ink _built(VisibleTile content, VelloStyle style, BigInt? generation) {
+    if (_onScreen(content.id, generation, style) case final ink?) return ink;
+    final darkPaper = style.darkPaper.contains(content.id);
+    final built = _inkTile(content, style.overlap, darkPaper);
+    final glows = content.changedStyles?.any((run) => run.isHighlighter) ?? false;
+    return _Ink(built?.$1, ++_version, built?.$2, generation,
+        glows ? (source: content, overlap: style.overlap, darkPaper: darkPaper) : null);
+  }
+
+  void update(List<VisibleTile> visible, double ratio,
+      {VelloFloating? floating, InkPose? rested, int? view, VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
     final pieces = floating?.pieces ?? const <VisibleTile>[];
@@ -639,8 +710,7 @@ class VelloTexture {
     for (final tile in visible) {
       if (tile.changedMesh != null) {
         anyChanged = true;
-        final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
+        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
       } else if (tile.clonedFrom case final srcId?
           when tile.contentGeneration == null || _ink[tile.id]?.generation != tile.contentGeneration) {
         final src = _ink[srcId];
@@ -654,19 +724,24 @@ class VelloTexture {
             ++_version,
             src.bounds,
             tile.contentGeneration,
+            src.glow,
           );
         } else {
           allKnown = false;
         }
-      } else if (allKnown && !_ink.containsKey(tile.id)) {
+      } else if (_ink[tile.id] case final ink?) {
+        if (!_glowFits(ink.glow, style)) {
+          anyChanged = true;
+          _ink[tile.id] = _built(ink.glow!.source, style, ink.generation);
+        }
+      } else {
         allKnown = false;
       }
     }
     for (final tile in pieces) {
       if (tile.changedMesh != null) {
         anyChanged = true;
-        final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
+        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
       }
     }
     if (anyChanged || !allKnown) {
@@ -680,8 +755,13 @@ class VelloTexture {
     final main = _main..covering = null;
     _mainTransform = null;
     _mainFilter = ui.FilterQuality.none;
+    _mainKept = null;
     main.wanted = drawable ? _keyFor(visible, ratio, resting: [for (final piece in pieces) piece.id]) : null;
     if (main.wanted == null) main.busyReplies = 0;
+    _float.covering = null;
+    _draggedPose = null;
+    _held = _holdScreen(visible, ratio, floating, rested, view);
+    if (_held) return;
     final shown = main.shown;
     if (shown != null && shown.key.same(main.wanted)) {
       _mainSettle?.cancel();
@@ -693,12 +773,17 @@ class VelloTexture {
       final motion = _motionPlacement(shown, main.wanted!, ratio);
       if (motion != null) {
         main.covering = shown!..used = true;
-        _mainTransform = motion.$1;
-        _mainFilter = motion.$2;
+        _mainTransform = motion.transform;
+        _mainFilter = motion.filter;
+        _mainKept = motion.kept;
         shownFrames++;
         final moved = _lastMotionWanted == null || !main.wanted!.same(_lastMotionWanted);
         _lastMotionWanted = main.wanted;
-        if (moved || (_mainSettle == null && !main.busy)) {
+        if (motion.kept != null) {
+          _mainSettle?.cancel();
+          _mainSettle = null;
+          _pump(main);
+        } else if (moved || (_mainSettle == null && !main.busy)) {
           _mainSettle?.cancel();
           _mainSettle = Timer(motionSettleDelay, () {
             _mainSettle = null;
@@ -709,23 +794,6 @@ class VelloTexture {
         _mainSettle?.cancel();
         _mainSettle = null;
         _lastMotionWanted = null;
-        if (floating == null) {
-          final release = _releaseComposite(main.wanted!, shown, _float.shown, ratio);
-          if (release != null) {
-            _floatIdle?.cancel();
-            _floatIdle = null;
-            main.covering = shown!..used = true;
-            _float.covering = _float.shown!..used = true;
-            _float.wanted = null;
-            _float.busyReplies = 0;
-            _lastFloatingPose = null;
-            _floatTransform = release.$1;
-            _floatFilter = release.$2;
-            shownFrames++;
-            _pump(main);
-            return;
-          }
-        }
         _pump(main);
       }
     } else {
@@ -735,48 +803,113 @@ class VelloTexture {
     }
     _updateFloating(floating != null && pieces.isNotEmpty && drawable ? floating : null, ratio,
         committedShown: main.covering != null || visible.isEmpty);
+    _rememberScreen(floating, view);
   }
 
-  (Matrix4?, ui.FilterQuality)? _releaseComposite(_Key wanted, _Shown? mainShown, _Shown? floatShown, double ratio) {
-    if (mainShown == null || floatShown == null || !floatShown.key.fits) return null;
-    final mk = mainShown.key;
-    final fk = floatShown.key;
-    if (mk.width != wanted.width || mk.height != wanted.height || mk.ratio != wanted.ratio) return null;
-    if (fk.width != wanted.width || fk.height != wanted.height || fk.ratio != wanted.ratio) return null;
-    if (fk.placed.isEmpty || wanted.placed.length != mk.placed.length + fk.placed.length) return null;
-    for (var i = 0; i < mk.placed.length; i++) {
-      if (wanted.placed[i] != mk.placed[i]) return null;
+  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view) {
+    _grabHeld = false;
+    _grabWaits = false;
+    _dropHeld = false;
+    final regrabbed = _regrabbed;
+    _regrabbed = false;
+    final merging = _merging;
+    _merging = null;
+    var screen = _screen;
+    if (screen == null || view != screen.view) return false;
+    if (floating != null && merging != null && merging.same(_main.shown?.key)) {
+      screen = (main: _main.shown, transform: null, filter: ui.FilterQuality.none, float: null, view: screen.view);
+      _screen = screen;
     }
-    double? dx;
-    double? dy;
-    for (var i = 0; i < fk.placed.length; i++) {
-      final from = fk.placed[i];
-      final to = wanted.placed[mk.placed.length + i];
-      if (from.$1 != to.$1 || from.$2 != to.$2 || from.$3 != to.$3 || from.$4 != 0 || to.$4 != 0) {
-        return null;
-      }
-      final stepX = to.$5 - from.$5;
-      final stepY = to.$6 - from.$6;
-      if (!stepX.isFinite || !stepY.isFinite) return null;
-      dx ??= stepX;
-      dy ??= stepY;
-      if ((stepX - dx).abs() > 1 / 64 || (stepY - dy).abs() > 1 / 64) return null;
-    }
-    final rawDx = dx!;
-    final rawDy = dy!;
-    final wholePx = (rawDx - rawDx.roundToDouble()).abs() <= 1 / 64 &&
-        (rawDy - rawDy.roundToDouble()).abs() <= 1 / 64;
-    final shiftX = (wholePx ? rawDx.roundToDouble() : rawDx) / ratio;
-    final shiftY = (wholePx ? rawDy.roundToDouble() : rawDy) / ratio;
-    if (shiftX == 0 && shiftY == 0) return (null, ui.FilterQuality.none);
-    return (
-      Matrix4.translationValues(shiftX, shiftY, 0),
-      wholePx ? ui.FilterQuality.none : ui.FilterQuality.low,
-    );
+    if (screen.main != null && !identical(screen.main, _main.shown)) return false;
+    if (floating == null) return !regrabbed && _holdDrop(screen, ratio, rested);
+    if (screen.float == null) return _holdGrab(screen, visible, ratio, floating);
+    final held = _holdRegrab(screen, visible, ratio, floating, rested);
+    if (_regrabbed) _merging = merging;
+    return held;
   }
 
-  (Matrix4, ui.FilterQuality)? _motionPlacement(_Shown? shown, _Key wanted, double ratio,
-      {bool recordReason = true}) {
+  bool _holdDrop(_Screen screen, double ratio, InkPose? rested) {
+    final wanted = _main.wanted;
+    if (wanted == null || wanted.same(_main.shown?.key) || !_showDragged(screen, wanted, ratio, rested)) return false;
+    _showMain(screen);
+    _merging = wanted;
+    _dropHeld = true;
+    _floatIdle?.cancel();
+    _floatIdle = null;
+    _float
+      ..wanted = null
+      ..busyReplies = 0;
+    _lastFloatingPose = null;
+    _pump(_main);
+    return true;
+  }
+
+  bool _showDragged(_Screen screen, _Key wanted, double ratio, InkPose? rested) {
+    final dragged = screen.float;
+    final image = _float.shown;
+    if (dragged == null || image == null || rested == null) return false;
+    if (!image.key.fits || !image.key.sameContent(dragged.key) || !image.key.sameSize(wanted)) return false;
+    final placement = _placement(image.key.pose!, rested, ratio);
+    if (placement == null) return false;
+    _float.covering = image..used = true;
+    _floatTransform = placement.$1;
+    _floatFilter = placement.$2;
+    _draggedPose = rested;
+    return true;
+  }
+
+  bool _holdRegrab(_Screen screen, List<VisibleTile> visible, double ratio, VelloFloating floating, InkPose? rested) {
+    final key = _floatingKey(floating, ratio);
+    if (key == null || !key.fits || rested == null) return false;
+    final wanted = _main.wanted;
+    if (visible.isEmpty ? screen.main != null : wanted == null) return false;
+    _updateFloating(floating, ratio, committedShown: true);
+    final ready = _float.covering != null;
+    if (ready ? wanted == null || wanted.same(_main.shown?.key) : !_showDragged(screen, key, ratio, rested)) return false;
+    _showMain(screen);
+    _dropHeld = screen.main == null;
+    _grabWaits = !ready;
+    _regrabbed = !ready;
+    if (ready) _rememberScreen(floating, screen.view);
+    _pump(_main);
+    return true;
+  }
+
+  bool _holdGrab(_Screen screen, List<VisibleTile> visible, double ratio, VelloFloating floating) {
+    if (screen.float != null || screen.main == null || floating.pieces.isEmpty) return false;
+    final key = _floatingKey(floating, ratio);
+    if (key == null || !screen.main!.key.sameSize(key) || !_floatFits((key.width, key.height))) return false;
+    if (visible.isNotEmpty && _main.wanted == null) return false;
+    final ready = _floatingPlacement(_float.shown, key) != null;
+    if (ready && visible.isEmpty) return false;
+    if (!ready && !(key.fits && (_floatOpened || _float.opening))) return false;
+    _updateFloating(floating, ratio, committedShown: false);
+    _showMain(screen);
+    _grabHeld = true;
+    _grabWaits = !ready;
+    _pump(_main);
+    return true;
+  }
+
+  void _showMain(_Screen screen) {
+    _mainSettle?.cancel();
+    _mainSettle = null;
+    _lastMotionWanted = null;
+    _main.covering = screen.main?..used = true;
+    _mainTransform = screen.transform;
+    _mainFilter = screen.filter;
+    shownFrames++;
+  }
+
+  void _rememberScreen(VelloFloating? floating, int? view) {
+    final main = _main.covering, float = _float.covering;
+    final whole = floating == null ? main != null : float != null;
+    _screen = view == null || !whole || _mainKept != null
+        ? null
+        : (main: main, transform: _mainTransform, filter: _mainFilter, float: float, view: view);
+  }
+
+  _Motion? _motionPlacement(_Shown? shown, _Key wanted, double ratio, {bool recordReason = true}) {
     Null reject(String reason) {
       if (recordReason) {
         lastMotionRejectReason = reason;
@@ -790,82 +923,89 @@ class VelloTexture {
     if (fromKey.width != wanted.width || fromKey.height != wanted.height || fromKey.ratio != wanted.ratio) {
       return reject('size_or_ratio_mismatch');
     }
-    if (fromKey.placed.isEmpty || wanted.placed.isEmpty || wanted.placed.length > fromKey.placed.length) {
-      return reject('tile_count_mismatch');
-    }
-    final firstTo = wanted.placed.first;
-    var anchorIndex = -1;
-    for (var i = 0; i < fromKey.placed.length; i++) {
-      if (fromKey.placed[i].$1 == firstTo.$1) {
-        anchorIndex = i;
-        break;
-      }
-    }
-    if (anchorIndex < 0) return reject('anchor_missing');
-    final anchorFrom = fromKey.placed[anchorIndex];
-    if (anchorFrom.$2 != firstTo.$2 || anchorFrom.$4 != 0 || firstTo.$4 != 0) {
+    if (fromKey.placed.isEmpty || wanted.placed.isEmpty) return reject('no_tiles');
+    final fromIndex = {for (final (i, placed) in fromKey.placed.indexed) placed.$1: i};
+    final anchorTo = wanted.placed.where((placed) => fromIndex.containsKey(placed.$1)).firstOrNull;
+    if (anchorTo == null) return reject('anchor_missing');
+    final anchorFrom = fromKey.placed[fromIndex[anchorTo.$1]!];
+    if (anchorFrom.$2 != anchorTo.$2 || anchorFrom.$4 != 0 || anchorTo.$4 != 0) {
       return reject('anchor_version_mismatch');
     }
-    final s = firstTo.$3 / anchorFrom.$3;
+    final s = anchorTo.$3 / anchorFrom.$3;
     if (!s.isFinite || s <= 0.5 || s >= 2.0) return reject('scale_out_of_range');
-    final ox = firstTo.$5 - anchorFrom.$5 * s;
-    final oy = firstTo.$6 - anchorFrom.$6 * s;
+    final ox = anchorTo.$5 - anchorFrom.$5 * s;
+    final oy = anchorTo.$6 - anchorFrom.$6 * s;
     if (!ox.isFinite || !oy.isFinite) return reject('non_finite_offset');
 
-    final screenW = fromKey.width.toDouble();
-    final screenH = fromKey.height.toDouble();
-    final safeLeft = 1.0, safeTop = 1.0, safeRight = screenW - 1.0, safeBottom = screenH - 1.0;
-    final pad = s + 1.0;
-    var toIdx = 0;
-    for (final from in fromKey.placed) {
-      final (id, version, fScale, fAngle, fDx, fDy) = from;
-      if (fAngle != 0) return reject('rotated_tile');
-      final ink = _ink[id];
-      if (ink == null || ink.version != version || ink.bounds == null) {
-        return reject('tile_version_or_bounds_mismatch');
-      }
-      final bounds = ink.bounds!;
-      final ax = fDx + bounds.left * fScale;
-      final ay = fDy + bounds.top * fScale;
-      final bx = fDx + bounds.right * fScale;
-      final by = fDy + bounds.bottom * fScale;
-      if (ax < safeLeft || ax >= safeRight || ay < safeTop || ay >= safeBottom ||
-          bx < safeLeft || bx >= safeRight || by < safeTop || by >= safeBottom) {
-        return reject('tile_clipped_edge');
-      }
-
-      if (toIdx == wanted.placed.length || wanted.placed[toIdx].$1 != id) {
-        if (wanted.resting.contains(id)) return reject('omitted_tile_floating');
-        final px0 = ox + ax * s, py0 = oy + ay * s;
-        final px1 = ox + bx * s, py1 = oy + by * s;
-        final pL = px0 < px1 ? px0 : px1, pR = px0 < px1 ? px1 : px0;
-        final pT = py0 < py1 ? py0 : py1, pB = py0 < py1 ? py1 : py0;
-        if (pR > -pad && pL < screenW + pad && pB > -pad && pT < screenH + pad) {
-          return reject('omitted_tile_in_view');
-        }
+    const slack = 1e-3, sliver = 0.5, border = 1.0;
+    final width = fromKey.width.toDouble(), height = fromKey.height.toDouble();
+    final view = ui.Rect.fromLTRB(-ox / s, -oy / s, (width - ox) / s, (height - oy) / s);
+    final newLeft = view.left < -slack, newTop = view.top < -slack;
+    final newRight = view.right > width + slack, newBottom = view.bottom > height + slack;
+    final kept = ui.Rect.fromLTRB(
+      newLeft ? (ox + border * s).ceilToDouble() : 0,
+      newTop ? (oy + border * s).ceilToDouble() : 0,
+      newRight ? (ox + (width - border) * s).floorToDouble() : width,
+      newBottom ? (oy + (height - border) * s).floorToDouble() : height,
+    );
+    var cut = false;
+    final used = List.filled(fromKey.placed.length, false);
+    var last = -1;
+    for (final (i, to) in wanted.placed.indexed) {
+      final (id, version, scale, angle, dx, dy) = to;
+      final at = fromIndex[id];
+      if (at == null) {
+        if (angle != 0 || wanted.inks[i].reaches(kept, to)) return reject('new_tile_in_kept_part');
+        cut = true;
         continue;
       }
-      final (_, tVersion, tScale, tAngle, tDx, tDy) = wanted.placed[toIdx++];
-      if (tVersion != version || tAngle != 0) return reject('tile_version_mismatch');
-      final errDx = tDx - (ox + fDx * s);
-      final errDy = tDy - (oy + fDy * s);
-      final maxErr = math.sqrt(errDx * errDx + errDy * errDy) + ink.extent * (fScale * s - tScale).abs();
+      if (at < last) return reject('tile_order_mismatch');
+      last = at;
+      used[at] = true;
+      final (_, fromVersion, fromScale, fromAngle, fromDx, fromDy) = fromKey.placed[at];
+      if (fromVersion != version || angle != 0 || fromAngle != 0) return reject('tile_version_mismatch');
+      final errDx = dx - (ox + fromDx * s);
+      final errDy = dy - (oy + fromDy * s);
+      final maxErr = math.sqrt(errDx * errDx + errDy * errDy) + fromKey.inks[at].extent * (fromScale * s - scale).abs();
       if (!maxErr.isFinite || maxErr > 1 / 64) return reject('transform_error');
     }
-    if (toIdx != wanted.placed.length) return reject('unmatched_wanted_tiles');
+    for (final (i, from) in fromKey.placed.indexed) {
+      final (id, _, scale, angle, dx, dy) = from;
+      if (angle != 0) return reject('rotated_tile');
+      final ink = fromKey.inks[i];
+      if (!used[i]) {
+        if (wanted.resting.contains(id)) return reject('omitted_tile_floating');
+        if (ink.reaches(view.deflate(sliver), from)) return reject('omitted_tile_in_view');
+        continue;
+      }
+      final bounds = ink.bounds!;
+      final left = dx + bounds.left * scale, top = dy + bounds.top * scale;
+      final right = dx + bounds.right * scale, bottom = dy + bounds.bottom * scale;
+      if (right > view.left && left < view.right && bottom > view.top && top < view.bottom &&
+          (newLeft && left < border || newTop && top < border ||
+              newRight && right >= width - border || newBottom && bottom >= height - border)) {
+        cut = true;
+      }
+    }
+    if (cut && kept.isEmpty) return reject('nothing_kept');
+    final keptLogical = cut
+        ? ui.Rect.fromLTRB(kept.left / ratio, kept.top / ratio, kept.right / ratio, kept.bottom / ratio)
+        : null;
 
     final dxLogical = ox / ratio;
     final dyLogical = oy / ratio;
     if (s == 1.0) {
       final wholePx = (ox - ox.roundToDouble()).abs() < 1e-3 && (oy - oy.roundToDouble()).abs() < 1e-3;
       return (
-        Matrix4.translationValues(dxLogical, dyLogical, 0),
-        wholePx ? ui.FilterQuality.none : ui.FilterQuality.low,
+        transform: Matrix4.translationValues(dxLogical, dyLogical, 0),
+        filter: wholePx ? ui.FilterQuality.none : ui.FilterQuality.low,
+        kept: keptLogical,
       );
     }
     return (
-      Matrix4(s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, dxLogical, dyLogical, 0, 1),
-      ui.FilterQuality.low,
+      transform: Matrix4(s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, dxLogical, dyLogical, 0, 1),
+      filter: ui.FilterQuality.low,
+      kept: keptLogical,
     );
   }
 
@@ -918,7 +1058,7 @@ class VelloTexture {
           ? _placement(shown.key.pose!, wanted.pose!, wanted.ratio)
           : null;
 
-  static (Matrix4?, ui.FilterQuality)? _placement(_Pose from, _Pose to, double ratio) {
+  static (Matrix4?, ui.FilterQuality)? _placement(InkPose from, InkPose to, double ratio) {
     if (from == to) return (null, ui.FilterQuality.none);
     final (x0, y0, a0, k0) = from;
     final (x, y, a, k) = to;
@@ -942,7 +1082,11 @@ class VelloTexture {
     final texture = Texture(textureId: _main.textures[shown.slot], filterQuality: _mainFilter);
     final transform = _mainTransform;
     return IgnorePointer(
-      child: transform == null ? texture : ClipRect(child: Transform(transform: transform, child: texture)),
+      child: transform == null ? texture : ClipRect(
+              clipper: switch (_mainKept) { final kept? => _KeptClipper(kept), _ => null },
+              clipBehavior: Clip.hardEdge,
+              child: Transform(transform: transform, child: texture),
+            ),
     );
   }
 
@@ -984,7 +1128,8 @@ class VelloTexture {
       final t = tile.transform;
       if (!_place(placed, tile, t.scale * ratio, 0, t.translateX * ratio, t.translateY * ratio)) return null;
     }
-    return _Key(size.$1, size.$2, placed, resting: resting, ratio: ratio);
+    return _Key(size.$1, size.$2, placed,
+        inks: [for (final tile in visible) _ink[tile.id]!], resting: resting, ratio: ratio);
   }
 
   _Key? _floatingKey(VelloFloating floating, double ratio) {
@@ -1018,18 +1163,22 @@ class VelloTexture {
 
   static const _floatingMargin = 2.0;
 
-  static (VelloInkTile, ui.Rect)? _inkTile(VisibleTile tile) {
+  static const _maxRuns = 1024;
+
+  static (VelloInkTile, ui.Rect)? _inkTile(VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
     final styles = tile.changedStyles;
-    if (styles == null || styles.isEmpty || styles.any((run) => run.isHighlighter || run.color >>> 24 != 0xff)) {
-      return null;
-    }
-    final ink = VelloInk.of(tile.changedMesh!, styles);
-    if (ink == null || ink.layers.length != 1) return null;
+    if (styles == null || styles.isEmpty || styles.any((run) => run.color >>> 24 != 0xff)) return null;
+    final ink = VelloInk.of(tile.changedMesh!, styles, overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns);
+    if (ink == null || ink.colors.length > _maxRuns) return null;
+    final blends = [
+      for (final layer in ink.layers)
+        for (var f = layer.fillStart; f < layer.fillEnd; f++) layer.blend,
+    ];
     final runs = <VelloInkRun>[];
     var contour = 0, point = 0;
     for (var f = 0; f < ink.colors.length; f++) {
       final count = ink.fillCounts[f];
-      runs.add(VelloInkRun(color: ink.colors[f], outlineStart: contour, outlineCount: count,
+      runs.add(VelloInkRun(color: ink.colors[f], tint: VelloInk.tintOf(blends[f], ink.colors[f]), outlineStart: contour, outlineCount: count,
           outlinePointStart: point));
       for (var c = contour; c < contour + count; c++) {
         point += ink.counts[c] * 2;
@@ -1055,7 +1204,7 @@ class VelloTexture {
   bool _working(_Lane lane) => lane.floating ? _floatOpened : opened;
 
   void _pump(_Lane lane) {
-    if (!lane.floating && (_mainSettle?.isActive ?? false)) return;
+    if (!lane.floating && (_grabWaits || (_mainSettle?.isActive ?? false))) return;
     final key = lane.wanted;
     if (lane.busy || lane.retry != null || !_working(lane) || key == null || key.same(lane.shown?.key)) return;
     if (lane.floating && _floatingPlacement(lane.shown, key) != null) {
@@ -1293,6 +1442,18 @@ class VelloTexture {
   }
 }
 
+class _KeptClipper extends CustomClipper<ui.Rect> {
+  const _KeptClipper(this.kept);
+
+  final ui.Rect kept;
+
+  @override
+  ui.Rect getClip(ui.Size size) => kept;
+
+  @override
+  bool shouldReclip(_KeptClipper old) => old.kept != kept;
+}
+
 class VelloGlCollector extends StatelessWidget {
   const VelloGlCollector({super.key, required this.child});
 
@@ -1400,15 +1561,35 @@ class DirectVelloTiles extends VelloTiles {
   @override
   bool get coversCommittedWithTexture => texture?.covering ?? false;
 
+  @override
+  ui.Rect? get keptByTexture => texture?.kept;
+
+  @override
+  bool get holdsScreen => texture?.holdsScreen ?? false;
+
+  @override
+  bool get showsFloating => texture?.showsFloating ?? false;
+
+  @override
+  InkPose? get draggedPose => texture?.draggedPose;
+
   @visibleForTesting
   int skippedTiles = 0;
 
   VelloFloating? _floating;
+  int? _view;
+  InkPose? _rested;
 
   @override
   set floating(VelloFloating? value) {
     _floating = value;
     fallback?.floating = value;
+  }
+
+  @override
+  void showView(int? revision, {InkPose? rested}) {
+    _view = revision;
+    _rested = rested;
   }
 
   @override
@@ -1440,7 +1621,8 @@ class DirectVelloTiles extends VelloTiles {
     _misses = 0;
     final live = visible.isNotEmpty && visible.last.id == VelloTiles.liveId;
     texture?.writing = live;
-    texture?.update(live ? visible.sublist(0, visible.length - 1) : visible, ratio, floating: _floating);
+    texture?.update(live ? visible.sublist(0, visible.length - 1) : visible, ratio,
+        floating: _floating, rested: _rested, view: _view, style: style);
     final fallback = this.fallback;
     if (fallback == null) return;
     final pieces = _floating?.pieces ?? const <VisibleTile>[];

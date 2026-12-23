@@ -18,6 +18,12 @@ dependencies:
   file_selector: ^1.1.0
   super_clipboard: 0.10.0-dev.2
   super_drag_and_drop: 0.10.0-dev.2
+  pdfium_flutter: 0.2.3
+  pdfium_dart: 0.2.5
+  ffi: ^2.2.0
+  hooks: ^2.0.2
+  code_assets: ^1.2.1
+  crypto: ^3.0.8
 
 dev_dependencies:
   super_native_extensions: 0.10.0-dev.2

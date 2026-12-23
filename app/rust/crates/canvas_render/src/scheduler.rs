@@ -401,6 +401,7 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
     hidden: &Hidden, view: PlanView<'_>) -> Vec<PlannedTile<P::Content>> {
     let PlanView { scene, camera, viewport: [width, height], prefix } = view;
     let mut output = Vec::new();
+    let mut rebuilt = Vec::new();
     cache.tiles.resize_with(scene.tiles().len(), CachedTile::default);
     let TileCache { tiles: entries, deferred, deferred_at, .. } = cache;
     for id in 0..scene.tiles().len() {
@@ -574,15 +575,11 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                 }
             }
         }
-        let content = changed.then(|| {
+        if changed {
             let roomy: Vec<_> = tile.strokes.iter().enumerate().filter_map(|(i, stroke)| {
                 (drawable(i) && within(stroke.bounds, REUSE_MARGIN)).then_some(i)
             }).collect();
             let visible = if within_budget(roomy.len(), needed.len()) { roomy } else { needed };
-            let job = TileJob {
-                id: tile_id, revision: tile.revision, tile, placement: Placement::Centered { center }, scale, strokes: &visible,
-            };
-            let content = producer.produce(&job);
             let all_strokes = hidden.is_empty() && visible.len() == tile.strokes.len();
             entries[id].all_strokes = all_strokes;
             entries[id].min_stroke_extent = if all_strokes {
@@ -624,16 +621,31 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
             entries[id].scale = scale;
             entries[id].content_generation = generation;
             entries[id].cached = true;
-            content
-        });
+            rebuilt.push((output.len(), id, center));
+        }
         output.push(PlannedTile {
             id: tile_id,
             transform,
             bounds,
-            content,
+            content: None,
             content_generation: entries[id].content_generation,
             cloned_from: None,
         });
+    }
+    let jobs: Vec<_> = rebuilt.iter().map(|&(at, id, center)| {
+        let tile = &scene.tiles()[id];
+        TileJob {
+            id: output[at].id,
+            revision: tile.revision,
+            tile,
+            placement: Placement::Centered { center },
+            scale: entries[id].scale,
+            strokes: &entries[id].visible,
+        }
+    }).collect();
+    let contents = producer.produce_all(&jobs);
+    for ((at, ..), content) in rebuilt.into_iter().zip(contents) {
+        output[at].content = Some(content);
     }
     output
 }

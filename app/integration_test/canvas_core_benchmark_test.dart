@@ -153,7 +153,7 @@ class _Window with WidgetsBindingObserver {
     if (tester.view.devicePixelRatio != 1) {
       throw StateError('The raster prototype bakes at device pixel ratio 1 only');
     }
-    if (audit.committedIndices != count * seedIndicesPerStroke) {
+    if (audit.committedOutlines != count * seedOutlinesPerStroke) {
       throw StateError('Bake frame lacks seeded strokes');
     }
     final watch = Stopwatch()..start();
@@ -279,7 +279,7 @@ class _Window with WidgetsBindingObserver {
     for (var action = 0; action < actions; action++) {
       switch (operation) {
         case Operation.draw:
-          final committedBefore = audit.committedIndices;
+          final committedBefore = audit.committedPoints;
           final points = replayStroke(fixtureSeed, bounds, action);
           final start = origin + points.first;
           final hits = tester.hitTestOnBinding(start).path.map((entry) => entry.target).toList();
@@ -289,7 +289,7 @@ class _Window with WidgetsBindingObserver {
           }
           final gesture = await tester.startGesture(start,
             kind: PointerDeviceKind.stylus);
-          late final int activeIndices;
+          late final int activePoints;
           try {
             await step(true, null);
             if (frame.activeMesh.indices.isEmpty) {
@@ -299,18 +299,18 @@ class _Window with WidgetsBindingObserver {
               await gesture.moveTo(origin + points[i], timeStamp: cadence * i);
               await step(true, null);
             }
-            activeIndices = frame.activeMesh.indices.length;
+            activePoints = frame.activeMesh.outlinePoints.length;
           } catch (_) {
             await gesture.cancel();
             rethrow;
           }
           await gesture.up(timeStamp: cadence * points.length);
           await step(true, null);
-          final committed = audit.committedIndices - committedBefore;
+          final committed = audit.committedPoints - committedBefore;
           if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty ||
-              activeIndices == 0 || committed != activeIndices) {
+              activePoints == 0 || committed != activePoints) {
             throw StateError('Draw action did not commit all visible ink '
-              '(expected $activeIndices indices, added $committed)');
+              '(expected $activePoints outline values, added $committed)');
           }
         case Operation.pan:
           final gesture = await tester.startGesture(center,
@@ -411,7 +411,7 @@ void main() {
 
   replayRegression('lifecycle interruption invalidates a draw even if it commits ink',
       (window, audit) async {
-    final committedBefore = audit.committedIndices;
+    final committedBefore = audit.committedOutlines;
     var startedInk = false;
     StateError? interruption;
     try {
@@ -429,7 +429,7 @@ void main() {
     expect(interruption?.message, 'Canvas replay interrupted by lifecycle state inactive');
     expect(startedInk, isTrue);
     expect(window.frame.activeMesh.indices, isEmpty);
-    expect(audit.committedIndices, greaterThan(committedBefore));
+    expect(audit.committedOutlines, greaterThan(committedBefore));
     expect(window.records.lines.last['phase'], 'cancel');
   });
 
@@ -573,12 +573,12 @@ void main() {
   });
 
   test('replacement proof rejects changed geometry and tile order with matching sizes', () {
-    Mesh mesh(List<int> order) => Mesh(vertices: Float32List.fromList([0, 0, 1, 0, 0, 1]),
-      indices: Uint32List.fromList(order), outlinePoints: Float32List(0), outlineCounts: Uint32List(0));
+    Mesh mesh(List<double> points) => Mesh(vertices: Float32List(0), indices: Uint32List(0),
+      outlinePoints: Float32List.fromList(points), outlineCounts: Uint32List.fromList([3]));
     final one = BigInt.one;
     final two = BigInt.from(2);
-    final original = mesh([0, 1, 2]);
-    final reordered = mesh([0, 2, 1]);
+    final original = mesh([0, 0, 1, 0, 0, 1]);
+    final reordered = mesh([0, 0, 0, 1, 1, 0]);
     expect(() => verifyReplacements([(one, original), (two, original)],
       [(one, original), (two, original)]), returnsNormally);
     expect(() => verifyReplacements([(one, original)], [(one, reordered)]),
@@ -651,7 +651,7 @@ void main() {
         }
         rows['100000_raster_parity'] = {
           'seeded_strokes': count,
-          'committed_indices_at_bake': audit.committedIndices,
+          'committed_outlines_at_bake': audit.committedOutlines,
           'seeded_screen_bounds': [audit.paintedBounds!.left, audit.paintedBounds!.top,
             audit.paintedBounds!.right, audit.paintedBounds!.bottom],
           'region_size_px': regionSize,

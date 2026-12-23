@@ -426,7 +426,7 @@ void main() {
     texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue);
     texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: 10, ty: 200, span: 100, includeMesh: false)], 2.0);
-    expect(texture.covering, isFalse, reason: 'clipped edge tile must not reuse on pan that reveals clipped ink');
+    expect(texture.kept, const ui.Rect.fromLTRB(40.5, 0, 800, 700), reason: 'a pan that reveals clipped ink keeps only what was drawn');
 
     expect(changes, greaterThan(0));
     await texture.dispose();
@@ -505,5 +505,79 @@ void main() {
     expect(texture.covering, isFalse,
         reason: 'omitted tile moved to floating must not reuse committed texture containing it');
     await texture.dispose();
+  });
+
+  group('ink past the edge of the screen', () {
+    late VelloTexture texture;
+    core.VisibleTile tile(int id, double x, {double y = 200, double scale = 1, bool includeMesh = false}) =>
+        _densePenTile(id, contours: 40, scale: scale, tx: x, ty: y, span: 100, includeMesh: includeMesh);
+
+    Future<void> settled(List<core.VisibleTile> Function({bool includeMesh}) tiles) async {
+      texture = VelloTexture(onChange: () {}, core: _CountingDirectCore(), transport: _NoopTransport())
+        ..viewport = const ui.Size(800, 600)
+        ..orderAllows = true;
+      addTearDown(() => texture.dispose());
+      await texture.open();
+      texture.update(tiles(includeMesh: true), 1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      texture.update(tiles(includeMesh: false), 1);
+      expect(texture.exactCovering, isTrue);
+    }
+
+    test('a pan keeps its image after a tile leaves the view', () async {
+      await settled(({includeMesh = false}) =>
+          [tile(1, 5, includeMesh: includeMesh), tile(2, 400, includeMesh: includeMesh)]);
+      for (final moved in [120.0, 130.0, 140.0]) {
+        texture.update([tile(2, 400 - moved)], 1);
+        expect(texture.covering, isTrue, reason: 'panned by $moved');
+      }
+    });
+
+    test('zooming in keeps an image whose cut off ink stays off screen', () async {
+      await settled(({includeMesh = false}) =>
+          [tile(1, -30, includeMesh: includeMesh), tile(2, 400, includeMesh: includeMesh)]);
+      for (final s in [1.01, 1.2, 1.5]) {
+        texture.update([
+          tile(1, 400 + (-30 - 400) * s, y: 300 + (200 - 300) * s, scale: s),
+          tile(2, 400, y: 300 + (200 - 300) * s, scale: s),
+        ], 1);
+        expect(texture.covering, isTrue, reason: 'zoomed in by $s');
+      }
+    });
+
+    test('zooming out keeps only the part of the image it had drawn', () async {
+      await settled(({includeMesh = false}) => [tile(1, -30, includeMesh: includeMesh)]);
+      texture.update([tile(1, 400 + (-30 - 400) * 0.95, y: 300 + (200 - 300) * 0.95, scale: 0.95)], 1);
+      expect(texture.kept, const ui.Rect.fromLTRB(21, 16, 779, 584));
+    });
+
+    test('a pan along the edge keeps an image cut off at that edge', () async {
+      await settled(({includeMesh = false}) => [tile(1, -30, includeMesh: includeMesh)]);
+      texture.update([tile(1, -30, y: 220)], 1);
+      expect(texture.covering, isTrue);
+      expect(texture.kept, isNull);
+      texture.update([tile(1, -20, y: 220)], 1);
+      expect(texture.kept, const ui.Rect.fromLTRB(11, 21, 800, 600));
+    });
+
+    test('a tile that comes back unchanged keeps the image that still shows it', () async {
+      core.VisibleTile known(int id, double x, {bool includeMesh = false}) {
+        final it = tile(id, x, includeMesh: includeMesh);
+        return core.VisibleTile(id: it.id, transform: it.transform, bounds: it.bounds, changedMesh: it.changedMesh,
+            changedStyles: it.changedStyles, contentGeneration: BigInt.from(id));
+      }
+
+      await settled(({includeMesh = false}) =>
+          [known(1, 5, includeMesh: includeMesh), known(2, 400, includeMesh: includeMesh)]);
+      texture.update([known(2, 280)], 1);
+      texture.update([known(1, 6, includeMesh: true), known(2, 401)], 1);
+      expect(texture.covering, isTrue);
+    });
+
+    test('new ink inside the kept part refuses the image', () async {
+      await settled(({includeMesh = false}) => [tile(1, 300, includeMesh: includeMesh)]);
+      texture.update([tile(1, 310), tile(2, 500, includeMesh: true)], 1);
+      expect(texture.covering, isFalse);
+    });
   });
 }
