@@ -11,7 +11,7 @@ use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::images::IntakeItem;
-use crate::session::{embed_lists, page_rects_for, Session};
+use crate::session::{embed_lists, page_rects_for, Rested, Session};
 
 pub const SELECTION_MIN_PX: f64 = 96.0;
 const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
@@ -143,7 +143,8 @@ impl Session {
             if let Some((kind, pivot)) = grab {
                 if self.active_selection_context().is_some() {
                     self.interaction.drags += 1;
-                    self.interaction.rested = None;
+                    let selection = &self.interaction.selection;
+                    self.interaction.rested.take_if(|rested| !Arc::ptr_eq(&rested.selection, selection));
                     self.interaction.selecting = Some(Selecting::Drag {
                         id, serial: self.interaction.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
                     });
@@ -224,13 +225,17 @@ impl Session {
                 let (scale, angle, moved) = Self::drag_amount(kind, pivot, start, now, size);
                 let before = self.snapshot();
                 self.transform_selection(pivot, scale, angle, moved);
-                self.interaction.rested = Some(if Arc::ptr_eq(&before, &self.snapshot()) {
+                self.rest(if Arc::ptr_eq(&before, &self.snapshot()) {
                     DragState::at_home(serial, pivot)
                 } else {
                     DragState { id: serial, pivot, scale, angle, moved }
                 });
             }
         }
+    }
+
+    pub(crate) fn rest(&mut self, drag: DragState) {
+        self.interaction.rested = Some(Rested { drag, selection: Arc::clone(&self.interaction.selection) });
     }
 
     pub fn transform_selection(&mut self, pivot: [f64; 2], k: f64, theta: f64, d: [f64; 2]) {

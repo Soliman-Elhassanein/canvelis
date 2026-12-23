@@ -606,6 +606,8 @@ class VelloTexture {
   bool _grabHeld = false;
   bool _grabWaits = false;
   bool _dropHeld = false;
+  bool _regrabbed = false;
+  _Key? _merging;
 
   bool get covering => _main.covering != null || (_dropHeld && _float.covering != null);
 
@@ -734,32 +736,66 @@ class VelloTexture {
     _grabHeld = false;
     _grabWaits = false;
     _dropHeld = false;
-    final screen = _screen;
+    final regrabbed = _regrabbed;
+    _regrabbed = false;
+    final merging = _merging;
+    _merging = null;
+    var screen = _screen;
     if (screen == null || view != screen.view) return false;
+    if (floating != null && merging != null && merging.same(_main.shown?.key)) {
+      screen = (main: _main.shown, transform: null, filter: ui.FilterQuality.none, float: null, view: screen.view);
+      _screen = screen;
+    }
     if (screen.main != null && !identical(screen.main, _main.shown)) return false;
-    return floating == null ? _holdDrop(screen, ratio, rested) : _holdGrab(screen, visible, ratio, floating);
+    if (floating == null) return !regrabbed && _holdDrop(screen, ratio, rested);
+    if (screen.float == null) return _holdGrab(screen, visible, ratio, floating);
+    final held = _holdRegrab(screen, visible, ratio, floating, rested);
+    if (_regrabbed) _merging = merging;
+    return held;
   }
 
   bool _holdDrop(_Screen screen, double ratio, InkPose? rested) {
-    final dragged = screen.float;
-    final image = _float.shown;
     final wanted = _main.wanted;
-    if (dragged == null || image == null || rested == null || wanted == null) return false;
-    if (!image.key.fits || !image.key.sameContent(dragged.key)) return false;
-    if (wanted.same(_main.shown?.key) || !image.key.sameSize(wanted)) return false;
-    final placement = _placement(image.key.pose!, rested, ratio);
-    if (placement == null) return false;
+    if (wanted == null || wanted.same(_main.shown?.key) || !_showDragged(screen, wanted, ratio, rested)) return false;
     _showMain(screen);
+    _merging = wanted;
     _dropHeld = true;
     _floatIdle?.cancel();
     _floatIdle = null;
     _float
-      ..covering = (image..used = true)
       ..wanted = null
       ..busyReplies = 0;
     _lastFloatingPose = null;
+    _pump(_main);
+    return true;
+  }
+
+  bool _showDragged(_Screen screen, _Key wanted, double ratio, InkPose? rested) {
+    final dragged = screen.float;
+    final image = _float.shown;
+    if (dragged == null || image == null || rested == null) return false;
+    if (!image.key.fits || !image.key.sameContent(dragged.key) || !image.key.sameSize(wanted)) return false;
+    final placement = _placement(image.key.pose!, rested, ratio);
+    if (placement == null) return false;
+    _float.covering = image..used = true;
     _floatTransform = placement.$1;
     _floatFilter = placement.$2;
+    return true;
+  }
+
+  bool _holdRegrab(_Screen screen, List<VisibleTile> visible, double ratio, VelloFloating floating, InkPose? rested) {
+    final key = _floatingKey(floating, ratio);
+    if (key == null || !key.fits || rested == null) return false;
+    final wanted = _main.wanted;
+    if (visible.isEmpty ? screen.main != null : wanted == null) return false;
+    _updateFloating(floating, ratio, committedShown: true);
+    final ready = _float.covering != null;
+    if (ready ? wanted == null || wanted.same(_main.shown?.key) : !_showDragged(screen, key, ratio, rested)) return false;
+    _showMain(screen);
+    _dropHeld = screen.main == null;
+    _grabWaits = !ready;
+    _regrabbed = !ready;
+    if (ready) _rememberScreen(floating, screen.view);
     _pump(_main);
     return true;
   }
@@ -784,7 +820,7 @@ class VelloTexture {
     _mainSettle?.cancel();
     _mainSettle = null;
     _lastMotionWanted = null;
-    _main.covering = screen.main;
+    _main.covering = screen.main?..used = true;
     _mainTransform = screen.transform;
     _mainFilter = screen.filter;
     shownFrames++;

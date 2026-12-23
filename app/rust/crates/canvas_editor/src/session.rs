@@ -60,6 +60,11 @@ pub struct Tools {
     pub select_mode: SelectMode,
 }
 
+pub(crate) struct Rested {
+    pub(crate) drag: DragState,
+    pub(crate) selection: Arc<[(usize, usize)]>,
+}
+
 pub struct Interaction {
     pub active: Option<(u64, Stroke)>,
     pub active_page_id: u64,
@@ -70,7 +75,7 @@ pub struct Interaction {
     pub selection_page_id: u64,
     pub floating_drag: Option<(u32, EmbedPlace)>,
     pub(crate) drags: u64,
-    pub(crate) rested: Option<DragState>,
+    pub(crate) rested: Option<Rested>,
 }
 
 pub struct History {
@@ -545,6 +550,9 @@ impl Session {
             }
             None => (Vec::new(), None),
         };
+        let rested = self.interaction.rested.as_ref()
+            .filter(|_| self.interaction.erasing.is_none())
+            .map(|rested| drag.as_ref().map_or_else(|| rested.drag.clone(), |drag| rested.drag.carried_by(drag)));
         let hidden = if drag.is_some() { Arc::clone(&self.interaction.selection) } else { Arc::default() };
         InteractionSnapshot {
             live: self.interaction.active.as_ref().map(|(_, stroke)| LiveStroke {
@@ -558,7 +566,7 @@ impl Session {
             selection_page: self.interaction.selection_page_id,
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,
-            rested: self.interaction.rested.clone().filter(|_| self.interaction.erasing.is_none()),
+            rested,
             hidden,
         }
     }

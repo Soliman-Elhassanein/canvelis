@@ -22,6 +22,21 @@ impl DragState {
     pub fn at_home(id: u64, pivot: [f64; 2]) -> Self {
         Self { id, pivot, scale: 1.0, angle: 0.0, moved: [0.0; 2] }
     }
+
+    pub fn carried_by(&self, drag: &DragState) -> Self {
+        let (sin, cos) = drag.angle.sin_cos();
+        let arm = [0, 1].map(|axis| self.pivot[axis] + self.moved[axis] - drag.pivot[axis]);
+        let turned = [cos * arm[0] - sin * arm[1], sin * arm[0] + cos * arm[1]];
+        Self {
+            id: self.id,
+            pivot: self.pivot,
+            scale: self.scale * drag.scale,
+            angle: self.angle + drag.angle,
+            moved: [0, 1].map(|axis| {
+                drag.pivot[axis] + drag.moved[axis] + drag.scale * turned[axis] - self.pivot[axis]
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -35,4 +50,30 @@ pub struct InteractionSnapshot {
     pub drag: Option<DragState>,
     pub rested: Option<DragState>,
     pub hidden: Arc<[(usize, usize)]>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rested_drag_is_carried_by_the_next_one() {
+        let place = |drag: &DragState, p: [f64; 2]| {
+            let (sin, cos) = drag.angle.sin_cos();
+            let [x, y] = [0, 1].map(|axis| p[axis] - drag.pivot[axis]);
+            [cos * x - sin * y, sin * x + cos * y]
+                .iter()
+                .enumerate()
+                .map(|(axis, v)| drag.pivot[axis] + drag.moved[axis] + drag.scale * v)
+                .collect::<Vec<_>>()
+        };
+        let first = DragState { id: 1, pivot: [10.0, 20.0], scale: 1.5, angle: 0.3, moved: [5.0, -7.0] };
+        let next = DragState { id: 2, pivot: [40.0, -3.0], scale: 0.8, angle: -1.1, moved: [2.0, 9.0] };
+        for p in [[0.0, 0.0], [31.0, 4.0]] {
+            let once = place(&first, p);
+            let twice = place(&next, [once[0], once[1]]);
+            let carried = place(&first.carried_by(&next), p);
+            assert!(twice.iter().zip(&carried).all(|(a, b)| (a - b).abs() < 1e-9), "{twice:?} {carried:?}");
+        }
+    }
 }

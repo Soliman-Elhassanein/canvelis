@@ -1177,6 +1177,120 @@ void main() {
         expect(await painted(grab), [true, false, true]);
       });
 
+      group('the same ink grabbed again right after a drop', () {
+        final dropped = [tile(1), tile(2, x: 62, y: 10)];
+        FrameOut again({Mesh? mesh, double dx = 0, double? carried, List<VisibleTile>? tiles, int view = 1}) =>
+            infinite(tiles ?? [tile(1)], view: view,
+                rested: RestedInk(x: 67 + (carried ?? dx), y: 15, angle: 0, scale: 1),
+                selection: selected(mesh: mesh, bounds: [62, 10, 72, 20], pivot: [67, 15], dx: dx));
+
+        setUp(() async {
+          await dragging();
+          core.answer = null;
+          presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+          await pumpEventQueue();
+        });
+
+        test('moves on its old image, then on its new one', () async {
+          final grab = again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]);
+          presenter.update(grab);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(shownAt(texture.floatingLayer!, const ui.Offset(67, 15)).dx, 71);
+          expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+          expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+          await pumpEventQueue();
+          for (final render in [...core.of(0)]) {
+            if (!render.done.isCompleted) core.finish(render);
+          }
+          await pumpEventQueue();
+          presenter.update(again(dx: 6));
+          expect((texture.covering, texture.coversFloating), (true, true));
+
+          final fresh = core.of(1).last;
+          core.finish(fresh);
+          await pumpEventQueue();
+          presenter.update(again(dx: 8));
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(shownAt(texture.floatingLayer!, ui.Offset(fresh.placements.single.dx, 15)).dx, 75);
+          await pumpEventQueue();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final settled = again(dx: 9);
+          presenter.update(settled);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)]);
+          expect(await painted(settled), [false, false, false]);
+        });
+
+        test('moves on its old image over ink that is already up', () async {
+          final grab = again(mesh: square(-5, -5, 5, 5), dx: 4);
+          presenter.update(grab);
+          expect((texture.covering, texture.coversFloating), (true, true));
+          expect(await painted(grab), [false, false, false]);
+        });
+
+        test('goes to the painter when it is dropped before its new image is up', () async {
+          presenter.update(again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]));
+          final drop = still(rested: const RestedInk(x: 71, y: 15, angle: 0, scale: 1),
+              tiles: [tile(1), _ink(2, x: 66, y: 10)]);
+          presenter.update(drop);
+          expect((texture.covering, texture.floatingLayer), (false, null));
+          expect(await painted(drop), [true, false, true]);
+        });
+
+        test('goes to the painter when the view moves', () async {
+          presenter.update(again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]));
+          presenter.update(again(dx: 4, view: 2));
+          expect((texture.covering, texture.floatingLayer), (false, null));
+        });
+
+        test('waits on the merged image when that came up just before the grab', () async {
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          final grab = again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]);
+          presenter.update(grab);
+          expect((texture.covering, texture.floatingLayer), (true, null));
+          expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+          await pumpEventQueue();
+          core.finish(core.of(1).last);
+          await pumpEventQueue();
+          presenter.update(again(dx: 2));
+          await pumpEventQueue();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(again(dx: 3));
+          expect((texture.covering, texture.floatingLayer != null), (true, true));
+          final merged = core.of(0)[core.of(0).length - 2].generation;
+          expect(transport.presented.last.retire.map((image) => image.$2), [merged],
+              reason: 'the screen used the merged image, so its slot must be released and not dropped');
+          expect(transport.presented.last.drop, isEmpty);
+        });
+
+        test('waits on the merged image when that comes up during the grab', () async {
+          final gate = transport.presentGate = Completer<void>();
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]));
+          expect((texture.covering, texture.floatingLayer != null), (true, true));
+          transport.presentGate = null;
+          gate.complete();
+          await pumpEventQueue();
+          final next = again(dx: 1);
+          presenter.update(next);
+          expect((texture.covering, texture.floatingLayer), (true, null));
+          expect(await painted(next), [false, false, false], reason: 'no ink is painted on the CPU');
+        });
+
+        test('waits on the screen it has when nothing changed since the drop settled', () async {
+          core.finish(core.of(0).last);
+          await pumpEventQueue();
+          presenter.update(still(rested: away, tiles: dropped));
+          expect(texture.exactCovering, isTrue);
+          presenter.update(again(mesh: square(-5, -5, 5, 5), tiles: [_ink(1)]));
+          expect((texture.covering, texture.floatingLayer), (true, null));
+        });
+      });
+
       test('a drop before the grabbed images are up goes to the painter', () async {
         core.answer = null;
         presenter.update(part(mesh: square(-5, -5, 5, 5)));

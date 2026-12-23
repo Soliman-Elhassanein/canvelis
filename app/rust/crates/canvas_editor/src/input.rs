@@ -172,7 +172,7 @@ impl Session {
     pub fn cancel_stroke(&mut self) {
         if let Some(selecting) = self.interaction.selecting.take() {
             if let Selecting::Drag { serial, pivot, .. } = selecting {
-                self.interaction.rested = Some(DragState::at_home(serial, pivot));
+                self.rest(DragState::at_home(serial, pivot));
             }
             self.bump_nav();
         }

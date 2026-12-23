@@ -2398,7 +2398,8 @@ mod selection_tests {
         assert_eq!(rested(&mut core), Some(home), "a cancelled drag rests where it began");
 
         grab(&mut core, 51, [500.0, 400.0], [530.0, 440.0]);
-        assert_eq!(rested(&mut core), None);
+        let carried = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), carried, "the same ink grabbed again carries its old image along");
         core.pointer_up(51, 0);
         let dropped = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
         assert_eq!(rested(&mut core), dropped);
@@ -2411,6 +2412,13 @@ mod selection_tests {
         assert_eq!(rested(&mut core), Some(home), "a click on the selection moves nothing");
         core.nudge_selection(5.0, 0.0);
         assert_eq!(rested(&mut core), None, "a later edit ends it");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        assert!(rested(&mut core).is_some(), "picking ink moves nothing");
+        grab(&mut core, 52, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "a new selection has no image yet");
     }
 
     #[test]
