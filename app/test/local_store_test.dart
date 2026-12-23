@@ -19,7 +19,7 @@ List<Object?> snapshot() {
     'transform': [tile.transform.scale, tile.transform.translateX, tile.transform.translateY],
     'bounds': tile.bounds.toList(),
     'mesh': tile.changedMesh == null ? null
-      : [tile.changedMesh!.vertices.toList(), tile.changedMesh!.indices.toList()],
+      : [tile.changedMesh!.outlinePoints.toList(), tile.changedMesh!.outlineCounts.toList()],
     'styles': tile.changedStyles?.map((run) =>
       [run.color, run.isHighlighter, run.indexStart, run.indexCount]).toList(),
   }];

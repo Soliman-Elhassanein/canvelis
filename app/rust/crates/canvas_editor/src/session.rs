@@ -445,6 +445,7 @@ impl Session {
 
     pub fn publish(&mut self) {
         self.published = Arc::new(self.document_now());
+        self.interaction.select.forget_rest();
         #[cfg(test)]
         {
             self.publishes += 1;
@@ -469,6 +470,7 @@ impl Session {
     pub fn interaction(&self) -> InteractionSnapshot {
         let (lasso, drag) = self.select_preview();
         let select = &self.interaction.select;
+        let rested = if self.interaction.eraser.is_erasing() { None } else { select.rested(drag.as_ref()) };
         let hidden = if drag.is_some() { Arc::clone(select.strokes()) } else { Arc::default() };
         InteractionSnapshot {
             live: self.interaction.pen.live(self.tools.prediction),
@@ -478,6 +480,7 @@ impl Session {
             selection_page: select.page_id(),
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,
+            rested,
             hidden,
         }
     }

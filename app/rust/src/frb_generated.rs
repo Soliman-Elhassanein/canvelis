@@ -5452,6 +5452,8 @@ impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
+        let mut var_viewRevision = <Option<u32>>::sse_decode(deserializer);
+        let mut var_rested = <Option<crate::api::RestedInk>>::sse_decode(deserializer);
         let mut var_pinnedEmbeds = <Vec<crate::api::EmbedFrame>>::sse_decode(deserializer);
         let mut var_floatingEmbeds = <Vec<crate::api::FloatingEmbedOut>>::sse_decode(deserializer);
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
@@ -5471,6 +5473,8 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
             presentation_epoch: var_presentationEpoch,
+            view_revision: var_viewRevision,
+            rested: var_rested,
             pinned_embeds: var_pinnedEmbeds,
             floating_embeds: var_floatingEmbeds,
             tiles: var_tiles,
@@ -6379,6 +6383,17 @@ impl SseDecode for Option<(f64, f64)> {
     }
 }
 
+impl SseDecode for Option<crate::api::RestedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::RestedInk>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::ScreenPoint> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6461,6 +6476,17 @@ impl SseDecode for Option<crate::api::VelloRaster> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::VelloRaster>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::VelloTint> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::VelloTint>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -6832,6 +6858,22 @@ impl SseDecode for crate::api::RenameStatus {
     }
 }
 
+impl SseDecode for crate::api::RestedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_x = <f32>::sse_decode(deserializer);
+        let mut var_y = <f32>::sse_decode(deserializer);
+        let mut var_angle = <f32>::sse_decode(deserializer);
+        let mut var_scale = <f32>::sse_decode(deserializer);
+        return crate::api::RestedInk {
+            x: var_x,
+            y: var_y,
+            angle: var_angle,
+            scale: var_scale,
+        };
+    }
+}
+
 impl SseDecode for crate::api::RetainedTileAck {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7111,11 +7153,13 @@ impl SseDecode for crate::api::VelloInkRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_color = <u32>::sse_decode(deserializer);
+        let mut var_tint = <Option<crate::api::VelloTint>>::sse_decode(deserializer);
         let mut var_outlineStart = <u32>::sse_decode(deserializer);
         let mut var_outlineCount = <u32>::sse_decode(deserializer);
         let mut var_outlinePointStart = <u32>::sse_decode(deserializer);
         return crate::api::VelloInkRun {
             color: var_color,
+            tint: var_tint,
             outline_start: var_outlineStart,
             outline_count: var_outlineCount,
             outline_point_start: var_outlinePointStart,
@@ -7173,6 +7217,19 @@ impl SseDecode for crate::api::VelloRaster {
             left: var_left,
             top: var_top,
             gpu: var_gpu,
+        };
+    }
+}
+
+impl SseDecode for crate::api::VelloTint {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::VelloTint::Normal,
+            1 => crate::api::VelloTint::Darken,
+            2 => crate::api::VelloTint::Multiply,
+            _ => unreachable!("Invalid variant for VelloTint: {}", inner),
         };
     }
 }
@@ -8096,6 +8153,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.presentation_epoch.into_into_dart().into_dart(),
+            self.view_revision.into_into_dart().into_dart(),
+            self.rested.into_into_dart().into_dart(),
             self.pinned_embeds.into_into_dart().into_dart(),
             self.floating_embeds.into_into_dart().into_dart(),
             self.tiles.into_into_dart().into_dart(),
@@ -8777,6 +8836,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::RenameStatus> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RestedInk {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+            self.angle.into_into_dart().into_dart(),
+            self.scale.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RestedInk {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RestedInk> for crate::api::RestedInk {
+    fn into_into_dart(self) -> crate::api::RestedInk {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::RetainedTileAck {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -9072,6 +9149,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::VelloInkRun {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.color.into_into_dart().into_dart(),
+            self.tint.into_into_dart().into_dart(),
             self.outline_start.into_into_dart().into_dart(),
             self.outline_count.into_into_dart().into_dart(),
             self.outline_point_start.into_into_dart().into_dart(),
@@ -9139,6 +9217,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::VelloRaster {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::VelloRaster {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::VelloRaster> for crate::api::VelloRaster {
     fn into_into_dart(self) -> crate::api::VelloRaster {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::VelloTint {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Normal => 0.into_dart(),
+            Self::Darken => 1.into_dart(),
+            Self::Multiply => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::VelloTint {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::VelloTint> for crate::api::VelloTint {
+    fn into_into_dart(self) -> crate::api::VelloTint {
         self
     }
 }
@@ -9683,6 +9778,8 @@ impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
+        <Option<u32>>::sse_encode(self.view_revision, serializer);
+        <Option<crate::api::RestedInk>>::sse_encode(self.rested, serializer);
         <Vec<crate::api::EmbedFrame>>::sse_encode(self.pinned_embeds, serializer);
         <Vec<crate::api::FloatingEmbedOut>>::sse_encode(self.floating_embeds, serializer);
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
@@ -10420,6 +10517,16 @@ impl SseEncode for Option<(f64, f64)> {
     }
 }
 
+impl SseEncode for Option<crate::api::RestedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::RestedInk>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::ScreenPoint> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10496,6 +10603,16 @@ impl SseEncode for Option<crate::api::VelloRaster> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::VelloRaster>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::VelloTint> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::VelloTint>::sse_encode(value, serializer);
         }
     }
 }
@@ -10780,6 +10897,16 @@ impl SseEncode for crate::api::RenameStatus {
     }
 }
 
+impl SseEncode for crate::api::RestedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f32>::sse_encode(self.x, serializer);
+        <f32>::sse_encode(self.y, serializer);
+        <f32>::sse_encode(self.angle, serializer);
+        <f32>::sse_encode(self.scale, serializer);
+    }
+}
+
 impl SseEncode for crate::api::RetainedTileAck {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11031,6 +11158,7 @@ impl SseEncode for crate::api::VelloInkRun {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.color, serializer);
+        <Option<crate::api::VelloTint>>::sse_encode(self.tint, serializer);
         <u32>::sse_encode(self.outline_start, serializer);
         <u32>::sse_encode(self.outline_count, serializer);
         <u32>::sse_encode(self.outline_point_start, serializer);
@@ -11067,6 +11195,23 @@ impl SseEncode for crate::api::VelloRaster {
         <f64>::sse_encode(self.left, serializer);
         <f64>::sse_encode(self.top, serializer);
         <bool>::sse_encode(self.gpu, serializer);
+    }
+}
+
+impl SseEncode for crate::api::VelloTint {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::VelloTint::Normal => 0,
+                crate::api::VelloTint::Darken => 1,
+                crate::api::VelloTint::Multiply => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

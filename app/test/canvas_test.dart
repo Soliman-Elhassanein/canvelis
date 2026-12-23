@@ -425,25 +425,10 @@ void main() {
       }
     }
     expect(aaEdgePixels, greaterThan(40), reason: 'drawPath anti-aliases stroke edges');
-    final tile = f1.tiles.single;
-    final rawMesh = Mesh(
-      vertices: tile.changedMesh!.vertices,
-      indices: tile.changedMesh!.indices,
-      outlinePoints: Float32List(0),
-      outlineCounts: Uint32List(0),
-    );
+    final rawMesh = triangles([16, 16, 112, 106, 110, 109]);
     final dataRaw = await raster(128, 128, (canvas) {
       canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 128, 128), ui.Paint()..color = const ui.Color(0xffffffff));
-      canvas.save();
-      canvas.translate(tile.transform.translateX, tile.transform.translateY);
-      canvas.scale(tile.transform.scale);
-        paintVelloInk(
-          canvas,
-          rawMesh,
-          styles: tile.changedStyles,
-          viewport: const ui.Size(128, 128),
-        );
-      canvas.restore();
+      paintVelloInk(canvas, rawMesh, viewport: const ui.Size(128, 128));
     });
     var rawAaPixels = 0;
     for (var y = 0; y < 128; y++) {

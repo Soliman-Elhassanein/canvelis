@@ -552,7 +552,7 @@ unsafe fn libc_close(fd: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ring::State, InkRun, Placement, TileInk};
+    use super::super::{ring::State, InkRun, Placement, TileInk, Tint};
     use super::*;
 
     fn boxed(id: u64) -> TileInk {
@@ -560,7 +560,7 @@ mod tests {
             id,
             points: vec![0., 0., 6., 0., 6., 8., 0., 8., 2., 2., 2., 6., 4., 6., 4., 2.],
             counts: vec![4, 4],
-            runs: vec![InkRun { argb: 0xff1234ab, outline_start: 0, outline_count: 2, point_start: 0 }],
+            runs: vec![InkRun { argb: 0xff1234ab, tint: None, outline_start: 0, outline_count: 2, point_start: 0 }],
         }
     }
 
@@ -668,6 +668,46 @@ mod tests {
     fn frame<'a>(generation: u64, size: (u32, u32), changed: &'a [TileInk], keep: &'a [u64], at: &'a [Placement])
         -> Frame<'a> {
         Frame { generation, width: size.0, height: size.1, changed, keep, placements: at }
+    }
+
+    #[test]
+    fn a_highlighter_tints_only_the_ink_already_below_it() {
+        let Some(target) = open() else { return };
+        const PEN: u32 = 0xff409020;
+        let bar = |x: f32| [x, 0., x + 8., 0., x + 8., 20., x, 20.];
+        let run = |argb, tint, at: u32| InkRun { argb, tint, outline_start: at, outline_count: 1, point_start: at * 8 };
+        let ink = |id, points: Vec<f32>, runs: Vec<InkRun>| TileInk { id, points, counts: vec![4; runs.len()], runs };
+        let wide = [0., 4., 40., 4., 40., 16., 0., 16.];
+        let mut generation = 0;
+        for (tint, argb, want) in [
+            (Tint::Darken, 0xff80ff40, [0x40, 0x90, 0x20, 0xff]),
+            (Tint::Multiply, 0xff80ff40, [0x20, 0x90, 0x08, 0xff]),
+            (Tint::Normal, 0x80ffffff, [0xa0, 0xc8, 0x90, 0xff]),
+        ] {
+            let glow = |at| run(argb, Some(tint), at);
+            let one = vec![ink(7, [bar(4.5), wide, bar(24.)].concat(), vec![run(PEN, None, 0), glow(1), run(PEN, None, 2)])];
+            let apart = vec![
+                ink(7, bar(4.5).to_vec(), vec![run(PEN, None, 0)]),
+                ink(8, [wide, bar(24.)].concat(), vec![glow(0), run(PEN, None, 1)]),
+            ];
+            for tiles in [one, apart] {
+                generation += 1;
+                let ids: Vec<u64> = tiles.iter().map(|tile| tile.id).collect();
+                let at: Vec<Placement> =
+                    ids.iter().map(|&tile| Placement { tile, scale: 1., angle: 0., dx: 0., dy: 0. }).collect();
+                let done = target.render(&frame(generation, (40, 20), &tiles, &ids, &at)).unwrap();
+                target.take(done.slot, generation, 0);
+                let data = target.consume(done.slot, generation);
+                let px = |x: usize, y: usize| <[u8; 4]>::try_from(&data[(y * 40 + x) * 4..][..4]).unwrap();
+                let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+                let case = format!("{tint:?} in {} tiles", ids.len());
+                assert_eq!(px(8, 2), [0x40, 0x90, 0x20, 0xff], "{case}: pen beside the highlighter");
+                assert!(near(px(8, 10), want), "{case}: pen under the highlighter is {:x?}", px(8, 10));
+                assert!(near(px(4, 10), want.map(|c| c / 2)), "{case}: a half covered pen edge is {:x?}", px(4, 10));
+                assert_eq!(px(28, 10), [0x40, 0x90, 0x20, 0xff], "{case}: pen drawn over the highlighter");
+                assert_eq!(px(18, 10), [0; 4], "{case}: no ink, no tint");
+            }
+        }
     }
 
     #[test]
@@ -884,6 +924,7 @@ mod tests {
                 counts: counts.clone(),
                 runs: vec![InkRun {
                     argb: 0xff112233,
+                    tint: None,
                     outline_start: 0,
                     outline_count: counts.len() as u32,
                     point_start: 0,

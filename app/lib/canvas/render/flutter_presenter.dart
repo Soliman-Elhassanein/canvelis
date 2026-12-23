@@ -24,6 +24,9 @@ import '../../theme/brand.dart';
 export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
+typedef _Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
+typedef _ShownGlow = ({List<_Glow> under, List<_Glow> floating, InkPose pose});
+
 class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   TilePictures({
     EmbedImages? embeds,
@@ -55,6 +58,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final Map<BigInt, _RetainedInk> _pictures = {};
   final _above = <void Function(ui.Canvas)>[];
   ui.Picture? _screenAbove;
+  _ShownGlow? _shownGlow;
+  _ShownGlow? _lastGlow;
 
   @override
   bool get leftAbove => _screenAbove != null || _above.isNotEmpty;
@@ -359,6 +364,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         break;
       }
     }
+    if (_isFloatingDarkPaper(frame)) dark.addAll([for (final piece in _pieces ?? const <core.VisibleTile>[]) piece.id]);
     vello.update(
       [
         for (final tile in tiles)
@@ -386,6 +392,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   void update(FrameOut frame) {
     _alive();
+    _lastGlow = _shownGlow;
+    _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
     _lastCompositionPath = CompositionPresentationPath.unknown;
     _lastChangedMeshTiles = 0;
@@ -439,6 +447,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
                     ).shift(ui.Offset(-selection.pivot[0], -selection.pivot[1]))
                   : ui.Rect.zero,
             );
+      final rested = frame.rested;
+      vello.showView(
+        frame.viewRevision,
+        rested: rested == null ? null : (rested.x, rested.y, rested.angle, rested.scale),
+      );
       _updateVello(vello, frame);
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
         _pieces = [
@@ -741,14 +754,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         infinite &&
         frame.tiles.isNotEmpty &&
         deviceAligned &&
-        cache?.coversCommittedWithTexture == true &&
-        (!floating || directFloating || _floatingCanDrawAbove(frame));
+        cache?.coversCommittedWithTexture == true;
     final recorder = ui.PictureRecorder();
     final base = ui.Canvas(recorder);
     final inkRecorder = direct ? ui.PictureRecorder() : null;
     final output = inkRecorder == null ? base : ui.Canvas(inkRecorder);
     final ink = ScreenInk(viewport, ratio, maxPixels: maxPixels ?? 1 << 21, maxRuns: maxRuns ?? 1 << 20);
     var composed = false;
+    var edges = false;
 
     void add(ui.Canvas canvas, VelloInk? content, core.Transform t) {
       if (content == null) throw const ScreenInkBudgetExceeded();
@@ -799,6 +812,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
         composed = _composed(base, ratio, background);
         if (!composed) background(base);
+        if (direct) edges = _paintUnderTexture(base, frame, ratio);
         if (!direct) tiles(base, frame.tiles, dark);
         active(output, frame.activeMesh, frame.activeStyle, frame.activeTransform, dark);
         ink.flush(output);
@@ -932,7 +946,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         _hasFloatingInk(frame) ||
         frame.pages.any((page) => page.tiles.isNotEmpty || page.activeTransform != null);
     _recordInkPath(hasInk: hasInk);
-    if (ink.rendered) {
+    if (ink.rendered || edges) {
       _lastInkPath = switch (_lastInkPath) {
         InkPresentationPath.gpuDirect ||
         InkPresentationPath.gpuReadback ||
@@ -948,14 +962,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       upload.hold(frame, picture, ink: lastInkPath, composition: lastCompositionPath, retire: !keepUpload);
     }
     return true;
-  }
-
-  bool _floatingCanDrawAbove(FrameOut frame) {
-    final dark = _isFloatingDarkPaper(frame);
-    bool sourceOver(_RetainedInk? content) =>
-        content?.inkFor(overlap, dark)?.layers.every((layer) => layer.blend == ui.BlendMode.srcOver) == true;
-    if (_floatingMesh case final mesh?) return sourceOver(mesh);
-    return _pieces?.every((piece) => sourceOver(_lifted[piece.id]?.picture)) == true;
   }
 
   void _paintSyncFloating(ui.Canvas canvas, FrameOut frame, SelectionOut selection, ScreenInk ink) {
@@ -1016,6 +1022,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (!composed) background(canvas);
     beforeTiles?.call(canvas);
     final tiles = vello;
+    final edges =
+        (tiles?.coversCommittedWithTexture == true || tiles?.showsFloating == true) &&
+        _paintUnderTexture(canvas, frame, ratio);
     if (tiles != null) {
       for (final tile in frame.tiles) {
         _withTransform(
@@ -1043,7 +1052,118 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         paint(canvas);
       }
     }
-    _recordInkPath(hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)));
+    _recordInkPath(
+      hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)),
+      composedPath: edges ? VelloPresentationPath.mixed : null,
+    );
+  }
+
+  void _paintGlow(ui.Canvas canvas, List<_Glow> glow) {
+    for (final (transform, paths) in glow) {
+      _withTransform(canvas, transform, () {
+        for (final (path, paint) in paths) {
+          canvas.drawPath(path, paint);
+        }
+      });
+    }
+  }
+
+  @override
+  bool get leftBetween => _shownGlow?.floating.isNotEmpty ?? false;
+
+  @override
+  void paintBetween(ui.Canvas canvas) {
+    final (:floating, pose: (x, y, angle, scale), under: _) = _shownGlow!;
+    canvas
+      ..translate(x, y)
+      ..rotate(angle)
+      ..scale(scale);
+    _paintGlow(canvas, floating);
+  }
+
+  List<_Glow> _glowOf(Iterable<(core.Transform, _RetainedInk)> inks, bool dark) => [
+    for (final (transform, picture) in inks)
+      if (picture.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
+  ];
+
+  _ShownGlow _glowOn(VelloTiles texture, FrameOut frame) {
+    final dark = _isFloatingDarkPaper(frame);
+    final last = _lastGlow;
+    final under = !texture.coversCommittedWithTexture
+        ? const <_Glow>[]
+        : texture.holdsScreen && last != null
+        ? last.under
+        : _glowOf([
+            for (final tile in frame.tiles)
+              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+          ], dark);
+    if (last != null) {
+      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose);
+    }
+    final selection = frame.selection;
+    if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
+      return (under: under, floating: const [], pose: (0, 0, 0, 1));
+    }
+    return (
+      under: under,
+      floating: _glowOf([
+        if (_floatingMesh case final mesh?)
+          (_identity, mesh)
+        else
+          for (final piece in _pieces ?? const <core.VisibleTile>[])
+            if (_lifted[piece.id]?.picture case final picture?) (piece.transform, picture),
+      ], dark),
+      pose: (
+        selection.pivot[0] + selection.moved[0],
+        selection.pivot[1] + selection.moved[1],
+        selection.angle,
+        selection.scale,
+      ),
+    );
+  }
+
+  bool _paintUnderTexture(ui.Canvas canvas, FrameOut frame, double ratio) {
+    final texture = vello!;
+    final kept = texture.keptByTexture;
+    final shown = _shownGlow = _glowOn(texture, frame);
+    canvas.save();
+    if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
+    _paintGlow(canvas, shown.under);
+    canvas.restore();
+    if (kept == null) return false;
+    final dark = _isFloatingDarkPaper(frame);
+    final inks = [
+      for (final tile in frame.tiles)
+        if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+    ];
+    var rendered = false;
+    for (final edge in [
+      ui.Rect.fromLTRB(0, 0, viewport.width, kept.top),
+      ui.Rect.fromLTRB(0, kept.bottom, viewport.width, viewport.height),
+      ui.Rect.fromLTRB(0, kept.top, kept.left, kept.bottom),
+      ui.Rect.fromLTRB(kept.right, kept.top, viewport.width, kept.bottom),
+    ]) {
+      if (edge.isEmpty) continue;
+      final region = ui.Rect.fromLTRB(
+        (edge.left * ratio).roundToDouble(),
+        (edge.top * ratio).roundToDouble(),
+        (edge.right * ratio).roundToDouble(),
+        (edge.bottom * ratio).roundToDouble(),
+      );
+      final ink = ScreenInk(viewport, ratio, maxPixels: 1 << 26, maxRuns: 1 << 22, region: region);
+      try {
+        for (final (t, picture) in inks) {
+          if (picture.inkFor(overlap, dark) case final content?) {
+            ink.add(canvas, content, (a: t.scale, b: 0.0, c: 0.0, d: t.scale, x: t.translateX, y: t.translateY));
+          }
+        }
+        ink.flush(canvas);
+      } on ScreenInkBudgetExceeded {
+        continue;
+      }
+      rendered |= ink.rendered;
+    }
+    return rendered;
   }
 
   void _drawFloating(VelloCanvas canvas, {required bool darkPaper}) {
@@ -1549,6 +1669,7 @@ class _RetainedInk {
   final Mesh mesh;
   final List<core.StyleRun>? styles;
   ({HighlighterOverlap overlap, bool darkPaper, VelloInk? ink})? _converted;
+  (VelloInk, List<(ui.Path, ui.Paint)>)? _highlighters;
 
   VelloInk? inkFor(HighlighterOverlap overlap, bool darkPaper) {
     final converted = _converted;
@@ -1558,5 +1679,16 @@ class _RetainedInk {
     final ink = VelloInk.of(mesh, styles, overlap: overlap, darkPaper: darkPaper, frame: true);
     _converted = (overlap: overlap, darkPaper: darkPaper, ink: ink);
     return ink;
+  }
+
+  List<(ui.Path, ui.Paint)> highlightersFor(HighlighterOverlap overlap, bool darkPaper) {
+    if (styles?.any((run) => run.isHighlighter) != true) return const [];
+    final ink = inkFor(overlap, darkPaper);
+    if (ink == null) return const [];
+    final kept = _highlighters;
+    if (kept != null && identical(kept.$1, ink)) return kept.$2;
+    final paths = ink.highlighterPaths();
+    _highlighters = (ink, paths);
+    return paths;
   }
 }

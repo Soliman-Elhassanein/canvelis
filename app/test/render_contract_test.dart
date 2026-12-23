@@ -464,7 +464,11 @@ FrameOut infinite(
   Mesh? live,
   PaperSpecOut? paper = white,
   InfinitePatternFrame? pattern,
+  int? view,
+  RestedInk? rested,
 }) => FrameOut(
+  viewRevision: view,
+  rested: rested,
   floatingEmbeds: const [],
   pinnedEmbeds: images,
   tiles: tiles,

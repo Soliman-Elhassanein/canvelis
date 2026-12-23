@@ -174,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
+
+  @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
 
   @protected
@@ -196,6 +199,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster dco_decode_box_autoadd_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint dco_decode_box_autoadd_vello_tint(dynamic raw);
 
   @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw);
@@ -508,6 +514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
+
+  @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
 
   @protected
@@ -530,6 +539,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster? dco_decode_opt_box_autoadd_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint? dco_decode_opt_box_autoadd_vello_tint(dynamic raw);
 
   @protected
   Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw);
@@ -596,6 +608,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  RestedInk dco_decode_rested_ink(dynamic raw);
 
   @protected
   RetainedTileAck dco_decode_retained_tile_ack(dynamic raw);
@@ -668,6 +683,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster dco_decode_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint dco_decode_vello_tint(dynamic raw);
 
   @protected
   VisibleTile dco_decode_visible_tile(dynamic raw);
@@ -830,6 +848,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RestedInk sse_decode_box_autoadd_rested_ink(SseDeserializer deserializer);
+
+  @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
 
   @protected
@@ -854,6 +875,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_box_autoadd_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_box_autoadd_vello_tint(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
@@ -1220,6 +1244,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RestedInk? sse_decode_opt_box_autoadd_rested_ink(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScreenPoint? sse_decode_opt_box_autoadd_screen_point(
     SseDeserializer deserializer,
   );
@@ -1246,6 +1275,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster? sse_decode_opt_box_autoadd_vello_raster(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  VelloTint? sse_decode_opt_box_autoadd_vello_tint(
     SseDeserializer deserializer,
   );
 
@@ -1322,6 +1356,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
 
   @protected
+  RestedInk sse_decode_rested_ink(SseDeserializer deserializer);
+
+  @protected
   RetainedTileAck sse_decode_retained_tile_ack(SseDeserializer deserializer);
 
   @protected
@@ -1396,6 +1433,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_vello_tint(SseDeserializer deserializer);
 
   @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
@@ -1586,6 +1626,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_rested_ink(
+    RestedInk self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_screen_point(
     ScreenPoint self,
     SseSerializer serializer,
@@ -1621,6 +1667,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_vello_raster(
     VelloRaster self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_vello_tint(
+    VelloTint self,
     SseSerializer serializer,
   );
 
@@ -2101,6 +2153,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_rested_ink(
+    RestedInk? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_screen_point(
     ScreenPoint? self,
     SseSerializer serializer,
@@ -2136,6 +2194,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_vello_raster(
     VelloRaster? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_vello_tint(
+    VelloTint? self,
     SseSerializer serializer,
   );
 
@@ -2230,6 +2294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_rested_ink(RestedInk self, SseSerializer serializer);
+
+  @protected
   void sse_encode_retained_tile_ack(
     RetainedTileAck self,
     SseSerializer serializer,
@@ -2315,6 +2382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_vello_raster(VelloRaster self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vello_tint(VelloTint self, SseSerializer serializer);
 
   @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);

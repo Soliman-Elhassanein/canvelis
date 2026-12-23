@@ -296,16 +296,18 @@ void main() {
 
         core.pan(dx: -120, dy: 0);
         await waitExact('settled clipped edge');
-        final rejectsBefore = texture.motionRejectReasons.values.fold<int>(0, (a, b) => a + b);
         core.pan(dx: 120, dy: 0);
         await tester.pump(const Duration(milliseconds: 8));
-        expect(texture.covering && !texture.exactCovering, isFalse,
-            reason: 'clipped edge tile must never reuse transformed texture when panning newly revealed ink back in at $size');
-        expect(texture.motionRejectReasons.values.fold<int>(0, (a, b) => a + b), greaterThan(rejectsBefore),
-            reason: 'clipped edge pan must record a motion reuse rejection at $size');
-        widthReport['clipped_edge_reject_reasons'] = Map<String, int>.of(texture.motionRejectReasons);
-        widthReport['clipped_edge_fallback'] =
-            await _compareToVectors(tester, pictures, painter().frame, size, step: 'clipped_edge_fallback', maxFarFraction: 0.02);
+        expect(texture.kept?.left, closeTo(121, 1), reason: 'the revealed strip is drawn afresh at $size');
+        widthReport['clipped_edge_pan'] =
+            await _compareToVectors(tester, pictures, painter().frame, size, step: 'clipped_edge_pan', maxFarFraction: 0.02);
+        core.pan(dx: -120, dy: 0);
+        await waitExact('settled clipped edge again');
+        core.zoomAt(x: 187, y: 410, factor: 0.8);
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(texture.kept, isNotNull, reason: 'zooming out reveals the cut off ink at $size');
+        widthReport['clipped_edge_zoom'] =
+            await _compareToVectors(tester, pictures, painter().frame, size, step: 'clipped_edge_zoom', maxFarFraction: 0.12);
         await waitExact('settled after clipped edge');
         widthReport['settled_after_clipped_edge'] =
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'settled_after_clipped_edge', maxFarFraction: 0.02);

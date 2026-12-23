@@ -277,9 +277,19 @@ pub struct SelectionOut {
     pub has_ink: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestedInk {
+    pub x: f32,
+    pub y: f32,
+    pub angle: f32,
+    pub scale: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct FrameOut {
     pub presentation_epoch: Option<u64>,
+    pub view_revision: Option<u32>,
+    pub rested: Option<RestedInk>,
     pub pinned_embeds: Vec<EmbedFrame>,
     pub floating_embeds: Vec<FloatingEmbedOut>,
     pub tiles: Vec<VisibleTile>,
@@ -700,7 +710,7 @@ fn session() -> MutexGuard<'static, Session> {
 
 fn frames() -> MutexGuard<'static, Frames> {
     static FRAMES: OnceLock<Mutex<Frames>> = OnceLock::new();
-    FRAMES.get_or_init(|| Mutex::new(Frames::default())).lock().unwrap()
+    FRAMES.get_or_init(|| Mutex::new(Frames::for_painter())).lock().unwrap()
 }
 
 fn on_frame_path<T>(read: impl FnOnce(&mut Session) -> FrameRead, plan: impl FnOnce(&mut Frames, FrameRead) -> T) -> T {
@@ -986,7 +996,12 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
-    on_frame_path(|session| FrameRead::for_frame(session, width, height), |frames, read| frames.frame(read, frame_interval_us))
+    let mut frame = on_frame_path(
+        |session| FrameRead::for_frame(session, width, height),
+        |frames, read| frames.frame(read, frame_interval_us),
+    );
+    frame.keep_outlines_only();
+    frame
 }
 
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -2511,6 +2526,98 @@ mod selection_tests {
 
     fn near(a: [f64; 4], b: [f64; 4]) {
         assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn a_frame_says_where_dragged_ink_came_to_rest_until_the_ink_changes() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let rested = |core: &mut Canvas| core.frame(W, H, 0).rested.map(|r| (r.x, r.y, r.angle, r.scale));
+        let grab = |core: &mut Canvas, id: u64, at: [f64; 2], to: [f64; 2]| {
+            core.pointer_down(id, at[0], at[1], None, 0);
+            core.pointer_move(id, to[0], to[1], None, 0);
+        };
+        assert_eq!(rested(&mut core), None);
+        let [left, top, right, bottom] = bounds(&core);
+        let home = (((left + right) / 2.0) as f32, ((top + bottom) / 2.0) as f32, 0.0, 1.0);
+
+        grab(&mut core, 50, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "nothing rests while it moves");
+        core.cancel_stroke();
+        assert_eq!(rested(&mut core), Some(home), "a cancelled drag rests where it began");
+
+        grab(&mut core, 51, [500.0, 400.0], [530.0, 440.0]);
+        let carried = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), carried, "the same ink grabbed again carries its old image along");
+        core.pointer_up(51, 0);
+        let dropped = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), dropped);
+        assert_eq!(rested(&mut core), dropped, "it holds for every frame until the ink changes");
+        core.undo();
+        assert_eq!(rested(&mut core), None, "undo puts the ink elsewhere");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        assert_eq!(rested(&mut core), Some(home), "a click on the selection moves nothing");
+        core.nudge_selection(5.0, 0.0);
+        assert_eq!(rested(&mut core), None, "a later edit ends it");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        assert!(rested(&mut core).is_some(), "picking ink moves nothing");
+        grab(&mut core, 52, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "a new selection has no image yet");
+    }
+
+    #[test]
+    fn a_frame_sent_to_the_painter_has_outlines_and_only_the_triangles_it_needs() {
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        core.pointer_down(60, 500.0, 400.0, None, 0);
+        let mut frame = core.frame(W, H, 0);
+        let outlines = |frame: &FrameOut| {
+            let floating = frame.selection.as_ref().unwrap().mesh.as_ref().unwrap();
+            let tile = frame.tiles[0].changed_mesh.as_ref().unwrap();
+            [floating, tile].map(|mesh| (mesh.outline_points.clone(), mesh.outline_counts.clone()))
+        };
+        let before = outlines(&frame);
+        assert!(before.iter().all(|(points, counts)| !points.is_empty() && !counts.is_empty()));
+
+        let mut painted = three_lines();
+        painted.frames = Frames::for_painter();
+        lasso(&mut painted, 380.0, 380.0, 620.0, 420.0);
+        painted.pointer_down(60, 500.0, 400.0, None, 0);
+        let painted = painted.frame(W, H, 0);
+        assert_eq!(outlines(&painted), before);
+        assert!(painted.tiles[0].changed_mesh.as_ref().unwrap().vertices.is_empty(), "no triangles are built for the painter");
+        assert!(painted.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
+        frame.keep_outlines_only();
+        assert_eq!(outlines(&frame), before);
+        assert!(frame.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty());
+        assert!(frame.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        let mut bare = core.frame(W, H, 0);
+        bare.tiles[0].changed_styles.as_mut().unwrap()[0].outline_count = 0;
+        bare.keep_outlines_only();
+        assert!(!bare.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty(), "ink without outlines keeps its triangles");
+    }
+
+    #[test]
+    fn the_view_revision_changes_only_with_the_camera_or_the_viewport() {
+        let mut core = three_lines();
+        let first = core.frame(W, H, 0).view_revision;
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 500.0]]);
+        assert_eq!(core.frame(W, H, 0).view_revision, first);
+        core.pan(10.0, 0.0);
+        let panned = core.frame(W, H, 0).view_revision;
+        assert_ne!(panned, first);
+        assert_ne!(core.frame(W + 1.0, H, 0).view_revision, panned);
     }
 
     #[test]
@@ -5426,8 +5533,15 @@ pub struct VelloDirectTarget {
     pub budget_bytes: u64,
 }
 
+pub enum VelloTint {
+    Normal,
+    Darken,
+    Multiply,
+}
+
 pub struct VelloInkRun {
     pub color: u32,
+    pub tint: Option<VelloTint>,
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,

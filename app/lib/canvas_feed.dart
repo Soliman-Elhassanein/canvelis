@@ -49,6 +49,8 @@ class CanvasFeed {
 
   ui.Picture? recording;
 
+  ui.Picture? recordingBetween;
+
   ui.Picture? recordingAbove;
   FrameOut? lastFrame;
   FrameOut? visibleFrame;
@@ -236,12 +238,19 @@ class CanvasFeed {
       visibleFrame = frame;
     }
     recording = recorder.endRecording();
+    recordingBetween?.dispose();
+    recordingBetween = null;
     recordingAbove?.dispose();
     recordingAbove = null;
-    if (presenter case final LayeredPresenter layered when layered.leftAbove) {
-      final above = ui.PictureRecorder();
-      layered.paintAbove(ui.Canvas(above));
-      recordingAbove = above.endRecording();
+    if (presenter case final LayeredPresenter layered) {
+      ui.Picture layer(void Function(ui.Canvas) paint) {
+        final recorder = ui.PictureRecorder();
+        paint(ui.Canvas(recorder));
+        return recorder.endRecording();
+      }
+
+      if (layered.leftBetween) recordingBetween = layer(layered.paintBetween);
+      if (layered.leftAbove) recordingAbove = layer(layered.paintAbove);
     }
     lastFrame = frame;
     _drawWatch.stop();
@@ -280,6 +289,7 @@ class CanvasFeed {
     _quietTimer?.cancel();
     quiet.dispose();
     recording?.dispose();
+    recordingBetween?.dispose();
     recordingAbove?.dispose();
   }
 }
