@@ -105,18 +105,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    for (var i = 0; i < 20; i++) {
+  Future<void> finish(WidgetTester tester, {bool Function()? until}) async {
+    for (var i = 0; i < 20 || i < 1000 && !(until?.call() ?? true); i++) {
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     }
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Future<void> pressExport(WidgetTester tester) async {
+  Future<void> pressExport(WidgetTester tester, {bool Function()? until}) async {
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
+    await finish(tester, until: until);
   }
+
+  bool Function() says(String text) => () => find.text(text).evaluate().isNotEmpty;
 
   FilledButton exportButton(WidgetTester tester) =>
       tester.widget<FilledButton>(find.byKey(const ValueKey('export-button')));
@@ -382,7 +384,7 @@ void main() {
     testWidgets('a saved export closes the sheet and names the file', (tester) async {
       final host = _Host()..place = (name) => '${root.path}/Picked.png';
       await open(tester, host: host);
-      await pressExport(tester);
+      await pressExport(tester, until: says('Exported Picked.png'));
       expect(find.byType(ExportSheet), findsNothing);
       expect(find.text('Exported Picked.png'), findsOneWidget);
       expect(File('${root.path}/Picked.png').readAsBytesSync(), [1, 2, 3]);
@@ -400,13 +402,13 @@ void main() {
           return Uint8List.fromList([7]);
         };
       await open(tester, host: host);
-      await pressExport(tester);
+      await pressExport(tester, until: says('Diagram.png was not saved. You do not have permission to save there.'));
       expect(find.text('Diagram.png was not saved. You do not have permission to save there.'), findsOneWidget);
       expect(locked.listSync(), isEmpty, reason: 'no partial or temporary file');
 
       host.place = (name) => '${root.path}/$name';
       await tester.tap(find.text('Try again'));
-      await finish(tester);
+      await finish(tester, until: says('Exported Diagram.png'));
       expect(find.text('Exported Diagram.png'), findsOneWidget);
       expect(File('${root.path}/Diagram.png').readAsBytesSync(), [7]);
       expect(made, 1, reason: 'Try again reuses the content taken when Export was pressed');
@@ -419,7 +421,7 @@ void main() {
         ..openCanvasPath = canvas.path;
       await open(tester, host: host);
       await chooseFormat(tester, 'Canvelis file');
-      await pressExport(tester);
+      await pressExport(tester, until: says('Diagram.cnvl was not saved. Choose a different file name.'));
       expect(find.text('Diagram.cnvl was not saved. Choose a different file name.'), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
       expect(canvas.readAsBytesSync(), [9, 9, 9]);
@@ -429,14 +431,14 @@ void main() {
     testWidgets('a failed picker call leaves the sheet and Try again can reopen the picker', (tester) async {
       final host = _Host()..place = (_) => throw PlatformException(code: 'picker-unavailable');
       await open(tester, host: host);
-      await pressExport(tester);
+      await pressExport(tester, until: says('Diagram.png was not saved.'));
       expect(find.byType(ExportSheet), findsNothing);
       expect(find.text('Diagram.png was not saved.'), findsOneWidget);
       expect(root.listSync(), isEmpty);
 
       host.place = (name) => '${root.path}/$name';
       await tester.tap(find.text('Try again'));
-      await finish(tester);
+      await finish(tester, until: says('Exported Diagram.png'));
       expect(find.text('Exported Diagram.png'), findsOneWidget);
       expect(host.starts, hasLength(1));
     });
@@ -446,7 +448,7 @@ void main() {
         ..place = ((name) => '${root.path}/$name')
         ..bytes = () => Future.error(StateError('no image'));
       await open(tester, host: host);
-      await pressExport(tester);
+      await pressExport(tester, until: says('Diagram.png was not saved.'));
       expect(find.text('Diagram.png was not saved.'), findsOneWidget);
       expect(root.listSync(), isEmpty);
     });
@@ -507,7 +509,7 @@ void main() {
           return true;
         },
       );
-      await pressExport(tester);
+      await pressExport(tester, until: () => host.toasts.isNotEmpty);
       expect(find.byType(SnackBar), findsNothing);
       expect(host.initialDirs, [root.path]);
       expect(host.savedDirs, [sub.path]);
@@ -529,7 +531,7 @@ void main() {
         onSavedDirectory: failHost.savedDirs.add,
       );
       await chooseFormat(tester, 'Canvelis file');
-      await pressExport(tester);
+      await pressExport(tester, until: () => failHost.toasts.isNotEmpty);
       expect(find.byType(SnackBar), findsNothing);
       expect(failHost.savedDirs, isEmpty);
       expect(failHost.toasts.single.$1, 'Diagram.cnvl was not saved. Choose a different file name.');
@@ -537,7 +539,7 @@ void main() {
 
       failHost.place = (name) => '${root.path}/$name';
       failHost.toasts.single.$3!();
-      await finish(tester);
+      await finish(tester, until: () => failHost.toasts.length > 1);
       expect(failHost.initialDirs, [sub.path, sub.path]);
       expect(failHost.savedDirs, [root.path]);
       expect(failHost.toasts.last.$1, 'Exported Diagram.cnvl');
