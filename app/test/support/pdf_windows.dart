@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
@@ -75,14 +76,22 @@ Future<void> wheel(WidgetTester tester, Offset at, double by) async {
 
 File file([String name = 'reading']) => File('${folder.path}/PDFs/$name.pdf');
 
-Future<List<PdfMark>> marksIn(WidgetTester tester, int page) async =>
-    (await tester.runAsync(() async {
-      final copy = file().copySync('${folder.path}/copy.pdf').path;
-      await openPdf(copy);
-      final marks = await readPdfMarks(copy, [page]);
-      await closePdf(copy);
-      return marks.single;
-    }))!;
+Future<List<PdfMark>> marksIn(WidgetTester tester, int page) async {
+  final copy = file().copySync('${folder.path}/copy.pdf').path;
+  Future<List<PdfMark>> read() async {
+    await openPdf(copy);
+    final marks = await readPdfMarks(copy, [page]);
+    await closePdf(copy);
+    return marks.single;
+  }
+
+  List<PdfMark>? marks;
+  unawaited(read().then((found) => marks = found));
+  for (var i = 0; i < 500 && marks == null; i++) {
+    await wait(tester, 1);
+  }
+  return marks!;
+}
 
 Future<void> selectSome(WidgetTester tester, Rect page) async {
   await tester.dragFrom(page.topLeft + const Offset(60, 40), const Offset(300, 60), kind: PointerDeviceKind.mouse);
