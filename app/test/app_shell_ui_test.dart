@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/local_store.dart';
+import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
@@ -12,10 +13,12 @@ import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/storage_access.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
@@ -181,6 +184,81 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
     expect((await tester.runAsync(store.load))!.canvasFolder, backupFolder.path);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  void mockStorageAccess(WidgetTester tester, Future<Object?> Function(MethodCall call) handler) {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(storageAccessChannel, handler);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(storageAccessChannel, null));
+  }
+
+  testWidgets('choosing a folder that cannot be saved in is refused with the reason', (tester) => _onLinux(() async {
+    final store = SettingsStore(directory: settingsDir.path);
+    await tester.runAsync(() => _chmod(folder.path, '500'));
+    await tester.pumpWidget(buildApp(const DeviceSettings(), store, pickDirectory: () async => folder.path));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Choose canvas folder'));
+    await _pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
+
+    expect(find.byType(FirstRunScreen), findsOneWidget);
+    expect((await tester.runAsync(store.load))!.canvasFolder, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('choosing a folder asks for file access first, and Not now still opens the picker', (tester) => _onLinux(() async {
+    final store = SettingsStore(directory: settingsDir.path);
+    final calls = <String>[];
+    mockStorageAccess(tester, (call) async {
+      calls.add(call.method);
+      return false;
+    });
+    await tester.pumpWidget(buildApp(const DeviceSettings(), store, pickDirectory: () async {
+      calls.add('pick');
+      return null;
+    }));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Choose canvas folder'));
+    await _pumpUntilFound(tester, find.text('Continue'));
+    expect(calls, ['hasAccess']);
+    await tester.tap(find.text('Continue'));
+    await _pumpRealIo(tester);
+    expect(calls, ['hasAccess', 'requestAccess', 'pick']);
+
+    calls.clear();
+    await _pumpUntilGone(tester, find.text('Not now'));
+    await tester.tap(find.byTooltip('Choose canvas folder'));
+    await _pumpUntilFound(tester, find.text('Not now'));
+    await tester.tap(find.text('Not now'));
+    await _pumpRealIo(tester);
+    expect(calls, ['hasAccess', 'pick']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+
+  testWidgets('New canvas in a folder chosen before access was allowed asks for it, then creates the canvas', (tester) => _onLinux(() async {
+    final store = SettingsStore(directory: settingsDir.path);
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.runAsync(() => _chmod(folder.path, '500'));
+    mockStorageAccess(tester, (call) async {
+      if (call.method == 'requestAccess') Process.runSync('chmod', ['700', folder.path]);
+      return false;
+    });
+    await tester.pumpWidget(buildApp(settings, store));
+    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+
+    await tester.tap(find.text('New canvas'));
+    await _pumpUntilFound(tester, find.text('Not now'));
+    await tester.tap(find.text('Not now'));
+    await _pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
+    expect(folder.listSync(), isEmpty);
+
+    await _pumpUntilGone(tester, find.byKey(const ValueKey('storage-access-dialog')));
+    await tester.tap(find.text('New canvas'));
+    await _pumpUntilFound(tester, find.text('Continue'));
+    await tester.tap(find.text('Continue'));
+    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    expect(folder.listSync().map((file) => file.path), ['${folder.path}/Untitled canvas.cnvl']);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 

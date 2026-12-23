@@ -126,6 +126,19 @@ class CanvasFolder {
     }
   }
 
+  static const cannotSaveMessage = "Canvelis isn't allowed to save in that folder. Choose another folder.";
+
+  static bool canSaveIn(String path) {
+    final probe = File('${normalizeDir(path)}/.canvelis-${randomToken()}.tmp');
+    try {
+      probe.createSync(exclusive: true);
+      probe.deleteSync();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   static bool isInsideOrSameDir(String root, String candidate) => _isInsideOrSame(root, candidate);
 
   static bool _isInsideOrSame(String root, String candidate) {

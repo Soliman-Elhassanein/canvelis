@@ -1,9 +1,13 @@
 package com.canvelis.canvelis
 
+import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.system.ErrnoException
@@ -36,6 +40,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     companion object {
         private const val REQUEST_CREATE_EXPORT = 4501
+        private const val REQUEST_STORAGE_ACCESS = 4502
     }
 
     private data class Point(val x: Float, val y: Float, val pressure: Float)
@@ -50,6 +55,7 @@ class MainActivity : FlutterActivity() {
     private var exportChannel: MethodChannel? = null
     private var velloTextureChannel: VelloTextureChannel? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
+    private var pendingStorageAccess: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
@@ -120,6 +126,18 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (error: Exception) {
                     result.error("update_platform", error.message, null)
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/storage")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasAccess" -> result.success(hasStorageAccess())
+                    "requestAccess" -> {
+                        finishStorageAccess()
+                        pendingStorageAccess = result
+                        requestStorageAccess()
+                    }
+                    else -> result.notImplemented()
                 }
             }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ink_layer")
@@ -216,6 +234,45 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun hasStorageAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            requestPermissions(
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE_ACCESS)
+            return
+        }
+        try {
+            startActivityForResult(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.fromParts("package", packageName, null)),
+                REQUEST_STORAGE_ACCESS)
+        } catch (_: ActivityNotFoundException) {
+            finishStorageAccess()
+        }
+    }
+
+    private fun finishStorageAccess() {
+        pendingStorageAccess?.success(hasStorageAccess())
+        pendingStorageAccess = null
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+    ) {
+        if (requestCode == REQUEST_STORAGE_ACCESS) {
+            finishStorageAccess()
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     private fun writeContentDocument(uri: Uri, bytes: ByteArray): String? {
         return try {
             val stream = contentResolver.openOutputStream(uri, "wt") ?: return "placeGone"
@@ -258,6 +315,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_STORAGE_ACCESS) {
+            finishStorageAccess()
+            return
+        }
         if (requestCode == REQUEST_CREATE_EXPORT) {
             val pending = pendingCreateDocument
             pendingCreateDocument = null
@@ -514,6 +575,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingStorageAccess = null
         pendingCreateDocument?.success(null)
         pendingCreateDocument = null
         exportChannel?.setMethodCallHandler(null)
