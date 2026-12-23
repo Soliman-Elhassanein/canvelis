@@ -133,6 +133,19 @@ class CanvasPointerInput {
     _hold.start(at);
   }
 
+  void zoomFromMinimap(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final arrival = _host.records.nowUs();
+    final wheel = PointerScrollEvent(
+      timeStamp: event.timeStamp,
+      kind: event.kind,
+      position: _host.feed.viewport!.center(Offset.zero),
+      scrollDelta: event.scrollDelta,
+    );
+    GestureBinding.instance.pointerSignalResolver.register(
+      event, (_) => _enqueue(wheel, InputKind.wheel, arrival));
+  }
+
   void restoreQuickSelectTool() {
     bool waiting(Tool tool) => _pointers.quickSelectTool == tool && _pointers.quickSelect == null &&
         _host.controller.selectionCount == 0;
