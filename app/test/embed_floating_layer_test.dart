@@ -164,7 +164,7 @@ void main() {
     });
   });
 
-  testWidgets('a pinned picture hides the outline of the picture under it', (tester) => onLinux(() async {
+  testWidgets('a pinned picture hides the shadow of the picture under it', (tester) => onLinux(() async {
     await openCanvas(tester);
     await addImage(tester, zoom: 1, at: const Offset(600, 400));
     await addImage(tester, at: const Offset(610, 410));

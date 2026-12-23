@@ -310,15 +310,15 @@ class FloatingLayerState extends State<FloatingLayer> {
     key: ValueKey('floating-picture-${embed.id}'),
     position: DecorationPosition.foreground,
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(6),
-      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.graphite, width: 1.5),
+      borderRadius: BorderRadius.circular(embedRadius),
+      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: embedEdgeColor),
     ),
     child: DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: Offset(0, 8))],
+        borderRadius: BorderRadius.circular(embedRadius),
+        boxShadow: embedShadows,
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: child),
+      child: ClipRRect(borderRadius: BorderRadius.circular(embedRadius), child: child),
     ),
   );
 

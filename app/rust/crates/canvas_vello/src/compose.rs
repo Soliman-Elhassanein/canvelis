@@ -27,7 +27,7 @@ pub enum Op {
     Stroke { argb: u32, paths: u32, width: f64 },
     Fill { argb: u32, contours: u32, transform: [f64; 6] },
     Image { image: u64, source: [f64; 4], transform: [f64; 6] },
-    Clip { rect: [f64; 4] },
+    Clip { rect: [f64; 4], radius: f64 },
     Opacity { alpha: f32 },
     Blend { mode: Blend },
     Pop,
@@ -224,9 +224,12 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                 });
                 Step::Image(slot, source, affine(transform)?)
             }
-            Op::Clip { rect: r } => {
+            Op::Clip { rect: r, radius } => {
                 depth += 1;
-                Step::Clip(rect(r)?.to_path(0.1))
+                if !(0. ..MAX_COORD).contains(radius) {
+                    return None;
+                }
+                Step::Clip(if *radius == 0. { rect(r)?.to_path(0.1) } else { rect(r)?.to_rounded_rect(*radius).to_path(0.1) })
             }
             Op::Opacity { alpha } => {
                 depth += 1;
@@ -377,7 +380,7 @@ mod tests {
         let points = [rect_points(0., 0., 16., 16.), rect_points(2., 2., 14., 14.), rect_points(4., 4., 12., 12.)].concat();
         let ops = [
             Op::Fill { argb: 0xffeef0f3, contours: 1, transform: ID },
-            Op::Clip { rect: [0., 0., 8., 16.] },
+            Op::Clip { rect: [0., 0., 8., 16.], radius: 0. },
             Op::Opacity { alpha: 0.5 },
             Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
             Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
@@ -392,6 +395,27 @@ mod tests {
             assert_eq!(at(r, 3, 3), at(r, 6, 8), "the group is one layer, so overlaps do not darken");
             assert_eq!(at(r, 10, 8), [0xee, 0xf0, 0xf3, 255], "the clip cuts the group");
         });
+    }
+
+    #[test]
+    fn a_rounded_clip_cuts_only_the_corners() {
+        let points = rect_points(0., 0., 16., 16.);
+        let ops = [
+            Op::Clip { rect: [0., 0., 16., 16.], radius: 6. },
+            Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
+            Op::Pop,
+        ];
+        let c = Composition { width: 16, height: 16, ops: &ops, points: &points, counts: &[4] };
+        both(&c, |r| {
+            for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+                assert_eq!(at(r, x, y), [0; 4]);
+            }
+            for (x, y) in [(8, 0), (0, 8), (15, 8), (8, 15), (8, 8)] {
+                assert_eq!(at(r, x, y), [0, 0, 0, 255]);
+            }
+        });
+        let bad = [Op::Clip { rect: [0., 0., 16., 16.], radius: f64::NAN }, Op::Pop];
+        assert!(compose(&Composition { width: 16, height: 16, ops: &bad, points: &[], counts: &[] }, false).is_none());
     }
 
     #[test]

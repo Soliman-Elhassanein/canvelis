@@ -9,6 +9,7 @@ const DARKEN: u32 = 4;
 const MULTIPLY: u32 = 5;
 const POP: u32 = 6;
 const STROKE: u32 = 7;
+const ROUND_CLIP: u32 = 8;
 
 fn decode(words: &[u32], values: &[f64]) -> Option<Vec<Op>> {
     let mut ops = Vec::new();
@@ -29,7 +30,8 @@ fn decode(words: &[u32], values: &[f64]) -> Option<Vec<Op>> {
                 let source = take(4)?.try_into().ok()?;
                 Op::Image { image, source, transform: take(6)?.try_into().ok()? }
             }
-            CLIP => Op::Clip { rect: take(4)?.try_into().ok()? },
+            CLIP => Op::Clip { rect: take(4)?.try_into().ok()?, radius: 0. },
+            ROUND_CLIP => Op::Clip { rect: take(4)?.try_into().ok()?, radius: take(1)?[0] },
             OPACITY => Op::Opacity { alpha: take(1)?[0] as f32 },
             DARKEN => Op::Blend { mode: Blend::Darken },
             MULTIPLY => Op::Blend { mode: Blend::Multiply },
@@ -127,13 +129,14 @@ mod tests {
     #[test]
     fn every_op_decodes_and_leftovers_refuse() {
         let id = [1., 0., 0., 1., 0., 0.];
-        let words = [FILL, 0xff00_0000, 1, IMAGE, 7, 1, CLIP, OPACITY, DARKEN, MULTIPLY, POP];
-        let values = [&id[..], &[0., 0., 2., 2.], &id, &[1., 2., 3., 4.], &[0.5]].concat();
+        let words = [FILL, 0xff00_0000, 1, IMAGE, 7, 1, CLIP, ROUND_CLIP, OPACITY, DARKEN, MULTIPLY, POP];
+        let values = [&id[..], &[0., 0., 2., 2.], &id, &[1., 2., 3., 4.], &[1., 2., 3., 4., 5.], &[0.5]].concat();
         let ops = decode(&words, &values).unwrap();
         assert_eq!(ops, [
             Op::Fill { argb: 0xff00_0000, contours: 1, transform: id },
             Op::Image { image: 7 | 1 << 32, source: [0., 0., 2., 2.], transform: id },
-            Op::Clip { rect: [1., 2., 3., 4.] },
+            Op::Clip { rect: [1., 2., 3., 4.], radius: 0. },
+            Op::Clip { rect: [1., 2., 3., 4.], radius: 5. },
             Op::Opacity { alpha: 0.5 },
             Op::Blend { mode: Blend::Darken },
             Op::Blend { mode: Blend::Multiply },

@@ -93,7 +93,7 @@ void main() {
 
     for (var i = 0; i < 2; i++) {
       final presenter = TilePictures(embeds: images);
-      expect((await paintImage(presenter))[3], 255, reason: 'presenter $i draws the shared image');
+      expect((await paintImage(presenter))[(4 * 8 + 4) * 4 + 3], 255, reason: 'presenter $i draws the shared image');
       presenter.dispose();
       expect(images.lookup(1, 12, 1), same(kept), reason: 'disposing presenter $i keeps the shared image');
       expect(disposals[kept], isNull);

@@ -255,6 +255,21 @@ void main() {
       expect(scene.images.keys, [7]);
     });
 
+    test('a rounded clip keeps its corners past the edge of the screen', () {
+      final scene = _record(ratio: 2, (c) {
+        c.save();
+        c.clipRRect(ui.RRect.fromLTRBR(1, 1, 3, 3, const ui.Radius.circular(0.5)));
+        c.restore();
+      });
+      expect(scene.words, [8, 6]);
+      expect(scene.values, [2, 2, 6, 6, 1]);
+      final canvas = VelloCanvas(const ui.Size(4, 4), 1, (_) => 1, completeFrame: true)
+        ..save()
+        ..clipRRect(ui.RRect.fromLTRBR(2, 2, 900, 900, const ui.Radius.circular(1)))
+        ..restore();
+      expect(canvas.finish()!.values, [2, 2, 5, 5, 1]);
+    });
+
     test('refuses what Vello cannot match', () async {
       final image = await _image(2, 2, (_) {});
       final paragraph = (ui.ParagraphBuilder(ui.ParagraphStyle())..addText('x')).build()
@@ -264,6 +279,7 @@ void main() {
         ('text', (c) => c.drawParagraph(paragraph, ui.Offset.zero)),
         ('rounded rectangle', (c) => c.drawRRect(ui.RRect.fromLTRBR(0, 0, 4, 4, const ui.Radius.circular(1)), ui.Paint())),
         ('translucent image', (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()..color = const ui.Color(0x80000000))),
+        ('uneven rounded clip', (c) => c.clipRRect(ui.RRect.fromLTRBAndCorners(0, 0, 4, 4, topLeft: const ui.Radius.circular(1)))),
         ('turned clip', (c) => c..rotate(0.3)..clipRect(const ui.Rect.fromLTWH(0, 0, 4, 4))),
         ('blend', (c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 4, 4), ui.Paint()..blendMode = ui.BlendMode.screen)),
         ('hairline', (c) => c.drawLine(ui.Offset.zero, const ui.Offset(4, 4), ui.Paint())),

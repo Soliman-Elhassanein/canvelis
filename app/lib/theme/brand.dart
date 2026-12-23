@@ -3,7 +3,12 @@ import 'package:flutter/material.dart';
 const _instrumentSans = 'InstrumentSans';
 
 const selectionColor = Color(0xFF3F51B5);
-const embedLineColor = Color(0xFF5B6072);
+const embedRadius = 10.0;
+const embedEdgeColor = Color(0x1FFFFFFF);
+const embedShadows = [
+  BoxShadow(color: Color(0x33000000), blurRadius: 2, offset: Offset(0, 1)),
+  BoxShadow(color: Color(0x2E000000), blurRadius: 22, offset: Offset(0, 8)),
+];
 const pdfHitColor = Color(0xFFFFD0A6);
 const pdfCurrentHitColor = Color(0xFFFF9F4A);
 const pdfLineColor = Color(0xFFC0392B);

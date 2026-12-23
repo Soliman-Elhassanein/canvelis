@@ -116,6 +116,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   List<core.VisibleTile>? _pieces;
 
+  bool roundEmbeds = true;
+
   TilePictures createExportPresenter({EmbedImages? decoded}) {
     final copy = TilePictures(embeds: decoded)
       ..viewport = viewport
@@ -1417,13 +1419,16 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames) {
     for (final frame in frames) {
-      final r = frame.rect;
-      final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
+      final card = _card(frame);
+      final rect = card.outerRect;
+      canvas.save();
+      if (roundEmbeds) canvas.clipRRect(card);
       if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
         _paintSceneDamaged(canvas, rect, frame.picture);
       } else {
         embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
       }
+      canvas.restore();
     }
   }
 
@@ -1555,6 +1560,13 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 }
 
 const selectionRotateHandle = 40.0;
+const _shadowReach = 32.0;
+
+ui.RRect _card(EmbedFrame embed) {
+  final r = embed.rect;
+  final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
+  return ui.RRect.fromRectAndRadius(rect, ui.Radius.circular(math.min(embedRadius, rect.shortestSide / 8)));
+}
 
 void paintHighlighter(
   ui.Canvas canvas,
@@ -1661,17 +1673,24 @@ class CanvasPainter extends CustomPainter {
       presenter.viewport = size;
       presenter.paint(canvas, frame);
     }
-    final outline = ui.Paint()
+    final cards = [for (final embed in _pinned) _card(embed)];
+    final edge = ui.Paint()
       ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..color = embedLineColor;
-    final rects = [for (final EmbedFrame(rect: r) in _pinned) ui.Rect.fromLTWH(r[0], r[1], r[2], r[3])];
-    for (final (index, rect) in rects.indexed) {
+      ..strokeWidth = 2
+      ..color = embedEdgeColor;
+    for (final (index, card) in cards.indexed) {
+      if (!card.outerRect.inflate(_shadowReach).overlaps(Offset.zero & size)) continue;
       canvas.save();
-      for (final above in rects.skip(index + 1)) {
-        if (above.overlaps(rect)) canvas.clipRect(above, clipOp: ui.ClipOp.difference);
+      for (final covering in cards.skip(index)) {
+        canvas.clipPath(ui.Path()
+          ..fillType = ui.PathFillType.evenOdd
+          ..addRect((Offset.zero & size).expandToInclude(covering.outerRect))
+          ..addRRect(covering));
       }
-      canvas.drawRect(rect, outline);
+      for (final shadow in embedShadows) {
+        canvas.drawRRect(card.shift(shadow.offset), shadow.toPaint());
+      }
+      canvas.drawRRect(card, edge);
       canvas.restore();
     }
   }

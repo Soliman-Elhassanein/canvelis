@@ -36,7 +36,7 @@ class VelloScene {
   }
 }
 
-const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6;
+const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6, _roundClip = 8;
 
 class VelloCanvas implements ui.Canvas {
   VelloCanvas(ui.Size size, double pixelRatio, this._idOf, {this.completeFrame = false})
@@ -316,7 +316,21 @@ class VelloCanvas implements ui.Canvas {
       paint);
 
   @override
-  void clipRRect(ui.RRect rrect, {bool doAntiAlias = true}) => _refuse('clipRRect');
+  void clipRRect(ui.RRect rrect, {bool doAntiAlias = true}) {
+    final corners = {rrect.tlRadius, rrect.trRadius, rrect.brRadius, rrect.blRadius};
+    if (corners.length != 1 || rrect.tlRadiusX != rrect.tlRadiusY || !_axisAligned || !doAntiAlias) {
+      return _refuse('clipRRect');
+    }
+    final radius = rrect.tlRadiusX * _unit;
+    var device = ui.Rect.fromPoints(_map(rrect.outerRect.topLeft), _map(rrect.outerRect.bottomRight));
+    if (completeFrame) {
+      device = device.intersect(ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()).inflate(radius));
+      if (device.isEmpty) device = ui.Rect.zero;
+    }
+    _words.add(_roundClip);
+    _values.addAll([device.left, device.top, device.right, device.bottom, radius]);
+    _pushed++;
+  }
 
   @override
   void clipRSuperellipse(ui.RSuperellipse rsuperellipse, {bool doAntiAlias = true}) => _refuse('clipRSuperellipse');
