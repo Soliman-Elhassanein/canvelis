@@ -406,6 +406,68 @@ class VelloInk {
   static const _maxFloats = 400000;
   static const _maxContours = 1024;
 
+  static List<(Mesh, List<StyleRun>?)> split(Mesh mesh, List<StyleRun>? styles) {
+    final points = mesh.outlinePoints, counts = mesh.outlineCounts;
+    if ((counts.length <= _maxContours && points.length <= _maxFloats) ||
+        styles == null || styles.isEmpty || styles.any((run) => run.outlineCount == 0)) {
+      return [(mesh, styles)];
+    }
+    final pieces = <(Mesh, List<StyleRun>?)>[];
+    var runs = <StyleRun>[];
+    var firstContour = 0, firstPoint = 0, contours = 0, floats = 0;
+
+    void endPiece(int contour, int point) {
+      pieces.add((
+        Mesh(
+          vertices: Float32List(0),
+          indices: Uint32List(0),
+          outlinePoints: Float32List.sublistView(points, firstPoint, point),
+          outlineCounts: Uint32List.sublistView(counts, firstContour, contour),
+        ),
+        runs,
+      ));
+      runs = [];
+      firstContour = contour;
+      firstPoint = point;
+      contours = floats = 0;
+    }
+
+    for (final run in styles) {
+      var start = run.outlineStart, startPoint = run.outlinePointStart, point = startPoint;
+      final end = start + run.outlineCount;
+
+      void endRun(int contour) {
+        if (contour == start) return;
+        runs.add(StyleRun(
+          color: run.color,
+          isHighlighter: run.isHighlighter,
+          indexStart: 0,
+          indexCount: 0,
+          outlineStart: start - firstContour,
+          outlineCount: contour - start,
+          outlinePointStart: startPoint - firstPoint,
+          bounds: run.bounds,
+        ));
+        start = contour;
+        startPoint = point;
+      }
+
+      for (var contour = start; contour < end; contour++) {
+        final size = counts[contour] * 2;
+        if (contours > 0 && (contours == _maxContours || floats + size > _maxFloats)) {
+          endRun(contour);
+          endPiece(contour, point);
+        }
+        contours++;
+        floats += size;
+        point += size;
+      }
+      endRun(end);
+    }
+    endPiece(counts.length, points.length);
+    return pieces;
+  }
+
   bool same(VelloInk other) {
     if (identical(this, other)) return true;
     if (points.length != other.points.length || counts.length != other.counts.length ||

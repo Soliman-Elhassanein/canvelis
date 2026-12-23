@@ -610,7 +610,7 @@ class VelloTexture {
 
   bool hasRetainedInk(BigInt id) => _ink[id]?.tile != null;
 
-  bool get eligible => opened && _main.wanted != null;
+  bool get eligible => opened && (_main.wanted != null || coversFloating);
 
   int get coveredTiles => _main.covering?.key.placed.length ?? 0;
 
@@ -733,7 +733,8 @@ class VelloTexture {
       _mainSettle = null;
       _lastMotionWanted = null;
     }
-    _updateFloating(floating != null && pieces.isNotEmpty && drawable ? floating : null, ratio);
+    _updateFloating(floating != null && pieces.isNotEmpty && drawable ? floating : null, ratio,
+        committedShown: main.covering != null || visible.isEmpty);
   }
 
   (Matrix4?, ui.FilterQuality)? _releaseComposite(_Key wanted, _Shown? mainShown, _Shown? floatShown, double ratio) {
@@ -871,7 +872,7 @@ class VelloTexture {
   Matrix4? _floatTransform;
   ui.FilterQuality _floatFilter = ui.FilterQuality.none;
 
-  void _updateFloating(VelloFloating? floating, double ratio) {
+  void _updateFloating(VelloFloating? floating, double ratio, {required bool committedShown}) {
     final lane = _float..covering = null;
     _floatTransform = null;
     if (floating == null) {
@@ -900,19 +901,22 @@ class VelloTexture {
       return;
     }
     final shown = lane.shown;
-    if (_main.covering != null && shown != null && shown.key.fits && shown.key.sameContent(key)) {
-      final placement = _placement(shown.key.pose!, key.pose!, ratio);
-      if (placement != null) {
-        lane.covering = shown..used = true;
-        _floatTransform = placement.$1;
-        _floatFilter = placement.$2;
-        floatingFrames++;
-        if (_lastFloatingPose != key.pose) floatingPoses++;
-        _lastFloatingPose = key.pose;
-      }
+    final placement = committedShown ? _floatingPlacement(shown, key) : null;
+    if (placement != null) {
+      lane.covering = shown!..used = true;
+      _floatTransform = placement.$1;
+      _floatFilter = placement.$2;
+      floatingFrames++;
+      if (_lastFloatingPose != key.pose) floatingPoses++;
+      _lastFloatingPose = key.pose;
     }
     _pump(lane);
   }
+
+  static (Matrix4?, ui.FilterQuality)? _floatingPlacement(_Shown? shown, _Key wanted) =>
+      shown != null && shown.key.fits && shown.key.sameContent(wanted)
+          ? _placement(shown.key.pose!, wanted.pose!, wanted.ratio)
+          : null;
 
   static (Matrix4?, ui.FilterQuality)? _placement(_Pose from, _Pose to, double ratio) {
     if (from == to) return (null, ui.FilterQuality.none);
@@ -1054,6 +1058,11 @@ class VelloTexture {
     if (!lane.floating && (_mainSettle?.isActive ?? false)) return;
     final key = lane.wanted;
     if (lane.busy || lane.retry != null || !_working(lane) || key == null || key.same(lane.shown?.key)) return;
+    if (lane.floating && _floatingPlacement(lane.shown, key) != null) {
+      final awaitsFrame = !lane.shown!.used;
+      final wouldCutOffInk = !key.fits;
+      if (awaitsFrame || wouldCutOffInk) return;
+    }
     lane.busy = true;
     unawaited(_render(lane, key));
   }
@@ -1103,7 +1112,7 @@ class VelloTexture {
           }
           final retire = [for (final b in lane.bound) if (b.used) (b.slot, b.generation)];
           final drop = [for (final b in lane.bound) if (!b.used) (b.slot, b.generation)];
-          lane.shown = null;
+          if (lane.shown case final last? when !last.used) lane.shown = null;
           lane.bound.clear();
           await transport.present(target, frame.slot, generation,
               retire: retire, drop: drop, width: key.width, height: key.height);

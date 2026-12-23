@@ -25,6 +25,46 @@ Future<ByteData> _screen(WidgetTester tester, Size size) async {
   return bytes;
 }
 
+int _gap(int a, int b) {
+  var most = 0;
+  for (var shift = 8; shift < 32; shift += 8) {
+    most = math.max(most, (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs());
+  }
+  return most;
+}
+
+Future<void> _matchesVectors(
+    WidgetTester tester, TilePictures pictures, core.FrameOut frame, Size size, String step) async {
+  final ratio = tester.view.devicePixelRatio;
+  final shownSize = _boundary.currentContext!.size!;
+  final width = (shownSize.width * ratio).round();
+  final shown = await _screen(tester, size);
+  final recorder = ui.PictureRecorder();
+  pictures.paint(ui.Canvas(recorder)..scale(ratio), frame);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, (shownSize.height * ratio).round());
+  final vector = (await image.toByteData())!;
+  image.dispose();
+  picture.dispose();
+  final paper = vector.getUint32(0);
+  var ink = 0, far = 0, stray = 0;
+  for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
+    for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+      final i = (y * width + x) * 4;
+      final g = _gap(shown.getUint32(i), vector.getUint32(i));
+      if (_gap(vector.getUint32(i), paper) > 64) {
+        ink++;
+        if (g > 64) far++;
+      } else if (g > 64) {
+        stray++;
+      }
+    }
+  }
+  expect(ink, greaterThan(1000), reason: '$step at $size');
+  expect(far / ink, lessThan(0.02), reason: '$step at $size: $far of $ink ink pixels differ from vectors');
+  expect(stray, lessThan(ink ~/ 50), reason: '$step at $size: $stray stray pixels');
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -305,42 +345,8 @@ void main() {
         await covered('committed ink is on the texture', fresh: false);
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        int gap(int a, int b) {
-          var most = 0;
-          for (var shift = 8; shift < 32; shift += 8) {
-            final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-            if (d > most) most = d;
-          }
-          return most;
-        }
-
-        Future<void> matchesVectors(String step) async {
-          final shown = await _screen(tester, size);
-          final recorder = ui.PictureRecorder();
-          pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame);
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(width, (size.height * ratio).round());
-          final vector = (await image.toByteData())!;
-          image.dispose();
-          picture.dispose();
-          final paper = vector.getUint32(0);
-          var ink = 0, far = 0, stray = 0;
-          for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-            for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-              final i = (y * width + x) * 4;
-              final g = gap(shown.getUint32(i), vector.getUint32(i));
-              if (gap(vector.getUint32(i), paper) > 64) {
-                ink++;
-                if (g > 64) far++;
-              } else if (g > 64) {
-                stray++;
-              }
-            }
-          }
-          expect(ink, greaterThan(1000), reason: '$step at $size');
-          expect(far / ink, lessThan(0.02), reason: '$step at $size: $far of $ink ink pixels differ from vectors');
-          expect(stray, lessThan(ink ~/ 50), reason: '$step at $size: $stray stray pixels');
-        }
+        Future<void> matchesVectors(String step) =>
+            _matchesVectors(tester, pictures, painter().frame, size, step);
 
         core.setTool(tool: core.Tool.select);
         final lasso = [(30.0, 350.0), (140.0, 350.0), (140.0, 415.0), (30.0, 415.0), (30.0, 351.0)];
@@ -412,8 +418,8 @@ void main() {
               final p = posed(inkPoint);
               final screen = await _screen(tester, size);
               final own = await painted();
-              expect(gap(at(screen, p), paper), greaterThan(64), reason: '$what step $step shows floating ink at $p');
-              expect(gap(at(own, p), paper), lessThan(64),
+              expect(_gap(at(screen, p), paper), greaterThan(64), reason: '$what step $step shows floating ink at $p');
+              expect(_gap(at(own, p), paper), lessThan(64),
                   reason: '$what step $step: the painter left the moving selection to Vello at $size');
               gpuFloating++;
             }
@@ -696,6 +702,116 @@ void main() {
       debugPrint('vello pressure & cleanup: after pressure $pressureStats, recovered target ${texture.targetId}, '
           'ink $ink (during pressure $inkDuringPressure, diff $far, stray $stray), after final close $finalStats');
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+  );
+
+  testWidgets(
+    'a large selection stays on the texture through moves, turns, resizes, drops and cancels',
+    (tester) async {
+      const columns = 45, rows = 30, resting = 20;
+      var id = 0, t = 0;
+      for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
+        core.loadScene(seed: BigInt.zero, strokes: 0);
+        await tester.pumpWidget(Align(
+          alignment: Alignment.topLeft,
+          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+        ));
+        await tester.pump();
+        core.setTool(tool: core.Tool.draw);
+        void stroke(double x, double y) {
+          final pointer = BigInt.from(++id);
+          core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 10000));
+          core.pointerMove(id: pointer, x: x + 5, y: y + 3, tUs: BigInt.from(t += 4000));
+          core.pointerUp(id: pointer, tUs: BigInt.from(t += 4000));
+        }
+
+        for (var n = 0; n < resting; n++) {
+          stroke(40 + n * 6, 352);
+        }
+        for (var n = 0; n < columns * rows; n++) {
+          if (n % 500 == 0) core.setPenStyle(color: [0xff1565c0, 0xffc62828, 0xff2e7d32][n ~/ 500], widthPx: 3);
+          stroke(40 + n % columns * 3, 375 + n ~/ columns * 3);
+        }
+        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        await tester.pump();
+        CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        final pictures = painter().presenter as TilePictures;
+        final direct = pictures.vello! as DirectVelloTiles;
+        final texture = direct.texture!;
+        t += 1000000;
+        Future<void> until(bool Function() done, String why) async {
+          for (var i = 0; i < 200 && !done(); i++) {
+            await tester.pump(const Duration(milliseconds: 10));
+          }
+          expect(done(), isTrue, reason: '$why at $size');
+        }
+
+        Future<void> matches(String step) => _matchesVectors(tester, pictures, painter().frame, size, step);
+
+        Future<void> drag(String what, (double, double) Function(List<double>) grab, (double, double) by,
+            {bool cancel = false}) async {
+          final pointer = BigInt.from(++id);
+          final (x, y) = grab(painter().frame.selection!.bounds);
+          core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
+          for (var step = 1; step <= 10; step++) {
+            core.pointerMove(id: pointer, x: x + by.$1 * step, y: y + by.$2 * step, tUs: BigInt.from(t += 8333));
+            await tester.pump(const Duration(milliseconds: 8));
+            expect(painter().frame.selection?.pivot, hasLength(2), reason: '$what is a drag at $size');
+            if (step <= 2) await matches('$what, step $step');
+            if (step == 2) await until(() => texture.floatingExact, '$what reaches the texture');
+            if (step > 2) {
+              expect(texture.coversFloating && direct.usedInLastPaint, isTrue,
+                  reason: '$what step $step stays on the texture at $size');
+            }
+          }
+          await until(() => texture.floatingExact, '$what held still');
+          await matches('$what held');
+          if (cancel) {
+            core.cancelStroke();
+          } else {
+            core.pointerUp(id: pointer, tUs: BigInt.from(t += 8333));
+          }
+          for (var frame = 0; frame < 4; frame++) {
+            await tester.pump(const Duration(milliseconds: 8));
+            await matches('$what ended, frame $frame');
+          }
+          await until(() => direct.usedInLastPaint && texture.covering, 'the dropped ink reaches the texture');
+          await matches('$what settled');
+        }
+
+        core.setTool(tool: core.Tool.select);
+        core.setSelectMode(mode: core.SelectMode.rectangle);
+        for (final (what, top, count) in [
+          ('a part', 365.0, columns * rows),
+          ('everything', 340.0, columns * rows + resting),
+        ]) {
+          Future<void> select() async {
+            core.clearSelection();
+            final pointer = BigInt.from(++id);
+            core.pointerDown(id: pointer, x: 20, y: top, tUs: BigInt.from(t += 8333));
+            core.pointerMove(id: pointer, x: 300, y: 600, tUs: BigInt.from(t += 8333));
+            core.pointerUp(id: pointer, tUs: BigInt.from(t += 8333));
+            expect(core.selectionCount(), count, reason: '${core.debugSessionStats().strokeCount} strokes at $size');
+            await tester.pump();
+          }
+
+          (double, double) middle(List<double> b) => ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+          await select();
+          await drag('moving $what', middle, (1, 1));
+          await drag('cancelling $what', middle, (1, 0), cancel: true);
+          await drag('turning $what', (b) => ((b[0] + b[2]) / 2, b[1] - selectionRotateHandle), (2, 0));
+          core.undo();
+          await select();
+          await drag('resizing $what', (b) => (b[2], b[3]), (-1, -1));
+          core.undo();
+          core.undo();
+          await until(() => direct.usedInLastPaint && texture.covering, 'undo reaches the texture');
+        }
+        expect(texture.floatingFailure, isNull);
+        await texture.dispose();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     },
     skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
   );
