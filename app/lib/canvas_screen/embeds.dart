@@ -1,0 +1,249 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../canvas/adapters/rust_engine.dart';
+import '../canvas/app/values.dart';
+import '../canvas_feed.dart' show inputDeviceOf;
+import '../embeds/embed_clipboard.dart';
+import '../embeds/embed_drop.dart';
+import '../embeds/embeds_list.dart';
+import '../embeds/floating_layer.dart';
+import '../embeds/image_actions.dart';
+import '../embeds/image_intake.dart';
+import '../embeds/minimized_button.dart';
+import '../input.dart';
+import '../keyboard_shortcuts.dart';
+import '../screens/canvas_controls.dart' show LayerMenu;
+import '../screens/canvas_layout.dart';
+import '../screens/canvas_overlays.dart';
+import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import 'canvas_host.dart';
+
+class CanvasEmbeds {
+  CanvasEmbeds(
+    this._host, {
+    required this.activateSelect,
+    required this.preparePaste,
+    required this.clearPopovers,
+    required this.openList,
+    required this.closeInspector,
+  });
+
+  final CanvasHost _host;
+  final VoidCallback activateSelect;
+  final VoidCallback preparePaste;
+  final VoidCallback clearPopovers;
+  final VoidCallback openList;
+  final VoidCallback closeInspector;
+
+  late final _intake = ImageIntake(
+    controller: _host.controller,
+    imageCount: () => _host.engine.listEmbeds().length,
+    alive: _host.mounted,
+    announce: _host.announce,
+    toast: _host.toasts.show,
+    hideProgress: _host.toasts.hideProgress,
+    added: (ids) {
+      activateSelect();
+      _host.controller.selectImages(ids);
+      _host.spaceChanged();
+    },
+    pastedHere: (
+      prepare: preparePaste,
+      done: () {
+        actions.clearFocus();
+        _host.focus.requestFocus();
+        _host.closePopovers();
+      },
+    ),
+  );
+
+  late final actions = CanvasImageActions(
+    controller: _host.controller,
+    list: _host.engine.listEmbeds,
+    announce: _host.announce,
+    toast: _host.toasts.show,
+    navigate: _host.navigate,
+    selectTool: activateSelect,
+    focusCanvas: _host.focus.requestFocus,
+    closeInspector: closeInspector,
+    closeStyle: _host.closePopovers,
+    keyText: _host.keyText,
+    viewport: () => _host.feed.viewport,
+  )..addListener(_host.refresh);
+
+  bool get external => _intake.external;
+
+  Future<void> findSystemClipboard() async {
+    final available = await EmbedClipboard.systemAvailable();
+    if (!_host.mounted() || !available) return;
+    _intake.external = true;
+    _host.refresh();
+  }
+
+  bool get mayPaste => external || _host.controller.canPaste;
+
+  Future<bool> canPaste() async {
+    final internal = _host.controller.canPaste;
+    return internal || (external && await EmbedClipboard.system.canPaste(internal: internal));
+  }
+
+  Future<void> paste(Offset? at) =>
+      _intake.paste(at != null && actions.area.contains(at)
+          ? at
+          : (_host.feed.viewport ?? Size.zero).center(Offset.zero));
+
+  Future<void> pasteAt(Offset at) => _intake.paste(at);
+
+  Future<void> add() async {
+    if (_intake.busy) return;
+    clearPopovers();
+    await _intake.pick();
+  }
+
+  String? get selectedName => switch (actions.selected) {
+    final id? => actions.item(id)?.name,
+    null => null,
+  };
+
+  bool delete() => actions.onKeyboardTarget(actions.delete);
+
+  bool clone() => actions.onKeyboardTarget(actions.clone);
+
+  bool copy({required bool cut}) =>
+      actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
+
+  bool step({Offset move = Offset.zero, double resize = 0}) =>
+      actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
+
+  void reorder(ImageLayerStep step) {
+    if ((actions.keyboardTarget ?? actions.selected) case final id?) actions.reorder(id, step);
+  }
+
+  bool dismissMenus() {
+    if (actions.layerMenu != null) {
+      actions.dismissLayerMenu();
+    } else if (actions.actionsFor case final id?) {
+      actions.hideActions(id);
+    } else if (actions.keyboardTarget != null) {
+      actions.focus(null);
+      _host.focus.requestFocus();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  void unfocus() {
+    if (actions.unfocus()) _host.focus.requestFocus();
+  }
+
+  FrameOut fitPhone(FrameOut first, Size viewport) {
+    actions.phone = viewport.width < 600;
+    final open = first.floatingEmbeds.where((embed) => embed.state == FloatingState.open).toList();
+    final keep = actions.keptOnPhone(open);
+    if (keep == null) return first;
+    _host.feed.ingest(first);
+    return _host.feed.core(() {
+      _host.controller.keepOneFloatingOpen(keep, open.map((embed) => embed.id));
+      return _host.engine.frame(viewport.width, viewport.height, 0);
+    });
+  }
+
+  static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
+      frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
+
+  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) =>
+      actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
+          selected: selected?.id, selectedRect: selected?.rect);
+
+  Widget panel() => EmbedsList(
+    items: _host.engine.listEmbeds(),
+    images: _host.images,
+    onGoTo: actions.goTo,
+    onState: (id, state) => actions.setFloating(id, state.app),
+    onSwitch: actions.switchPlace,
+    onLayer: (id, anchor) => actions.toggleLayerMenu(id, _host.rectInStack(anchor)!),
+    onDelete: actions.delete,
+  );
+
+  Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
+    child: CanvasImageDropRegion(
+      area: blocked || _intake.busy ? Rect.zero : actions.area,
+      paletteBounds: paletteBounds,
+      onDrop: _intake.drop,
+    ),
+  );
+
+  Widget floatingLayer({required Rect? Function() paletteBounds}) => Positioned.fill(
+    child: FloatingLayer(
+      key: actions.layerKey,
+      embeds: actions.floating,
+      area: actions.area,
+      phone: actions.phone,
+      images: _host.images,
+      pixelRatio: _host.feed.pixelRatio,
+      actionsFor: actions.actionsFor,
+      focused: actions.focused,
+      accepts: (event) => _host.input.acceptsOffCanvas(InputSample(
+        id: 0,
+        kind: InputKind.down,
+        pointer: event.pointer,
+        device: inputDeviceOf(event.kind),
+        timeUs: event.timeStamp.inMicroseconds,
+      )),
+      onMove: actions.move,
+      onActions: actions.showActions,
+      onFocus: actions.focus,
+      onPin: actions.pin,
+      onClone: actions.clone,
+      onMinimize: (id) => actions.setFloating(id, FloatingImageState.minimized),
+      onClose: (id) => actions.setFloating(id, FloatingImageState.closed),
+      controls: (child, opacity) => _host.quiet(child, opacity: opacity),
+      paletteBounds: actions.actionsFor == null ? null : paletteBounds(),
+      onLayer: actions.toggleLayerMenu,
+      composer: _host.pictures?.composer,
+    ),
+  );
+
+  Widget minimizedButton(CanvasChromeLayout layout, List<FloatingEmbedOut> minimized) => Positioned(
+    right: layout.viewport.width - layout.floatingArea.right,
+    bottom: layout.viewport.height - layout.minimizedBottom,
+    child: _host.quiet(MinimizedButton(
+      items: minimized,
+      images: _host.images,
+      onRestore: (id) => actions.setFloating(id, FloatingImageState.open),
+      onAllEmbeds: openList,
+    )),
+  );
+
+  Widget? layerMenu() {
+    final item = actions.layerMenuItem;
+    final menu = actions.layerMenu;
+    if (menu == null || item == null) return null;
+    return LayerMenuSlot(
+      anchor: menu.anchor,
+      focus: actions.layerMenuFocus,
+      onDismiss: actions.dismissLayerMenu,
+      child: LayerMenu(
+        key: const ValueKey('layer-menu'),
+        name: item.name,
+        index: item.layerIndex,
+        count: item.layerCount,
+        note: actions.layerNote(item, pages: _host.space.pages),
+        keys: {
+          LayerStep.top: _host.keyText(AppShortcuts.layerTop),
+          LayerStep.up: _host.keyText(AppShortcuts.layerUp),
+          LayerStep.down: _host.keyText(AppShortcuts.layerDown),
+          LayerStep.bottom: _host.keyText(AppShortcuts.layerBottom),
+        },
+        onStep: (step) => actions.reorder(item.id, step.app),
+      ),
+    );
+  }
+
+  void cancelIntake() => _intake.cancel();
+
+  void dispose() => actions.dispose();
+}
