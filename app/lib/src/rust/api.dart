@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `presentation_history_epoch`, `rename_out`, `session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -1079,6 +1079,8 @@ enum FloatingState { open, minimized, closed }
 
 class FrameOut {
   final BigInt? presentationEpoch;
+  final int? viewRevision;
+  final RestedInk? rested;
   final List<EmbedFrame> pinnedEmbeds;
   final List<FloatingEmbedOut> floatingEmbeds;
   final List<VisibleTile> tiles;
@@ -1098,6 +1100,8 @@ class FrameOut {
 
   const FrameOut({
     this.presentationEpoch,
+    this.viewRevision,
+    this.rested,
     required this.pinnedEmbeds,
     required this.floatingEmbeds,
     required this.tiles,
@@ -1119,6 +1123,8 @@ class FrameOut {
   @override
   int get hashCode =>
       presentationEpoch.hashCode ^
+      viewRevision.hashCode ^
+      rested.hashCode ^
       pinnedEmbeds.hashCode ^
       floatingEmbeds.hashCode ^
       tiles.hashCode ^
@@ -1142,6 +1148,8 @@ class FrameOut {
       other is FrameOut &&
           runtimeType == other.runtimeType &&
           presentationEpoch == other.presentationEpoch &&
+          viewRevision == other.viewRevision &&
+          rested == other.rested &&
           pinnedEmbeds == other.pinnedEmbeds &&
           floatingEmbeds == other.floatingEmbeds &&
           tiles == other.tiles &&
@@ -1685,6 +1693,33 @@ class RenameFileOut {
 }
 
 enum RenameStatus { ok, taken, invalid, unsupported, failed }
+
+class RestedInk {
+  final double x;
+  final double y;
+  final double angle;
+  final double scale;
+
+  const RestedInk({
+    required this.x,
+    required this.y,
+    required this.angle,
+    required this.scale,
+  });
+
+  @override
+  int get hashCode => x.hashCode ^ y.hashCode ^ angle.hashCode ^ scale.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RestedInk &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y &&
+          angle == other.angle &&
+          scale == other.scale;
+}
 
 class RetainedTileAck {
   final BigInt id;

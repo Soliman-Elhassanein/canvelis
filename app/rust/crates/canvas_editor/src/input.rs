@@ -1,5 +1,6 @@
 use canvas_model::coords::cell_scale;
 use canvas_model::document::Space;
+use canvas_model::interaction::DragState;
 use canvas_model::paper::page_camera_for;
 use canvas_model::scene::{Change, EraseMode};
 use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle, MAX_SMOOTHING};
@@ -169,7 +170,10 @@ impl Session {
     }
 
     pub fn cancel_stroke(&mut self) {
-        if self.interaction.selecting.take().is_some() {
+        if let Some(selecting) = self.interaction.selecting.take() {
+            if let Selecting::Drag { serial, pivot, .. } = selecting {
+                self.interaction.rested = Some(DragState::at_home(serial, pivot));
+            }
             self.bump_nav();
         }
         self.interaction.active = None;

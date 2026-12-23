@@ -439,6 +439,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
                     ).shift(ui.Offset(-selection.pivot[0], -selection.pivot[1]))
                   : ui.Rect.zero,
             );
+      final rested = frame.rested;
+      vello.showView(
+        frame.viewRevision,
+        rested: rested == null ? null : (rested.x, rested.y, rested.angle, rested.scale),
+      );
       _updateVello(vello, frame);
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
         _pieces = [

@@ -18,6 +18,12 @@ pub struct DragState {
     pub moved: [f64; 2],
 }
 
+impl DragState {
+    pub fn at_home(id: u64, pivot: [f64; 2]) -> Self {
+        Self { id, pivot, scale: 1.0, angle: 0.0, moved: [0.0; 2] }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InteractionSnapshot {
     pub live: Option<LiveStroke>,
@@ -27,5 +33,6 @@ pub struct InteractionSnapshot {
     pub selection_page: u64,
     pub selection_box: Option<[f64; 4]>,
     pub drag: Option<DragState>,
+    pub rested: Option<DragState>,
     pub hidden: Arc<[(usize, usize)]>,
 }

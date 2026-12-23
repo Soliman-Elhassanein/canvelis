@@ -5053,6 +5053,8 @@ impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
+        let mut var_viewRevision = <Option<u32>>::sse_decode(deserializer);
+        let mut var_rested = <Option<crate::api::RestedInk>>::sse_decode(deserializer);
         let mut var_pinnedEmbeds = <Vec<crate::api::EmbedFrame>>::sse_decode(deserializer);
         let mut var_floatingEmbeds = <Vec<crate::api::FloatingEmbedOut>>::sse_decode(deserializer);
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
@@ -5072,6 +5074,8 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
             presentation_epoch: var_presentationEpoch,
+            view_revision: var_viewRevision,
+            rested: var_rested,
             pinned_embeds: var_pinnedEmbeds,
             floating_embeds: var_floatingEmbeds,
             tiles: var_tiles,
@@ -5922,6 +5926,17 @@ impl SseDecode for Option<(f64, f64)> {
     }
 }
 
+impl SseDecode for Option<crate::api::RestedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::RestedInk>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::ScreenPoint> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6261,6 +6276,22 @@ impl SseDecode for crate::api::RenameStatus {
             3 => crate::api::RenameStatus::Unsupported,
             4 => crate::api::RenameStatus::Failed,
             _ => unreachable!("Invalid variant for RenameStatus: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::RestedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_x = <f32>::sse_decode(deserializer);
+        let mut var_y = <f32>::sse_decode(deserializer);
+        let mut var_angle = <f32>::sse_decode(deserializer);
+        let mut var_scale = <f32>::sse_decode(deserializer);
+        return crate::api::RestedInk {
+            x: var_x,
+            y: var_y,
+            angle: var_angle,
+            scale: var_scale,
         };
     }
 }
@@ -7513,6 +7544,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.presentation_epoch.into_into_dart().into_dart(),
+            self.view_revision.into_into_dart().into_dart(),
+            self.rested.into_into_dart().into_dart(),
             self.pinned_embeds.into_into_dart().into_dart(),
             self.floating_embeds.into_into_dart().into_dart(),
             self.tiles.into_into_dart().into_dart(),
@@ -8077,6 +8110,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::RenameStatus {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RenameStatus {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::RenameStatus> for crate::api::RenameStatus {
     fn into_into_dart(self) -> crate::api::RenameStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RestedInk {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+            self.angle.into_into_dart().into_dart(),
+            self.scale.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RestedInk {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RestedInk> for crate::api::RestedInk {
+    fn into_into_dart(self) -> crate::api::RestedInk {
         self
     }
 }
@@ -8983,6 +9034,8 @@ impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
+        <Option<u32>>::sse_encode(self.view_revision, serializer);
+        <Option<crate::api::RestedInk>>::sse_encode(self.rested, serializer);
         <Vec<crate::api::EmbedFrame>>::sse_encode(self.pinned_embeds, serializer);
         <Vec<crate::api::FloatingEmbedOut>>::sse_encode(self.floating_embeds, serializer);
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
@@ -9670,6 +9723,16 @@ impl SseEncode for Option<(f64, f64)> {
     }
 }
 
+impl SseEncode for Option<crate::api::RestedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::RestedInk>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::ScreenPoint> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9938,6 +10001,16 @@ impl SseEncode for crate::api::RenameStatus {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::RestedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f32>::sse_encode(self.x, serializer);
+        <f32>::sse_encode(self.y, serializer);
+        <f32>::sse_encode(self.angle, serializer);
+        <f32>::sse_encode(self.scale, serializer);
     }
 }
 

@@ -399,6 +399,11 @@ void main() {
           var floating = 0, gpuFloating = 0, still = 0;
           (double, double, double, double)? lastPose;
           core.pointerDown(id: pointer, x: from.$1, y: from.$2, tUs: BigInt.from(t += 8333));
+          for (var i = 0; i < 200 && texture.floatingLayer == null; i++) {
+            await tester.pump(const Duration(milliseconds: 8));
+            expect(direct.usedInLastPaint, isTrue, reason: '$what is grabbed on the texture at $size');
+            await matchesVectors('$what grabbed, frame $i');
+          }
           for (var step = 1; step <= 8; step++) {
             final (x, y) = to(step);
             core.pointerMove(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
@@ -440,12 +445,11 @@ void main() {
           for (var frame = 0; frame < 30; frame++) {
             await tester.pump(const Duration(milliseconds: 8));
             expect(painter().frame.selection?.pivot ?? const [], isEmpty);
-            expect(texture.coversFloating, isFalse, reason: 'no floating ink after $what drops at $size');
-            expect(find.byType(Texture).evaluate().length, lessThanOrEqualTo(1), reason: 'no floating texture after $what drops');
+            expect(direct.usedInLastPaint, isTrue, reason: '$what drops on the texture at $size');
             await matchesVectors('$what dropped, frame $frame');
-            if (direct.usedInLastPaint && texture.rendered > rendered) break;
+            if (texture.exactCovering && texture.rendered > rendered) break;
           }
-          expect(direct.usedInLastPaint && texture.rendered > rendered, isTrue,
+          expect(texture.exactCovering && texture.rendered > rendered, isTrue,
               reason: 'the dropped ink reaches the texture after $what at $size');
           expect(floating, gpuFloating);
         }
@@ -729,9 +733,14 @@ void main() {
         for (var n = 0; n < resting; n++) {
           stroke(40 + n * 6, 352);
         }
+        const between = 200;
         for (var n = 0; n < columns * rows; n++) {
           if (n % 500 == 0) core.setPenStyle(color: [0xff1565c0, 0xffc62828, 0xff2e7d32][n ~/ 500], widthPx: 3);
           stroke(40 + n % columns * 3, 375 + n ~/ columns * 3);
+        }
+        core.setPenStyle(color: 0xff000000, widthPx: 3);
+        for (var n = 0; n < between; n++) {
+          stroke(200 + n % 20 * 3, 375 + n ~/ 20 * 6);
         }
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         await tester.pump();
@@ -750,15 +759,19 @@ void main() {
         Future<void> matches(String step) => _matchesVectors(tester, pictures, painter().frame, size, step);
 
         Future<void> drag(String what, (double, double) Function(List<double>) grab, (double, double) by,
-            {bool cancel = false}) async {
+            {bool cancel = false, bool underOthers = false}) async {
           final pointer = BigInt.from(++id);
           final (x, y) = grab(painter().frame.selection!.bounds);
           core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
+          await tester.pump(const Duration(milliseconds: 8));
+          expect(direct.usedInLastPaint, isTrue, reason: '$what is grabbed on the texture at $size');
+          await matches('$what grabbed');
+          await until(() => texture.floatingLayer != null, '$what has its own image');
           for (var step = 1; step <= 10; step++) {
             core.pointerMove(id: pointer, x: x + by.$1 * step, y: y + by.$2 * step, tUs: BigInt.from(t += 8333));
             await tester.pump(const Duration(milliseconds: 8));
             expect(painter().frame.selection?.pivot, hasLength(2), reason: '$what is a drag at $size');
-            if (step <= 2) await matches('$what, step $step');
+            if (step <= 2 && !underOthers) await matches('$what, step $step');
             if (step == 2) await until(() => texture.floatingExact, '$what reaches the texture');
             if (step > 2) {
               expect(texture.coversFloating && direct.usedInLastPaint, isTrue,
@@ -766,7 +779,7 @@ void main() {
             }
           }
           await until(() => texture.floatingExact, '$what held still');
-          await matches('$what held');
+          if (!underOthers) await matches('$what held');
           if (cancel) {
             core.cancelStroke();
           } else {
@@ -774,26 +787,28 @@ void main() {
           }
           for (var frame = 0; frame < 4; frame++) {
             await tester.pump(const Duration(milliseconds: 8));
-            await matches('$what ended, frame $frame');
+            expect(direct.usedInLastPaint, isTrue, reason: '$what ends on the texture at $size');
+            if (!underOthers) await matches('$what ended, frame $frame');
           }
-          await until(() => direct.usedInLastPaint && texture.covering, 'the dropped ink reaches the texture');
+          await until(() => direct.usedInLastPaint && texture.exactCovering, 'the dropped ink reaches the texture');
           await matches('$what settled');
         }
 
         core.setTool(tool: core.Tool.select);
         core.setSelectMode(mode: core.SelectMode.rectangle);
-        for (final (what, top, count) in [
-          ('a part', 365.0, columns * rows),
-          ('everything', 340.0, columns * rows + resting),
+        for (final (what, top, right, count) in [
+          ('a part', 365.0, 190.0, columns * rows),
+          ('everything', 340.0, 300.0, columns * rows + resting + between),
         ]) {
           Future<void> select() async {
             core.clearSelection();
             final pointer = BigInt.from(++id);
             core.pointerDown(id: pointer, x: 20, y: top, tUs: BigInt.from(t += 8333));
-            core.pointerMove(id: pointer, x: 300, y: 600, tUs: BigInt.from(t += 8333));
+            core.pointerMove(id: pointer, x: right, y: 600, tUs: BigInt.from(t += 8333));
             core.pointerUp(id: pointer, tUs: BigInt.from(t += 8333));
             expect(core.selectionCount(), count, reason: '${core.debugSessionStats().strokeCount} strokes at $size');
             await tester.pump();
+            await until(() => direct.usedInLastPaint && texture.exactCovering, 'the selected ink is on the texture');
           }
 
           (double, double) middle(List<double> b) => ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
@@ -805,6 +820,11 @@ void main() {
           await select();
           await drag('resizing $what', (b) => (b[2], b[3]), (-1, -1));
           core.undo();
+          if (what == 'a part') {
+            await select();
+            await drag('moving $what under later ink', middle, (6, 0), underOthers: true);
+            core.undo();
+          }
           core.undo();
           await until(() => direct.usedInLastPaint && texture.covering, 'undo reaches the texture');
         }

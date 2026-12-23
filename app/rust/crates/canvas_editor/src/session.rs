@@ -70,6 +70,7 @@ pub struct Interaction {
     pub selection_page_id: u64,
     pub floating_drag: Option<(u32, EmbedPlace)>,
     pub(crate) drags: u64,
+    pub(crate) rested: Option<DragState>,
 }
 
 pub struct History {
@@ -131,6 +132,7 @@ impl Default for Session {
                 selection_page_id: 0,
                 floating_drag: None,
                 drags: 0,
+                rested: None,
             },
             history: History { undo: Vec::new(), redo: Vec::new(), restyled: false },
             clipboard: Vec::new(),
@@ -509,6 +511,7 @@ impl Session {
 
     pub fn publish(&mut self) {
         self.published = Arc::new(self.document_now());
+        self.interaction.rested = None;
         #[cfg(test)]
         {
             self.publishes += 1;
@@ -555,6 +558,7 @@ impl Session {
             selection_page: self.interaction.selection_page_id,
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,
+            rested: self.interaction.rested.clone().filter(|_| self.interaction.erasing.is_none()),
             hidden,
         }
     }

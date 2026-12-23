@@ -625,6 +625,8 @@ class VelloStyle {
   final Set<BigInt> darkPaper;
 }
 
+typedef InkPose = (double, double, double, double);
+
 class VelloFloating {
   const VelloFloating(this.pieces,
       {required this.at, required this.angle, required this.scale, this.box = ui.Rect.zero});
@@ -729,6 +731,8 @@ class VelloTiles {
   set floating(VelloFloating? value) {
     _floatingIds = value == null ? const {} : {for (final p in value.pieces) p.id};
   }
+
+  void showView(int? revision, {InkPose? rested}) {}
 
   bool paintFloating() => false;
 

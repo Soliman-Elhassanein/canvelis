@@ -168,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
+
+  @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
 
   @protected
@@ -487,6 +490,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
+
+  @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
 
   @protected
@@ -554,6 +560,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  RestedInk dco_decode_rested_ink(dynamic raw);
 
   @protected
   RetainedTileAck dco_decode_retained_tile_ack(dynamic raw);
@@ -776,6 +785,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) sse_decode_box_autoadd_record_f_64_f_64(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RestedInk sse_decode_box_autoadd_rested_ink(SseDeserializer deserializer);
 
   @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
@@ -1147,6 +1159,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RestedInk? sse_decode_opt_box_autoadd_rested_ink(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScreenPoint? sse_decode_opt_box_autoadd_screen_point(
     SseDeserializer deserializer,
   );
@@ -1226,6 +1243,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
+
+  @protected
+  RestedInk sse_decode_rested_ink(SseDeserializer deserializer);
 
   @protected
   RetainedTileAck sse_decode_retained_tile_ack(SseDeserializer deserializer);
@@ -1476,6 +1496,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_record_f_64_f_64(
     (double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_rested_ink(
+    RestedInk self,
     SseSerializer serializer,
   );
 
@@ -1965,6 +1991,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_rested_ink(
+    RestedInk? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_screen_point(
     ScreenPoint? self,
     SseSerializer serializer,
@@ -2068,6 +2100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rested_ink(RestedInk self, SseSerializer serializer);
 
   @protected
   void sse_encode_retained_tile_ack(

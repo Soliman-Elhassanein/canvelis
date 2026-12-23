@@ -4,6 +4,7 @@ use std::sync::Arc;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::Space;
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::interaction::DragState;
 use canvas_model::paper::page_camera_for;
 use canvas_model::scene::{Change, Scene, ScreenInstance, StrokeEdit, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
@@ -142,6 +143,7 @@ impl Session {
             if let Some((kind, pivot)) = grab {
                 if self.active_selection_context().is_some() {
                     self.interaction.drags += 1;
+                    self.interaction.rested = None;
                     self.interaction.selecting = Some(Selecting::Drag {
                         id, serial: self.interaction.drags, kind, pivot, start: at, now: at, size: size[0].max(size[1]),
                     });
@@ -217,10 +219,16 @@ impl Session {
                     self.bump_nav();
                 }
             }
-            Selecting::Drag { kind, pivot, start, now, size, .. } => {
+            Selecting::Drag { serial, kind, pivot, start, now, size, .. } => {
                 self.bump_nav();
-                let (k, theta, d) = Self::drag_amount(kind, pivot, start, now, size);
-                self.transform_selection(pivot, k, theta, d);
+                let (scale, angle, moved) = Self::drag_amount(kind, pivot, start, now, size);
+                let before = self.snapshot();
+                self.transform_selection(pivot, scale, angle, moved);
+                self.interaction.rested = Some(if Arc::ptr_eq(&before, &self.snapshot()) {
+                    DragState::at_home(serial, pivot)
+                } else {
+                    DragState { id: serial, pivot, scale, angle, moved }
+                });
             }
         }
     }

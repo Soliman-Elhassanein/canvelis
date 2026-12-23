@@ -388,6 +388,7 @@ void main() {
     texture.update(
       [bgTile],
       1,
+      view: 1,
       floating: VelloFloating(
         [fgTile],
         at: const ui.Offset(40, 40),
@@ -400,6 +401,7 @@ void main() {
     texture.update(
       [bgRef],
       1,
+      view: 1,
       floating: VelloFloating(
         [fgRef],
         at: const ui.Offset(40, 40),
@@ -423,19 +425,22 @@ void main() {
         ),
       ],
       1,
+      view: 1,
+      rested: (50.5, 45.25, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.coversFloating, isTrue);
     final clip = (texture.floatingLayer! as w.IgnorePointer).child! as w.ClipRect;
     final transform = clip.child! as w.Transform;
     final tex = transform.child! as w.Texture;
-    expect(transform.transform.storage[12], closeTo(10.5, 1e-6));
-    expect(transform.transform.storage[13], closeTo(5.25, 1e-6));
-    expect(tex.filterQuality, ui.FilterQuality.low);
+    expect(transform.transform.storage[12], 11);
+    expect(transform.transform.storage[13], 5);
+    expect(tex.filterQuality, ui.FilterQuality.none);
 
     texture.update(
       [bgRef],
       1,
+      view: 1,
       floating: VelloFloating(
         [fgRef],
         at: const ui.Offset(55, 50),
@@ -461,6 +466,8 @@ void main() {
         ),
       ],
       1,
+      view: 1,
+      rested: (55, 50, 0, 1),
     );
     expect(texture.coversFloating, isTrue);
     texture.update(
@@ -475,6 +482,7 @@ void main() {
         ),
       ],
       1,
+      view: 1,
     );
     expect(texture.coversFloating, isFalse);
     core.releaseHeld();
@@ -490,6 +498,7 @@ void main() {
         ),
       ],
       1,
+      view: 1,
     );
     expect(texture.exactCovering, isTrue);
     expect(texture.coversFloating, isFalse);

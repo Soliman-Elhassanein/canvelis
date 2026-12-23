@@ -602,8 +602,8 @@ void main() {
     ];
 
     FrameOut drag({List<VisibleTile>? lifted, Mesh? mesh, double angle = 0, double dx = 20, double scale = 1,
-            List<VisibleTile>? tiles}) =>
-        infinite(tiles ?? [tile(1)], selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
+            List<VisibleTile>? tiles, int? view}) =>
+        infinite(tiles ?? [tile(1)], view: view, selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
             pivot: [45, 15], dx: dx, angle: angle, scale: scale));
 
     setUp(() async {
@@ -993,6 +993,211 @@ void main() {
       await colors((c) => presenter.paint(c, drag(dx: 25), pixelRatio: 1, selectionChrome: false), const []);
       final above = await colors(presenter.paintAbove, [(70, 15)]);
       expect(above.single != clear, isTrue, reason: 'the painter draws the floating ink above the texture');
+    });
+
+    group('holds the images it has', () {
+      const at = [(5, 5), (45, 15), (67, 15)];
+      const home = RestedInk(x: 45, y: 15, angle: 0, scale: 1);
+      const away = RestedInk(x: 67, y: 15, angle: 0, scale: 1);
+
+      Future<List<bool>> painted(FrameOut frame) async =>
+          [for (final color in await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), at))
+            color != paper];
+
+      FrameOut still({RestedInk? rested, List<VisibleTile>? tiles, int view = 1}) => infinite(
+          tiles ?? [tile(1), tile(2, x: 40, y: 10)], view: view, rested: rested,
+          selection: selected(bounds: [40, 10, 50, 20], pivot: []));
+
+      FrameOut part({Mesh? mesh, double dx = 0, int view = 1, double scale = 1, double angle = 0}) =>
+          drag(mesh: mesh, dx: dx, view: view, scale: scale, angle: angle);
+
+      Future<void> settle(FrameOut frame) async {
+        for (var i = 0; i < 6; i++) {
+          presenter.update(frame);
+          await pumpEventQueue();
+        }
+        presenter.update(frame);
+      }
+
+      Future<void> dragging() async {
+        await settle(still());
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        await settle(part(dx: 22));
+        expect((texture.covering, texture.coversFloating), (true, true));
+      }
+
+      setUp(() => settle(still()));
+
+      test('a grab keeps the screen on its last image until both new images are up', () async {
+        core.answer = null;
+        final grab = part(mesh: square(-5, -5, 5, 5));
+        presenter.update(grab);
+        expect(texture.floatingLayer, isNull);
+        expect(await painted(grab), [false, false, false], reason: 'no ink is painted on the CPU');
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+        expect(texture.layer, isNotNull);
+        await pumpEventQueue();
+        presenter.update(part(dx: 3));
+        await pumpEventQueue();
+        expect(core.of(0), hasLength(1), reason: 'the committed image waits, or it would replace the held one');
+        core.finish(core.of(1).single);
+        await pumpEventQueue();
+
+        presenter.update(part(dx: 6));
+        expect((texture.covering, texture.floatingLayer), (true, null), reason: 'the ink would show twice');
+        await pumpEventQueue();
+        expect(placed(core.of(0).last), [(1, 1.0, 0.0, 0.0, 0.0)]);
+        core.finish(core.of(0).last);
+        await pumpEventQueue();
+        final both = part(dx: 9);
+        presenter.update(both);
+        expect(texture.floatingLayer, isNotNull);
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(0, 0)).dx, greaterThan(0));
+        expect(await painted(both), [false, false, false]);
+      });
+
+      test('a grab of everything switches as soon as the floating image is up', () async {
+        core.answer = null;
+        final lifted = [tile(1), tile(2, x: 40, y: 10)];
+        final grab = drag(lifted: lifted, tiles: [], dx: 0, view: 1);
+        presenter.update(grab);
+        expect(await painted(grab), [false, false, false]);
+        expect(texture.layer, isNotNull);
+        await pumpEventQueue();
+        presenter.update(drag(tiles: [], dx: 0, view: 1));
+        await pumpEventQueue();
+        core.finish(core.of(1).single);
+        await pumpEventQueue();
+        presenter.update(drag(tiles: [], dx: 4, view: 1));
+        expect((texture.layer, texture.floatingLayer != null), (null, true));
+      });
+
+      test('a grab that cannot reach the GPU goes to the painter', () async {
+        core.answer = (render) => render.target == 8 ? VelloDirectStatus.lost : VelloDirectStatus.ready;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        expect(texture.covering, isTrue);
+        await pumpEventQueue();
+        presenter.update(part(dx: 22));
+        await pumpEventQueue();
+        final after = part(dx: 22);
+        presenter.update(after);
+        expect(texture.floatingFailure, isNotNull);
+        await painted(after);
+        expect((await colors(presenter.paintAbove, at)).map((color) => color != clear), [false, false, true]);
+      });
+
+      test('a pan during a held grab goes to the painter', () async {
+        core.answer = null;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        expect(texture.covering, isTrue);
+        final panned = part(dx: 22, view: 2);
+        presenter.update(panned);
+        expect((texture.covering, texture.coversFloating), (false, false));
+        expect(await painted(panned), [true, false, true]);
+      });
+
+      test('a drop keeps both images, with the ink where it came to rest, until the merged one is up', () async {
+        await dragging();
+        presenter.update(part(dx: 24));
+        await pumpEventQueue();
+        core.answer = null;
+        List<VisibleTile> merged({bool sent = false}) => [
+              tile(1), sent ? tile(2, x: 62, y: 10) : _ink(2, x: 62, y: 10),
+            ];
+        final drop = still(rested: const RestedInk(x: 70, y: 15, angle: 0, scale: 1), tiles: merged());
+        presenter.update(drop);
+        expect((texture.covering, texture.coversFloating, texture.exactCovering), (true, true, false));
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(69, 15)).dx, 70);
+        expect(await painted(drop), [false, false, false]);
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+        await pumpEventQueue();
+        final again = still(rested: drop.rested, tiles: merged(sent: true));
+        presenter.update(again);
+        expect((texture.covering, texture.coversFloating), (true, true));
+        core.finish(core.of(0).last);
+        await pumpEventQueue();
+        presenter.update(again);
+        expect((texture.exactCovering, texture.floatingLayer), (true, null));
+      });
+
+      for (final (what, pose) in [
+        ('turned', const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1)),
+        ('resized', const RestedInk(x: 45, y: 15, angle: 0, scale: 1.1)),
+      ]) {
+        test('$what ink is held at the pose it rests in', () async {
+          await dragging();
+          await settle(part(angle: pose.angle, scale: pose.scale));
+          core.answer = null;
+          presenter.update(still(rested: pose, tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+          expect((texture.covering, texture.floatingExact), (true, true));
+        });
+      }
+
+      test('a dropped selection of everything stays on its floating image', () async {
+        presenter.update(drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: [], dx: 0, view: 1));
+        await settle(drag(tiles: [], angle: 0.4, dx: 0, view: 1));
+        core.answer = null;
+        final drop = still(rested: const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1), tiles: [_ink(1), _ink(2, x: 41, y: 10)]);
+        presenter.update(drop);
+        expect((texture.covering, texture.layer, texture.floatingLayer != null), (true, null, true));
+        expect(await painted(drop), [false, false, false]);
+      });
+
+      test('a cancelled drag rests at home', () async {
+        await dragging();
+        core.answer = null;
+        presenter.update(still(rested: home, tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(67, 15)).dx, 45);
+      });
+
+      for (final (what, next) in [
+        ('an undo or another edit', () => still(tiles: [tile(1), tile(2, x: 40, y: 10)])),
+        ('a pan or a zoom', () => still(view: 2, rested: away, tiles: [tile(1), tile(2, x: 40, y: 10)])),
+      ]) {
+        test('$what right after a drop shows the ink of that frame', () async {
+          await dragging();
+          core.answer = null;
+          presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+          expect(texture.coversFloating, isTrue);
+          final frame = next();
+          presenter.update(frame);
+          expect((texture.covering, texture.floatingLayer), (false, null));
+          expect(await painted(frame), [true, true, false]);
+        });
+      }
+
+      test('a second grab right after a drop never shows the first drag\'s images', () async {
+        await dragging();
+        core.answer = null;
+        presenter.update(still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]));
+        final grab = infinite([_ink(1)], view: 1, selection: selected(mesh: square(-5, -5, 5, 5),
+            bounds: [62, 10, 72, 20], pivot: [67, 15], dx: 0));
+        presenter.update(grab);
+        expect((texture.covering, texture.floatingLayer), (false, null));
+        expect(await painted(grab), [true, false, true]);
+      });
+
+      test('a drop before the grabbed images are up goes to the painter', () async {
+        core.answer = null;
+        presenter.update(part(mesh: square(-5, -5, 5, 5)));
+        final drop = still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]);
+        presenter.update(drop);
+        expect(texture.covering, isFalse);
+        expect(await painted(drop), [true, false, true]);
+      });
+
+      test('losing the GPU during a held grab or drop hands the ink to the painter', () async {
+        await dragging();
+        core.answer = (_) => VelloDirectStatus.lost;
+        final drop = still(rested: away, tiles: [tile(1), _ink(2, x: 62, y: 10)]);
+        presenter.update(drop);
+        expect(texture.covering, isTrue);
+        await pumpEventQueue();
+        final after = still(rested: away, tiles: [tile(1), tile(2, x: 62, y: 10)]);
+        presenter.update(after);
+        expect((texture.covering, texture.coversFloating), (false, false));
+        expect(await painted(after), [true, false, true]);
+      });
     });
   });
 

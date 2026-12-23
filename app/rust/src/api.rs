@@ -272,9 +272,19 @@ pub struct SelectionOut {
     pub has_ink: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestedInk {
+    pub x: f32,
+    pub y: f32,
+    pub angle: f32,
+    pub scale: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct FrameOut {
     pub presentation_epoch: Option<u64>,
+    pub view_revision: Option<u32>,
+    pub rested: Option<RestedInk>,
     pub pinned_embeds: Vec<EmbedFrame>,
     pub floating_embeds: Vec<FloatingEmbedOut>,
     pub tiles: Vec<VisibleTile>,
@@ -2370,6 +2380,40 @@ mod selection_tests {
     }
 
     #[test]
+    fn a_frame_says_where_dragged_ink_came_to_rest_until_the_ink_changes() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let rested = |core: &mut Canvas| core.frame(W, H, 0).rested.map(|r| (r.x, r.y, r.angle, r.scale));
+        let grab = |core: &mut Canvas, id: u64, at: [f64; 2], to: [f64; 2]| {
+            core.pointer_down(id, at[0], at[1], None, 0);
+            core.pointer_move(id, to[0], to[1], None, 0);
+        };
+        assert_eq!(rested(&mut core), None);
+        let [left, top, right, bottom] = bounds(&core);
+        let home = (((left + right) / 2.0) as f32, ((top + bottom) / 2.0) as f32, 0.0, 1.0);
+
+        grab(&mut core, 50, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None, "nothing rests while it moves");
+        core.cancel_stroke();
+        assert_eq!(rested(&mut core), Some(home), "a cancelled drag rests where it began");
+
+        grab(&mut core, 51, [500.0, 400.0], [530.0, 440.0]);
+        assert_eq!(rested(&mut core), None);
+        core.pointer_up(51, 0);
+        let dropped = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        assert_eq!(rested(&mut core), dropped);
+        assert_eq!(rested(&mut core), dropped, "it holds for every frame until the ink changes");
+        core.undo();
+        assert_eq!(rested(&mut core), None, "undo puts the ink elsewhere");
+
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 400.0]]);
+        assert_eq!(rested(&mut core), Some(home), "a click on the selection moves nothing");
+        core.nudge_selection(5.0, 0.0);
+        assert_eq!(rested(&mut core), None, "a later edit ends it");
+    }
+
+    #[test]
     fn a_frame_sent_to_the_painter_has_outlines_and_only_the_triangles_it_needs() {
         let mut core = three_lines();
         core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
@@ -2394,6 +2438,19 @@ mod selection_tests {
         bare.tiles[0].changed_styles.as_mut().unwrap()[0].outline_count = 0;
         bare.keep_outlines_only();
         assert!(!bare.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty(), "ink without outlines keeps its triangles");
+    }
+
+    #[test]
+    fn the_view_revision_changes_only_with_the_camera_or_the_viewport() {
+        let mut core = three_lines();
+        let first = core.frame(W, H, 0).view_revision;
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        gesture(&mut core, &[[500.0, 400.0], [500.0, 500.0]]);
+        assert_eq!(core.frame(W, H, 0).view_revision, first);
+        core.pan(10.0, 0.0);
+        let panned = core.frame(W, H, 0).view_revision;
+        assert_ne!(panned, first);
+        assert_ne!(core.frame(W + 1.0, H, 0).view_revision, panned);
     }
 
     #[test]

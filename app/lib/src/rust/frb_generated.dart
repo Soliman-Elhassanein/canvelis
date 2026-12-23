@@ -4378,6 +4378,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_rested_ink(raw);
+  }
+
+  @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_screen_point(raw);
@@ -4786,28 +4792,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut dco_decode_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return FrameOut(
       presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[0]),
-      pinnedEmbeds: dco_decode_list_embed_frame(arr[1]),
-      floatingEmbeds: dco_decode_list_floating_embed_out(arr[2]),
-      tiles: dco_decode_list_visible_tile(arr[3]),
-      activeMesh: dco_decode_mesh(arr[4]),
-      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[5]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[6]),
-      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[7]),
-      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[8]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[9]),
-      spaceKind: dco_decode_space_kind(arr[10]),
-      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[11]),
+      viewRevision: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      rested: dco_decode_opt_box_autoadd_rested_ink(arr[2]),
+      pinnedEmbeds: dco_decode_list_embed_frame(arr[3]),
+      floatingEmbeds: dco_decode_list_floating_embed_out(arr[4]),
+      tiles: dco_decode_list_visible_tile(arr[5]),
+      activeMesh: dco_decode_mesh(arr[6]),
+      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[7]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[8]),
+      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[9]),
+      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[10]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[11]),
+      spaceKind: dco_decode_space_kind(arr[12]),
+      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[13]),
       infinitePattern: dco_decode_opt_box_autoadd_infinite_pattern_frame(
-        arr[12],
+        arr[14],
       ),
-      pages: dco_decode_list_page_frame_out(arr[13]),
-      activePageIndex: dco_decode_u_32(arr[14]),
-      pageCount: dco_decode_u_32(arr[15]),
-      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[16]),
+      pages: dco_decode_list_page_frame_out(arr[15]),
+      activePageIndex: dco_decode_u_32(arr[16]),
+      pageCount: dco_decode_u_32(arr[17]),
+      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[18]),
     );
   }
 
@@ -5356,6 +5364,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_rested_ink(raw);
+  }
+
+  @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_screen_point(raw);
@@ -5579,6 +5593,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RenameStatus dco_decode_rename_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return RenameStatus.values[raw as int];
+  }
+
+  @protected
+  RestedInk dco_decode_rested_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return RestedInk(
+      x: dco_decode_f_32(arr[0]),
+      y: dco_decode_f_32(arr[1]),
+      angle: dco_decode_f_32(arr[2]),
+      scale: dco_decode_f_32(arr[3]),
+    );
   }
 
   @protected
@@ -6158,6 +6186,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RestedInk sse_decode_box_autoadd_rested_ink(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_rested_ink(deserializer));
+  }
+
+  @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(
     SseDeserializer deserializer,
   ) {
@@ -6637,6 +6671,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut sse_decode_frame_out(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_presentationEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_viewRevision = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_rested = sse_decode_opt_box_autoadd_rested_ink(deserializer);
     var var_pinnedEmbeds = sse_decode_list_embed_frame(deserializer);
     var var_floatingEmbeds = sse_decode_list_floating_embed_out(deserializer);
     var var_tiles = sse_decode_list_visible_tile(deserializer);
@@ -6661,6 +6697,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lastPageBottomY = sse_decode_opt_box_autoadd_f_32(deserializer);
     return FrameOut(
       presentationEpoch: var_presentationEpoch,
+      viewRevision: var_viewRevision,
+      rested: var_rested,
       pinnedEmbeds: var_pinnedEmbeds,
       floatingEmbeds: var_floatingEmbeds,
       tiles: var_tiles,
@@ -7538,6 +7576,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RestedInk? sse_decode_opt_box_autoadd_rested_ink(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_rested_ink(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   ScreenPoint? sse_decode_opt_box_autoadd_screen_point(
     SseDeserializer deserializer,
   ) {
@@ -7866,6 +7917,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return RenameStatus.values[inner];
+  }
+
+  @protected
+  RestedInk sse_decode_rested_ink(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_x = sse_decode_f_32(deserializer);
+    var var_y = sse_decode_f_32(deserializer);
+    var var_angle = sse_decode_f_32(deserializer);
+    var var_scale = sse_decode_f_32(deserializer);
+    return RestedInk(x: var_x, y: var_y, angle: var_angle, scale: var_scale);
   }
 
   @protected
@@ -8490,6 +8551,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_rested_ink(
+    RestedInk self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_rested_ink(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_screen_point(
     ScreenPoint self,
     SseSerializer serializer,
@@ -8842,6 +8912,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_box_autoadd_u_64(self.presentationEpoch, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.viewRevision, serializer);
+    sse_encode_opt_box_autoadd_rested_ink(self.rested, serializer);
     sse_encode_list_embed_frame(self.pinnedEmbeds, serializer);
     sse_encode_list_floating_embed_out(self.floatingEmbeds, serializer);
     sse_encode_list_visible_tile(self.tiles, serializer);
@@ -9635,6 +9707,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_rested_ink(
+    RestedInk? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_rested_ink(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_screen_point(
     ScreenPoint? self,
     SseSerializer serializer,
@@ -9904,6 +9989,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_rename_status(RenameStatus self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_rested_ink(RestedInk self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self.x, serializer);
+    sse_encode_f_32(self.y, serializer);
+    sse_encode_f_32(self.angle, serializer);
+    sse_encode_f_32(self.scale, serializer);
   }
 
   @protected

@@ -11,7 +11,7 @@ use canvas_model::scene::{large_enough, Scene};
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
-use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, ScreenPoint, SelectionOut};
+use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
@@ -136,6 +136,8 @@ pub(crate) struct Frames {
     scheduler: Scheduler<Producer>,
     pub(crate) active_mesh: Mesh,
     presentation_scene_epoch: u64,
+    shown_view: Option<(Camera, [f64; 2])>,
+    view_revision: u32,
 }
 
 impl Frames {
@@ -215,9 +217,25 @@ impl Frames {
         (active_mesh, active_style, active_transform, positions)
     }
 
+    fn view_revision(&mut self, view: &ViewState) -> u32 {
+        let shown = (view.camera.clone(), view.viewport);
+        if self.shown_view.as_ref() != Some(&shown) {
+            self.shown_view = Some(shown);
+            self.view_revision = self.view_revision.wrapping_add(1);
+        }
+        self.view_revision
+    }
+
     pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64) -> FrameOut {
         self.catch_up(&read.events);
         let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
+        let view_revision = Some(self.view_revision(&read.view));
+        let rested = read.interaction.rested.as_ref().map(|drag| RestedInk {
+            x: (drag.pivot[0] + drag.moved[0]) as f32,
+            y: (drag.pivot[1] + drag.moved[1]) as f32,
+            angle: drag.angle as f32,
+            scale: drag.scale as f32,
+        });
         let plan = self.scheduler.plan(&read.input());
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
@@ -236,6 +254,8 @@ impl Frames {
             let selection = self.selection_out(interaction);
             return FrameOut {
                 presentation_epoch,
+                view_revision,
+                rested,
                 pinned_embeds,
                 floating_embeds: floating_frames(document),
                 tiles,
@@ -348,6 +368,8 @@ impl Frames {
         let selection = self.selection_out(interaction);
         FrameOut {
             presentation_epoch,
+            view_revision,
+            rested,
             pinned_embeds: vec![],
             floating_embeds: floating_frames(document),
             tiles: Vec::new(),
