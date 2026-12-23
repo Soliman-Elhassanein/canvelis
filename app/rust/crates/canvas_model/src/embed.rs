@@ -27,7 +27,7 @@ pub struct Embed {
 pub enum EmbedContent {
     Image { asset_id: u32 },
     Pdf(Arc<PdfEmbed>),
-    Web(Arc<str>),
+    Web { address: Arc<str>, picture: Option<u32> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,14 +42,15 @@ impl EmbedContent {
         match self {
             Self::Image { .. } => EmbedKind::Image,
             Self::Pdf(_) => EmbedKind::Pdf,
-            Self::Web(_) => EmbedKind::Web,
+            Self::Web { .. } => EmbedKind::Web,
         }
     }
 
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
-            Self::Pdf(_) | Self::Web(_) => None,
+            Self::Pdf(_) => None,
+            Self::Web { picture, .. } => *picture,
         }
     }
 }

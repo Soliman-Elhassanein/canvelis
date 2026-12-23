@@ -420,11 +420,9 @@ class FloatingLayerState extends State<FloatingLayer> {
   }
 
   Widget _bar(FloatingEmbedOut embed, ({Rect rect, FloatingBarPlace bar}) fit, BrandTokens t) {
-    final pins = embed.kind != EmbedKind.web;
-    final count = pins ? 5 : 4;
-    final columns = widget.area.width >= count * _barHeight ? count : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
+    final columns = widget.area.width >= 5 * _barHeight ? 5 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
     final width = columns * _barHeight;
-    final height = (count / columns).ceil() * _barHeight;
+    final height = (5 / columns).ceil() * _barHeight;
     final rect = fit.rect;
     final above = rect.top - floatingGripHeight - _barGap - height;
     final below = rect.bottom + _barGap;
@@ -449,9 +447,8 @@ class FloatingLayerState extends State<FloatingLayer> {
           widget.area.intersect(candidate) == candidate && !palette.overlaps(candidate),
         orElse: () => bar);
     }
-    final layerIndex = pins ? 2 : 1;
-    final layerAt = Rect.fromLTWH(bar.left + (layerIndex % columns) * _barHeight,
-      bar.top + (layerIndex ~/ columns) * _barHeight, _barHeight, _barHeight);
+    final layerAt = Rect.fromLTWH(bar.left + (2 % columns) * _barHeight,
+      bar.top + (2 ~/ columns) * _barHeight, _barHeight, _barHeight);
     Widget button(IconData icon, String tooltip, String label, VoidCallback onPressed, {FocusNode? focus}) => IconButton(
       focusNode: focus,
       style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48),
@@ -481,8 +478,8 @@ class FloatingLayerState extends State<FloatingLayer> {
               child: FocusTraversalGroup(
                 policy: WidgetOrderTraversalPolicy(),
                 child: Wrap(children: [
-                  if (pins) button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, rect), focus: _firstAction),
-                  button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone ${embed.name}', () => widget.onClone(embed.id), focus: pins ? null : _firstAction),
+                  button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, rect), focus: _firstAction),
+                  button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone ${embed.name}', () => widget.onClone(embed.id)),
                   button(Icons.layers, 'Layer: move up or down', 'Layer', () => widget.onLayer(embed.id, layerAt)),
                   button(Icons.minimize, 'Minimize', 'Minimize ${embed.name}', () => widget.onMinimize(embed.id)),
                   button(Icons.close, 'Close (stays in Embeds)', 'Close ${embed.name}', () => widget.onClose(embed.id)),

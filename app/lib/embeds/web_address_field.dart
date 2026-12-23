@@ -59,7 +59,7 @@ class WebAddressFieldState extends State<WebAddressField> {
       textInputAction: TextInputAction.go,
       textDirection: TextDirection.ltr,
       style: widget.style,
-      decoration: widget.decoration.copyWith(errorText: _wrong ? 'Type a web address, such as example.com' : null, errorMaxLines: 2),
+      decoration: widget.decoration.copyWith(errorText: _wrong ? 'Type words to search for, or an address such as example.com' : null, errorMaxLines: 2),
       onChanged: (_) {
         if (_wrong) setState(() => _wrong = false);
       },

@@ -1,11 +1,27 @@
 use std::sync::Arc;
 
+use canvas_model::asset::validate_image_params;
 use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
 
+use crate::embeds::images::IntakeItem;
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
 
+pub(crate) fn pins_as_picture(embed: &Embed) -> bool { matches!(embed.content, EmbedContent::Web { .. }) }
+
+pub(crate) fn swap_picture(embed: &mut Embed, after: Option<u32>) -> Option<EmbedChange> {
+    let EmbedContent::Web { picture, .. } = &mut embed.content else { return None; };
+    embed.damaged = false;
+    Some(EmbedChange::Pictured { id: embed.id, before: std::mem::replace(picture, after), after })
+}
+
 impl Session {
+    pub fn pin_web(&mut self, id: u32, shown: [f64; 4], picture: &IntakeItem) -> bool {
+        if validate_image_params(&picture.bytes, picture.width_px, picture.height_px, picture.mime).is_err() { return false; }
+        let Ok(picture) = self.register_asset_internal(picture, false) else { return false; };
+        self.pin(id, shown, Some(picture))
+    }
+
     pub fn add_web(&mut self, name: &str, address: &str, rect: [f64; 4]) -> Option<u32> {
         if !self.embeds_idle() || !self.can_add_embed_copies(1) || !valid_address(address)
             || !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]])
@@ -15,7 +31,7 @@ impl Session {
         let id = self.next_embed_id as u32;
         self.next_embed_id += 1;
         let embed = Embed {
-            id, name: embed_name("Website", name, id), content: EmbedContent::Web(address.into()),
+            id, name: embed_name("Website", name, id), content: EmbedContent::Web { address: address.into(), picture: None },
             place: EmbedPlace::Floating { rect, state: FloatingState::Open }, damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
@@ -27,14 +43,14 @@ impl Session {
 
     fn address_mut(&mut self, id: u32) -> Option<&mut Arc<str>> {
         self.document.floating_embeds.iter_mut().find(|e| e.id == id).and_then(|e| match &mut e.content {
-            EmbedContent::Web(address) => Some(address),
+            EmbedContent::Web { address, .. } => Some(address),
             _ => None,
         })
     }
 
     pub fn web_address(&self, id: u32) -> Option<&str> {
         self.document.floating_embeds.iter().find(|e| e.id == id).and_then(|e| match &e.content {
-            EmbedContent::Web(address) => Some(&**address),
+            EmbedContent::Web { address, .. } => Some(&**address),
             _ => None,
         })
     }
@@ -50,6 +66,9 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use canvas_model::asset::{sha256, ImageMime};
+    use canvas_model::embed::EmbedKind;
+
     use super::*;
 
     const RECT: [f64; 4] = [10.0, 20.0, 400.0, 300.0];
@@ -73,5 +92,59 @@ mod tests {
         assert_eq!(session.web_address(id), None);
         session.redo();
         assert!(session.web_address(id).is_some());
+    }
+
+    fn picture(shade: u8) -> IntakeItem {
+        let bytes: Arc<[u8]> = [b"\x89PNG\r\n\x1a\n".as_slice(), &[shade]].concat().into();
+        IntakeItem { sha256: sha256(&bytes), bytes, mime: ImageMime::Png, width_px: 400, height_px: 251, name: String::new() }
+    }
+
+    #[test]
+    fn a_pinned_website_is_a_picture_until_it_floats_again() {
+        let mut session = Session::default();
+        session.view.viewport = [1000.0, 800.0];
+        let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
+        let shown = |session: &Session| {
+            let item = &session.list_embeds()[0];
+            (item.floating, session.snapshot().assets.iter().find(|a| a.id == item.asset_id).map(|a| a.bytes[8]))
+        };
+        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert_eq!(shown(&session), (false, Some(1)));
+        assert_eq!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned {
+            origin: session.view.camera.screen_to_canvas(10.0, 69.0, 1000.0, 800.0).at_level(session.view.camera.view_level),
+            size: [400.0, 251.0],
+        });
+        assert!(session.float_embed(id));
+        assert_eq!(shown(&session), (true, None));
+        assert!(session.snapshot().assets.is_empty());
+        assert_eq!(session.web_address(id), Some("https://a.example/"));
+        assert!(session.pin_web(id, RECT, &picture(2)));
+        session.undo();
+        assert_eq!(shown(&session), (true, None));
+        session.undo();
+        assert_eq!(shown(&session), (false, Some(1)));
+        session.undo();
+        session.undo();
+        assert!(session.list_embeds().is_empty());
+        for expected in [(true, None), (false, Some(1)), (true, None), (false, Some(2))] {
+            session.redo();
+            assert_eq!(shown(&session), expected);
+        }
+    }
+
+    #[test]
+    fn a_pinned_website_is_cut_and_pasted_with_its_picture_and_address() {
+        let mut session = Session::default();
+        session.view.viewport = [1000.0, 800.0];
+        let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
+        assert!(session.pin_web(id, RECT, &picture(1)));
+        session.select_embeds(&[id]);
+        session.cut_selection();
+        assert!(session.list_embeds().is_empty());
+        session.paste(500.0, 400.0);
+        let pasted = session.list_embeds()[0].clone();
+        assert_eq!((pasted.kind, pasted.floating, pasted.damaged), (EmbedKind::Web, false, false));
+        assert!(session.float_embed(pasted.id));
+        assert_eq!(session.web_address(pasted.id), Some("https://a.example/"));
     }
 }

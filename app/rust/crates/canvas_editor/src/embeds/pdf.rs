@@ -121,7 +121,7 @@ mod tests {
     use canvas_model::pdf::PdfShape;
 
     use super::*;
-    use crate::embeds::PDF_HEADER_PX;
+    use crate::embeds::WINDOW_HEADER_PX;
 
     const RECT: [f64; 4] = [10.0, 20.0, 540.0, 500.0];
 
@@ -205,7 +205,7 @@ mod tests {
         session.view.viewport = [1000.0, 800.0];
         let id = add(&mut session, &[(0, 1)]).unwrap();
         assert!(session.pin_embed(id, RECT));
-        assert_eq!(session.pdf_embed(id).unwrap().1, [540.0, 500.0 - PDF_HEADER_PX]);
+        assert_eq!(session.pdf_embed(id).unwrap().1, [540.0, 500.0 - WINDOW_HEADER_PX]);
         assert!(session.float_embed(id));
         let EmbedPlace::Floating { rect, .. } = session.document.floating_embeds[0].place else { panic!("floating") };
         assert!(rect.iter().zip(RECT).all(|(a, b)| (a - b).abs() < 1e-6), "{rect:?}");

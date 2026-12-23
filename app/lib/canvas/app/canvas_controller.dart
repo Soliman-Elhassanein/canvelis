@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'autosave.dart';
 import 'pdf_layout.dart';
@@ -231,8 +232,12 @@ class CanvasController {
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
 
-  bool pinImage(int id, List<double> shown) {
-    if (!_engine.pinEmbed(id, shown)) return false;
+  bool pinImage(int id, List<double> shown) => _pinned(id, _engine.pinEmbed(id, shown));
+
+  bool pinWeb(int id, List<double> shown, Uint8List png) => _pinned(id, _engine.pinWeb(id, shown, png));
+
+  bool _pinned(int id, bool pinned) {
+    if (!pinned) return false;
     if (_tool == CanvasTool.select) _engine.selectEmbeds([id]);
     edited();
     return true;

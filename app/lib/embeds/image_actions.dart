@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -26,6 +27,8 @@ class CanvasImageActions extends ChangeNotifier {
     required this.closeStyle,
     required this.keyText,
     required this.viewport,
+    required this.openWebsite,
+    required this.websitePicture,
   });
 
   final CanvasController controller;
@@ -44,6 +47,9 @@ class CanvasImageActions extends ChangeNotifier {
   final String Function(KeyboardShortcut shortcut) keyText;
 
   final Size? Function() viewport;
+
+  final void Function(int id) openWebsite;
+  final Future<Uint8List?> Function(int id) websitePicture;
 
   final layerKey = GlobalKey<FloatingLayerState>();
   final layerMenuFocus = FocusScopeNode(debugLabel: 'Embed layer menu');
@@ -188,6 +194,11 @@ class CanvasImageActions extends ChangeNotifier {
     });
   }
 
+  void _leave() {
+    focused = null;
+    focusCanvas();
+  }
+
   void setFloating(int id, FloatingImageState state) {
     final image = item(id);
     final othersOpen = phone
@@ -198,7 +209,7 @@ class CanvasImageActions extends ChangeNotifier {
     if (opening) {
       focused = id;
     } else if (focused == id) {
-      focused = null;
+      _leave();
     }
     actionsFor = null;
     layerMenu = null;
@@ -219,6 +230,7 @@ class CanvasImageActions extends ChangeNotifier {
   void float(int id) {
     final image = item(id);
     if (image == null || !controller.floatImage(id)) return;
+    if (image.kind == EmbedKind.web) openWebsite(id);
     focused = id;
     actionsFor = null;
     layerMenu = null;
@@ -226,7 +238,7 @@ class CanvasImageActions extends ChangeNotifier {
     closeStyle();
     _focusPicture(id);
     final shown = selectedRect;
-    final fitted = shown != null && selected == id && !image.pdf ? fitFloating(shown, area, phone: phone).rect : shown;
+    final fitted = shown != null && selected == id && image.kind == EmbedKind.image ? fitFloating(shown, area, phone: phone).rect : shown;
     final moved = shown != null && fitted != null &&
         [fitted.left - shown.left, fitted.top - shown.top, fitted.width - shown.width].any((d) => d.abs() > 0.5);
     announce('${image.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
@@ -234,8 +246,30 @@ class CanvasImageActions extends ChangeNotifier {
 
   void pin(int id, Rect shown) {
     final image = item(id);
-    if (image == null || !controller.pinImage(id, [shown.left, shown.top, shown.width, shown.height])) return;
-    if (focused == id) focused = null;
+    if (image == null) return;
+    final rect = [shown.left, shown.top, shown.width, shown.height];
+    if (image.kind == EmbedKind.web) {
+      unawaited(_pinWebsite(image, rect));
+    } else if (controller.pinImage(id, rect)) {
+      _pinned(image);
+    }
+  }
+
+  Future<void> _pinWebsite(EmbedListItem website, List<double> rect) async {
+    final picture = await websitePicture(website.id);
+    if (_disposed) return;
+    if (picture == null) {
+      toast('Open ${website.name} first, then pin it.');
+    } else if (controller.pinWeb(website.id, rect, picture)) {
+      _pinned(website);
+    } else {
+      toast("Canvelis couldn't pin ${website.name}.");
+    }
+  }
+
+  void _pinned(EmbedListItem image) {
+    final id = image.id;
+    if (focused == id) _leave();
     actionsFor = null;
     layerMenu = null;
     _changed();
@@ -356,7 +390,7 @@ class CanvasImageActions extends ChangeNotifier {
       if (selected != null)
         CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',
           keywords: const ['image', 'picture', 'embed'], run: () => float(selected)),
-      if (floatingImage != null && floatingImage.kind != EmbedKind.web && shown != null)
+      if (floatingImage != null && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
           keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),
       if (image != null && layerNote(image, pages: pages) == null)

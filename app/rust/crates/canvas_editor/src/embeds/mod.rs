@@ -13,6 +13,7 @@ pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
 pub use placing::LayerStep;
+pub(crate) use web::{pins_as_picture, swap_picture};
 
 #[derive(Default)]
 pub struct EmbedState {
@@ -54,23 +55,21 @@ pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl I
         .chain(std::iter::once((None, floating)))
 }
 
-pub(crate) const PDF_HEADER_PX: f64 = 49.0;
+pub(crate) const WINDOW_HEADER_PX: f64 = 49.0;
 
 pub(crate) fn pinned_part(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     match embed.content {
-        EmbedContent::Pdf(_) if h > PDF_HEADER_PX => [x, y + PDF_HEADER_PX, w, h - PDF_HEADER_PX],
+        EmbedContent::Pdf(_) | EmbedContent::Web { .. } if h > WINDOW_HEADER_PX => [x, y + WINDOW_HEADER_PX, w, h - WINDOW_HEADER_PX],
         _ => [x, y, w, h],
     }
 }
 
 pub(crate) fn window_around(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     match embed.content {
-        EmbedContent::Pdf(_) => [x, y - PDF_HEADER_PX, w, h + PDF_HEADER_PX],
+        EmbedContent::Pdf(_) | EmbedContent::Web { .. } => [x, y - WINDOW_HEADER_PX, w, h + WINDOW_HEADER_PX],
         _ => [x, y, w, h],
     }
 }
-
-pub(crate) fn stays_floating(embed: &Embed) -> bool { matches!(embed.content, EmbedContent::Web(_)) }
 
 impl Session {
     pub fn embed_list_mut(&mut self, scene: Option<u64>) -> &mut Vec<Embed> {

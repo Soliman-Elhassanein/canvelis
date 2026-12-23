@@ -83,6 +83,8 @@ class CanvasEmbeds {
     closeStyle: _host.closePopovers,
     keyText: _host.keyText,
     viewport: () => _host.feed.viewport,
+    openWebsite: (id) => _websites.open(id),
+    websitePicture: (id) => _websites.picture(id),
   )..addListener(_host.refresh);
 
   bool get external => _intake.external;

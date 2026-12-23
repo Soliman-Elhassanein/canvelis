@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
@@ -25,6 +26,10 @@ class WebWindows {
   final _windows = <int, ({WebTab tab, Widget window})>{};
 
   Widget window(int id) => _of(id).window;
+
+  void open(int id) => _of(id).tab.open();
+
+  Future<Uint8List?> picture(int id) async => _windows[id]?.tab.picture();
 
   ({WebTab tab, Widget window}) _of(int id) => _windows[id] ??= _make(id);
 

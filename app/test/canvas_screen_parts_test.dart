@@ -318,6 +318,8 @@ void main() {
       closeStyle: () {},
       keyText: (_) => '',
       viewport: () => null,
+      openWebsite: (_) {},
+      websitePicture: (_) async => null,
     )..floating = [image(1, FloatingState.open), image(2, FloatingState.minimized)];
     final open = [image(1, FloatingState.open), image(2, FloatingState.open)];
     expect(actions.keptOnPhone(open), isNull, reason: 'not a phone');

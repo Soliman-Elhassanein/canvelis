@@ -30,6 +30,8 @@ abstract class WebPage extends ChangeNotifier {
   void stop();
   void show(bool visible);
 
+  Future<Uint8List?> systemPicture() async => null;
+
   void answer({required bool allow}) {
     final answer = _answer;
     if (answer == null) return;

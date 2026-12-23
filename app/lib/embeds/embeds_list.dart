@@ -171,7 +171,7 @@ class EmbedsList extends StatelessWidget {
                 closed ? FloatingState.open : FloatingState.closed,
               ),
             ),
-          if (item.kind != EmbedKind.web) action(
+          action(
             item.floating ? Icons.push_pin : Icons.open_in_new,
             item.floating ? 'Pin to canvas' : 'Float on screen',
             () => onSwitch(item),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'web_page.dart';
 
@@ -11,6 +12,7 @@ class SystemWebPage extends WebPage {
   }
 
   static const _microphone = OptionalMethodChannel('canvelis/microphone');
+  static const _pictures = MethodChannel('canvelis/web_picture');
   static final _allowedScheme = RegExp('^(https?|about|blob|data):', caseSensitive: false);
 
   late final controller = WebViewController(onPermissionRequest: _permission);
@@ -81,6 +83,12 @@ class SystemWebPage extends WebPage {
 
   @override
   void show(bool visible) {}
+
+  @override
+  Future<Uint8List?> systemPicture() async => switch (controller.platform) {
+    WebKitWebViewController(:final webViewIdentifier) => await _pictures.invokeMethod<Uint8List>('take', webViewIdentifier),
+    _ => null,
+  };
 
   @override
   void dispose() {

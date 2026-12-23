@@ -20,6 +20,7 @@ pub enum Clip {
 pub enum ClipContent {
     Image(Option<IntakeItem>),
     Pdf(Arc<PdfEmbed>),
+    Web { address: Arc<str>, picture: Option<IntakeItem> },
 }
 
 pub(crate) struct PlacedClip<'a> {
@@ -48,14 +49,16 @@ impl Session {
     }
 
     pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Option<Clip> {
+        let picture = |asset_id: u32| self.document.assets.iter().find(|a| a.id == asset_id && !embed.damaged).map(|a| IntakeItem {
+            bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
+            name: embed.name.clone(), sha256: a.sha256,
+        });
         let content = match &embed.content {
-            EmbedContent::Image { asset_id } => ClipContent::Image(
-                self.document.assets.iter().find(|a| a.id == *asset_id && !embed.damaged).map(|a| IntakeItem {
-                    bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
-                    name: embed.name.clone(), sha256: a.sha256,
-                })),
+            EmbedContent::Image { asset_id } => ClipContent::Image(picture(*asset_id)),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
-            EmbedContent::Web(_) => return None,
+            EmbedContent::Web { address, picture: Some(asset_id) } =>
+                ClipContent::Web { address: Arc::clone(address), picture: picture(*asset_id) },
+            EmbedContent::Web { picture: None, .. } => return None,
         };
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content })
     }
@@ -77,7 +80,7 @@ impl Session {
             let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
             let bytes: usize = places.iter()
                 .filter_map(|clip| match clip.content {
-                    ClipContent::Image(asset) => asset.as_ref(),
+                    ClipContent::Image(asset) | ClipContent::Web { picture: asset, .. } => asset.as_ref(),
                     ClipContent::Pdf(_) => None,
                 })
                 .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
@@ -86,19 +89,24 @@ impl Session {
         Some(places)
     }
 
+    fn clip_asset(&mut self, picture: Option<&IntakeItem>) -> u32 {
+        if let Some(picture) = picture {
+            return self.register_asset_internal(picture, false).expect("validated clipboard image");
+        }
+        let asset_id = self.allocate_asset_id();
+        self.missing_asset_ids.insert(asset_id);
+        asset_id
+    }
+
     pub(crate) fn add_embed_clips(&mut self, page_id: u64, places: Vec<PlacedClip>) -> Vec<EmbedChange> {
         let mut added = Vec::new();
         for PlacedClip { name, place, content } in places {
-            let damaged = matches!(content, ClipContent::Image(None));
+            let damaged = matches!(content, ClipContent::Image(None) | ClipContent::Web { picture: None, .. });
             let content = match content {
-                ClipContent::Image(Some(asset)) => EmbedContent::Image {
-                    asset_id: self.register_asset_internal(asset, false).expect("validated clipboard image"),
+                ClipContent::Image(picture) => EmbedContent::Image { asset_id: self.clip_asset(picture.as_ref()) },
+                ClipContent::Web { address, picture } => EmbedContent::Web {
+                    address: Arc::clone(address), picture: Some(self.clip_asset(picture.as_ref())),
                 },
-                ClipContent::Image(None) => {
-                    let asset_id = self.allocate_asset_id();
-                    self.missing_asset_ids.insert(asset_id);
-                    EmbedContent::Image { asset_id }
-                }
                 ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             };
             let id = self.next_embed_id as u32;

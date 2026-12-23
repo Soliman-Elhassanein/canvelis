@@ -10,6 +10,7 @@ use crate::session::{move_slot, SceneEvent, Session};
 
 pub enum EmbedChange {
     Marked(MarkChange),
+    Pictured { id: u32, before: Option<u32>, after: Option<u32> },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
     Placed {

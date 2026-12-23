@@ -3,7 +3,12 @@ final _localHost = RegExp(r'^(localhost|[\d.]+)$');
 
 String? webAddress(String typed) {
   final text = typed.trim();
-  if (text.isEmpty || text.contains(RegExp(r'\s'))) return null;
+  if (text.isEmpty) return null;
+  return _address(text) ?? (_scheme.hasMatch(text) ? null : Uri.https('duckduckgo.com', '/', {'q': text}).toString());
+}
+
+String? _address(String text) {
+  if (text.contains(RegExp(r'\s'))) return null;
   final complete = _scheme.hasMatch(text);
   var uri = Uri.tryParse(complete ? text : 'https://$text');
   if (uri == null || uri.host.isEmpty || !(uri.isScheme('https') || uri.isScheme('http'))) return null;

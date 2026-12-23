@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'pdf_layout.dart';
 import 'pdf_marks.dart';
 import 'pdf_pages.dart';
@@ -58,6 +60,7 @@ abstract interface class CanvasEngine {
   bool floatEmbed(int id);
 
   bool pinEmbed(int id, List<double> shown);
+  bool pinWeb(int id, List<double> shown, Uint8List png);
   int? cloneEmbed(int id);
   int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
       required List<double> rect});

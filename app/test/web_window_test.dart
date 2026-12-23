@@ -71,7 +71,10 @@ void main() {
     expect(webAddress('localhost:8080/x'), 'http://localhost:8080/x');
     expect(webAddress('192.168.1.4'), 'http://192.168.1.4');
     expect(webAddress('https://me:secret@example.com/'), 'https://example.com/');
-    for (final wrong in ['', 'two words', 'chatgpt', 'javascript:alert(1)', 'file:///etc/passwd', 'me@example.com', 'https://']) {
+    expect(webAddress('youtube'), 'https://duckduckgo.com/?q=youtube');
+    expect(webAddress('1+1 & more?'), 'https://duckduckgo.com/?q=1%2B1+%26+more%3F');
+    expect(webAddress('javascript:alert(1)'), startsWith('https://duckduckgo.com/?q='));
+    for (final wrong in ['', 'file:///etc/passwd', 'https://']) {
       expect(webAddress(wrong), isNull, reason: wrong);
     }
     expect(webSite('https://www.example.com/a'), 'example.com');
@@ -149,7 +152,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('web-address')));
       await tester.pump();
-      await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'nowhere');
+      await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'file:///etc/passwd');
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pump();
       expect(tab.address, 'https://a.example/');
@@ -181,7 +184,7 @@ void main() {
     windows.dispose();
   });
 
-  testWidgets('on a phone the zoom gauge makes room for an open website, which cannot be pinned', (tester) async {
+  testWidgets('on a phone the zoom gauge makes room for an open website, which is pinned only once it shows a page', (tester) async {
     tester.view
       ..physicalSize = const Size(375, 760)
       ..devicePixelRatio = 1;
@@ -203,7 +206,10 @@ void main() {
     await tester.tap(grip);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byTooltip('Clone (Ctrl+D)'), findsOneWidget);
-    expect(find.byTooltip('Pin to canvas'), findsNothing);
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await tester.pump();
+    expect(find.text('Open a.example first, then pin it.'), findsOneWidget);
+    expect(core.listEmbeds().single.floating, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 }

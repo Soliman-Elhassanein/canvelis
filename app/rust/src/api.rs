@@ -617,6 +617,14 @@ pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn pin_web(id: u32, shown: Vec<f64>, png: Vec<u8>) -> bool {
+    let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
+    let budget = AddBudget { embeds_left: 1, ..session().add_budget() };
+    let Ok(IntakeResult { item: Some(picture), .. }) = intake_bytes(png, budget, Some(Vec::new())) else { return false; };
+    session().pin_web(id, shown, &picture.0)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
     session().move_floating_embed(id, rect, commit)

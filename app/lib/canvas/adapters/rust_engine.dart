@@ -156,6 +156,9 @@ class RustEngine implements CanvasEngine {
   bool pinEmbed(int id, List<double> shown) => core.pinEmbed(id: id, shown: shown);
 
   @override
+  bool pinWeb(int id, List<double> shown, Uint8List png) => core.pinWeb(id: id, shown: shown, png: png);
+
+  @override
   int? cloneEmbed(int id) => core.cloneEmbed(id: id);
 
   @override

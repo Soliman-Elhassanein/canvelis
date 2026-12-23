@@ -25,7 +25,7 @@ class _WebSheetState extends State<_WebSheet> {
       width: 360,
       child: WebAddressField(
         key: _field,
-        decoration: const InputDecoration(labelText: 'Web address', hintText: 'example.com'),
+        decoration: const InputDecoration(labelText: 'Search or web address', hintText: 'example.com'),
         onAddress: (address) => Navigator.of(context).pop(address),
       ),
     ),

@@ -131,6 +131,12 @@ bool floatEmbed({required int id}) =>
 bool pinEmbed({required int id, required List<double> shown}) =>
     RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown);
 
+bool pinWeb({
+  required int id,
+  required List<double> shown,
+  required List<int> png,
+}) => RustLib.instance.api.crateApiPinWeb(id: id, shown: shown, png: png);
+
 bool moveFloatingEmbed({
   required int id,
   required List<double> rect,

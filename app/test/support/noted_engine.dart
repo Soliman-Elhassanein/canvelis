@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:canvelis/canvas/app/pdf_layout.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
@@ -156,6 +158,10 @@ abstract class NotedEngine implements CanvasEngine {
 
   @override
   bool pinEmbed(int id, List<double> shown) => answer('pinEmbed($id, $shown)', (e) => e.pinEmbed(id, shown));
+
+  @override
+  bool pinWeb(int id, List<double> shown, Uint8List png) =>
+      answer('pinWeb($id, $shown)', (e) => e.pinWeb(id, shown, png));
 
   @override
   int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));

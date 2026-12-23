@@ -39,7 +39,7 @@ class WebWindow extends StatelessWidget {
             ),
             if (page != null && page.asking) _question(t, page),
             Expanded(
-              child: Stack(fit: StackFit.expand, children: [
+              child: RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
                 if (page != null) _pageView(page),
                 if (page == null)
                   _Notice(
@@ -49,7 +49,7 @@ class WebWindow extends StatelessWidget {
                   )
                 else if (page.trouble case final trouble?)
                   _Notice(text: _troubleText(trouble, page.address), action: 'Try again', onAction: page.reload),
-              ]),
+              ])),
             ),
           ]);
         },

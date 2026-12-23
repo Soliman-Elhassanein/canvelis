@@ -2,7 +2,7 @@ use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, Canvas
 use canvas_model::document::Space;
 use canvas_model::embed::{EmbedPlace, FloatingState};
 
-use crate::embeds::{pinned_part, stays_floating, window_around};
+use crate::embeds::{pinned_part, pins_as_picture, swap_picture, window_around};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -37,6 +37,10 @@ impl Session {
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
+            EmbedChange::Pictured { id, before, after } => {
+                let Some((scene, index)) = self.find_embed(*id) else { return; };
+                swap_picture(&mut self.embed_list_mut(scene)[index], if forward { *after } else { *before });
+            }
             EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
                 let list = self.embed_list_mut(*scene);
                 if forward == matches!(change, EmbedChange::Added(..)) {
@@ -66,16 +70,20 @@ impl Session {
         }
     }
 
-    pub(crate) fn move_embed(&mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace) {
+    pub(crate) fn move_embed(
+        &mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace, picture: Option<u32>,
+    ) {
         let mut embed = self.embed_list_mut(from).remove(index);
         let before = std::mem::replace(&mut embed.place, place.clone());
+        let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
         let list = self.embed_list_mut(to);
         let after_index = list.len();
         list.push(embed);
         self.deselect_embed(id);
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
+        changes.push(EmbedChange::Placed {
             id, before, after: place, before_scene: from, after_scene: to, before_index: index, after_index,
-        }] });
+        });
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });
     }
 
     pub fn float_embed(&mut self, id: u32) -> bool {
@@ -89,16 +97,18 @@ impl Session {
             return false;
         };
         if !canvas_model::embed::valid_size([rect[2], rect[3]]) { return false; }
-        self.move_embed(id, found, None, EmbedPlace::Floating { rect, state: FloatingState::Open });
+        self.move_embed(id, found, None, EmbedPlace::Floating { rect, state: FloatingState::Open }, None);
         true
     }
 
-    pub fn pin_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4]) -> bool {
+    pub fn pin_embed(&mut self, id: u32, shown: [f64; 4]) -> bool { self.pin(id, shown, None) }
+
+    pub(crate) fn pin(&mut self, id: u32, [x, y, w, h]: [f64; 4], picture: Option<u32>) -> bool {
         if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !canvas_model::embed::valid_size([w, h]) {
             return false;
         }
         let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
-        if stays_floating(&self.document.floating_embeds[found.1]) { return false; }
+        if pins_as_picture(&self.document.floating_embeds[found.1]) != picture.is_some() { return false; }
         let [x, y, w, h] = pinned_part(&self.document.floating_embeds[found.1], [x, y, w, h]);
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;
@@ -120,7 +130,7 @@ impl Session {
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let size = [w / cam.zoom, h / cam.zoom];
         if !canvas_model::embed::valid_size(size) { return false; }
-        self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size });
+        self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size }, picture);
         true
     }
 

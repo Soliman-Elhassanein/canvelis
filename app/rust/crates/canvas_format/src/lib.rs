@@ -121,7 +121,7 @@ fn validate_embeds(
             let content_valid = match &e.content {
                 EmbedContent::Image { asset_id } => *asset_id != 0,
                 EmbedContent::Pdf(pdf) => pdf.is_valid(),
-                EmbedContent::Web(address) => floating && valid_address(address),
+                EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, size } => !floating && valid_size(*size)
@@ -251,16 +251,17 @@ impl Writer {
             self.u8(match e.content {
                 EmbedContent::Image { .. } => 0,
                 EmbedContent::Pdf(_) => 1,
-                EmbedContent::Web(_) => 2,
+                EmbedContent::Web { .. } => 2,
             });
             self.u16(e.name.len() as u16);
             self.bytes.extend_from_slice(e.name.as_bytes());
             match &e.content {
                 EmbedContent::Image { asset_id } => self.u32(*asset_id),
                 EmbedContent::Pdf(pdf) => self.pdf(pdf),
-                EmbedContent::Web(address) => {
+                EmbedContent::Web { address, picture } => {
                     self.u16(address.len() as u16);
                     self.bytes.extend_from_slice(address.as_bytes());
+                    if let Some(asset_id) = picture { self.u32(*asset_id); }
                 }
             }
             match &e.place {
@@ -481,10 +482,12 @@ impl Reader<'_> {
                     (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
                 }
                 1 if version >= 7 => (EmbedContent::Pdf(Arc::new(self.pdf()?)), false),
-                2 if version >= 8 && floating => {
+                2 if version >= 8 => {
                     let len = self.u16()? as usize;
                     let address = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid web address")?;
-                    (EmbedContent::Web(address.into()), false)
+                    let address = address.into();
+                    let picture = if floating { None } else { Some(self.u32()?) };
+                    (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
                 _ => return Err("Unknown embed type".into()),
             };
@@ -781,7 +784,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let version = document.all_embeds().map(|e| match e.content {
         EmbedContent::Image { .. } => FORMAT_WITHOUT_PDF,
         EmbedContent::Pdf(_) => FORMAT_WITHOUT_WEB,
-        EmbedContent::Web(_) => FORMAT_VERSION,
+        EmbedContent::Web { .. } => FORMAT_VERSION,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
@@ -1815,10 +1818,10 @@ mod tests {
     }
 
     #[test]
-    fn format_eight_keeps_the_address_of_a_floating_website_and_refuses_others() {
+    fn format_eight_keeps_a_website_with_a_picture_only_while_it_is_pinned() {
         let mut meta = DocumentMeta::infinite_default();
         let web = |address: &str| Embed {
-            content: EmbedContent::Web(address.into()),
+            content: EmbedContent::Web { address: address.into(), picture: None },
             place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Closed }, ..pinned(4, 1, 0)
         };
         meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
@@ -1830,14 +1833,22 @@ mod tests {
         let mut older = bytes.clone();
         older[4] = 7;
         assert_eq!(classify(&older), DocumentClass::Corrupt);
+        let shown = |picture| Embed {
+            content: EmbedContent::Web { address: "https://a.example/".into(), picture }, place: pinned(5, 1, 0).place, ..pinned(5, 1, 0)
+        };
+        meta.embeds.push(shown(Some(1)));
+        let with_picture = parse(&encoded(&meta).unwrap()).unwrap().meta;
+        assert_eq!(with_picture.embeds, [Embed { damaged: true, ..shown(Some(1)) }]);
+        for picture in [None, Some(0)] {
+            meta.embeds[0] = shown(picture);
+            assert!(encoded(&meta).is_err());
+        }
+        meta.embeds.clear();
         let mut other = bytes;
         let scheme = other.windows(8).position(|w| w == b"https://").unwrap();
         other[scheme..scheme + 8].copy_from_slice(b"file:///");
         assert!(parse(&other).is_err());
         meta.floating_embeds[0] = web("file:///etc/passwd");
-        assert!(encoded(&meta).is_err());
-        meta.floating_embeds.clear();
-        meta.embeds.push(Embed { place: pinned(4, 1, 0).place, ..web("https://a.example/") });
         assert!(encoded(&meta).is_err());
     }
 

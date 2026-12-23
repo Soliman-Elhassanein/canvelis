@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/local_store_io.dart';
 import 'package:canvelis/embeds/web_window.dart';
@@ -149,6 +150,24 @@ void main() {
     await until(tester, 'the saved address', () => core.webAddress(id: id) == 'http://127.0.0.1:${server.port}/next');
 
     expect(view(), before);
+
+    final grip = find.byKey(ValueKey('floating-grip-$id'));
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await until(tester, 'the pinned picture', () => !core.listEmbeds().single.floating);
+    final codec = await ui.instantiateImageCodec(core.imageAssetBytes(assetId: core.listEmbeds().single.assetId)!);
+    final picture = (await codec.getNextFrame()).image;
+    final pixels = (await picture.toByteData())!.buffer.asUint32List();
+    expect(pixels.toSet().length, greaterThan(2), reason: 'the heading of the page is in the picture');
+    await tester.pump(const Duration(milliseconds: 500));
+    said.clear();
+    core.selectEmbeds(ids: [id]);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Float on screen'));
+    await until(tester, 'the live page again', () => said.contains('next'));
 
     await tester.tap(find.byKey(const ValueKey('web-address')));
     await tester.pump(const Duration(milliseconds: 300));
