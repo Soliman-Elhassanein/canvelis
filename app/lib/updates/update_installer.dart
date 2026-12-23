@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../canvas/adapters/failure_log.dart';
 import 'install_kind.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
@@ -90,8 +91,18 @@ class UpdateInstaller {
   }
 
   Future<bool> _apply(ReadyUpdate ready, {required bool relaunch}) async {
+    try {
+      return await _install(ready, relaunch: relaunch);
+    } catch (error, stack) {
+      logFailure('Installing an update failed', error, stack);
+      rethrow;
+    }
+  }
+
+  Future<bool> _install(ReadyUpdate ready, {required bool relaunch}) async {
     if (ready.package != kind.package?.wireName) return false;
     if (!File(ready.path).existsSync() && !Directory(ready.path).existsSync()) {
+      logFailure('Installing an update failed; the download is gone');
       stateStore.saveSync(stateStore.loadSync().copyWith(clearReady: true));
       return false;
     }
@@ -112,6 +123,7 @@ class UpdateInstaller {
         Directory(staged).createSync();
         final tar = Process.runSync('tar', ['-xzf', ready.path, '-C', staged]);
         if (tar.exitCode != 0) {
+          logFailure('Unpacking an update failed', tar.exitCode);
           _delete(staged);
           return false;
         }

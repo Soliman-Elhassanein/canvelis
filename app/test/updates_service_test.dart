@@ -7,6 +7,8 @@ import 'package:canvelis/updates/update_state.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/failure_log.dart';
+
 String _sha256(List<int> bytes) {
   final dir = Directory.systemTemp.createTempSync('canvelis-sha-');
   final file = File('${dir.path}/f')..writeAsBytesSync(bytes);
@@ -24,6 +26,8 @@ class _Host {
   bool signatureValid = true;
   int listStatus = 200;
   bool hang = false;
+  int fileStatus = 200;
+  bool cutFile = false;
   int requests = 0;
   String? lastRange;
 
@@ -71,6 +75,14 @@ class _Host {
         response.statusCode = HttpStatus.partialContent;
       }
       final body = payload.sublist(from);
+      if (cutFile) {
+        final socket = await response.detachSocket(writeHeaders: false);
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n');
+        socket.add(body.sublist(0, body.length ~/ 2));
+        await socket.close();
+        return;
+      }
+      if (fileStatus != 200) response.statusCode = fileStatus;
       response.add(body);
     } else {
       response.statusCode = 404;
@@ -262,6 +274,85 @@ void main() {
       await s.check();
       await s.download();
       expect(await service().check(), isA<UpdateReady>());
+    });
+  });
+
+  group('the failure log', () {
+    late String data;
+
+    setUp(() {
+      data = '${root.path}/Jane Doe';
+      startTestLog(data);
+    });
+
+    Future<UpdateProblem?> download() async {
+      final s = service();
+      expect(await s.check(), isA<UpdateAvailable>());
+      final result = await s.download();
+      return result is UpdateFailed ? result.problem : null;
+    }
+
+    void expectPrivate() {
+      final log = File('$data/failures.log').readAsStringSync();
+      for (final word in ['Jane', '127.0.0.1', '://', 'AppImage', '0.3.0', root.path]) {
+        expect(log, isNot(contains(word)));
+      }
+    }
+
+    test('has a bad signature and a list that breaks the rules', () async {
+      host.signatureValid = false;
+      expect((await service().check() as UpdateFailed).problem, UpdateProblem.unverified);
+      host
+        ..signatureValid = true
+        ..listOverride = host.listJson(sha: 'nothex');
+      expect((await service().check() as UpdateFailed).problem, UpdateProblem.unverified);
+      expect(await logged(data),
+          ['Verifying the signature of the update list failed', 'Reading the update list failed']);
+      expectPrivate();
+    });
+
+    test('has a bad checksum', () async {
+      host.listOverride = host.listJson(sha: 'b' * 64);
+      expect(await download(), UpdateProblem.unverified);
+      expect(await logged(data), ['Verifying a downloaded update failed']);
+      expectPrivate();
+    });
+
+    test('has a download that breaks off, is refused or cannot be written', () async {
+      host.cutFile = true;
+      expect(await download(), UpdateProblem.unavailable);
+      host
+        ..cutFile = false
+        ..fileStatus = 503;
+      Directory('${root.path}/apps').deleteSync(recursive: true);
+      expect(await download(), UpdateProblem.unavailable);
+      host.fileStatus = 200;
+      Process.runSync('chmod', ['500', '${root.path}/apps']);
+      addTearDown(() => Process.runSync('chmod', ['700', '${root.path}/apps']));
+      expect(await download(), UpdateProblem.unavailable);
+      Process.runSync('chmod', ['700', '${root.path}/apps']);
+      expect(await logged(data), [
+        'Downloading an update failed: HttpException',
+        'Downloading an update failed: 503',
+        'Downloading an update failed: PathAccessException 13',
+      ]);
+      expectPrivate();
+    });
+
+    test('has nothing about being offline or a server that is not there', () async {
+      final s = service();
+      expect(await s.check(), isA<UpdateAvailable>());
+      await host.close();
+      expect((await s.download() as UpdateFailed).problem, UpdateProblem.offline);
+      expect((await s.check() as UpdateFailed).problem, UpdateProblem.offline);
+      host = await _Host.start();
+      host.listStatus = 404;
+      expect((await service().check() as UpdateFailed).problem, UpdateProblem.unavailable);
+      host
+        ..listStatus = 200
+        ..hang = true;
+      expect((await service().check() as UpdateFailed).problem, UpdateProblem.offline);
+      expect(await logged(data), isEmpty);
     });
   });
 }

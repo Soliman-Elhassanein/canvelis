@@ -1,6 +1,7 @@
 pub mod api;
 pub mod canvas_file;
 pub mod export;
+mod failure_log;
 mod frames;
 #[cfg(test)]
 mod export_tests;

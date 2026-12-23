@@ -221,7 +221,7 @@ void main() {
     await chmod(root.path, '500');
     Object? failure;
     final autosave = Autosave(LocalStore(directory: root.path, canvasId: id),
-      onFailure: (error) => failure = error);
+      onFailure: (error, _) => failure = error);
     autosave.edited();
     await autosave.flush();
     await chmod(root.path, '700');
@@ -416,7 +416,7 @@ void main() {
   testWidgets('queued edits persist at the quit boundary', (tester) async {
     final store = LocalStore(directory: root.path);
     Object? failure;
-    final autosave = Autosave(store, onFailure: (error) => failure = error);
+    final autosave = Autosave(store, onFailure: (error, _) => failure = error);
     try {
       await pumpApp(tester, autosave);
       final gesture = await tester.startGesture(const Offset(300, 400),

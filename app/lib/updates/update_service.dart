@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../src/rust/api.dart' as core;
 import 'install_kind.dart';
 import 'release_list.dart';
@@ -150,10 +151,14 @@ class UpdateService {
     try {
       final (listBytes, signature) = await (_get(client, _listUrl), _get(client, _signatureUrl)).wait;
       if (!_verifySignature(listBytes, utf8.decode(signature, allowMalformed: true))) {
+        logFailure('Verifying the signature of the update list failed');
         return const UpdateFailed(UpdateProblem.unverified);
       }
       final list = parseReleaseList(listBytes, testDownloadBase: _testDownloadBase);
-      if (list == null) return const UpdateFailed(UpdateProblem.unverified);
+      if (list == null) {
+        logFailure('Reading the update list failed');
+        return const UpdateFailed(UpdateProblem.unverified);
+      }
       _latest = list;
       if (compareVersions(list.version, runningVersion) <= 0) return const UpdateUpToDate();
       final ready = stateStore.loadSync().ready;
@@ -202,6 +207,7 @@ class UpdateService {
     final name = file.url.pathSegments.last;
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$').hasMatch(name)) {
       _busy = false;
+      logFailure('Reading the update list failed');
       return _set(const UpdateFailed(UpdateProblem.unverified));
     }
     final finalPath = '$downloadFolder/$name${kind.selfUpdating ? '.download' : ''}';
@@ -211,6 +217,7 @@ class UpdateService {
       _set(UpdateDownloading(latest.version, 0));
       await _fetchTo(part, file, latest.version);
       if (!await _verifyFile(part.path, file.size, file.sha256)) {
+        logFailure('Verifying a downloaded update failed');
         part.deleteSync();
         return _set(const UpdateFailed(UpdateProblem.unverified));
       }
@@ -225,7 +232,8 @@ class UpdateService {
         ),
       ));
       return _set(UpdateReady(latest.version, latest.notesUrl, finalPath));
-    } on FileSystemException catch (error) {
+    } on FileSystemException catch (error, stack) {
+      logFailure('Downloading an update failed', error, stack);
       final written = part.existsSync() ? part.lengthSync() : 0;
       if (part.existsSync()) part.deleteSync();
       if (error.osError?.errorCode == 28 || error.osError?.errorCode == 112) {
@@ -236,9 +244,11 @@ class UpdateService {
       return _set(const UpdateFailed(UpdateProblem.offline));
     } on TimeoutException {
       return _set(const UpdateFailed(UpdateProblem.offline));
-    } on HttpException {
+    } on HttpException catch (error, stack) {
+      logFailure('Downloading an update failed', error, stack);
       return _set(const UpdateFailed(UpdateProblem.unavailable));
-    } on _HttpStatus {
+    } on _HttpStatus catch (error, stack) {
+      logFailure('Downloading an update failed', error.code, stack);
       return _set(const UpdateFailed(UpdateProblem.unavailable));
     } finally {
       _busy = false;

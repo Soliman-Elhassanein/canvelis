@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/local_store_web.dart' if (dart.library.io) '../canvas/adapters/local_store_io.dart' as platform;
 import 'install_kind.dart';
 import 'update_installer.dart';
@@ -85,7 +86,11 @@ class AppUpdates {
   Future<void> onExit() async {
     _firstCheck?.cancel();
     _hourly?.cancel();
-    await installer.onCleanExit();
+    try {
+      await installer.onCleanExit();
+    } finally {
+      await failuresWritten();
+    }
   }
 
   Future<void> checkManually() async {

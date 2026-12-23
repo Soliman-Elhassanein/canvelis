@@ -1,9 +1,15 @@
 import 'dart:io';
 
+import 'package:canvelis/updates/app_updates.dart';
 import 'package:canvelis/updates/install_kind.dart';
 import 'package:canvelis/updates/update_installer.dart';
+import 'package:canvelis/updates/update_platform.dart';
+import 'package:canvelis/updates/update_service.dart';
 import 'package:canvelis/updates/update_state.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/failure_log.dart';
 
 void main() {
   late Directory root;
@@ -185,5 +191,62 @@ void main() {
     await deb.onCleanExit();
     expect(launched, isEmpty);
     expect(store.loadSync().ready, isNotNull);
+  });
+
+  group('the failure log', () {
+    late String data;
+    late String appImage;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      data = '${root.path}/Jane Doe';
+      startTestLog(data);
+      appImage = '${root.path}/Apps/Jane Doe.AppImage';
+      File(appImage).createSync(recursive: true);
+    });
+
+    AppUpdates updates(InstallKind kind, String package, String ready) {
+      store.saveSync(UpdateState(ready: ReadyUpdate(version: '0.3.0', package: package, path: ready, sha256: 'x')));
+      return AppUpdates(
+        UpdateService(kind: kind, stateStore: store, downloadFolder: '${root.path}/Apps'),
+        installer(kind, InstallPaths(executable: '${root.path}/Apps/canvelis/canvelis', appImage: appImage), '0.2.0'),
+      );
+    }
+
+    test('has an update that cannot be installed, before the app closes', () async {
+      final ready = File('$appImage.download')..createSync();
+      final swap = updates(InstallKind.linuxAppImage, 'linux-appimage', ready.path);
+      Process.runSync('chmod', ['500', '${root.path}/Apps']);
+      addTearDown(() => Process.runSync('chmod', ['700', '${root.path}/Apps']));
+      await expectLater(swap.onExit(), throwsA(isA<FileSystemException>()));
+      expect(loggedNow(data), ['Installing an update failed: PathAccessException 13']);
+      Process.runSync('chmod', ['700', '${root.path}/Apps']);
+
+      Directory('${root.path}/Apps/canvelis').createSync();
+      final broken = File('${root.path}/Apps/new.tar.gz')..writeAsStringSync('not a tarball');
+      await updates(InstallKind.linuxFolder, 'linux-tarball', broken.path).onExit();
+      broken.deleteSync();
+      await updates(InstallKind.linuxFolder, 'linux-tarball', broken.path).onExit();
+      expect(loggedNow(data).sublist(1),
+          ['Unpacking an update failed: 2', 'Installing an update failed; the download is gone']);
+      expect(File('$data/failures.log').readAsStringSync(), isNot(anyOf(contains('Jane'), contains(root.path))));
+    });
+
+    test('has an Android installer that does not open, but not a permission still to be given', () async {
+      var allowed = false;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(androidUpdates, (call) async => switch (call.method) {
+        'canInstall' => allowed,
+        'installApk' => throw PlatformException(code: 'update_platform', message: '${call.arguments}'),
+        _ => null,
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(androidUpdates, null));
+      expect(await openDownloadedUpdate(InstallKind.androidGithub, '$appImage.apk'), isFalse);
+      expect(await logged(data), isEmpty);
+      allowed = true;
+      expect(await openDownloadedUpdate(InstallKind.androidGithub, '$appImage.apk'), isFalse);
+      expect(await logged(data), ['Opening a downloaded update failed: PlatformException']);
+      expect(File('$data/failures.log').readAsStringSync(), isNot(anyOf(contains('Jane'), contains(root.path))));
+    });
   });
 }
