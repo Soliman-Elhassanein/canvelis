@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/input.dart';
@@ -340,6 +341,107 @@ void main() {
     expect(staticScale.scale.value, equals(1.0));
     await staticTap.up();
     await tester.pump();
+  }));
+
+  testWidgets('the wheel over either minimap zooms the canvas about its centre, within its limits and lock',
+      (tester) => _onLinux(() async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    double zoom() => core.zoomGauge().currentLog10;
+    List<double> screenBox() {
+      final map = core.minimapSnapshot(aspect: 1.4);
+      return [map.vpLeft, map.vpTop, map.vpRight, map.vpBottom];
+    }
+
+    Future<void> wheel(Offset at, double dy) async {
+      await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: Offset(0, dy)));
+      await tester.pump();
+    }
+
+    Future<void> tapView(Finder control) async {
+      await tester.tap(control);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+
+    final step = 240 / 200 / math.ln10;
+    for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+      tester.view.physicalSize = size;
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(MaterialApp(home: CanvasScreen(key: ValueKey(size), inkLayer: false)));
+      await tester.pump();
+      core.pointerDown(id: BigInt.one, x: 60, y: 200, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.one, x: 300, y: 500, tUs: BigInt.from(1000));
+      core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+      expect(core.setInfiniteZoom(enable: false), isNull);
+      expect(core.saveBookmark(name: 'Pin'), isNull);
+      await tester.pump();
+
+      for (final expanded in [false, true]) {
+        if (expanded) await tapView(find.byKey(const ValueKey('minimap-expand')));
+        final reason = '$size expanded: $expanded';
+        final surface = tester.getRect(
+            find.byKey(ValueKey(expanded ? 'minimap-expanded-surface' : 'minimap-surface')));
+        final controls = expanded
+            ? [tester.getCenter(find.text('Pin')), tester.getTopLeft(find.byKey(const ValueKey('minimap-expanded-card'))) + const Offset(100, 6)]
+            : [tester.getCenter(find.byKey(const ValueKey('minimap-expand')))];
+        final open = zoom();
+
+        for (final at in [surface.bottomRight - const Offset(8, 8), ...controls]) {
+          final start = zoom();
+          final box = screenBox();
+          await wheel(at, -240);
+          expect(zoom() - start, closeTo(step, 1e-6), reason: reason);
+          core.zoomAt(x: size.width / 2, y: size.height / 2, factor: math.exp(-1.2));
+          final back = screenBox();
+          for (var i = 0; i < 4; i++) {
+            expect(back[i], closeTo(box[i], 1e-4), reason: reason);
+          }
+          await wheel(at, 240);
+          expect(zoom() - start, closeTo(-step, 1e-6), reason: reason);
+          await wheel(at, -240);
+        }
+
+        await wheel(surface.center, -240);
+        final beforeTouch = zoom();
+        final finger = await tester.startGesture(surface.center, pointer: 7);
+        for (final part in const [Offset(0.5, 0.5), Offset(0.6, 0.4)]) {
+          await finger.moveTo(surface.topLeft + Offset(surface.width * part.dx, surface.height * part.dy));
+          await tester.pump();
+          final box = screenBox();
+          expect((box[0] + box[2]) / 2, closeTo(part.dx, 0.02), reason: reason);
+          expect((box[1] + box[3]) / 2, closeTo(part.dy, 0.02), reason: reason);
+        }
+        await finger.up();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(zoom(), beforeTouch, reason: reason);
+
+        await wheel(surface.center, -100000);
+        expect(zoom(), closeTo(core.zoomGauge().maxLog10!, 1e-6), reason: reason);
+        await wheel(surface.center, 100000);
+        expect(zoom(), closeTo(core.zoomGauge().minLog10!, 1e-6), reason: reason);
+        core.setZoomLog10(targetLog10: open, keepHistory: false);
+        await tester.pump();
+      }
+      await tapView(find.byKey(const ValueKey('minimap-collapse')));
+
+      await tapView(find.byTooltip('More'));
+      await tapView(find.text('Lock zoom'));
+      await tapView(find.byTooltip('Close'));
+      final locked = zoom();
+      final surface = tester.getCenter(find.byKey(const ValueKey('minimap-surface')));
+      await wheel(surface, -240);
+      await tapView(find.byKey(const ValueKey('minimap-expand')));
+      await wheel(surface, -240);
+      await wheel(tester.getCenter(find.byKey(const ValueKey('minimap-expanded-surface'))), -240);
+      expect(zoom(), locked, reason: '$size');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   }));
 
   testWidgets('Bookmarks CRUD, resize/reopen persistence, copy independence, Options & locks work',
