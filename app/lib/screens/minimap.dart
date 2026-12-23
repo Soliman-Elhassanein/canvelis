@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerSignalEvent;
 import 'package:flutter/material.dart';
 
 import '../canvas/render/preview_ink.dart';
@@ -33,6 +34,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
     required this.onFitAll,
     required this.onHome,
     required this.onJumpBookmark,
+    this.onSignal,
   });
 
   static const Size desktopCardSize = Size(168, 120);
@@ -82,6 +84,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
   final VoidCallback onFitAll;
   final VoidCallback onHome;
   final void Function(int bookmarkIndex) onJumpBookmark;
+  final void Function(PointerSignalEvent event)? onSignal;
 
   @override
   State<CanvasMinimapOverlay> createState() => _CanvasMinimapOverlayState();
@@ -293,7 +296,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
         child: Semantics(
           container: true,
           label: 'Canvas minimap, tap to jump or slide to pan',
-          child: Container(
+          child: Listener(onPointerSignal: widget.onSignal, child: Container(
             key: const ValueKey('minimap-card'),
             width: cardSize.width,
             height: cardSize.height,
@@ -352,7 +355,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 ),
               ],
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -380,7 +383,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
               child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
             ),
           ),
-          Material(
+          Listener(onPointerSignal: widget.onSignal, child: Material(
             key: const ValueKey('minimap-expanded-card'),
             color: BrandTokens.of(context).surface,
             surfaceTintColor: Colors.transparent,
@@ -525,7 +528,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 ],
               ),
             ),
-          ),
+          )),
         ],
       ),
     );
