@@ -39,6 +39,16 @@ impl Mesh {
         }
     }
 
+    pub fn append(&mut self, other: &Mesh) -> MeshMark {
+        let mark = self.mark();
+        let base = u32::try_from(mark.vertex_start).expect("mesh too large");
+        self.vertices.extend_from_slice(&other.vertices);
+        self.indices.extend(other.indices.iter().map(|index| base + index));
+        self.outline_points.extend_from_slice(&other.outline_points);
+        self.outline_counts.extend_from_slice(&other.outline_counts);
+        mark
+    }
+
     pub fn append_transformed(&mut self, src: &Mesh, linear: [f64; 4], translate: [f64; 2], flip_winding: bool) {
         let base_vertex = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
         let [m00, m01, m10, m11] = linear;
@@ -112,26 +122,31 @@ impl Mesh {
     }
 
     pub fn append_points(&mut self, points: &[Point], offset: [f32; 2]) {
-        let mut unique = Vec::<Point>::with_capacity(points.len());
-        for &p in points {
-            if unique.last().is_some_and(|last| last.x == p.x && last.y == p.y) {
-                *unique.last_mut().unwrap() = p;
-            } else { unique.push(p); }
+        let curve = curved(points);
+        let normals = normals(&curve);
+        self.append_triangles(&curve, &normals, offset);
+        self.append_curve_outline(&curve, &normals, offset);
+    }
+
+    pub fn append_outline(&mut self, points: &[Point], offset: [f32; 2]) {
+        let curve = curved(points);
+        self.append_curve_outline(&curve, &normals(&curve), offset);
+    }
+
+    fn append_curve_outline(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2]) {
+        match points {
+            [] => {}
+            [dot] => self.append_single_outline(*dot, offset),
+            _ => self.append_strip_outline(points, normals, offset),
         }
-        let curve = curved(&unique);
-        let points = curve.as_slice();
+    }
+
+    fn append_triangles(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2]) {
         let Some(&first) = points.first() else { return; };
         if points.len() == 1 {
             self.fan(first, offset, 0.0, std::f32::consts::TAU);
-            self.append_single_outline(first, offset);
             return;
         }
-        let normals: Vec<_> = points.windows(2).map(|pair| {
-            let dx = pair[1].x - pair[0].x;
-            let dy = pair[1].y - pair[0].y;
-            let length = dx.hypot(dy);
-            [-dy / length, dx / length]
-        }).collect();
         let mut previous = self.edges(first,
             normals[0].map(|n| n * first.width / 2.0), offset);
         let miter_above = (ROUND_JOIN_TURN / 2.0).cos();
@@ -167,7 +182,6 @@ impl Mesh {
         let last = *points.last().unwrap();
         let normal = *normals.last().unwrap();
         self.fan(last, offset, (-normal[1]).atan2(-normal[0]), std::f32::consts::PI);
-        self.append_strip_outline(points, &normals, offset);
     }
 
     fn append_single_outline(&mut self, center: Point, offset: [f32; 2]) {
@@ -300,6 +314,15 @@ impl Mesh {
         );
     }
 
+}
+
+fn normals(points: &[Point]) -> Vec<[f32; 2]> {
+    points.windows(2).map(|pair| {
+        let dx = pair[1].x - pair[0].x;
+        let dy = pair[1].y - pair[0].y;
+        let length = dx.hypot(dy);
+        [-dy / length, dx / length]
+    }).collect()
 }
 
 fn dedup_points(points: &[Point]) -> Vec<Point> {

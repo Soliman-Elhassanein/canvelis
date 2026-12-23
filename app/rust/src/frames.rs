@@ -141,6 +141,13 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
+    pub(crate) fn for_painter() -> Self {
+        let producer = MeshProducer::outlines_only();
+        #[cfg(feature = "lock-hooks")]
+        let producer = crate::lock_hooks::Paused::new(producer);
+        Self { scheduler: Scheduler::new(producer), ..Self::default() }
+    }
+
     pub(crate) fn cached_mesh_bytes(&self) -> (usize, usize) {
         #[cfg(not(feature = "lock-hooks"))]
         {

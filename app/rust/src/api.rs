@@ -560,7 +560,7 @@ fn session() -> MutexGuard<'static, Session> {
 
 fn frames() -> MutexGuard<'static, Frames> {
     static FRAMES: OnceLock<Mutex<Frames>> = OnceLock::new();
-    FRAMES.get_or_init(|| Mutex::new(Frames::default())).lock().unwrap()
+    FRAMES.get_or_init(|| Mutex::new(Frames::for_painter())).lock().unwrap()
 }
 
 fn on_frame_path<T>(read: impl FnOnce(&mut Session) -> FrameRead, plan: impl FnOnce(&mut Frames, FrameRead) -> T) -> T {
@@ -2427,6 +2427,16 @@ mod selection_tests {
         };
         let before = outlines(&frame);
         assert!(before.iter().all(|(points, counts)| !points.is_empty() && !counts.is_empty()));
+
+        let mut painted = three_lines();
+        painted.frames = Frames::for_painter();
+        lasso(&mut painted, 380.0, 380.0, 620.0, 420.0);
+        painted.pointer_down(60, 500.0, 400.0, None, 0);
+        let painted = painted.frame(W, H, 0);
+        assert_eq!(outlines(&painted), before);
+        assert!(painted.tiles[0].changed_mesh.as_ref().unwrap().vertices.is_empty(), "no triangles are built for the painter");
+        assert!(painted.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
         frame.keep_outlines_only();
         assert_eq!(outlines(&frame), before);
         assert!(frame.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty());

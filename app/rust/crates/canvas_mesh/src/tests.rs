@@ -666,4 +666,34 @@ fn tiles_built_together_match_tiles_built_one_by_one_in_order() {
     assert_eq!(producer.cached_mesh_bytes(), one.cached_mesh_bytes());
     assert!(producer.produce_all(&jobs).iter().zip(&together).all(|(a, b)| same(a, b)));
     assert!(producer.produce_all(&[]).is_empty());
+
+    let mut bare = MeshProducer::outlines_only();
+    for (outline, tile) in bare.produce_all(&jobs).iter().zip(&together) {
+        assert!(outline.mesh.vertices.is_empty() && outline.mesh.indices.is_empty() && !bare.is_blank(outline));
+        assert_eq!(outline.mesh.outline_points, tile.mesh.outline_points);
+        assert_eq!(outline.mesh.outline_counts, tile.mesh.outline_counts);
+        let drawn = |tile: &MeshTile| {
+            tile.runs.iter().map(|r| (r.color, r.outline_start, r.outline_count, r.outline_point_start)).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(outline), drawn(tile));
+    }
+}
+
+#[test]
+fn a_floating_selection_built_in_parts_matches_one_built_whole() {
+    let points: Vec<Vec<Point>> = (0..700).map(|at| {
+        (0..60).map(|i| Point { x: (at + i * 3) as f32, y: ((i * at) % 11) as f32, width: 2.0 }).collect()
+    }).collect();
+    let style = |at: usize| match at / 90 % 3 { 0 => StrokeStyle::DEFAULT_PEN, 1 => BLUE, _ => MARKER };
+    let strokes: Vec<_> = points.iter().enumerate().map(|(at, points)| PlacedStroke {
+        style: style(at), group: at as u32 / 40, points,
+    }).collect();
+    for mut producer in [MeshProducer::default(), MeshProducer::outlines_only()] {
+        for count in [0, 1, 31, 33, 700] {
+            let whole = floating_part(&strokes[..count], producer.outlines_only);
+            let parts = producer.floating(&strokes[..count], [0.0; 2]);
+            assert_eq!(parts.mesh, whole.mesh, "{count} strokes");
+            assert_eq!(parts.runs, whole.runs, "{count} strokes");
+        }
+    }
 }
