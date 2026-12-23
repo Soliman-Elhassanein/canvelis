@@ -311,6 +311,31 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('the lower left corner scales a window and keeps its shape, its limits included', (tester) async {
+    final id = add();
+    await open(tester);
+    final before = tester.getRect(window(id));
+    final shape = before.width / before.height;
+    Future<Rect> pull(Offset by) async {
+      final from = tester.getRect(window(id)).bottomLeft + const Offset(10, -10);
+      await tester.dragFrom(from, by, kind: PointerDeviceKind.mouse);
+      await wait(tester, 3);
+      final after = tester.getRect(window(id));
+      expect(after.width / after.height, closeTo(shape, 1e-3));
+      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
+      return after;
+    }
+
+    final smaller = await pull(Offset(before.width / 10, -before.height / 10));
+    expect(smaller.width, closeTo(before.width * 0.9, 0.01));
+    expect((await pull(const Offset(-60, 0))).width, greaterThan(smaller.width));
+    final biggest = await pull(const Offset(-3000, 3000));
+    expect(biggest.width, greaterThan(before.width));
+    final smallest = await pull(const Offset(3000, -3000));
+    expect(smallest.width == embedWindowMin.width || smallest.height == embedWindowMin.height, isTrue);
+    await close(tester);
+  });
+
   testWidgets('a pinned window shows the same pages and floats back where it was', (tester) async {
     final id = add();
     await open(tester);

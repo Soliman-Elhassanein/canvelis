@@ -121,8 +121,10 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
+enum _Pull { move, resize, scale }
+
 class _Drag {
-  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.resize, required this.window}) : rect = from;
+  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.pull, required this.window}) : rect = from;
 
   final int id;
   final int pointer;
@@ -130,7 +132,7 @@ class _Drag {
 
   final Rect from;
   final Rect chosen;
-  final bool resize;
+  final _Pull pull;
   final bool window;
   Rect rect;
   bool moved = false;
@@ -225,14 +227,14 @@ class FloatingLayerState extends State<FloatingLayer> {
     }
   }
 
-  void _down(FloatingEmbedOut embed, PointerDownEvent event, {required bool resize}) {
+  void _down(FloatingEmbedOut embed, PointerDownEvent event, _Pull pull) {
     if (_drag != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     widget.onFocus(embed.id);
     focusPicture(embed.id);
     final chosen = floatingRectOf(embed);
     _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
-        resize: resize, window: embed.kind != EmbedKind.image);
+        pull: pull, window: embed.kind != EmbedKind.image);
   }
 
   void _move(PointerMoveEvent event) {
@@ -242,10 +244,12 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     drag.moved = true;
     final from = drag.from;
-    if (drag.resize && drag.window) {
+    if (drag.pull == _Pull.scale) {
+      drag.rect = _scaledFromLeft(from, d);
+    } else if (drag.pull == _Pull.resize && drag.window) {
       drag.rect = Rect.fromLTWH(from.left, from.top, math.max(embedWindowMin.width, from.width + d.dx),
           math.max(embedWindowMin.height, from.height + d.dy));
-    } else if (drag.resize) {
+    } else if (drag.pull == _Pull.resize) {
       final k = [(from.width + d.dx) / from.width, (from.height + d.dy) / from.height, floatingMinSide / from.longestSide]
           .reduce(math.max);
       drag.rect = Rect.fromLTWH(from.left, from.top, from.width * k, from.height * k);
@@ -253,6 +257,14 @@ class FloatingLayerState extends State<FloatingLayer> {
       drag.rect = from.shift(d);
     }
     widget.onMove(drag.id, drag.rect, false);
+  }
+
+  Rect _scaledFromLeft(Rect from, Offset by) {
+    final wanted = 1 + (from.height * by.dy - from.width * by.dx) / (from.width * from.width + from.height * from.height);
+    final most = math.min((from.right - widget.area.left) / from.width, (widget.area.bottom - from.top) / from.height);
+    final least = math.max(embedWindowMin.width / from.width, embedWindowMin.height / from.height);
+    final k = math.max(least, math.min(wanted, most));
+    return Rect.fromLTWH(from.right - from.width * k, from.top, from.width * k, from.height * k);
   }
 
   void _up(PointerUpEvent event) {
@@ -264,7 +276,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       widget.onMove(drag.id, _fit(drag.rect, window: drag.window).rect, true);
       return;
     }
-    if (drag.resize) return;
+    if (drag.pull != _Pull.move) return;
     final last = _lastTap;
     if (last != null && last.id == drag.id && event.timeStamp - last.time <= _doubleTapTime &&
         (event.position - last.at).distance < _doubleTapSlop) {
@@ -282,10 +294,10 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag.moved) widget.onMove(drag.id, drag.chosen, true);
   }
 
-  Widget _input(FloatingEmbedOut embed, Widget child, {bool resize = false, MouseCursor cursor = SystemMouseCursors.grab}) =>
+  Widget _input(FloatingEmbedOut embed, Widget child, {_Pull pull = _Pull.move, MouseCursor cursor = SystemMouseCursors.grab}) =>
       Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) => _down(embed, event, resize: resize),
+        onPointerDown: (event) => _down(embed, event, pull),
         onPointerMove: _move,
         onPointerUp: _up,
         onPointerCancel: _cancel,
@@ -397,25 +409,35 @@ class FloatingLayerState extends State<FloatingLayer> {
               ),
             ))), 0.4),
           ),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            width: 48,
-            height: 48,
-            child: widget.controls(_input(embed, Semantics(
-              label: 'Resize $name',
-              onIncrease: () => step(embed.id, resize: 1),
-              onDecrease: () => step(embed.id, resize: -1),
-              child: const Tooltip(
-                message: 'Resize',
-                excludeFromSemantics: true,
-                waitDuration: Duration(milliseconds: 800),
-                child: CustomPaint(key: ValueKey('floating-resize'), painter: _ResizeMark()),
-              ),
-            ), resize: true, cursor: SystemMouseCursors.resizeUpLeftDownRight), 0.12),
-          ),
+          _corner(embed, _Pull.resize),
+          if (embed.kind != EmbedKind.image) _corner(embed, _Pull.scale),
         ]),
       ),
+    );
+  }
+
+  Widget _corner(FloatingEmbedOut embed, _Pull pull) {
+    final left = pull == _Pull.scale;
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      bottom: 0,
+      width: 48,
+      height: 48,
+      child: widget.controls(_input(embed, Semantics(
+        label: left ? 'Resize ${embed.name}, keeping its shape' : 'Resize ${embed.name}',
+        onIncrease: () => step(embed.id, resize: 1),
+        onDecrease: () => step(embed.id, resize: -1),
+        child: Tooltip(
+          message: left ? 'Resize, keeping the shape' : 'Resize',
+          excludeFromSemantics: true,
+          waitDuration: const Duration(milliseconds: 800),
+          child: Transform.flip(
+            flipX: left,
+            child: CustomPaint(key: ValueKey(left ? 'floating-scale' : 'floating-resize'), size: Size.infinite, painter: const _ResizeMark()),
+          ),
+        ),
+      ), pull: pull, cursor: left ? SystemMouseCursors.resizeUpRightDownLeft : SystemMouseCursors.resizeUpLeftDownRight), 0.12),
     );
   }
 
