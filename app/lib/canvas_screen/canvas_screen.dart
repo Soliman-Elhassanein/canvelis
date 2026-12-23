@@ -624,7 +624,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             if (direct.texture?.layer case final layer?) Positioned.fill(child: layer),
             if (direct.texture?.floatingLayer case final layer?) Positioned.fill(child: layer),
             if (_feed.recordingAbove case final above?)
-              Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: RecordingPainter(above)))),
+              Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
           if (_embeds.external)
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
