@@ -4,6 +4,8 @@ bool get isLinuxCanvasFileSupported => false;
 
 Future<void> ensureParentDirectory(String path) async {}
 
+void useAppDirectories({required String? data, required String? cache}) {}
+
 String? dataDirectory() => null;
 
 String? cacheDirectory() => null;

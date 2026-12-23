@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:canvelis/app_directories.dart';
+import 'package:canvelis/canvas/adapters/local_store_io.dart' as platform;
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' show SelectMode;
@@ -52,6 +54,36 @@ void main() {
     expect(reopened.penPopupShown, isTrue);
     expect(reopened.effectivePosition(canvasIdHex: idHex, width: 375), ToolPosition.right);
     expect(reopened.effectivePosition(canvasIdHex: 'other', width: 375), ToolPosition.top);
+  });
+
+  test('settings are kept in the app folder the system reports', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      appDirectoriesChannel,
+      (call) async => call.method == 'directories' ? {'data': '${root.path}/data', 'cache': '${root.path}/cache'} : null,
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(appDirectoriesChannel, null);
+      platform.useAppDirectories(data: null, cache: null);
+    });
+
+    await locateAppDirectories();
+    expect(platform.dataDirectory(), '${root.path}/data');
+    await SettingsStore().save(const DeviceSettings(canvasFolder: '/tmp/Canvases', palmRejection: false));
+
+    expect(File('${root.path}/data/settings.json').existsSync(), isTrue);
+    expect(platform.cacheDirectory(), '${root.path}/cache');
+    final reopened = await SettingsStore().load();
+    expect(reopened.canvasFolder, '/tmp/Canvases');
+    expect(reopened.palmRejection, isFalse);
+  });
+
+  test('app folders keep their usual place when the system reports none', () async {
+    final data = platform.dataDirectory();
+    final cache = platform.cacheDirectory();
+    await locateAppDirectories();
+    expect(platform.dataDirectory(), data);
+    expect(platform.cacheDirectory(), cache);
   });
 
   test('corrupt settings file falls back to defaults and stays byte-identical', () async {

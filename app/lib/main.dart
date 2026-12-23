@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'app_directories.dart';
 import 'canvas/adapters/rust_engine.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/app/canvas_controller.dart';
@@ -88,6 +89,7 @@ Future<void> main(List<String> args) async {
     startCanvasSession();
     return;
   }
+  await locateAppDirectories();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
   if (failUpdateTestStart) exit(1);

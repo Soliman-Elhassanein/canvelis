@@ -10,7 +10,16 @@ Future<void> ensureParentDirectory(String path) async {
   }
 }
 
+String? _appData;
+String? _appCache;
+
+void useAppDirectories({required String? data, required String? cache}) {
+  _appData = data;
+  _appCache = cache;
+}
+
 String? dataDirectory() {
+  if (_appData != null) return _appData;
   final environment = Platform.environment;
   if (Platform.isAndroid || Platform.isIOS) return null;
   if (Platform.isLinux) {
@@ -29,6 +38,7 @@ String? dataDirectory() {
 }
 
 String? cacheDirectory() {
+  if (_appCache != null) return _appCache;
   final environment = Platform.environment;
   if (Platform.isLinux) {
     final home = environment['HOME'];
