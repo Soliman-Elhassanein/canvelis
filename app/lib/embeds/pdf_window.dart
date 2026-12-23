@@ -9,10 +9,11 @@ import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.accepts});
+  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor});
 
   final PdfReading reading;
-  final bool Function(PointerDownEvent event) accepts;
+  final PdfPress Function(PointerDownEvent event) press;
+  final MouseCursor Function() cursor;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
@@ -81,7 +82,7 @@ class PdfWindow extends StatelessWidget {
       bindings: _keys,
       child: Focus(
         debugLabel: 'PDF pages',
-        child: Semantics(label: 'PDF pages', child: PdfPagesView(reading: reading, accepts: accepts)),
+        child: Semantics(label: 'PDF pages', child: PdfPagesView(key: reading.viewKey, reading: reading, press: press, cursor: cursor)),
       ),
     );
     final open = reading.panelOpen && reading.scroll != null;

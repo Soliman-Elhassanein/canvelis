@@ -5,9 +5,12 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../canvas/app/pdf_selection.dart';
 import '../canvas/app/pdf_text.dart';
+import 'embed_clipboard.dart';
 import 'open_pdf.dart';
 import 'pdf_finder.dart';
+import 'pdf_picker.dart';
 import 'pdf_rasters.dart';
 
 class PdfChrome extends ChangeNotifier {
@@ -15,7 +18,7 @@ class PdfChrome extends ChangeNotifier {
 }
 
 class PdfReading extends ChangeNotifier {
-  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled}) {
+  PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled, required this.onPick}) {
     pdf.addListener(_opened);
   }
 
@@ -24,6 +27,8 @@ class PdfReading extends ChangeNotifier {
   final OpenPdf pdf;
   final List<PdfPages> parts;
   final void Function(PdfPlace place) onSettled;
+  final VoidCallback onPick;
+  final viewKey = GlobalKey();
 
   PdfPlace _place;
   PdfScroll? _scroll;
@@ -72,6 +77,46 @@ class PdfReading extends ChangeNotifier {
     if (index == null) return;
     if (lines.isEmpty) return goTo(page);
     if (scroll!.reveal(index, lines.first)) _moved();
+  }
+
+  late final picker = PdfPicker(
+    read: (index) => pdf.text(_scroll!.layout.pages[index]),
+    changed: () {
+      if (!_disposed) notifyListeners();
+    },
+    picked: (text) => unawaited(offerSelectedText(text)),
+  );
+
+  PdfAt? placeAt(Offset at) {
+    final spots = _scroll?.visible;
+    if (spots == null || spots.isEmpty) return null;
+    double away(PdfSpot spot) => math.max(spot.top - at.dy, at.dy - spot.top - spot.height);
+    final spot = spots.reduce((a, b) => away(b) < away(a) ? b : a);
+    return (index: spot.index, x: (at.dx - spot.left) / spot.width, y: (at.dy - spot.top) / spot.height);
+  }
+
+  void pick(Offset at, {bool words = false}) {
+    final place = placeAt(at);
+    if (place == null) return;
+    onPick();
+    picker.begin(place, words: words);
+  }
+
+  void pickTo(Offset at) {
+    final place = placeAt(at);
+    if (place != null) picker.extend(place);
+  }
+
+  Rect? get pickedRect {
+    final view = Offset.zero & _size;
+    final shown = [
+      for (final spot in _scroll?.visible ?? const <PdfSpot>[])
+        for (final line in picker.lines[spot.index] ?? const <PdfPart>[])
+          if (pdfPartRect(line, Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height)) case final rect
+              when rect.overlaps(view)) rect.intersect(view),
+    ];
+    if (shown.isEmpty) return null;
+    return Rect.fromLTRB(shown.first.left, shown.first.top, shown.first.right, shown.last.bottom);
   }
 
   void _opened() {
@@ -183,6 +228,13 @@ class PdfReading extends ChangeNotifier {
     super.dispose();
   }
 }
+
+Rect pdfPartRect(PdfPart part, Rect page) => Rect.fromLTRB(
+  page.left + part.left * page.width,
+  page.top + part.top * page.height,
+  page.left + part.right * page.width,
+  page.top + part.bottom * page.height,
+);
 
 PdfLayout pdfLayoutOf(List<PdfPages> parts, List<PdfPageSize> sizes) {
   final pages = pdfPageList(parts, sizes.length);

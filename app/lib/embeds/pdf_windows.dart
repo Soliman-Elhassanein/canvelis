@@ -20,7 +20,7 @@ import 'pdf_window.dart';
 
 class PdfWindows {
   PdfWindows({required this.engine, required this.controller, required this.images, required this.folder,
-      required this.accepts}) {
+      required this.press, required this.cursor}) {
     images.drawPdf = _picture;
   }
 
@@ -28,7 +28,8 @@ class PdfWindows {
   final CanvasController controller;
   final EmbedImages images;
   final String? Function() folder;
-  final bool Function(PointerDownEvent event) accepts;
+  final PdfPress Function(PointerDownEvent event) press;
+  final MouseCursor Function() cursor;
 
   final _shelf = PdfShelf();
   final _windows = <int, ({PdfReading reading, Widget window})>{};
@@ -49,15 +50,35 @@ class PdfWindows {
 
   ({PdfReading reading, Widget window}) _start(int id) {
     final embed = engine.pdfEmbed(id)!;
-    final reading = PdfReading(
+    late final PdfReading reading;
+    reading = PdfReading(
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
       place: _placeOf(embed),
       onSettled: (place) {
         if (controller.setPdfView(id, place)) images.forgetPdf(id);
       },
+      onPick: () => _pickIn(reading),
     );
-    return (reading: reading, window: PdfWindow(key: ValueKey('pdf-window-$id'), reading: reading, accepts: accepts));
+    return (reading: reading, window: PdfWindow(key: ValueKey('pdf-window-$id'), reading: reading, press: press, cursor: cursor));
+  }
+
+  PdfReading? _picked;
+
+  PdfReading? get picked => switch (_picked) {
+    final reading? when !reading.picker.isEmpty => reading,
+    _ => null,
+  };
+
+  void _pickIn(PdfReading reading) {
+    if (_picked != reading) _picked?.picker.clear();
+    _picked = reading;
+  }
+
+  bool unpick() {
+    final reading = picked;
+    reading?.picker.clear();
+    return reading != null;
   }
 
   void follow(List<FloatingEmbedOut> embeds) {
@@ -70,6 +91,7 @@ class PdfWindows {
   }
 
   void _finish(PdfReading reading) {
+    if (_picked == reading) _picked = null;
     reading.dispose();
     _shelf.giveBack(reading.pdf);
   }

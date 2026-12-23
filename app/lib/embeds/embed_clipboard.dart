@@ -18,6 +18,15 @@ const _imageFormats = [Formats.png, Formats.jpeg];
 const _maxImageBytes = 50 << 20;
 const _clipboardTimeout = Duration(seconds: 5);
 
+Future<void> offerSelectedText(String text) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) return;
+  try {
+    await _discoveryChannel.invokeMethod<void>('selectText', text);
+  } on MissingPluginException {
+    return;
+  }
+}
+
 class EmbedClipboard {
   EmbedClipboard({
     required this.findFormats,

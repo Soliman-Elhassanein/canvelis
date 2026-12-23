@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
@@ -14,6 +17,8 @@ import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/pdf_import.dart';
+import '../embeds/pdf_pages_view.dart' show PdfPress;
+import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
@@ -113,8 +118,39 @@ class CanvasEmbeds {
       final folder? => CanvasFolder.pdfFolder(folder),
       null => null,
     },
-    accepts: _accepts,
+    press: _pressOnPdf,
+    cursor: () => switch (_host.controller) {
+      CanvasController(handSelected: true) => SystemMouseCursors.grab,
+      CanvasController(tool: CanvasTool.select) => SystemMouseCursors.text,
+      _ => MouseCursor.defer,
+    },
   );
+
+  PdfPress _pressOnPdf(PointerDownEvent event) {
+    if (!_accepts(event)) return PdfPress.ignore;
+    if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0 || _host.controller.handSelected) {
+      return PdfPress.scroll;
+    }
+    return _host.controller.tool == CanvasTool.select ? PdfPress.select : PdfPress.scroll;
+  }
+
+  bool _copyText() {
+    final text = _windows.picked?.picker.text;
+    if (text == null) return false;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    _host.announce('Text copied.');
+    return true;
+  }
+
+  Widget? pdfPopup() => switch (_windows.picked) {
+    final reading? => Positioned.fill(child: PdfPopup(
+      reading: reading,
+      windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
+      copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
+      onCopy: _copyText,
+    )),
+    null => null,
+  };
 
   bool _accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
     id: 0,
@@ -154,7 +190,7 @@ class CanvasEmbeds {
   bool clone() => actions.onKeyboardTarget(actions.clone);
 
   bool copy({required bool cut}) =>
-      actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
+      !cut && _copyText() || actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
 
   bool step({Offset move = Offset.zero, double resize = 0}) =>
       actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
@@ -164,6 +200,7 @@ class CanvasEmbeds {
   }
 
   bool dismissMenus() {
+    if (_windows.unpick()) return true;
     if (actions.layerMenu != null) {
       actions.dismissLayerMenu();
     } else if (actions.actionsFor case final id?) {
@@ -178,6 +215,7 @@ class CanvasEmbeds {
   }
 
   void unfocus() {
+    _windows.unpick();
     if (actions.unfocus()) _host.focus.requestFocus();
   }
 

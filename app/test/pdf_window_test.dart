@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
+import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -86,6 +87,64 @@ void main() {
     await close(tester);
     await open(tester);
     expect(find.text('Page 4'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('select drags over words, copies them and lets go on Escape and on the next press', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    final copied = <String>[];
+    final offered = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      })
+      ..setMockMethodCallHandler(const MethodChannel('canvelis/clipboard'), (call) async {
+        if (call.method == 'selectText') offered.add(call.arguments as String);
+        return null;
+      });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(SystemChannels.platform, null)
+      ..setMockMethodCallHandler(const MethodChannel('canvelis/clipboard'), null));
+    await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await wait(tester, 3);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    final popup = find.byKey(const ValueKey('pdf-popup'));
+
+    await tester.dragFrom(page.topLeft + const Offset(60, 40), const Offset(300, 60), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+    expect(popup, findsOneWidget);
+    await tester.tap(find.descendant(of: popup, matching: find.byType(IconButton)).first);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester, 3);
+    expect(offered, hasLength(1));
+    expect(offered.single, isNotEmpty);
+    expect(copied, [offered.single, offered.single]);
+    expect(core.pdfEmbed(id: id)!.down, 0);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 3);
+    expect(popup, findsNothing);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('holding a finger on a word selects it with any tool, and a tap lets go', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    final popup = find.byKey(const ValueKey('pdf-popup'));
+    final finger = await tester.startGesture(page.topLeft + const Offset(80, 60));
+    await wait(tester, 40);
+    await finger.up();
+    await wait(tester, 10);
+    expect(popup, findsOneWidget);
+    expect(core.pdfEmbed(id: id)!.down, 0);
+    await tester.tapAt(page.bottomLeft + const Offset(100, -60));
+    await wait(tester, 3);
+    expect(popup, findsNothing);
     await close(tester);
   });
 

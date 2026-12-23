@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -12,11 +13,14 @@ import '../theme/brand.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
+enum PdfPress { ignore, scroll, select }
+
 class PdfPagesView extends StatefulWidget {
-  const PdfPagesView({super.key, required this.reading, required this.accepts});
+  const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor});
 
   final PdfReading reading;
-  final bool Function(PointerDownEvent event) accepts;
+  final PdfPress Function(PointerDownEvent event) press;
+  final MouseCursor Function() cursor;
 
   @override
   State<PdfPagesView> createState() => _PdfPagesViewState();
@@ -39,6 +43,8 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    _hold?.cancel();
+    _edge?.cancel();
     _fling.dispose();
     super.dispose();
   }
@@ -50,15 +56,86 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _down(PointerDownEvent event) {
-    if (!widget.accepts(event) || _held.length >= 2) return;
+    if (_held.length >= 2 || _picking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
+    final press = widget.press(event);
+    if (press == PdfPress.ignore) return;
     _fling.stop();
     Focus.maybeOf(context)?.requestFocus();
+    _pressed = event.localPosition;
+    _hold?.cancel();
+    if (press == PdfPress.select && _held.isEmpty) {
+      _picking = event.pointer;
+      return;
+    }
     _held[event.pointer] = event.localPosition;
+    if (event.kind == PointerDeviceKind.touch && _held.length == 1) _hold = Timer(_holdTime, () => _pickWord(event.pointer));
     _speed = _held.length == 1 ? (VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.position)) : null;
   }
 
+  static const _holdTime = Duration(milliseconds: 500);
+  static const _slop = 8.0;
+  static const _pickSlop = 3.0;
+  static const _edgeZone = 24.0;
+
+  Timer? _hold;
+  Timer? _edge;
+  int? _picking;
+  Offset _pressed = Offset.zero;
+  Offset _pointer = Offset.zero;
+  ({Duration time, Offset at})? _lastClick;
+
+  void _pickWord(int pointer) {
+    if (_held.length != 1 || _held.remove(pointer) == null) return;
+    _speed = null;
+    _picking = pointer;
+    _reading.pick(_pressed, words: true);
+  }
+
+  void _pickMove(Offset to) {
+    if (!_reading.picker.picking) {
+      if ((to - _pressed).distance < _pickSlop) return;
+      _reading.pick(_pressed);
+    }
+    _pointer = to;
+    _reading.pickTo(to);
+    if (_pastEdge == 0) {
+      _edge?.cancel();
+      _edge = null;
+    } else {
+      _edge ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+        _reading
+          ..scrollBy(0, _pastEdge / 4)
+          ..pickTo(_pointer);
+      });
+    }
+  }
+
+  double get _pastEdge {
+    final height = context.size?.height ?? 0;
+    if (_pointer.dy < _edgeZone) return _pointer.dy - _edgeZone;
+    if (_pointer.dy > height - _edgeZone) return _pointer.dy - height + _edgeZone;
+    return 0;
+  }
+
+  void _pickEnd(PointerEvent event) {
+    _picking = null;
+    _edge?.cancel();
+    _edge = null;
+    if (_reading.picker.picking) return _reading.picker.finish();
+    final last = _lastClick;
+    _lastClick = (time: event.timeStamp, at: event.localPosition);
+    if (last != null && event.timeStamp - last.time < kDoubleTapTimeout && (event.localPosition - last.at).distance < _slop) {
+      _reading.pick(event.localPosition, words: true);
+      _reading.picker.finish();
+    } else {
+      _reading.picker.clear();
+    }
+  }
+
   void _move(PointerMoveEvent event) {
+    if (event.pointer == _picking) return _pickMove(event.localPosition);
+    if ((event.localPosition - _pressed).distance > _slop) _hold?.cancel();
     final from = _held[event.pointer];
     if (from == null) return;
     final to = event.localPosition;
@@ -77,6 +154,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (event.pointer == _picking) return _pickEnd(event);
+    if (_hold?.isActive ?? false) {
+      _hold!.cancel();
+      _reading.picker.clear();
+    }
     if (_held.remove(event.pointer) == null) return;
     final speed = _speed?.getVelocity().pixelsPerSecond;
     _speed = null;
@@ -127,8 +209,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
           _pinched = event.scale;
         }
       },
-      child: RepaintBoundary(
-        child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
+      child: MouseRegion(
+        cursor: widget.cursor(),
+        child: RepaintBoundary(
+          child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
+        ),
       ),
     );
   });
@@ -150,6 +235,9 @@ class PdfPagesPainter extends CustomPainter {
       paintPdfPaper(canvas, pdfPageRect(spot, reading.pixelRatio));
       _paintPage(canvas, page, scroll, spot, rasters);
       _paintHits(canvas, page, pdfPageRect(spot, reading.pixelRatio));
+      for (final line in reading.picker.lines[spot.index] ?? const <PdfPart>[]) {
+        canvas.drawRect(pdfPartRect(line, pdfPageRect(spot, reading.pixelRatio)), Paint()..color = pdfSelectionColor);
+      }
     }
   }
 
@@ -197,13 +285,6 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
   double snap(double value) => (value * ratio).round() / ratio;
   return Rect.fromLTWH(snap(spot.left), snap(spot.top), math.max(1, (spot.width * ratio).round()) / ratio, spot.height);
 }
-
-Rect pdfPartRect(PdfPart part, Rect page) => Rect.fromLTRB(
-  page.left + part.left * page.width,
-  page.top + part.top * page.height,
-  page.left + part.right * page.width,
-  page.top + part.bottom * page.height,
-);
 
 void paintPdfPaper(Canvas canvas, Rect rect) => canvas
   ..drawRect(rect.shift(const Offset(0, 1)), Paint()

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../canvas/app/pdf_text.dart';
 import 'pdf_rasters.dart';
 
 enum PdfTrouble { missing, locked, damaged }
@@ -63,6 +64,8 @@ class OpenPdf extends ChangeNotifier {
     }
     if (!_disposed) notifyListeners();
   }
+
+  Future<PdfPageText> text(int page) => readPdfText(path, page);
 
   @override
   void dispose() {
