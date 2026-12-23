@@ -99,6 +99,15 @@ class PdfReading extends ChangeNotifier {
     picked: (text) => unawaited(offerSelectedText(text)),
   );
 
+  List<({int page, String text})> get pickedTexts => [
+    for (final index in picker.spans.keys) (page: _scroll!.layout.pages[index], text: picker.textOn(index)),
+  ];
+
+  ({int page, String text}) get textFromPicked {
+    final (:index, :text) = picker.textFromStart;
+    return (page: _scroll!.layout.pages[index], text: text);
+  }
+
   PdfAt? placeAt(Offset at) {
     final spots = _scroll?.visible;
     if (spots == null || spots.isEmpty) return null;

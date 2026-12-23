@@ -9,6 +9,7 @@
 
 #include <memory>
 
+#include "speech.h"
 #include "vello_texture.h"
 #include "win32_window.h"
 
@@ -44,6 +45,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       cursor_channel_;
   std::unique_ptr<VelloTextureChannel> vello_texture_channel_;
+  std::unique_ptr<Speech> speech_;
   HCURSOR custom_cursor_ = nullptr;
   HWND flutter_view_hwnd_ = nullptr;
   WNDPROC original_flutter_view_proc_ = nullptr;

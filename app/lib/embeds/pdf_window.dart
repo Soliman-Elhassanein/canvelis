@@ -8,16 +8,19 @@ import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
 import 'pdf_segments.dart';
+import 'pdf_speaker.dart';
 import 'pdf_trouble_view.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind});
+  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind,
+      required this.speaker});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
   final PdfPen Function() pen;
   final VoidCallback onFind;
+  final PdfSpeaker? speaker;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
@@ -52,7 +55,7 @@ class PdfWindow extends StatelessWidget {
       child: LayoutBuilder(builder: (context, constraints) {
         final narrow = constraints.maxWidth < _narrow;
         return ListenableBuilder(
-          listenable: Listenable.merge([reading.pdf, reading.chrome]),
+          listenable: Listenable.merge([reading.pdf, reading.chrome, speaker]),
           builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(
               height: 49,
@@ -63,6 +66,7 @@ class PdfWindow extends StatelessWidget {
               },
             ),
             Expanded(child: _body(t, narrow)),
+            if (speaker case final speaker? when speaker.speaksIn(reading)) PdfPlayer(speaker: speaker),
           ]),
         );
       }),

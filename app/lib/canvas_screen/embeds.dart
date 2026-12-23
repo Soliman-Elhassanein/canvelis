@@ -144,6 +144,7 @@ class CanvasEmbeds {
     ),
     saveFailed: _troubles.saveFailed,
     find: _troubles.find,
+    cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
   );
 
   void followHistory() => _windows.followHistory();
@@ -188,6 +189,7 @@ class CanvasEmbeds {
       copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
       onCopy: _copyText,
       highlight: () => _host.settings.highlighterColor,
+      speaker: _windows.speaker,
     )),
     null => null,
   };

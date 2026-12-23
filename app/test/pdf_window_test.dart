@@ -56,6 +56,7 @@ void main() {
     await tester.dragFrom(page.topLeft + const Offset(60, 40), const Offset(300, 60), kind: PointerDeviceKind.mouse);
     await wait(tester);
     expect(popup, findsOneWidget);
+    expect(find.byTooltip('Speak aloud'), findsNothing);
     await tester.tap(find.descendant(of: popup, matching: find.byType(IconButton)).first);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
@@ -158,6 +159,79 @@ void main() {
     expect(core.pdfEmbed(id: id)!.marksStay, isTrue);
     await close(tester);
   });
+
+  testWidgets('reading aloud says the selection or carries on through the chosen pages, and pauses and stops', (tester) async {
+    const channel = MethodChannel('canvelis/speech');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final said = <String>[];
+    var id = 0;
+    var stops = 0;
+    var works = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'stop') {
+        stops++;
+        return null;
+      }
+      final arguments = call.arguments as Map;
+      id = arguments['id'] as int;
+      if (works) said.add(arguments['text'] as String);
+      return works;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> end([int? which]) async {
+      await messenger.handlePlatformMessage(channel.name,
+          channel.codec.encodeMethodCall(MethodCall('ended', [which ?? id, true])), (_) {});
+      await wait(tester, 5);
+    }
+
+    add(link: 'reading.pdf', pages: [(2, 2)]);
+    await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Speak aloud'));
+    await wait(tester, 5);
+    expect(find.text('Reading page 3'), findsOneWidget);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
+    for (var i = 0; i < 20 && find.text('Reading page 3').evaluate().isNotEmpty; i++) {
+      await end();
+    }
+    expect(find.textContaining('Reading page'), findsNothing);
+    final selection = said.join(' ');
+    said.clear();
+
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Read from here'));
+    await wait(tester, 5);
+    await tester.tap(find.byTooltip('Pause'));
+    await wait(tester, 3);
+    expect(find.text('Paused on page 3'), findsOneWidget);
+    final before = stops;
+    await end();
+    expect(said, hasLength(1));
+    await tester.tap(find.byTooltip('Carry on reading'));
+    await wait(tester, 5);
+    expect(said, [said.first, said.first]);
+    await end(id - 1);
+    expect(said, hasLength(2));
+    final pages = <String>{};
+    for (var i = 0; i < 60 && find.textContaining('Reading page').evaluate().isNotEmpty; i++) {
+      pages.add(tester.widget<Text>(find.textContaining('Reading page')).data!);
+      await end();
+    }
+    expect(pages, {'Reading page 3', 'Reading page 4'});
+    expect(said.join(' ').length, greaterThan(selection.length));
+    expect(said.last, isNot(contains('Page 5')));
+    expect(stops, greaterThan(before));
+
+    works = false;
+    await selectSome(tester, page);
+    await tester.tap(find.byTooltip('Speak aloud'));
+    await wait(tester, 5);
+    expect(find.textContaining('no voice'), findsOneWidget);
+    expect(find.textContaining('Reading page'), findsNothing);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a note opens again from its marker, changes, and goes when it is emptied', (tester) async {
     add(link: 'reading.pdf', pages: [(2, 7)]);

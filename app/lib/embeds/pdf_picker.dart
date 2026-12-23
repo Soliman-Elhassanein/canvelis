@@ -30,9 +30,17 @@ class PdfPicker {
   Map<int, PdfSpan> get spans => _spans;
   Map<int, List<PdfPart>> get lines => _lines;
 
-  String get text => [for (final MapEntry(key: index, value: span) in _spans.entries) _texts[index]!.textOf(span)].join('\n');
+  String get text => _spans.keys.map(textOn).join('\n');
 
-  String wordsOn(int index) => _texts[index]!.textOf(_spans[index]!).replaceAll(RegExp(r'\s+'), ' ').trim();
+  ({int index, String text}) get textFromStart {
+    final MapEntry(key: index, value: span) = _spans.entries.first;
+    final text = _texts[index]!;
+    return (index: index, text: text.textOf((first: span.first, count: text.length - span.first)));
+  }
+
+  String textOn(int index) => _texts[index]!.textOf(_spans[index]!);
+
+  String wordsOn(int index) => textOn(index).replaceAll(RegExp(r'\s+'), ' ').trim();
 
   void begin(PdfAt at, {required bool words}) {
     _forget();

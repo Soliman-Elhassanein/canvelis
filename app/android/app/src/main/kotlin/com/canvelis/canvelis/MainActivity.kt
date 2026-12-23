@@ -55,6 +55,7 @@ class MainActivity : FlutterActivity() {
     private var cursorChannel: MethodChannel? = null
     private var exportChannel: MethodChannel? = null
     private var velloTextureChannel: VelloTextureChannel? = null
+    private var speech: Speech? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
     private var pendingPdf: MethodChannel.Result? = null
@@ -78,6 +79,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        speech = Speech(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/updates")
             .setMethodCallHandler { call, result ->
                 try {
@@ -616,6 +618,8 @@ class MainActivity : FlutterActivity() {
         exportExecutor.shutdown()
         renderer?.release(cancelPending = true)
         renderer = null
+        speech?.dispose()
+        speech = null
         velloTextureChannel?.dispose()
         velloTextureChannel = null
         cursorChannel?.setMethodCallHandler(null)

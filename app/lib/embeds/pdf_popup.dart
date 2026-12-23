@@ -8,16 +8,18 @@ import '../theme/brand.dart';
 import 'pdf_marking.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
+import 'pdf_speaker.dart';
 
 class PdfPopup extends StatelessWidget {
   const PdfPopup({super.key, required this.reading, required this.windowRect, required this.copyLabel, required this.onCopy,
-      required this.highlight});
+      required this.highlight, required this.speaker});
 
   final PdfReading reading;
   final Rect? Function() windowRect;
   final String copyLabel;
   final VoidCallback onCopy;
   final int Function() highlight;
+  final PdfSpeaker? speaker;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -44,6 +46,11 @@ class PdfPopup extends StatelessWidget {
     },
   );
 
+  void _say(void Function(PdfReading reading) say) {
+    say(reading);
+    reading.picker.clear();
+  }
+
   Widget _buttons() {
     VoidCallback mark(PdfTextMarkKind kind) => () => reading.marking.markText(kind, highlight: highlight());
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -52,6 +59,10 @@ class PdfPopup extends StatelessWidget {
       PdfHeaderButton(Icons.format_underline, 'Underline', mark(PdfTextMarkKind.underline)),
       PdfHeaderButton(Icons.format_strikethrough, 'Strikethrough', mark(PdfTextMarkKind.strikeOut)),
       PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote),
+      if (speaker case final speaker?) ...[
+        PdfHeaderButton(Icons.volume_up, 'Speak aloud', () => _say(speaker.speak)),
+        PdfHeaderButton(Icons.play_circle_outline, 'Read from here', () => _say(speaker.readOn)),
+      ],
     ]);
   }
 }

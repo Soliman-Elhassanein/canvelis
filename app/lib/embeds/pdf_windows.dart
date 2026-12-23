@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/speech.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
@@ -19,12 +20,13 @@ import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
+import 'pdf_speaker.dart';
 import 'pdf_window.dart';
 
 class PdfWindows {
   PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.refresh,
       required this.press, required this.cursor, required this.pen, required this.saveFailed,
-      required this.find}) {
+      required this.find, required this.cannotSpeak}) {
     images.drawPdf = _picture;
   }
 
@@ -38,6 +40,9 @@ class PdfWindows {
   final PdfPen Function() pen;
   final void Function(OpenPdf pdf, Object error) saveFailed;
   final void Function(int id, String path) find;
+
+  final VoidCallback cannotSpeak;
+  late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
   late final _shelf = PdfShelf(saveFailed: saveFailed, opened: _opened);
   final _windows = <int, ({PdfReading reading, Widget window})>{};
@@ -69,7 +74,7 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     );
-    return (reading: reading, window: PdfWindow(key: ObjectKey(reading), reading: reading, press: press, cursor: cursor, pen: pen,
+    return (reading: reading, window: PdfWindow(key: ObjectKey(reading), reading: reading, press: press, cursor: cursor, pen: pen, speaker: speaker,
         onFind: () => find(id, _pathOf(engine.pdfEmbed(id)!))));
   }
 
@@ -209,6 +214,7 @@ class PdfWindows {
 
   void _finish(PdfReading reading) {
     if (_picked == reading) _picked = null;
+    speaker?.leave(reading);
     reading.dispose();
     _shelf.giveBack(reading.pdf);
   }
@@ -293,6 +299,7 @@ class PdfWindows {
       _finish(reading);
     }
     _windows.clear();
+    speaker?.dispose();
     _shelf.dispose();
   }
 }

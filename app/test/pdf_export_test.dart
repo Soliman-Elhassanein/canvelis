@@ -53,6 +53,7 @@ void main() {
         pen: () => throw UnimplementedError(),
         saveFailed: (_, error) => fail('$error'),
         find: (_, _) {},
+        cannotSpeak: () {},
       );
       final export = CanvasExport(snapshot: core.exportSnapshot(viewportW: size.width, viewportH: size.height),
           pages: false, overlap: HighlighterOverlap.values.first, screenPng: null, drawPdf: images.drawPdf);
