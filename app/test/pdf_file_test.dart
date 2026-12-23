@@ -1,0 +1,123 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:canvelis/canvas/adapters/pdf_file.dart';
+import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/pdfium.dart';
+
+const _line = (left: 40.0, top: 356.0, right: 200.0, bottom: 336.0);
+const _marks = <PdfMark>[
+  PdfTextMark(id: 'highlight', color: 0xFFFFD63C, kind: PdfTextMarkKind.highlight, lines: [_line]),
+  PdfTextMark(id: 'underline', color: 0xFFC0392B, kind: PdfTextMarkKind.underline, lines: [_line]),
+  PdfTextMark(id: 'strike', color: 0xFFC0392B, kind: PdfTextMarkKind.strikeOut, lines: [_line]),
+  PdfInkMark(id: 'ink', color: 0xFF2E5C9A, width: 2, strokes: [
+    [(x: 40, y: 300), (x: 80, y: 320), (x: 120, y: 300)],
+    [(x: 140, y: 300)],
+  ]),
+  PdfNoteMark(id: 'note', color: 0xFFC98A00, at: (x: 220, y: 356), text: 'Ask in class: ملاحظة 🌊'),
+];
+final _all = [for (final mark in _marks) AddPdfMark(1, mark)];
+
+const _saved = {
+  'table': null,
+  'packed': null,
+  'linear': null,
+  'annotated': null,
+  'signed': null,
+  'locked_rc4': null,
+  'locked_aes': 'open',
+};
+
+void main() {
+  late Directory folder;
+
+  setUpAll(() => pdfiumPath = testPdfium);
+  setUp(() => folder = Directory.systemTemp.createTempSync('canvelis-pdf'));
+  tearDown(() => folder.deleteSync(recursive: true));
+
+  String copy(String name) =>
+      File('test/fixtures/pdf/$name.pdf').copySync('${folder.path}/$name.pdf').path;
+
+  PdfSaveProblem? problemOf(void Function() save) {
+    try {
+      save();
+      return null;
+    } on PdfSaveFailed catch (failure) {
+      return failure.problem;
+    }
+  }
+
+  for (final MapEntry(key: name, value: password) in _saved.entries) {
+    test('marks are added after the untouched bytes of $name.pdf', () {
+      final path = copy(name);
+      final original = File(path).readAsBytesSync();
+      final stamp = savePdfMarks(path, _all, expected: pdfStamp(path), password: password);
+      final saved = File(path).readAsBytesSync();
+      expect(stamp, pdfStamp(path));
+      expect(Uint8List.sublistView(saved, 0, original.length), original);
+      expect(saved.length - original.length, lessThan(5 * 1024));
+
+      final second = savePdfMarks(path, [const RemovePdfMark(1, 'ink')], expected: stamp, password: password);
+      expect(problemOf(() => savePdfMarks(path, [const RemovePdfMark(1, 'ink')], expected: second, password: password)),
+          PdfSaveProblem.markRefused);
+      savePdfMarks(path, [const RemovePdfMark(1, 'note')], expected: second, password: password);
+    });
+  }
+
+  test('a mark rewrites only its page and itself, even in a locked file', () {
+    for (final MapEntry(key: name, value: password) in _saved.entries) {
+      final path = copy(name);
+      final original = File(path).lengthSync();
+      savePdfMarks(path, [AddPdfMark(1, _marks.first)], expected: pdfStamp(path), password: password);
+      final added = String.fromCharCodes(File(path).readAsBytesSync().sublist(original));
+      final objects = RegExp(r'^\d+ 0 obj(?!\s*<</Type /XRef)', multiLine: true).allMatches(added);
+      expect(objects.length, 3, reason: name);
+    }
+  });
+
+  test('a save cut short leaves a file that still takes marks', () {
+    for (final name in ['table', 'packed', 'linear']) {
+      final path = copy(name);
+      final before = pdfStamp(path).length;
+      savePdfMarks(path, _all, expected: pdfStamp(path));
+      final whole = File(path).readAsBytesSync();
+      for (var length = before; length < whole.length; length += 37) {
+        File(path).writeAsBytesSync(Uint8List.sublistView(whole, 0, length));
+        savePdfMarks(path, [AddPdfMark(1, _marks.first)], expected: pdfStamp(path));
+      }
+    }
+  });
+
+  test('a file another app changed is left alone', () {
+    final path = copy('table');
+    final stamp = pdfStamp(path);
+    File(path).writeAsStringSync('\n', mode: FileMode.append);
+    final changed = File(path).readAsBytesSync();
+    expect(problemOf(() => savePdfMarks(path, _all, expected: stamp)), PdfSaveProblem.changedElsewhere);
+    expect(File(path).readAsBytesSync(), changed);
+  });
+
+  test('a file that cannot take marks safely is left alone', () {
+    for (final (name, problem) in [
+      ('locked_aes', PdfSaveProblem.cannotOpen),
+      ('broken_xref', PdfSaveProblem.cannotAppend),
+      ('junk_before', PdfSaveProblem.cannotAppend),
+      ('generation', PdfSaveProblem.cannotAppend),
+    ]) {
+      final path = copy(name);
+      final original = File(path).readAsBytesSync();
+      expect(problemOf(() => savePdfMarks(path, _all, expected: pdfStamp(path))), problem, reason: name);
+      expect(File(path).readAsBytesSync(), original, reason: name);
+    }
+  });
+
+  test('a mark on a missing page changes nothing', () {
+    final path = copy('table');
+    final original = File(path).readAsBytesSync();
+    expect(problemOf(() => savePdfMarks(path, [AddPdfMark(9, _marks.first)], expected: pdfStamp(path))),
+        PdfSaveProblem.markRefused);
+    expect(File(path).readAsBytesSync(), original);
+  });
+}

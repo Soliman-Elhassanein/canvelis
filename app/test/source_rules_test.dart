@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 final _privateReference = RegExp(r'\b(SC|FR)-\d{3}\b|research R\d|specs/\d{3}-|\bprivate/');
 final _namedRouteContext = RegExp(r'builder: \((\w+Context)\b');
-const _binary = {'.png', '.ico', '.ttf', '.otf', '.woff', '.woff2', '.jpg', '.cnvl'};
+const _binary = {'.png', '.ico', '.ttf', '.otf', '.woff', '.woff2', '.jpg', '.cnvl', '.pdf'};
 
 List<String> _trackedFiles() {
   final result = Process.runSync('git', ['ls-files'], workingDirectory: '..');
