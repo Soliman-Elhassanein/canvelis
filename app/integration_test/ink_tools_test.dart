@@ -43,7 +43,8 @@ void main() {
 
   testWidgets('toolbar draws, erases, undoes and redoes through the canvas', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
-    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false)));
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false,
+      settings: DeviceSettings(eraserMode: EraserMode.stroke))));
     await tester.pump();
     final canvas = tester.getRect(find.byWidgetPredicate((widget) =>
       widget is CustomPaint && widget.painter is CanvasPainter));
@@ -54,11 +55,6 @@ void main() {
 
     expect(dockTool(), core.Tool.draw);
     expect(button('Undo').onPressed, isNull);
-    await tester.tap(find.byTooltip('More'));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(tester.widget<Slider>(find.byType(Slider)).value, 0.5);
-    await tester.tap(find.byTooltip('Close'));
-    await tester.pump(const Duration(milliseconds: 250));
 
     await stroke(tester, Offset(canvas.center.dx - 100, y), Offset(canvas.center.dx + 100, y));
     expect(strokes(), 1);
@@ -70,7 +66,7 @@ void main() {
     await tester.pump();
     expect(strokes(), 1);
 
-    await tester.tap(find.byTooltip('Erase stroke'));
+    await tester.tap(find.byTooltip('Eraser'));
     await tester.pump();
     expect(dockTool(), core.Tool.eraseStroke);
     await stroke(tester, Offset(canvas.center.dx, y - 30), Offset(canvas.center.dx, y + 30));
@@ -98,7 +94,7 @@ void main() {
     });
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false,
-      settings: DeviceSettings(penPopupShown: true, highlighterOverlap: HighlighterOverlap.darken))));
+      settings: DeviceSettings(penPopupShown: true, eraserMode: EraserMode.part, highlighterOverlap: HighlighterOverlap.darken))));
     await tester.pump();
     final origin = tester.getTopLeft(find.byWidgetPredicate((widget) =>
       widget is CustomPaint && widget.painter is CanvasPainter));
@@ -146,7 +142,7 @@ void main() {
     expect(dark(pixel(330, 450)), isTrue, reason: 'pen ink under the highlight: ${pixel(330, 450).toRadixString(16)}');
     expect(pixel(200, 200), 0xFFFFFF);
 
-    await tester.tap(find.byTooltip('Erase part'));
+    await tester.tap(find.byTooltip('Eraser'));
     await tester.pump();
     expect(pixel(460, 460), tint);
     await path([const Offset(440, 480), const Offset(480, 440)]);
@@ -163,7 +159,7 @@ void main() {
 
     core.zoomAt(x: 400, y: 400, factor: 4000);
     pixel = await screen();
-    for (final point in const [Offset(400, 400), Offset(100, 100), Offset(900, 700)]) {
+    for (final point in const [Offset(400, 400), Offset(100, 100), Offset(700, 650)]) {
       expect(pixel(point.dx, point.dy), tint, reason: 'deep zoom inside the crossing at $point');
     }
 

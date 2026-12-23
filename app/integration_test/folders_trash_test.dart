@@ -151,7 +151,7 @@ void main() {
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     await _drawStroke(tester, const Offset(350, 420), const Offset(520, 460));
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await _pumpUntilGone(tester, find.byType(CanvasScreen));
     expect(wavesFile.readAsBytesSync(), wavesOriginalBytes);
 
     await tester.tap(find.byTooltip('Back'));
