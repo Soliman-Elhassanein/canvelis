@@ -12,12 +12,14 @@ class ScreenInkBudgetExceeded implements Exception {
 }
 
 class ScreenInk {
-  ScreenInk(this.viewport, this.ratio, {this.maxPixels = 1 << 21, this.maxRuns = 1 << 20});
+  ScreenInk(this.viewport, this.ratio, {this.maxPixels = 1 << 21, this.maxRuns = 1 << 20, ui.Rect? region})
+      : _region = region ?? ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio);
 
   final ui.Size viewport;
   final double ratio;
   final int maxPixels;
   final int maxRuns;
+  final ui.Rect _region;
   final _words = <int>[];
   final _points = <double>[];
   final _counts = <int>[];
@@ -38,11 +40,21 @@ class ScreenInk {
       double xAt(int i) => (a * ink.points[i] + c * ink.points[i + 1] + tx) * ratio;
       double yAt(int i) => (b * ink.points[i] + d * ink.points[i + 1] + ty) * ratio;
       var contour = layer.contourStart;
-      final viewportRect = ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio);
+      final box = ink.contourBounds;
+      bool misses(int n) {
+        final left = box[n * 4], top = box[n * 4 + 1], right = box[n * 4 + 2], bottom = box[n * 4 + 3];
+        final cx = (left + right) / 2, cy = (top + bottom) / 2, hx = (right - left) / 2, hy = (bottom - top) / 2;
+        final x = (a * cx + c * cy + tx) * ratio, y = (b * cx + d * cy + ty) * ratio;
+        final reachX = (a.abs() * hx + c.abs() * hy) * ratio + 2, reachY = (b.abs() * hx + d.abs() * hy) * ratio + 2;
+        return x + reachX < _region.left || x - reachX > _region.right ||
+            y + reachY < _region.top || y - reachY > _region.bottom;
+      }
+
       for (var f = layer.fillStart; f < layer.fillEnd; f++) {
         final endContour = contour + ink.fillCounts[f];
         final startCount = _counts.length;
         for (; contour < endContour; contour++) {
+          if (misses(contour)) continue;
           final first = offsets[contour], end = offsets[contour + 1];
           var left = double.infinity, top = double.infinity;
           var right = double.negativeInfinity, bottom = double.negativeInfinity;
@@ -53,13 +65,14 @@ class ScreenInk {
             right = math.max(right, x);
             bottom = math.max(bottom, y);
           }
-          if (right < -1 || bottom < -1 || left > viewport.width * ratio + 1 || top > viewport.height * ratio + 1) {
+          if (right < _region.left - 1 || bottom < _region.top - 1 ||
+              left > _region.right + 1 || top > _region.bottom + 1) {
             continue;
           }
           if (_points.length + end - first > 1 << 24) {
             throw const ScreenInkBudgetExceeded();
           }
-          if (left >= 0 && top >= 0 && right <= viewportRect.right && bottom <= viewportRect.bottom) {
+          if (left >= _region.left && top >= _region.top && right <= _region.right && bottom <= _region.bottom) {
             for (var i = first; i < end; i += 2) {
               _points.add(xAt(i));
               _points.add(yAt(i));
@@ -77,7 +90,7 @@ class ScreenInk {
               ..add(xAt(i))
               ..add(yAt(i));
           }
-          final clipped = clipPolygon(polygon, <double>[], viewportRect);
+          final clipped = clipPolygon(polygon, <double>[], _region);
           if (clipped.length < 6) continue;
           for (var i = 0; i < clipped.length; i += 2) {
             _points.add(clipped[i]);
@@ -101,7 +114,7 @@ class ScreenInk {
     if (_points.isEmpty) return;
     final rect = ui.Rect.fromLTRB(_left, _top, _right, _bottom).inflate(1);
     if (!rect.isFinite) throw const ScreenInkBudgetExceeded();
-    final box = rect.intersect(ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio));
+    final box = rect.intersect(_region);
     if (!box.isEmpty) {
       final left = box.left.floor(), top = box.top.floor();
       final width = box.right.ceil() - left, height = box.bottom.ceil() - top;

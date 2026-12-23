@@ -754,6 +754,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final output = inkRecorder == null ? base : ui.Canvas(inkRecorder);
     final ink = ScreenInk(viewport, ratio, maxPixels: maxPixels ?? 1 << 21, maxRuns: maxRuns ?? 1 << 20);
     var composed = false;
+    var edges = false;
 
     void add(ui.Canvas canvas, VelloInk? content, core.Transform t) {
       if (content == null) throw const ScreenInkBudgetExceeded();
@@ -804,7 +805,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
         composed = _composed(base, ratio, background);
         if (!composed) background(base);
-        if (direct) _paintUnderTexture(base, frame);
+        if (direct) edges = _paintUnderTexture(base, frame, ratio);
         if (!direct) tiles(base, frame.tiles, dark);
         active(output, frame.activeMesh, frame.activeStyle, frame.activeTransform, dark);
         ink.flush(output);
@@ -938,7 +939,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         _hasFloatingInk(frame) ||
         frame.pages.any((page) => page.tiles.isNotEmpty || page.activeTransform != null);
     _recordInkPath(hasInk: hasInk);
-    if (ink.rendered) {
+    if (ink.rendered || edges) {
       _lastInkPath = switch (_lastInkPath) {
         InkPresentationPath.gpuDirect ||
         InkPresentationPath.gpuReadback ||
@@ -1022,7 +1023,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (!composed) background(canvas);
     beforeTiles?.call(canvas);
     final tiles = vello;
-    if (tiles?.coversCommittedWithTexture == true) _paintUnderTexture(canvas, frame);
+    final edges = tiles?.coversCommittedWithTexture == true && _paintUnderTexture(canvas, frame, ratio);
     if (tiles != null) {
       for (final tile in frame.tiles) {
         _withTransform(
@@ -1050,20 +1051,60 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         paint(canvas);
       }
     }
-    _recordInkPath(hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)));
+    _recordInkPath(
+      hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)),
+      composedPath: edges ? VelloPresentationPath.mixed : null,
+    );
   }
 
-  void _paintUnderTexture(ui.Canvas canvas, FrameOut frame) {
+  bool _paintUnderTexture(ui.Canvas canvas, FrameOut frame, double ratio) {
     final dark = _isFloatingDarkPaper(frame);
-    for (final tile in frame.tiles) {
-      final glow = _pictures[tile.id]?.highlightersFor(overlap, dark) ?? const [];
+    final kept = vello?.keptByTexture;
+    final inks = [
+      for (final tile in frame.tiles)
+        if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+    ];
+    canvas.save();
+    if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
+    for (final (transform, picture) in inks) {
+      final glow = picture.highlightersFor(overlap, dark);
       if (glow.isEmpty) continue;
-      _withTransform(canvas, tile.transform, () {
+      _withTransform(canvas, transform, () {
         for (final (path, paint) in glow) {
           canvas.drawPath(path, paint);
         }
       });
     }
+    canvas.restore();
+    if (kept == null) return false;
+    var rendered = false;
+    for (final edge in [
+      ui.Rect.fromLTRB(0, 0, viewport.width, kept.top),
+      ui.Rect.fromLTRB(0, kept.bottom, viewport.width, viewport.height),
+      ui.Rect.fromLTRB(0, kept.top, kept.left, kept.bottom),
+      ui.Rect.fromLTRB(kept.right, kept.top, viewport.width, kept.bottom),
+    ]) {
+      if (edge.isEmpty) continue;
+      final region = ui.Rect.fromLTRB(
+        (edge.left * ratio).roundToDouble(),
+        (edge.top * ratio).roundToDouble(),
+        (edge.right * ratio).roundToDouble(),
+        (edge.bottom * ratio).roundToDouble(),
+      );
+      final ink = ScreenInk(viewport, ratio, maxPixels: 1 << 26, maxRuns: 1 << 22, region: region);
+      try {
+        for (final (t, picture) in inks) {
+          if (picture.inkFor(overlap, dark) case final content?) {
+            ink.add(canvas, content, (a: t.scale, b: 0.0, c: 0.0, d: t.scale, x: t.translateX, y: t.translateY));
+          }
+        }
+        ink.flush(canvas);
+      } on ScreenInkBudgetExceeded {
+        continue;
+      }
+      rendered |= ink.rendered;
+    }
+    return rendered;
   }
 
   void _drawFloating(VelloCanvas canvas, {required bool darkPaper}) {

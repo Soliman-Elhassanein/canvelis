@@ -138,6 +138,28 @@ class VelloInk {
     return offsets;
   }
 
+  late final Float32List contourBounds = _contourBounds();
+
+  Float32List _contourBounds() {
+    final bounds = Float32List(counts.length * 4);
+    for (var c = 0; c < counts.length; c++) {
+      var left = double.infinity, top = double.infinity;
+      var right = double.negativeInfinity, bottom = double.negativeInfinity;
+      for (var i = contourOffsets[c]; i < contourOffsets[c + 1]; i += 2) {
+        left = math.min(left, points[i]);
+        top = math.min(top, points[i + 1]);
+        right = math.max(right, points[i]);
+        bottom = math.max(bottom, points[i + 1]);
+      }
+      bounds
+        ..[c * 4] = left
+        ..[c * 4 + 1] = top
+        ..[c * 4 + 2] = right
+        ..[c * 4 + 3] = bottom;
+    }
+    return bounds;
+  }
+
   static const maxLayers = 64;
 
   static VelloInk? of(
@@ -910,6 +932,8 @@ class VelloTiles {
   bool get directEligible => false;
 
   bool get coversCommittedWithTexture => false;
+
+  ui.Rect? get keptByTexture => null;
 
   bool hasRetainedInk(
     BigInt id, {
