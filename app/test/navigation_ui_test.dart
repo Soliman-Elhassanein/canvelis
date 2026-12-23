@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 
+import 'support/settings.dart';
+
 class _RecordingSink implements InputSink {
   int draws = 0;
   int cancels = 0;
@@ -493,8 +495,8 @@ void main() {
     expect(find.text('Zoom locked'), findsOneWidget);
     expect(find.byKey(const ValueKey('minimap-card')), findsNothing);
 
-    final afterPref = await tester.runAsync(store.load);
-    expect(afterPref!.minimapVisible, isFalse);
+    final afterPref = await loadSettings(tester, store);
+    expect(afterPref.minimapVisible, isFalse);
 
     final beforeWheel = core.zoomReadout();
     await tester.sendEventToBinding(const PointerScrollEvent(
