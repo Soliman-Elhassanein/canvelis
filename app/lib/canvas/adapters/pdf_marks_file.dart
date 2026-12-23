@@ -8,6 +8,7 @@ import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
 import '../app/pdf_appendix.dart';
 import '../app/pdf_marks.dart';
+import '../app/pdf_pages.dart';
 import 'pdf_annotations.dart';
 import 'pdf_engine.dart';
 

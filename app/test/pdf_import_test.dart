@@ -20,7 +20,7 @@ import 'support/pdfium.dart';
 const _sizes = [Size(375, 740), Size(820, 1180), Size(1440, 900)];
 const PdfBook _book = (
   pageCount: 236,
-  headings: [
+  signed: false, headings: [
     (depth: 0, title: 'Why data gets lost', page: 0, midPage: false),
     (depth: 0, title: 'Caches', page: 61, midPage: false),
     (depth: 1, title: 'Reading ahead', page: 61, midPage: false),
@@ -153,8 +153,15 @@ void main() {
     expect(added.single.pages, [(first: 74, count: 26)]);
   });
 
+  testWidgets('a signed PDF warns before its original is marked', (tester) async {
+    await sheet(tester, book: (pageCount: 1, headings: const [], signed: true));
+    expect(find.textContaining('This PDF is signed'), findsNothing);
+    await tap(tester, find.text('Edit the original'));
+    expect(find.textContaining('This PDF is signed'), findsOneWidget);
+  });
+
   testWidgets('choices that cannot be used are not shown', (tester) async {
-    await sheet(tester, book: (pageCount: 1, headings: const []), mayEdit: false);
+    await sheet(tester, book: (pageCount: 1, headings: const [], signed: false), mayEdit: false);
     expect(find.text('Chapters'), findsNothing);
     expect(find.text('Edit the original'), findsNothing);
     expect(find.text('Page range'), findsOneWidget);
@@ -209,6 +216,7 @@ void main() {
         toast: (message, {actionLabel, onAction}) => toasts.add(message),
         area: () => const Rect.fromLTWH(0, 80, 1440, 720),
         phone: () => false,
+        remember: (path, password) {},
       ).start('${folder.path}/PDFs'));
       await wait(tester);
     }
@@ -233,7 +241,14 @@ void main() {
       await start(tester, null);
       expect(toasts, isEmpty);
       await start(tester, 'test/fixtures/pdf/locked_aes.pdf');
-      expect(toasts.removeLast(), contains('locked with a password'));
+      for (final (typed, opened) in [('wrong', false), ('open', true)]) {
+        await tester.enterText(find.byKey(const ValueKey('pdf-password')), typed);
+        await tester.tap(find.text('Open'));
+        await wait(tester);
+        expect(find.byType(PdfSheet), opened ? findsOneWidget : findsNothing);
+      }
+      Navigator.of(tester.element(find.byType(PdfSheet))).pop();
+      await wait(tester);
       await start(tester, 'pubspec.yaml');
       expect(toasts.removeLast(), contains('may be damaged'));
       await start(tester, 'test/fixtures/pdf/outline.pdf', left: 0);

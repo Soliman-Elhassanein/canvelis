@@ -256,6 +256,9 @@ class CanvasController {
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
       _editedIf(_engine.changePdfMarks(id, remove: remove, add: add));
 
+  bool relinkPdf(int id, {required String link, required bool original}) =>
+      _editedIf(_engine.relinkPdf(id, link: link, original: original));
+
   void keepPdfMarksInCanvas(int id, {required bool stay}) => _editedIf(_engine.keepPdfMarksInCanvas(id, stay: stay));
 
   int recordOutsideChange() => _engine.recordOutsideChange();

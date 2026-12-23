@@ -19,6 +19,7 @@ import '../embeds/minimized_button.dart';
 import '../embeds/pdf_import.dart';
 import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
+import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
@@ -110,14 +111,26 @@ class CanvasEmbeds {
     await _intake.pick();
   }
 
-  late final _windows = PdfWindows(
+  String? _pdfFolder() => switch (_host.settings.canvasFolder) {
+    final folder? => CanvasFolder.pdfFolder(folder),
+    null => null,
+  };
+
+  late final PdfTroubles _troubles = PdfTroubles(
+    engine: _host.engine,
+    windows: () => _windows,
+    context: _host.context,
+    alive: _host.mounted,
+    toast: _host.toasts.show,
+    folder: _pdfFolder,
+  );
+
+  late final PdfWindows _windows = PdfWindows(
     engine: _host.engine,
     controller: _host.controller,
     images: _host.images,
-    folder: () => switch (_host.settings.canvasFolder) {
-      final folder? => CanvasFolder.pdfFolder(folder),
-      null => null,
-    },
+    folder: _pdfFolder,
+    refresh: _host.refresh,
     press: _pressOnPdf,
     cursor: () => switch (_host.controller) {
       CanvasController(handSelected: true) => SystemMouseCursors.grab,
@@ -129,12 +142,24 @@ class CanvasEmbeds {
       width: _host.prefs.brushWidth,
       highlighter: _host.controller.tool == CanvasTool.highlight,
     ),
-    saveFailed: (pdf, error) => _host.toasts.show("Canvelis couldn't save your marks in this PDF."),
+    saveFailed: _troubles.saveFailed,
+    find: _troubles.find,
   );
 
   void followHistory() => _windows.followHistory();
 
   Future<void> savePdfs() => _windows.save();
+
+  Future<bool> mayLeavePdfs(Future<UnsavedLeaveAction?> Function() ask) async {
+    await savePdfs();
+    if (_troubles.asking) return false;
+    if (!_windows.unsaved) return true;
+    final action = await ask();
+    if (action != UnsavedLeaveAction.retry) return action == UnsavedLeaveAction.leave;
+    _windows.askAgain();
+    await savePdfs();
+    return !_troubles.asking && !_windows.unsaved;
+  }
 
   PdfPress _pressOnPdf(PointerDownEvent event) {
     if (!_accepts(event)) return PdfPress.ignore;
@@ -185,6 +210,7 @@ class CanvasEmbeds {
     toast: _host.toasts.show,
     area: () => actions.area,
     phone: () => actions.phone,
+    remember: _windows.remember,
   );
 
   VoidCallback? get addPdf => switch (_host.settings.canvasFolder) {

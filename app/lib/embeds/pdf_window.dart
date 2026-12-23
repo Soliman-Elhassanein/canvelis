@@ -2,21 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
-import 'open_pdf.dart';
 import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
 import 'pdf_segments.dart';
+import 'pdf_trouble_view.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
+  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
   final PdfPen Function() pen;
+  final VoidCallback onFind;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
@@ -92,7 +93,7 @@ class PdfWindow extends StatelessWidget {
   }
 
   Widget _body(BrandTokens t, bool narrow) {
-    if (reading.pdf.trouble case final trouble?) return _Trouble(trouble);
+    if (reading.pdf.trouble != null) return PdfTroubleView(pdf: reading.pdf, onFind: onFind);
     final pages = CallbackShortcuts(
       bindings: _keys,
       child: Focus(
@@ -125,28 +126,6 @@ class PdfWindow extends StatelessWidget {
         ),
     ]);
   }
-}
-
-class _Trouble extends StatelessWidget {
-  const _Trouble(this.trouble);
-
-  final PdfTrouble trouble;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Text(
-        switch (trouble) {
-          PdfTrouble.missing => "Canvelis can't find this PDF.",
-          PdfTrouble.locked => 'This PDF is locked with a password.',
-          PdfTrouble.damaged => "Canvelis can't open this PDF. It may be damaged.",
-        },
-        textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 14, color: BrandTokens.of(context).ink),
-      ),
-    ),
-  );
 }
 
 class _PageButton extends StatefulWidget {

@@ -13,7 +13,7 @@ List<String> _spans(List<PdfChapter> chapters) => [
 
 void main() {
   test('a chapter ends before the next heading of its level, or on its page when that starts lower down', () {
-    final chapters = pdfChapters((pageCount: 20, headings: [
+    final chapters = pdfChapters((pageCount: 20, signed: false, headings: [
       _at(0, 'One', 0),
       _at(1, 'a', 0),
       _at(1, 'b', 2, midPage: true),
@@ -28,7 +28,7 @@ void main() {
   });
 
   test('headings without a page take the page of their first part or are left out', () {
-    final chapters = pdfChapters((pageCount: 10, headings: [
+    final chapters = pdfChapters((pageCount: 10, signed: false, headings: [
       _at(0, 'Part', null),
       _at(1, 'a', 3),
       _at(0, 'Website', null),
@@ -38,7 +38,7 @@ void main() {
   });
 
   test('headings out of order never give an empty or backward chapter', () {
-    final chapters = pdfChapters((pageCount: 10, headings: [
+    final chapters = pdfChapters((pageCount: 10, signed: false, headings: [
       _at(0, 'Late', 6),
       _at(1, 'deep', 8),
       _at(0, 'Early', 2),
@@ -47,7 +47,7 @@ void main() {
   });
 
   group('ticks', () {
-    final chapters = pdfChapters((pageCount: 20, headings: [
+    final chapters = pdfChapters((pageCount: 20, signed: false, headings: [
       _at(0, 'One', 0),
       _at(1, 'a', 2),
       _at(1, 'b', 4),

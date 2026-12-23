@@ -5,19 +5,8 @@ import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
 import '../app/pdf_marks.dart';
+import '../app/pdf_pages.dart';
 import '../app/pdf_text.dart';
-
-enum PdfSaveProblem { cannotOpen, changedElsewhere, cannotAppend, markRefused, cannotWrite }
-
-class PdfSaveFailed implements Exception {
-  const PdfSaveFailed(this.problem, [this.cause]);
-
-  final PdfSaveProblem problem;
-  final Object? cause;
-
-  @override
-  String toString() => 'PdfSaveFailed: ${problem.name}${cause == null ? '' : ' ($cause)'}';
-}
 
 String? pdfiumPath;
 

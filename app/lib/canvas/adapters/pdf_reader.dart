@@ -57,8 +57,8 @@ T _asked<T>(T Function() work) {
   }
 }
 
-Future<PdfBook> readPdfBook(String path) =>
-    PdfWorker.shared.run(() => _asked(() => withDocument(path, null, _bookOf)));
+Future<PdfBook> readPdfBook(String path, {String? password}) =>
+    PdfWorker.shared.run(() => _asked(() => withDocument(path, password, _bookOf)));
 
 Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared.run(() => _asked(() {
   _open.remove(path)?.close();
@@ -101,6 +101,7 @@ Future<void> savePdf(String path, List<PdfChange> changes) => PdfWorker.shared.r
 PdfBook _bookOf(pdf.FPDF_DOCUMENT document) => (
   pageCount: pdfium.FPDF_GetPageCount(document),
   headings: _headings(document),
+  signed: pdfium.FPDF_GetSignatureCount(document) > 0,
 );
 
 List<PdfPageSize> _sizesOf(pdf.FPDF_DOCUMENT document) => using((arena) {

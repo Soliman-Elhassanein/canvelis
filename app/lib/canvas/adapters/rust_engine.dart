@@ -173,6 +173,10 @@ class RustEngine implements CanvasEngine {
       core.changePdfMarks(id: id, remove: remove, add: [for (final change in add) pdfMarkData(change)]);
 
   @override
+  bool relinkPdf(int id, {required String link, required bool original}) =>
+      core.relinkPdf(id: id, original: original, link: link);
+
+  @override
   bool keepPdfMarksInCanvas(int id, {required bool stay}) => core.keepPdfMarksInCanvas(id: id, stay: stay);
 
   @override

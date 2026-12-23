@@ -52,6 +52,15 @@ impl Session {
         }
     }
 
+    pub fn relink_pdf(&mut self, id: u32, link: PdfLink) -> bool {
+        let Some(pdf) = self.pdf_mut(id) else { return false; };
+        let moved = PdfEmbed { link, ..(**pdf).clone() };
+        if !moved.is_valid() { return false; }
+        *pdf = Arc::new(moved);
+        self.publish();
+        true
+    }
+
     pub fn keep_pdf_marks_in_canvas(&mut self, id: u32, stay: bool) -> bool {
         let Some(pdf) = self.pdf_mut(id) else { return false; };
         if pdf.marks_stay == stay { return false; }

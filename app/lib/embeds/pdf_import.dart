@@ -5,14 +5,13 @@ import 'dart:math' as math;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 
-import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
-import '../canvas/app/pdf_pages.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show PdfCopyProblem, SkipReason;
 import '../storage_access.dart';
 import 'embed_messages.dart';
+import 'pdf_password.dart';
 import 'pdf_sheet.dart';
 
 typedef PickedPdf = ({String path, bool mayEdit});
@@ -42,6 +41,7 @@ class PdfImport {
     required this.toast,
     required this.area,
     required this.phone,
+    required this.remember,
   });
 
   final RustEngine engine;
@@ -51,6 +51,7 @@ class PdfImport {
   final ShowCanvasToast toast;
   final Rect Function() area;
   final bool Function() phone;
+  final void Function(String path, String? password) remember;
 
   bool _busy = false;
 
@@ -79,32 +80,29 @@ class PdfImport {
     }
     if (picked == null || !alive()) return;
     final (:path, :mayEdit) = picked;
-    final PdfBook book;
+    final UnlockedPdf? read;
     final int bytes;
     try {
       bytes = await File(path).length();
-      book = await readPdfBook(path);
-      if (book.pageCount < 1) throw const FormatException('no pages');
-    } on PdfNeedsPassword {
-      if (alive()) toast("That PDF is locked with a password. Canvelis can't open it.");
-      return;
+      read = await readPdfAskingPassword(context, alive, path);
     } catch (error, stack) {
       log('Reading the PDF failed', error: error, stackTrace: stack);
       if (alive()) toast("Canvelis couldn't open that PDF. It may be damaged.");
       return;
     }
-    if (!alive()) return;
+    if (read == null || !alive()) return;
+    final (:book, :password) = read;
     await showPdfSheet(
       context: context(),
       fileName: File(path).uri.pathSegments.last,
       bytes: bytes,
       book: book,
       mayEdit: mayEdit,
-      onAdd: (choice) => _add(path, folder, choice),
+      onAdd: (choice) => _add(path, folder, choice, password),
     );
   }
 
-  Future<void> _add(String path, String folder, PdfChoice choice) async {
+  Future<void> _add(String path, String folder, PdfChoice choice, String? password) async {
     var link = path;
     if (!choice.original) {
       final copied = await engine.copyPdf(path, folder: folder);
@@ -112,14 +110,11 @@ class PdfImport {
       if (copied.fileName case final fileName?) {
         link = fileName;
       } else {
-        toast(switch (copied.problem!) {
-          PdfCopyProblem.cannotRead => "Canvelis couldn't read that PDF.",
-          PdfCopyProblem.noSpace => 'The PDF was not added. There is not enough space for a copy.',
-          PdfCopyProblem.cannotWrite => "The PDF was not added. Canvelis couldn't save a copy in your Canvelis folder.",
-        });
+        toast('The PDF was not added. ${copyProblemText(copied.problem!)}');
         return;
       }
     }
+    remember(choice.original ? path : '$folder/$link', password);
     final name = File(path).uri.pathSegments.last.replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '');
     final rect = pdfWindowRect(area(), phone: phone());
     final id = controller.addPdf(name, link: link, original: choice.original, pages: choice.pages,
@@ -127,6 +122,12 @@ class PdfImport {
     if (id == null) toast("Canvelis couldn't add that PDF.");
   }
 }
+
+String copyProblemText(PdfCopyProblem problem) => switch (problem) {
+  PdfCopyProblem.cannotRead => "Canvelis couldn't read that PDF.",
+  PdfCopyProblem.noSpace => 'There is not enough space for a copy.',
+  PdfCopyProblem.cannotWrite => "Canvelis couldn't save a copy in your Canvelis folder.",
+};
 
 Rect pdfWindowRect(Rect area, {required bool phone}) => Rect.fromCenter(
   center: area.center,

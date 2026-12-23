@@ -399,11 +399,14 @@ pub fn add_images(ticket: &AddTicket, items: Vec<IntakeItem>) -> AddOutcome {
 #[flutter_rust_bridge::frb(sync)]
 pub fn embeds_left() -> u32 { session().add_budget().embeds_left }
 
+fn pdf_link(original: bool, link: String) -> PdfLink {
+    if original { PdfLink::Original { path: link } } else { PdfLink::Copy { file_name: link } }
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn add_pdf(name: String, original: bool, link: String, pages: Vec<(u32, u32)>, rect: Vec<f64>) -> Option<u32> {
-    let link = if original { PdfLink::Original { path: link } } else { PdfLink::Copy { file_name: link } };
     let pages = pages.into_iter().map(|(first, count)| PageRange { first, count }).collect();
-    session().add_pdf(&name, link, pages, rect.try_into().ok()?)
+    session().add_pdf(&name, pdf_link(original, link), pages, rect.try_into().ok()?)
 }
 
 pub struct PdfEmbedOut {
@@ -497,6 +500,9 @@ pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
 pub fn change_pdf_marks(id: u32, remove: Vec<u32>, add: Vec<PdfMarkData>) -> bool {
     session().change_pdf_marks(id, &remove, add.into_iter().map(PdfMark::from).collect())
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn relink_pdf(id: u32, original: bool, link: String) -> bool { session().relink_pdf(id, pdf_link(original, link)) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn keep_pdf_marks_in_canvas(id: u32, stay: bool) -> bool { session().keep_pdf_marks_in_canvas(id, stay) }

@@ -7,6 +7,7 @@ import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
+import '../app/pdf_pages.dart';
 import '../app/pdf_text.dart';
 import 'pdf_engine.dart';
 

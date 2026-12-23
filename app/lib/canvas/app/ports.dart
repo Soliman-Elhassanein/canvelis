@@ -63,6 +63,7 @@ abstract interface class CanvasEngine {
       required List<double> rect});
   bool setPdfView(int id, PdfPlace place);
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add});
+  bool relinkPdf(int id, {required String link, required bool original});
   bool keepPdfMarksInCanvas(int id, {required bool stay});
   int recordOutsideChange();
   List<({int step, bool redone})> takeOutsideSteps();

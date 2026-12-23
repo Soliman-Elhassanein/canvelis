@@ -3,8 +3,20 @@ import 'dart:math' as math;
 import 'pdf_layout.dart';
 
 typedef PdfHeading = ({int depth, String title, int? page, bool midPage});
-typedef PdfBook = ({int pageCount, List<PdfHeading> headings});
+typedef PdfBook = ({int pageCount, List<PdfHeading> headings, bool signed});
 typedef PdfPages = ({int first, int count});
+
+enum PdfSaveProblem { cannotOpen, changedElsewhere, cannotAppend, markRefused, cannotWrite }
+
+class PdfSaveFailed implements Exception {
+  const PdfSaveFailed(this.problem, [this.cause]);
+
+  final PdfSaveProblem problem;
+  final Object? cause;
+
+  @override
+  String toString() => 'PdfSaveFailed: ${problem.name}${cause == null ? '' : ' ($cause)'}';
+}
 
 class PdfNeedsPassword implements Exception {
   const PdfNeedsPassword();

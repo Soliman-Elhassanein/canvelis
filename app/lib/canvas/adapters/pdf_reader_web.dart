@@ -8,7 +8,7 @@ typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int
 
 Never _missing() => throw UnsupportedError('PDF files are not available on the web');
 
-Future<PdfBook> readPdfBook(String path) async => _missing();
+Future<PdfBook> readPdfBook(String path, {String? password}) async => _missing();
 Future<PdfContents> openPdf(String path, {String? password}) async => _missing();
 Future<void> closePdf(String path) async {}
 Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted}) async => _missing();

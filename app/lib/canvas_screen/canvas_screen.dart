@@ -309,14 +309,15 @@ class _CanvasScreenState extends State<CanvasScreen>
       _pointers.drain();
       _embeds.settlePdfs();
       _host.ink.clear();
+      Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
-        () async => mounted ? askLeaveUnsaved(context) : null,
+        ask,
         failed: (error, stack, {required retry}) => developer.log(
             retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
             error: error,
             stackTrace: stack),
       );
-      if (!mounted || !leave) return;
+      if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
       _prefs.saveWaitingBrushes();
       onBack();
     } finally {

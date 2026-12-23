@@ -12,21 +12,33 @@ import 'pdf_rasters.dart';
 enum PdfTrouble { missing, locked, damaged }
 
 class PdfShelf {
-  PdfShelf({required this.saveFailed});
+  PdfShelf({required this.saveFailed, required this.opened});
 
   final void Function(OpenPdf pdf, Object error) saveFailed;
+  final void Function(OpenPdf pdf) opened;
 
   final _open = <String, OpenPdf>{};
+  final _passwords = <String, String>{};
 
-  OpenPdf take(String path) => (_open[path] ??= OpenPdf._(path, saveFailed))
+  OpenPdf take(String path) => (_open[path] ??= OpenPdf._(path, this))
     .._users += 1
     .._idle?.cancel();
 
   void giveBack(OpenPdf pdf) {
     pdf._users -= 1;
-    if (pdf._users > 0) return;
+    if (pdf._users > 0 || pdf._disposed) return;
     pdf._idle = Timer(const Duration(seconds: 2), () => _close(pdf));
   }
+
+  void forget(String path) {
+    if (_open[path] case final pdf?) _close(pdf);
+  }
+
+  void remember(String path, String? password) {
+    if (password != null) _passwords[path] = password;
+  }
+
+  void moved(String from, String to) => remember(to, _passwords[from]);
 
   void _close(OpenPdf pdf) {
     if (_open[pdf.path] == pdf) _open.remove(pdf.path);
@@ -35,44 +47,65 @@ class PdfShelf {
 
   Future<void> save() => Future.wait([for (final pdf in _open.values) pdf.save()]);
 
+  bool get unsaved => _open.values.any((pdf) => pdf._unsaved.isNotEmpty);
+
+  void askAgain() {
+    for (final pdf in _open.values) {
+      pdf.askedToSave = false;
+    }
+  }
+
   void dispose() => _open.values.toList().forEach(_close);
 }
 
 class OpenPdf extends ChangeNotifier {
-  OpenPdf._(this.path, this._saveFailed) {
+  OpenPdf._(this.path, this._shelf) {
     ready = _read();
   }
 
   static const savePause = Duration(seconds: 1);
 
   final String path;
-  final void Function(OpenPdf pdf, Object error) _saveFailed;
-  late final Future<void> ready;
+  final PdfShelf _shelf;
+  bool askedToSave = false;
+  bool wrongPassword = false;
+  late Future<void> ready;
 
   int _users = 0;
   Timer? _idle;
   bool _disposed = false;
+  bool get closed => _disposed;
 
   PdfContents? contents;
   PdfTrouble? trouble;
   PdfRasters? rasters;
 
-  Future<void> _read() async {
+  Future<void> _read({String? typed}) async {
+    trouble = null;
     try {
-      final read = await openPdf(path);
+      final password = typed ?? _shelf._passwords[path];
+      final read = await openPdf(path, password: password);
+      _shelf.remember(path, password);
       if (_disposed) return;
       if (read.book.pageCount < 1) throw const FormatException('no pages');
       contents = read;
       rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes)..addListener(_drawn);
     } on PdfNeedsPassword {
       trouble = PdfTrouble.locked;
+      wrongPassword = typed != null;
     } on PdfMissing {
       trouble = PdfTrouble.missing;
     } catch (error, stack) {
       log('Opening a PDF failed', error: error, stackTrace: stack);
       trouble = PdfTrouble.damaged;
     }
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    notifyListeners();
+    if (contents != null) _shelf.opened(this);
+  }
+
+  void unlock(String password) {
+    if (trouble == PdfTrouble.locked) ready = _read(typed: password);
   }
 
   final marks = <int, List<PdfMark>>{};
@@ -140,17 +173,23 @@ class OpenPdf extends ChangeNotifier {
   final _unsaved = <PdfChange>[];
   Timer? _pause;
 
-  Future<void> save() async {
-    _pause?.cancel();
+  List<PdfChange> takeUnsaved() {
     final changes = netChanges(_unsaved);
     _unsaved.clear();
+    return changes;
+  }
+
+  Future<void> save() async {
+    _pause?.cancel();
+    final changes = takeUnsaved();
     if (changes.isEmpty) return;
     try {
       await savePdf(path, changes);
+      askedToSave = false;
     } catch (error, stack) {
       log('Saving marks into a PDF failed', error: error, stackTrace: stack);
       _unsaved.insertAll(0, changes);
-      _saveFailed(this, error);
+      _shelf.saveFailed(this, error);
     }
   }
 

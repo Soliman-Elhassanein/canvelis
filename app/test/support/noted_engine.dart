@@ -174,6 +174,10 @@ abstract class NotedEngine implements CanvasEngine {
       answer('changePdfMarks($id, $remove, ${add.length})', (e) => e.changePdfMarks(id, remove: remove, add: add));
 
   @override
+  bool relinkPdf(int id, {required String link, required bool original}) =>
+      answer('relinkPdf($id, $link, $original)', (e) => e.relinkPdf(id, link: link, original: original));
+
+  @override
   bool keepPdfMarksInCanvas(int id, {required bool stay}) =>
       answer('keepPdfMarksInCanvas($id, $stay)', (e) => e.keepPdfMarksInCanvas(id, stay: stay));
 

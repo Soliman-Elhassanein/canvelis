@@ -190,7 +190,10 @@ class _PdfSheetState extends State<PdfSheet> {
                 constraints: const BoxConstraints(minHeight: 37),
                 child: Text(
                   _original
-                      ? 'Your marks are saved into the file you picked.'
+                      ? widget.book.signed
+                          ? 'This PDF is signed. Marks can make its signature show as changed. '
+                              'Make a copy to keep the signed file as it is.'
+                          : 'Your marks are saved into the file you picked.'
                       : 'The PDF is copied to your Canvelis folder. The file you picked never changes.',
                   style: small,
                 ),

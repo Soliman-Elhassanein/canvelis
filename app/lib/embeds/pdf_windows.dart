@@ -22,8 +22,9 @@ import 'pdf_reading.dart';
 import 'pdf_window.dart';
 
 class PdfWindows {
-  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder,
-      required this.press, required this.cursor, required this.pen, required this.saveFailed}) {
+  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.refresh,
+      required this.press, required this.cursor, required this.pen, required this.saveFailed,
+      required this.find}) {
     images.drawPdf = _picture;
   }
 
@@ -31,12 +32,14 @@ class PdfWindows {
   final CanvasController controller;
   final EmbedImages images;
   final String? Function() folder;
+  final VoidCallback refresh;
   final PdfPress Function(PointerDownEvent event) press;
   final MouseCursor Function() cursor;
   final PdfPen Function() pen;
   final void Function(OpenPdf pdf, Object error) saveFailed;
+  final void Function(int id, String path) find;
 
-  late final _shelf = PdfShelf(saveFailed: saveFailed);
+  late final _shelf = PdfShelf(saveFailed: saveFailed, opened: _opened);
   final _windows = <int, ({PdfReading reading, Widget window})>{};
 
   PdfReading? readingOf(int id) => _windows[id]?.reading;
@@ -66,7 +69,8 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     );
-    return (reading: reading, window: PdfWindow(key: ValueKey('pdf-window-$id'), reading: reading, press: press, cursor: cursor, pen: pen));
+    return (reading: reading, window: PdfWindow(key: ObjectKey(reading), reading: reading, press: press, cursor: cursor, pen: pen,
+        onFind: () => find(id, _pathOf(engine.pdfEmbed(id)!))));
   }
 
   PdfReading? _picked;
@@ -96,10 +100,73 @@ class PdfWindows {
     _forgetPictures(path);
   }
 
-  void _forgetPictures(String path) {
-    for (final item in engine.listEmbeds()) {
-      if (item.pdf && _pathOf(engine.pdfEmbed(item.id)!) == path) images.forgetPdf(item.id);
+  void _forgetPictures(String path) => _embedsAt(path).forEach(images.forgetPdf);
+
+  List<int> _embedsAt(String path) => [
+    for (final item in engine.listEmbeds())
+      if (item.pdf && _pathOf(engine.pdfEmbed(item.id)!) == path) item.id,
+  ];
+
+  int pagesNeededAt(String path) => [
+    for (final id in _embedsAt(path))
+      for (final (first, count) in engine.pdfEmbed(id)!.pages) first + count,
+  ].fold(0, math.max);
+
+  final _waiting = <String, List<PdfChange>>{};
+
+  void keepForLater(String path, List<PdfChange> changes) {
+    if (changes.isNotEmpty) (_waiting[path] ??= []).addAll(changes);
+  }
+
+  void _opened(OpenPdf pdf) {
+    if (_waiting.remove(pdf.path) case final changes?) pdf.change(changes);
+  }
+
+  void restart(String path, {List<PdfChange> keep = const []}) {
+    final readings = [
+      for (final id in _windows.keys.toList())
+        if (_windows[id]!.reading.pdf.path == path) _windows.remove(id)!.reading,
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
+    _shelf.forget(path);
+    _forgetPictures(path);
+    keepForLater(path, keep);
+    if (_waiting.containsKey(path)) {
+      final pdf = _shelf.take(path);
+      unawaited(pdf.ready.whenComplete(() => _shelf.giveBack(pdf)));
     }
+    refresh();
+  }
+
+  void relink(String path, {required String link, required bool original, List<PdfChange> keep = const []}) {
+    for (final id in _embedsAt(path)) {
+      controller.relinkPdf(id, link: link, original: original);
+    }
+    final next = original ? link : '${folder()}/$link';
+    _steps.updateAll((_, step) => step.path == path ? (path: next, changes: step.changes) : step);
+    _shelf.moved(path, next);
+    final waiting = [...?_waiting.remove(path), ...keep];
+    restart(path);
+    restart(next, keep: waiting);
+  }
+
+  void drop(String path, List<PdfChange> changes) {
+    final ids = {for (final change in changes) change.mark.id};
+    _steps.removeWhere((_, step) => step.path == path && step.changes.any((change) => ids.contains(change.mark.id)));
+    restart(path);
+  }
+
+  void keepInCanvas(String path, List<PdfChange> changes) {
+    final left = changes.whereType<AddPdfMark>().toList();
+    for (final id in _embedsAt(path)) {
+      final parts = _partsOf(engine.pdfEmbed(id)!);
+      bool shown(AddPdfMark add) => parts.any((part) => add.page >= part.first && add.page < part.first + part.count);
+      final here = left.where(shown).toList();
+      left.removeWhere(shown);
+      if (here.isNotEmpty) controller.changePdfMarks(id, remove: const [], add: here);
+      controller.keepPdfMarksInCanvas(id, stay: true);
+    }
+    drop(path, changes);
   }
 
   void followHistory() {
@@ -120,7 +187,10 @@ class PdfWindows {
     final pdf = _shelf.take(path);
     try {
       await pdf.ready;
-      if (pdf.contents == null) return;
+      if (pdf.contents == null) {
+        _waiting[path]?.addAll(changes);
+        return;
+      }
       pdf.change(changes);
       _forgetPictures(path);
     } finally {
@@ -144,6 +214,12 @@ class PdfWindows {
   }
 
   Future<void> save() => _shelf.save();
+
+  bool get unsaved => _waiting.isNotEmpty || _shelf.unsaved;
+
+  void askAgain() => _shelf.askAgain();
+
+  void remember(String path, String? password) => _shelf.remember(path, password);
 
   void settle() {
     for (final (:reading, window: _) in _windows.values) {
