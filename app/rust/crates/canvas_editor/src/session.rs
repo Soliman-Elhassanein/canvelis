@@ -4,7 +4,7 @@ use std::sync::Arc;
 use canvas_model::asset::{ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{Document, DocumentRevision, DocumentSnapshot, Page, Space};
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+use canvas_model::embed::{Embed, EmbedPlace};
 use canvas_model::interaction::{DragState, InteractionSnapshot, LiveStroke};
 use canvas_model::paper::{page_camera_for, page_rects, CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{Change, Scene};
@@ -201,10 +201,8 @@ pub(crate) fn collect_referenced_asset_ids(space: &Space, floating: &[Embed]) ->
             }
         }
     }
-    let images = embed_lists(space, floating).flat_map(|(_, list)| list).map(|e| {
-        let EmbedContent::Image { asset_id } = e.content;
-        asset_id
-    }).collect();
+    let images = embed_lists(space, floating).flat_map(|(_, list)| list)
+        .filter_map(|e| e.content.asset_id()).collect();
     (ids, images)
 }
 
@@ -606,10 +604,8 @@ impl Session {
         };
         self.canvas_generation = self.canvas_generation.wrapping_add(1);
         self.next_embed_id = document.all_embeds().map(|e| u64::from(e.id)).max().unwrap_or(0) + 1;
-        self.missing_asset_ids = document.all_embeds().filter(|e| e.damaged).map(|e| {
-            let EmbedContent::Image { asset_id } = e.content;
-            asset_id
-        }).collect();
+        self.missing_asset_ids = document.all_embeds().filter(|e| e.damaged)
+            .filter_map(|e| e.content.asset_id()).collect();
         self.document.floating_embeds = document.floating_embeds;
         self.interaction.floating_drag = None;
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);

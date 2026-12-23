@@ -383,7 +383,7 @@ impl Session {
             let count = list.iter().filter(|e| open(e)).count() as u32;
             let mut above = 0;
             for e in list.iter().rev() {
-                let EmbedContent::Image { asset_id } = e.content;
+                let Some(asset_id) = e.content.asset_id() else { continue; };
                 let state = match e.place {
                     EmbedPlace::Floating { state, .. } => Some(state),
                     EmbedPlace::Pinned { .. } => None,

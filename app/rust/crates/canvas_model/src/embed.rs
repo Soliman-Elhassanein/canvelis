@@ -1,7 +1,9 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
+use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
@@ -20,9 +22,19 @@ pub struct Embed {
     pub damaged: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EmbedContent {
     Image { asset_id: u32 },
+    Pdf(Arc<PdfEmbed>),
+}
+
+impl EmbedContent {
+    pub fn asset_id(&self) -> Option<u32> {
+        match self {
+            Self::Image { asset_id } => Some(*asset_id),
+            Self::Pdf(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

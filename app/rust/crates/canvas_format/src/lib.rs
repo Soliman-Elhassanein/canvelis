@@ -11,6 +11,7 @@ use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EM
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
+use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfStroke, PdfView, MAX_PDF_LINK_BYTES, MAX_PDF_RANGES, MAX_PDF_STROKES};
 use canvas_model::scene::{Scene, TileData, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
@@ -30,7 +31,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 7;
+const FORMAT_WITHOUT_PDF: u16 = 6;
 pub use canvas_model::document::{MAX_BOOKMARKS, MAX_BOOKMARK_NAME_BYTES};
 
 const ID_BYTES: usize = 16;
@@ -115,7 +117,10 @@ fn validate_embeds(
         .chain(std::iter::once((true, floating_embeds)))
     {
         for e in list {
-            let EmbedContent::Image { asset_id } = e.content;
+            let content_valid = match &e.content {
+                EmbedContent::Image { asset_id } => *asset_id != 0,
+                EmbedContent::Pdf(pdf) => pdf.is_valid(),
+            };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, size } => !floating && valid_size(*size)
                     && (-MAX_LEVEL..=MAX_LEVEL).contains(&origin.level)
@@ -124,11 +129,11 @@ fn validate_embeds(
                     && rect[1].is_finite() && valid_size([rect[2], rect[3]]),
             };
             if !valid || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
-                || asset_id == 0 || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
+                || !content_valid || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
             {
                 return Err("Invalid embed".into());
             }
-            images.insert(asset_id);
+            images.extend(e.content.asset_id());
         }
     }
     let mut count = 0;
@@ -225,11 +230,16 @@ impl Writer {
         self.u32(list.len() as u32);
         for e in list {
             self.u32(e.id);
-            let EmbedContent::Image { asset_id } = e.content;
-            self.u8(0);
+            self.u8(match e.content {
+                EmbedContent::Image { .. } => 0,
+                EmbedContent::Pdf(_) => 1,
+            });
             self.u16(e.name.len() as u16);
             self.bytes.extend_from_slice(e.name.as_bytes());
-            self.u32(asset_id);
+            match &e.content {
+                EmbedContent::Image { asset_id } => self.u32(*asset_id),
+                EmbedContent::Pdf(pdf) => self.pdf(pdf),
+            }
             match &e.place {
                 EmbedPlace::Pinned { origin, size } => {
                     self.pos(origin);
@@ -245,6 +255,47 @@ impl Writer {
                     });
                 }
             }
+        }
+    }
+
+    fn pdf(&mut self, pdf: &PdfEmbed) {
+        self.u8(match pdf.link {
+            PdfLink::Copy { .. } => 0,
+            PdfLink::Original { .. } => 1,
+        });
+        let link = pdf.link.text().as_bytes();
+        self.u16(link.len() as u16);
+        self.bytes.extend_from_slice(link);
+        self.u16(pdf.pages.len() as u16);
+        for range in &pdf.pages {
+            self.u32(range.first);
+            self.u32(range.count);
+        }
+        self.u32(pdf.view.page);
+        self.f32(pdf.view.down);
+        self.f32(pdf.view.zoom);
+        self.u32(pdf.ink.len() as u32);
+        for stroke in pdf.ink.iter() {
+            self.u32(stroke.page);
+            self.style(stroke.style);
+            self.points(stroke.points.len(), stroke.points.iter().copied());
+        }
+    }
+
+    fn style(&mut self, style: StrokeStyle) {
+        self.u8(match style.kind {
+            BrushKind::Pen => 0,
+            BrushKind::Highlight => 1,
+        });
+        self.u32(style.color);
+    }
+
+    fn points(&mut self, count: usize, points: impl Iterator<Item = Point>) {
+        self.u32(count as u32);
+        for point in points {
+            self.f32(point.x);
+            self.f32(point.y);
+            self.f32(point.width);
         }
     }
 
@@ -308,20 +359,11 @@ impl Writer {
                 if !drawn_zoom.is_finite() || *drawn_zoom < 0.0 {
                     return Err("a stroke zoom is not usable".to_string());
                 }
-                self.u8(match style.kind {
-                    BrushKind::Pen => 0,
-                    BrushKind::Highlight => 1,
-                });
-                self.u32(style.color);
+                self.style(*style);
                 self.u32(*group);
                 self.f32(offset[0]);
                 self.f32(offset[1]);
-                self.u32(stroke.point_count() as u32);
-                for point in stroke.iter_points() {
-                    self.f32(point.x);
-                    self.f32(point.y);
-                    self.f32(point.width);
-                }
+                self.points(stroke.point_count(), stroke.iter_points());
                 if version >= 5 {
                     self.f32(*drawn_zoom);
                 }
@@ -367,17 +409,24 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn embeds(&mut self, floating: bool, left: &mut usize, assets: &HashSet<u32>) -> Result<Vec<Embed>, String> {
+    fn embeds(&mut self, version: u16, floating: bool, left: &mut usize, assets: &HashSet<u32>) -> Result<Vec<Embed>, String> {
         let count = self.u32()? as usize;
         *left = left.checked_sub(count).ok_or("Too many embeds")?;
         let mut list = Vec::with_capacity(count);
         for _ in 0..count {
             let id = self.u32()?;
-            if self.u8()? != 0 { return Err("Unknown embed type".into()); }
+            let kind = self.u8()?;
             let len = self.u16()? as usize;
             if len > MAX_NAME_BYTES { return Err("Embed name too long".into()); }
             let name = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid embed name")?.to_owned();
-            let asset_id = self.u32()?;
+            let (content, damaged) = match kind {
+                0 => {
+                    let asset_id = self.u32()?;
+                    (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
+                }
+                1 if version >= 7 => (EmbedContent::Pdf(Arc::new(self.pdf()?)), false),
+                _ => return Err("Unknown embed type".into()),
+            };
             let place = if floating {
                 let rect = [self.f64()?, self.f64()?, self.f64()?, self.f64()?];
                 let state = match self.u8()? {
@@ -390,11 +439,33 @@ impl Reader<'_> {
             } else {
                 EmbedPlace::Pinned { origin: self.pos()?, size: [self.f64()?, self.f64()?] }
             };
-            list.push(Embed {
-                id, name, place, content: EmbedContent::Image { asset_id }, damaged: !assets.contains(&asset_id),
-            });
+            list.push(Embed { id, name, place, content, damaged });
         }
         Ok(list)
+    }
+
+    fn pdf(&mut self) -> Result<PdfEmbed, String> {
+        let kind = self.u8()?;
+        let len = self.u16()? as usize;
+        if len > MAX_PDF_LINK_BYTES { return Err("PDF link too long".into()); }
+        let text = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid PDF link")?.to_owned();
+        let link = match kind {
+            0 => PdfLink::Copy { file_name: text },
+            1 => PdfLink::Original { path: text },
+            _ => return Err("Unknown PDF link".into()),
+        };
+        let count = self.u16()? as usize;
+        if count > MAX_PDF_RANGES { return Err("Too many PDF page ranges".into()); }
+        let pages = (0..count)
+            .map(|_| Ok(PageRange { first: self.u32()?, count: self.u32()? }))
+            .collect::<Result<_, String>>()?;
+        let view = PdfView { page: self.u32()?, down: self.f32()?, zoom: self.f32()? };
+        let count = self.u32()? as usize;
+        if count > MAX_PDF_STROKES { return Err("Too many marks on a PDF".into()); }
+        let ink = (0..count)
+            .map(|_| Ok(PdfStroke { page: self.u32()?, style: self.style()?, points: self.points()? }))
+            .collect::<Result<_, String>>()?;
+        Ok(PdfEmbed { link, pages, view, ink: Arc::new(ink) })
     }
 
     fn take(&mut self, count: usize) -> Result<&[u8], String> {
@@ -615,13 +686,15 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         .map(|tile| tile.strokes.len()).sum::<usize>();
     let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
+    let has_pdf = document.all_embeds().any(|e| matches!(e.content, EmbedContent::Pdf(_)));
+    let version = if has_pdf { FORMAT_VERSION } else { FORMAT_WITHOUT_PDF };
     writer.bytes.extend_from_slice(&MAGIC);
-    writer.u16(FORMAT_VERSION);
+    writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
     writer.pos(&camera.pos);
     writer.i64(camera.view_level);
     writer.f64(camera.zoom);
-    writer.tiles(tiles, FORMAT_VERSION)?;
+    writer.tiles(tiles, version)?;
     writer.u32(bookmarks.len() as u32);
     for bookmark in bookmarks {
         let name_bytes = bookmark.name.as_bytes();
@@ -664,7 +737,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
             writer.f64(page.width_mm);
             writer.f64(page.height_mm);
             writer.paper(&page.paper);
-            writer.tiles(page.scene.tiles(), FORMAT_VERSION)?;
+            writer.tiles(page.scene.tiles(), version)?;
         }
     }
     writer.embeds(&scene.embeds);
@@ -883,11 +956,11 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
     if version >= 6 {
         let mut left = MAX_EMBEDS;
         let assets = meta.assets.iter().map(|a| a.id).collect();
-        meta.embeds = reader.embeds(false, &mut left, &assets)?;
+        meta.embeds = reader.embeds(version, false, &mut left, &assets)?;
         for page in &mut meta.pages {
-            page.embeds = reader.embeds(false, &mut left, &assets)?;
+            page.embeds = reader.embeds(version, false, &mut left, &assets)?;
         }
-        meta.floating_embeds = reader.embeds(true, &mut left, &assets)?;
+        meta.floating_embeds = reader.embeds(version, true, &mut left, &assets)?;
         meta.validate_embeds()?;
     }
     if !reader.bytes.is_empty() {
@@ -1161,7 +1234,7 @@ mod tests {
             &parsed.meta,
         )
         .unwrap();
-        assert_eq!(u16::from_le_bytes([resaved[4], resaved[5]]), FORMAT_VERSION);
+        assert_eq!(u16::from_le_bytes([resaved[4], resaved[5]]), FORMAT_WITHOUT_PDF);
     }
 
     #[test]
@@ -1602,6 +1675,58 @@ mod tests {
         }
     }
 
+    fn pdf(link: PdfLink) -> PdfEmbed {
+        let stroke = |page| PdfStroke {
+            page, style: StrokeStyle { kind: BrushKind::Highlight, color: 0xFFF5_C518 },
+            points: Arc::from([Point { x: 72.5, y: 90.0, width: 2.0 }, Point { x: 80.0, y: 91.25, width: 2.5 }]),
+        };
+        PdfEmbed {
+            link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
+            view: PdfView { page: 41, down: 0.25, zoom: 1.5 }, ink: Arc::new(vec![stroke(41), stroke(60)]),
+        }
+    }
+
+    fn with_pdf(id: u32, pdf: PdfEmbed) -> Embed {
+        Embed { content: EmbedContent::Pdf(Arc::new(pdf)), ..pinned(id, 1, 0) }
+    }
+
+    #[test]
+    fn format_seven_keeps_pdf_links_pages_view_and_ink() {
+        for mut meta in [DocumentMeta::infinite_default(), v4_pages_sample().2] {
+            let without = encoded(&meta).unwrap();
+            assert_eq!(without[4], 6);
+            let list = if meta.pages.is_empty() { &mut meta.embeds } else { &mut meta.pages[1].embeds };
+            list.extend([with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() })), pinned(2, 99, 0)]);
+            list[1].damaged = true;
+            let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
+            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Open };
+            meta.floating_embeds.push(floating);
+            let bytes = encoded(&meta).unwrap();
+            assert_eq!(bytes[4], 7);
+            let loaded = parse(&bytes).unwrap().meta;
+            assert!(loaded.all_embeds().eq(meta.all_embeds()));
+            assert_eq!(encoded(&loaded).unwrap(), bytes);
+            for end in without.len()..bytes.len() {
+                assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
+            }
+            let mut older = bytes;
+            older[4] = 6;
+            assert_eq!(classify(&older), DocumentClass::Corrupt);
+        }
+    }
+
+    #[test]
+    fn a_pdf_that_breaks_its_own_rules_is_refused_on_save_and_open() {
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds.push(with_pdf(1, pdf(PdfLink::Copy { file_name: "a.pdf".into() })));
+        let mut bytes = encoded(&meta).unwrap();
+        let name = bytes.windows(5).position(|w| w == b"a.pdf").unwrap();
+        bytes[name + 1] = b'/';
+        assert!(parse(&bytes).is_err());
+        meta.embeds[0] = with_pdf(1, pdf(PdfLink::Copy { file_name: "../a.pdf".into() }));
+        assert!(encoded(&meta).is_err());
+    }
+
     #[test]
     fn old_formats_have_no_embeds_and_keep_old_asset_limits() {
         let camera = Camera::default();
@@ -1619,7 +1744,7 @@ mod tests {
         let offset = five.len() - 4;
         five[offset..].copy_from_slice(&65_u32.to_le_bytes());
         assert!(parse(&five).unwrap_err().contains("too many images"));
-        five[4] = 7;
+        five[4] = 8;
         assert_eq!(classify(&five), DocumentClass::NewerVersion);
     }
 

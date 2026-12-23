@@ -6,6 +6,7 @@ pub mod erase;
 pub mod exact;
 pub mod interaction;
 pub mod paper;
+pub mod pdf;
 pub mod predictor;
 pub mod scene;
 pub mod select;
