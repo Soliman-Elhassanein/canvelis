@@ -1,8 +1,8 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{EmbedPlace, FloatingState};
+use canvas_model::embed::{EmbedPlace, FloatingState, WebPicture};
 
-use crate::embeds::{pinned_part, pins_as_picture, swap_picture, window_around};
+use crate::embeds::{pinned_part, pins_as_picture, swap_picture, window_around, web_picture};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -37,10 +37,7 @@ impl Session {
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
-            EmbedChange::Pictured { id, before, after } => {
-                let Some((scene, index)) = self.find_embed(*id) else { return; };
-                swap_picture(&mut self.embed_list_mut(scene)[index], if forward { *after } else { *before });
-            }
+            EmbedChange::Shown { id, before, after } => self.show_content(*id, if forward { after } else { before }),
             EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
                 let list = self.embed_list_mut(*scene);
                 if forward == matches!(change, EmbedChange::Added(..)) {
@@ -71,7 +68,7 @@ impl Session {
     }
 
     pub(crate) fn move_embed(
-        &mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace, picture: Option<u32>,
+        &mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace, picture: Option<WebPicture>,
     ) {
         let mut embed = self.embed_list_mut(from).remove(index);
         let before = std::mem::replace(&mut embed.place, place.clone());
@@ -130,6 +127,7 @@ impl Session {
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let size = [w / cam.zoom, h / cam.zoom];
         if !canvas_model::embed::valid_size(size) { return false; }
+        let Ok(picture) = web_picture(picture, w, size) else { return false; };
         self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size }, picture);
         true
     }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/local_store_io.dart';
+import 'package:canvelis/canvas/render/website_card.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
@@ -31,6 +32,19 @@ addEventListener('pagehide', () => navigator.sendBeacon('/said?gone'));
 say('ready');
 </script>''';
 
+const _next = '''
+<!doctype html><meta name="viewport" content="width=device-width">
+<body style="margin:0;font:20px sans-serif;height:4000px"><h1>Next page</h1>
+<input id="words" style="position:absolute;left:20px;top:90px;width:200px;height:40px">
+<button id="count" style="position:absolute;left:20px;top:220px;width:140px;height:48px">Count</button>
+<script>
+const say = (what) => fetch('/said?' + encodeURIComponent(what));
+words.oninput = () => say('typed ' + words.value);
+let presses = 0;
+count.onclick = () => say('press ' + ++presses + ' at ' + Math.round(scrollY));
+say('next');
+</script>''';
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -49,7 +63,7 @@ void main() {
         said.add(Uri.decodeComponent(request.uri.query));
       } else {
         response.headers.contentType = ContentType.html;
-        response.write(request.uri.path == '/next' ? "<script>fetch('/said?next')</script><h1>Next page</h1>" : _page);
+        response.write(request.uri.path == '/next' ? _next : _page);
       }
       await response.close();
     });
@@ -163,11 +177,54 @@ void main() {
     final pixels = (await picture.toByteData())!.buffer.asUint32List();
     expect(pixels.toSet().length, greaterThan(2), reason: 'the heading of the page is in the picture');
     await tester.pump(const Duration(milliseconds: 500));
-    said.clear();
+
+    core.EmbedFrame card() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
+    Future<void> pressOnPage(double x, double y) async {
+      final core.EmbedFrame(:pictureRect, :pageZoom) = card();
+      await tester.tapAt(pictureRect.topLeft + Offset(x, y) * pageZoom, kind: kind);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    final still = card();
+    final asset = still.assetId;
+    await tester.tap(find.text('Use'));
+    await until(tester, 'the page in use', () => find.text('Done').evaluate().isNotEmpty);
+    await pressOnPage(90, 244);
+    await until(tester, 'a press on the page in place', () => said.contains('press 1 at 0'));
+    if (Platform.isLinux) {
+      await pressOnPage(100, 110);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await until(tester, 'a letter typed in place', () => said.contains('typed a'));
+    }
+    final center = Offset(still.pictureRect.center.dx, still.pictureRect.center.dy);
+    final presses = [2, 3, 4];
+    for (final (index, zoom) in [.5, 2.0, 1.0].indexed) {
+      core.zoomAt(x: center.dx, y: center.dy, factor: zoom / card().pageZoom);
+      await tester.pump(const Duration(milliseconds: 500));
+      await pressOnPage(90, 244);
+      await until(tester, 'a press at zoom $zoom', () => said.contains('press ${presses[index]} at 0'));
+    }
+    await tester.tap(find.text('Done'));
+    await until(tester, 'the page at rest', () => find.text('Use').evaluate().isNotEmpty);
+    expect(card().assetId, isNot(asset), reason: 'a fresh picture');
+    expect((card().pictureRect.topLeft - still.pictureRect.topLeft).distance, lessThan(1));
+    expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 500));
     core.selectEmbeds(ids: [id]);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Float on screen'));
-    await until(tester, 'the live page again', () => said.contains('next'));
+    await until(tester, 'the floating page', () => find.byKey(const ValueKey('web-address')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    final floating = tester.getTopLeft(window) + const Offset(0, 49);
+    if (Platform.isLinux) {
+      await tester.tapAt(floating + const Offset(100, 110), kind: kind);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(tester, 'the words typed before', () => said.any((what) => what.startsWith('typed') && what.length == 8));
+    }
+    await tester.tapAt(floating + const Offset(90, 244), kind: kind);
+    await until(tester, 'the presses counted before', () => said.contains('press 5 at 0'));
+    expect(said.where((what) => what == 'next'), hasLength(1), reason: 'the page never loaded again');
 
     await tester.tap(find.byKey(const ValueKey('web-address')));
     await tester.pump(const Duration(milliseconds: 300));

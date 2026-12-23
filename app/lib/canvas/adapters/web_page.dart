@@ -1,5 +1,15 @@
 import 'package:flutter/foundation.dart';
 
+const quietMedia = '''
+(() => {
+  const quiet = (event) => event.target.pause();
+  addEventListener('play', quiet, true);
+  for (const press of ['pointerdown', 'keydown']) {
+    addEventListener(press, () => removeEventListener('play', quiet, true), {capture: true, once: true});
+  }
+  for (const media of document.querySelectorAll('video, audio')) media.pause();
+})()''';
+
 enum WebTrouble { unreachable, crashed, cannotStart, unsafe }
 
 abstract class WebPage extends ChangeNotifier {
@@ -29,6 +39,10 @@ abstract class WebPage extends ChangeNotifier {
   void reload();
   void stop();
   void show(bool visible);
+  void rest();
+  void wake();
+
+  bool mayListen({required bool allowed}) => allowed;
 
   Future<Uint8List?> systemPicture() async => null;
 

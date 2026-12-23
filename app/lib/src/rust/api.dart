@@ -11,7 +11,7 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
@@ -136,6 +136,12 @@ bool pinWeb({
   required List<double> shown,
   required List<int> png,
 }) => RustLib.instance.api.crateApiPinWeb(id: id, shown: shown, png: png);
+
+bool renewWeb({
+  required int id,
+  required String address,
+  required List<int> png,
+}) => RustLib.instance.api.crateApiRenewWeb(id: id, address: address, png: png);
 
 bool moveFloatingEmbed({
   required int id,
@@ -1047,6 +1053,7 @@ class EmbedFrame {
   final int id;
   final int assetId;
   final bool pdf;
+  final double? pageWidth;
   final Float32List rect;
   final bool damaged;
   final bool selected;
@@ -1055,6 +1062,7 @@ class EmbedFrame {
     required this.id,
     required this.assetId,
     required this.pdf,
+    this.pageWidth,
     required this.rect,
     required this.damaged,
     required this.selected,
@@ -1065,6 +1073,7 @@ class EmbedFrame {
       id.hashCode ^
       assetId.hashCode ^
       pdf.hashCode ^
+      pageWidth.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
       selected.hashCode;
@@ -1077,6 +1086,7 @@ class EmbedFrame {
           id == other.id &&
           assetId == other.assetId &&
           pdf == other.pdf &&
+          pageWidth == other.pageWidth &&
           rect == other.rect &&
           damaged == other.damaged &&
           selected == other.selected;

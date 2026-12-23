@@ -201,6 +201,8 @@ class Page : public CefClient,
       host->SetFocus(with->GetBool("on"));
     } else if (what == "hide") {
       host->WasHidden(with->GetBool("on"));
+    } else if (what == "rest") {
+      Rest(with->GetBool("on"), with->GetString("script"));
     } else if (what == "move") {
       host->SendMouseMoveEvent(Mouse(with), with->GetBool("left"));
     } else if (what == "press") {
@@ -399,6 +401,17 @@ class Page : public CefClient,
   }
 
  private:
+  void Rest(bool on, const CefString& script) {
+    std::vector<CefString> frames;
+    if (on) browser_->GetFrameIdentifiers(frames);
+    for (const auto& name : frames) {
+      if (auto frame = browser_->GetFrameByIdentifier(name)) frame->ExecuteJavaScript(script, CefString(), 0);
+    }
+    auto state = CefDictionaryValue::Create();
+    state->SetString("state", on ? "frozen" : "active");
+    browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.setWebLifecycleState", state);
+  }
+
   static double Number(Values from, const char* key) {
     return from->GetType(key) == VTYPE_INT ? from->GetInt(key) : from->GetDouble(key);
   }

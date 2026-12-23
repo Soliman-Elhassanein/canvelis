@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/website_card.dart';
 import '../embeds/embed_clipboard.dart';
 import '../screens/canvas_controls.dart' show SelectionActionBar;
 import '../screens/canvas_layout.dart';
@@ -28,7 +29,7 @@ class CanvasSelection {
   ({int id, Rect rect})? get onePicture => switch (_onePicture) {
     final picture? => (
         id: picture.id,
-        rect: Rect.fromLTWH(picture.rect[0], picture.rect[1], picture.rect[2], picture.rect[3]),
+        rect: picture.pictureRect,
       ),
     null => null,
   };
@@ -40,7 +41,7 @@ class CanvasSelection {
     _hasInk = frame.selection?.hasInk ?? false;
     _dragging = frame.selection?.pivot.isNotEmpty ?? false;
     final pictures = [
-      for (final e in [...frame.pinnedEmbeds, for (final p in frame.pages) ...p.pinnedEmbeds])
+      for (final e in frame.pinned)
         if (e.selected) e,
     ];
     _onePicture = count == 1 && pictures.length == 1 ? pictures.first : null;
@@ -108,7 +109,8 @@ class CanvasSelection {
     final box = _box;
     if (box == null || _dragging) return null;
     final picture = _onePicture;
-    final bar = layout.selectionBar(box, image: _hasEmbed, oneImage: picture != null);
+    final websiteBar = picture?.bar(layout.viewport);
+    final bar = layout.selectionBar(websiteBar?.expandToInclude(box) ?? box, image: _hasEmbed, oneImage: picture != null);
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,

@@ -157,6 +157,21 @@ class HelperPage extends WebPage {
   }
 
   @override
+  void rest() {
+    show(false);
+    tell('rest', {'on': true, 'script': quietMedia});
+  }
+
+  @override
+  void wake() {
+    tell('rest', {'on': false});
+    show(true);
+  }
+
+  @override
+  bool mayListen({required bool allowed}) => microphoneOn;
+
+  @override
   void dispose() {
     if (_id case final id?) _helper.close(id);
     super.dispose();

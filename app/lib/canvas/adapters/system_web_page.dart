@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'web_page.dart';
@@ -12,7 +13,7 @@ class SystemWebPage extends WebPage {
   }
 
   static const _microphone = OptionalMethodChannel('canvelis/microphone');
-  static const _pictures = MethodChannel('canvelis/web_picture');
+  static const _pages = MethodChannel('canvelis/web_page');
   static final _allowedScheme = RegExp('^(https?|about|blob|data):', caseSensitive: false);
 
   late final controller = WebViewController(onPermissionRequest: _permission);
@@ -84,11 +85,20 @@ class SystemWebPage extends WebPage {
   @override
   void show(bool visible) {}
 
-  @override
-  Future<Uint8List?> systemPicture() async => switch (controller.platform) {
-    WebKitWebViewController(:final webViewIdentifier) => await _pictures.invokeMethod<Uint8List>('take', webViewIdentifier),
-    _ => null,
+  int get _id => switch (controller.platform) {
+    WebKitWebViewController(:final webViewIdentifier) || AndroidWebViewController(:final webViewIdentifier) => webViewIdentifier,
+    _ => throw UnsupportedError('No system web view'),
   };
+
+  @override
+  void rest() => unawaited(controller.runJavaScript(quietMedia).then((_) => _pages.invokeMethod<void>('rest', _id)));
+
+  @override
+  void wake() => unawaited(_pages.invokeMethod<void>('wake', _id));
+
+  @override
+  Future<Uint8List?> systemPicture() async =>
+      controller.platform is WebKitWebViewController ? await _pages.invokeMethod<Uint8List>('take', _id) : null;
 
   @override
   void dispose() {

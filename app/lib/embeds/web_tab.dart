@@ -24,16 +24,30 @@ class WebTab extends ChangeNotifier {
 
   static const _pictureSide = 4096;
 
-  final String _address;
+  String _address;
   WebPage? _page;
+  bool _settled = false;
+  bool _resting = false;
 
   WebPage? get page => _page;
 
-  String get address => _page?.address ?? _address;
+  bool get resting => _resting;
+
+  bool get settled => _settled;
+
+  String get savedAddress => _address;
+
+  String get address => _resting ? _address : _page?.address ?? _address;
 
   bool get microphoneAllowed => _page != null && sites.allows(webOrigin(address));
 
-  void open() => go(address);
+  void open([String? address]) {
+    if (_page == null) {
+      go(address ?? this.address);
+    } else {
+      wake();
+    }
+  }
 
   void go(String address) {
     if (_page case final page?) {
@@ -44,11 +58,49 @@ class WebTab extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Uint8List?> picture() async {
+  void rest() {
+    final page = _page;
+    if (page == null || _resting) return;
+    page.answer(allow: false);
+    if (page.trouble != null || page.mayListen(allowed: microphoneAllowed)) {
+      close();
+      return;
+    }
+    _resting = true;
+    page.rest();
+    notifyListeners();
+  }
+
+  void wake() {
+    if (!_resting) return;
+    _resting = false;
+    _page!.wake();
+    notifyListeners();
+  }
+
+  void close() {
+    final page = _page;
+    if (page == null) return;
+    _page = null;
+    _settled = false;
+    _resting = false;
+    page.removeListener(_follow);
+    notifyListeners();
+    WidgetsBinding.instance.addPostFrameCallback((_) => page.dispose());
+  }
+
+  void returnTo(String address) {
+    if (address == _address) return;
+    _address = address;
+    close();
+    notifyListeners();
+  }
+
+  Future<Uint8List?> picture({double zoom = 1}) async {
     final page = _page;
     final view = viewKey.currentContext;
     if (page == null || page.trouble != null || view == null) return null;
-    final pixelRatio = MediaQuery.devicePixelRatioOf(view);
+    final pixelRatio = MediaQuery.devicePixelRatioOf(view) * math.max(1, zoom);
     if (await page.systemPicture() case final png?) return png;
     final shown = viewKey.currentContext?.findRenderObject();
     if (shown is! RenderRepaintBoundary || shown.size.isEmpty) return null;
@@ -62,11 +114,19 @@ class WebTab extends ChangeNotifier {
 
   void _follow() {
     final page = _page!;
+    if (_resting) {
+      if (page.trouble != null) close();
+      return;
+    }
     if (page.asking && sites.allows(webOrigin(page.address))) {
       page.answer(allow: true);
       return;
     }
-    if (!page.loading && page.trouble == null) onSettled(page.address);
+    if (!page.loading && page.trouble == null) {
+      _settled = true;
+      _address = page.address;
+      onSettled(_address);
+    }
     notifyListeners();
   }
 

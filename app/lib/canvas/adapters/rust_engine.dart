@@ -171,6 +171,9 @@ class RustEngine implements CanvasEngine {
   int? addWeb(String name, String address, List<double> rect) => core.addWeb(name: name, address: address, rect: rect);
 
   @override
+  bool renewWeb(int id, String address, Uint8List png) => core.renewWeb(id: id, address: address, png: png);
+
+  @override
   bool setWebAddress(int id, String address) => core.setWebAddress(id: id, address: address);
 
   @override
@@ -255,6 +258,7 @@ class RustEngine implements CanvasEngine {
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   String? webAddress(int id) => core.webAddress(id: id);
+  bool gestureActive() => core.gestureActive();
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

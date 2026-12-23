@@ -15,6 +15,7 @@ import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
+import 'website_card.dart';
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
@@ -683,8 +684,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           [
             for (final embed in frame.floatingEmbeds)
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.rect.join(',')),
-            for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds])
-              (embed.id, embed.selected),
+            for (final embed in frame.pinned) (embed.id, embed.picture, embed.selected),
           ],
         ),
       );
@@ -1409,10 +1409,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames) {
     for (final frame in frames) {
-      final card = _card(frame);
-      final rect = card.outerRect;
+      final rect = frame.pictureRect;
       canvas.save();
-      if (roundEmbeds) canvas.clipRRect(card);
+      if (roundEmbeds) canvas.clipRRect(frame.card(viewport));
       if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
         _paintSceneDamaged(canvas, rect, frame.picture);
       } else {
@@ -1552,12 +1551,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 const selectionRotateHandle = 40.0;
 const _shadowReach = 32.0;
 
-ui.RRect _card(EmbedFrame embed) {
-  final r = embed.rect;
-  final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
-  return ui.RRect.fromRectAndRadius(rect, ui.Radius.circular(math.min(embedRadius, rect.shortestSide / 8)));
-}
-
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   final darkened = <ui.Color, int>{};
   for (final (_, paths) in glow) {
@@ -1646,10 +1639,7 @@ class CanvasPainter extends CustomPainter {
   final void Function(EmbedListItem)? onGoToEmbed;
   final ui.TextDirection? textDirection;
 
-  List<EmbedFrame> get _pinned {
-    final shown = presentedFrame ?? frame;
-    return [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds];
-  }
+  List<EmbedFrame> get _pinned => (presentedFrame ?? frame).pinned;
 
   @override
   SemanticsBuilderCallback? get semanticsBuilder {
@@ -1664,8 +1654,7 @@ class CanvasPainter extends CustomPainter {
       for (final embed in frames) {
         final item = items[embed.id];
         if (item == null) continue;
-        final r = embed.rect;
-        final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]).intersect(ui.Offset.zero & size);
+        final rect = embed.pictureRect.intersect(ui.Offset.zero & size);
         if (rect.isEmpty) continue;
         final place = item.pageIndex == null ? 'on the canvas' : 'page ${item.pageIndex! + 1}';
         result.add(
@@ -1694,7 +1683,7 @@ class CanvasPainter extends CustomPainter {
       presenter.viewport = size;
       presenter.paint(canvas, frame);
     }
-    final cards = [for (final embed in _pinned) _card(embed)];
+    final cards = [for (final embed in _pinned) embed.card(size)];
     final edge = ui.Paint()
       ..style = ui.PaintingStyle.stroke
       ..strokeWidth = 2

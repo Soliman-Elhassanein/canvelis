@@ -310,6 +310,41 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('a pinned website is exported as its picture alone, without its bar or ring', (tester) async {
+    await open(tester);
+    final png = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const Color(0xFF3366CC), BlendMode.src);
+      final image = await recorder.endRecording().toImage(400, 300);
+      return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    }))!;
+    const at = [400.0, 200.0, 400.0, 349.0];
+    final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: at)!;
+    expect(core.pinWeb(id: id, shown: at, png: png), isTrue);
+    await finish(tester);
+    expect(find.text('Use'), findsOneWidget);
+    await openSheet(tester);
+    await exportTo(tester, 'Notes.png');
+    final image = await decode(tester, '${root.path}/Notes.png');
+    final paper = pixelAt(image, 4, 4);
+    final [x, y, width, height] = core.frame(width: _size.width, height: _size.height, frameIntervalUs: BigInt.zero)
+        .pinnedEmbeds.single.rect;
+    final picture = Rect.fromLTWH(x, y, width, height);
+    var outside = 0, inside = 0;
+    for (var y = 0; y < image.$2; y += 3) {
+      for (var x = 0; x < image.$1; x += 3) {
+        final point = Offset(x / 2, y / 2);
+        if (picture.deflate(1).contains(point)) {
+          if (pixelAt(image, x, y) != 0x3366CC) inside++;
+        } else if (!picture.inflate(1).contains(point) && pixelAt(image, x, y) != paper) {
+          outside++;
+        }
+      }
+    }
+    expect((outside, inside), (0, 0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a Canvelis file is a separate copy and the open canvas is never written over', (tester) async {
     await open(tester);
     await path(tester, [const Offset(500, 300), const Offset(600, 320), const Offset(700, 300)]);

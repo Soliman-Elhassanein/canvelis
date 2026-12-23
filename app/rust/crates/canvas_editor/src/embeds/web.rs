@@ -1,25 +1,58 @@
 use std::sync::Arc;
 
 use canvas_model::asset::validate_image_params;
-use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{embed_name, valid_address, valid_page_size, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState, WebPicture};
 
+use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
 
 pub(crate) fn pins_as_picture(embed: &Embed) -> bool { matches!(embed.content, EmbedContent::Web { .. }) }
 
-pub(crate) fn swap_picture(embed: &mut Embed, after: Option<u32>) -> Option<EmbedChange> {
-    let EmbedContent::Web { picture, .. } = &mut embed.content else { return None; };
+pub(crate) fn swap_picture(embed: &mut Embed, picture: Option<WebPicture>) -> Option<EmbedChange> {
+    let EmbedContent::Web { address, .. } = &embed.content else { return None; };
+    let after = EmbedContent::Web { address: Arc::clone(address), picture };
     embed.damaged = false;
-    Some(EmbedChange::Pictured { id: embed.id, before: std::mem::replace(picture, after), after })
+    Some(EmbedChange::Shown { id: embed.id, before: std::mem::replace(&mut embed.content, after.clone()), after })
+}
+
+pub(crate) fn web_picture(asset_id: Option<u32>, page_width: f64, size: [f64; 2]) -> Result<Option<WebPicture>, ()> {
+    if asset_id.is_some() && !valid_page_size(page_width, size) { return Err(()); }
+    Ok(asset_id.map(|asset_id| WebPicture { asset_id, page_width }))
+}
+
+fn valid_picture(picture: &IntakeItem) -> bool {
+    validate_image_params(&picture.bytes, picture.width_px, picture.height_px, picture.mime).is_ok()
 }
 
 impl Session {
+    pub(crate) fn show_content(&mut self, id: u32, content: &EmbedContent) {
+        let Some((scene, index)) = self.find_embed(id) else { return; };
+        let damaged = content.asset_id().is_some_and(|asset| self.missing_asset_ids.contains(&asset));
+        let embed = &mut self.embed_list_mut(scene)[index];
+        embed.content = content.clone();
+        embed.damaged = damaged;
+    }
+
     pub fn pin_web(&mut self, id: u32, shown: [f64; 4], picture: &IntakeItem) -> bool {
-        if validate_image_params(&picture.bytes, picture.width_px, picture.height_px, picture.mime).is_err() { return false; }
+        if !valid_picture(picture) { return false; }
         let Ok(picture) = self.register_asset_internal(picture, false) else { return false; };
         self.pin(id, shown, Some(picture))
+    }
+
+    pub fn renew_web(&mut self, id: u32, address: &str, picture: &IntakeItem) -> bool {
+        if !self.embeds_idle() || !valid_address(address) || !valid_picture(picture) { return false; }
+        let Some((scene @ Some(_), index)) = self.find_embed(id) else { return false; };
+        let EmbedContent::Web { picture: Some(shown), .. } = self.embed_list_mut(scene)[index].content else { return false; };
+        let Ok(asset_id) = self.register_asset_internal(picture, false) else { return false; };
+        let after = EmbedContent::Web { address: address.into(), picture: Some(WebPicture { asset_id, ..shown }) };
+        let embed = &mut self.embed_list_mut(scene)[index];
+        if embed.content == after { return false; }
+        embed.damaged = false;
+        let before = std::mem::replace(&mut embed.content, after.clone());
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Shown { id, before, after }] });
+        true
     }
 
     pub fn add_web(&mut self, name: &str, address: &str, rect: [f64; 4]) -> Option<u32> {
@@ -49,7 +82,8 @@ impl Session {
     }
 
     pub fn web_address(&self, id: u32) -> Option<&str> {
-        self.document.floating_embeds.iter().find(|e| e.id == id).and_then(|e| match &e.content {
+        let (_, list) = embed_lists(&self.document.space, &self.document.floating_embeds).find(|(_, list)| list.iter().any(|e| e.id == id))?;
+        list.iter().find(|e| e.id == id).and_then(|e| match &e.content {
             EmbedContent::Web { address, .. } => Some(&**address),
             _ => None,
         })
@@ -144,7 +178,40 @@ mod tests {
         session.paste(500.0, 400.0);
         let pasted = session.list_embeds()[0].clone();
         assert_eq!((pasted.kind, pasted.floating, pasted.damaged), (EmbedKind::Web, false, false));
+        assert_eq!(page_width(&session, pasted.id), 400.0);
         assert!(session.float_embed(pasted.id));
         assert_eq!(session.web_address(pasted.id), Some("https://a.example/"));
+    }
+
+    fn page_width(session: &Session, id: u32) -> f64 {
+        match session.infinite_scene().embeds.iter().find(|e| e.id == id).unwrap().content {
+            EmbedContent::Web { picture: Some(shown), .. } => shown.page_width,
+            _ => panic!("a pinned website"),
+        }
+    }
+
+    #[test]
+    fn a_used_website_gets_its_new_picture_and_address_in_one_step_and_keeps_its_place() {
+        let mut session = Session::default();
+        session.view.viewport = [1000.0, 800.0];
+        session.view.camera.zoom = 2.0;
+        let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
+        assert!(!session.renew_web(id, "https://a.example/b", &picture(2)), "a floating website has no picture");
+        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert_eq!(page_width(&session, id), 400.0, "the page keeps the width it was laid out at, whatever the zoom");
+        let place = session.infinite_scene().embeds[0].place.clone();
+        let shown = |session: &Session| {
+            let asset = session.list_embeds()[0].asset_id;
+            (session.web_address(id).unwrap().to_owned(), session.snapshot().assets.iter().find(|a| a.id == asset).unwrap().bytes[8])
+        };
+        assert!(!session.renew_web(id, "https://a.example/", &picture(1)), "nothing changed, so there is nothing to undo");
+        assert!(!session.renew_web(id, "file:///etc/passwd", &picture(2)));
+        assert!(session.renew_web(id, "https://a.example/b", &picture(2)));
+        assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
+        assert_eq!(session.infinite_scene().embeds[0].place, place);
+        session.undo();
+        assert_eq!(shown(&session), ("https://a.example/".into(), 1));
+        session.redo();
+        assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
     }
 }

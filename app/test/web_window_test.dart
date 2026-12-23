@@ -2,6 +2,7 @@ import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
+import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/embeds/web_tab.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/embeds/web_windows.dart';
@@ -47,6 +48,10 @@ class _Page extends WebPage {
   void stop() => asked.add('stop');
   @override
   void show(bool visible) => asked.add('show $visible');
+  @override
+  void rest() => asked.add('rest');
+  @override
+  void wake() => asked.add('wake');
 }
 
 class _Sites implements MicrophoneSites {
@@ -169,7 +174,7 @@ void main() {
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
-        sites: _Sites(), accepts: (_) => true);
+        sites: _Sites(), accepts: (_) => true, images: EmbedImages((_) => null), refresh: () {});
     (windows.window(id) as WebWindow).tab.open();
     List<core.FloatingEmbedOut> embeds() =>
         core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds;

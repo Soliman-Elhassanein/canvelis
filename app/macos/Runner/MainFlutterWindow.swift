@@ -40,13 +40,21 @@ class MainFlutterWindow: NSWindow {
     self.velloTextureChannel = VelloTextureChannel(engine: flutterViewController.engine)
     self.speech = Speech(messenger: flutterViewController.engine.binaryMessenger)
     FlutterMethodChannel(
-      name: "canvelis/web_picture",
+      name: "canvelis/web_page",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     ).setMethodCallHandler { [weak flutterViewController] call, result in
-      guard call.method == "take", let id = (call.arguments as? NSNumber)?.int64Value,
+      guard let id = (call.arguments as? NSNumber)?.int64Value,
             let registry = flutterViewController,
             let page = FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: registry) else {
         result(nil)
+        return
+      }
+      guard call.method == "take" else {
+        if #available(macOS 12.0, *) {
+          page.setAllMediaPlaybackSuspended(call.method == "rest") { result(nil) }
+        } else {
+          result(nil)
+        }
         return
       }
       page.takeSnapshot(with: nil) { image, _ in

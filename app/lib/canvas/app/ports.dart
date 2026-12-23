@@ -67,6 +67,7 @@ abstract interface class CanvasEngine {
   bool setPdfView(int id, PdfPlace place);
   int? addWeb(String name, String address, List<double> rect);
   bool setWebAddress(int id, String address);
+  bool renewWeb(int id, String address, Uint8List png);
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add});
   bool relinkPdf(int id, {required String link, required bool original});
   bool keepPdfMarksInCanvas(int id, {required bool stay});

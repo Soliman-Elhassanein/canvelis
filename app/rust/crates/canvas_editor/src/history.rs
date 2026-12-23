@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use canvas_model::document::{DocumentBookmark, Page, Space};
-use canvas_model::embed::{Embed, EmbedPlace};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
@@ -10,7 +10,7 @@ use crate::session::{move_slot, SceneEvent, Session};
 
 pub enum EmbedChange {
     Marked(MarkChange),
-    Pictured { id: u32, before: Option<u32>, after: Option<u32> },
+    Shown { id: u32, before: EmbedContent, after: EmbedContent },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
     Placed {

@@ -4,7 +4,7 @@ use canvas_editor::{SceneEvent, Session};
 use canvas_mesh::{add_run, MeshProducer, MeshTile};
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
-use canvas_model::embed::EmbedPlace;
+use canvas_model::embed::{EmbedContent, EmbedPlace};
 use canvas_model::interaction::{InteractionSnapshot, LiveStroke};
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{large_enough, Scene};
@@ -78,6 +78,7 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
         }
         EmbedFrame {
             id: embed.id, asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
+            page_width: match embed.content { EmbedContent::Web { picture, .. } => picture.map(|shown| shown.page_width), _ => None },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
         }
     }).collect()

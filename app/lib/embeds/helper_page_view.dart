@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -9,11 +10,14 @@ import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/web_keys.dart';
 
 class HelperPageView extends StatefulWidget {
-  const HelperPageView({super.key, required this.page, required this.focus, required this.accepts});
+  const HelperPageView({super.key, required this.page, required this.focus, required this.accepts,
+      this.zoom, this.onEscape});
 
   final HelperPage page;
   final FocusNode focus;
   final bool Function(PointerDownEvent event) accepts;
+  final double? zoom;
+  final VoidCallback? onEscape;
 
   @override
   State<HelperPageView> createState() => _HelperPageViewState();
@@ -27,7 +31,28 @@ class _HelperPageViewState extends State<HelperPageView> {
   final _pressed = <int, int>{};
   ({Duration time, Offset at, int button, int count})? _lastClick;
 
+  static const _zoomRests = Duration(milliseconds: 150);
+  static const _mostPixels = 4096;
+  static const _leastScale = 0.25;
+
+  late double _sharpFor = widget.zoom ?? 1;
+  Timer? _sharpen;
+
   HelperPage get _page => widget.page;
+
+  @override
+  void didUpdateWidget(HelperPageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.zoom == oldWidget.zoom) return;
+    _sharpen?.cancel();
+    _sharpen = Timer(_zoomRests, () => setState(() => _sharpFor = widget.zoom ?? 1));
+  }
+
+  @override
+  void dispose() {
+    _sharpen?.cancel();
+    super.dispose();
+  }
 
   Map<String, Object?> _at(Offset at, int buttons) =>
       {'x': at.dx.round(), 'y': at.dy.round(), 'held': heldKeys() | heldButtons(buttons)};
@@ -102,6 +127,10 @@ class _HelperPageViewState extends State<HelperPageView> {
     final down = event is! KeyUpEvent;
     final held = heldKeys();
     final control = HardwareKeyboard.instance.isControlPressed;
+    if (widget.onEscape case final leave? when event.logicalKey == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) leave();
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.f6) {
       if (event is KeyDownEvent) node.previousFocus();
       return KeyEventResult.handled;
@@ -135,9 +164,12 @@ class _HelperPageViewState extends State<HelperPageView> {
 
   @override
   Widget build(BuildContext context) {
-    final scale = MediaQuery.devicePixelRatioOf(context);
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
+      final scale = widget.zoom == null
+          ? pixelRatio
+          : (pixelRatio * _sharpFor).clamp(_leastScale, math.max(pixelRatio, _mostPixels / size.longestSide)).toDouble();
       _page.resize(size.width.round(), size.height.round(), scale);
       return Focus(
         focusNode: widget.focus,
@@ -156,7 +188,7 @@ class _HelperPageViewState extends State<HelperPageView> {
           child: ValueListenableBuilder(
             valueListenable: _page.cursor,
             builder: (context, cursor, child) => MouseRegion(cursor: cursor, child: child),
-            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale))),
+            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: widget.zoom != null))),
           ),
         ),
       );
@@ -165,21 +197,24 @@ class _HelperPageViewState extends State<HelperPageView> {
 }
 
 class _PagePainter extends CustomPainter {
-  _PagePainter(this.picture, this.scale) : super(repaint: picture);
+  _PagePainter(this.picture, this.scale, {required this.stretched}) : super(repaint: picture);
 
   final ValueNotifier<ui.Image?> picture;
   final double scale;
+  final bool stretched;
 
   @override
   void paint(Canvas canvas, Size size) {
     final image = picture.value;
     if (image == null) return;
+    final other = stretched && (image.width - size.width * scale).abs() > 1;
     canvas
       ..clipRect(Offset.zero & size)
-      ..scale(1 / scale)
+      ..scale(other ? size.width / image.width : 1 / scale)
       ..drawImage(image, Offset.zero, Paint()..filterQuality = FilterQuality.low);
   }
 
   @override
-  bool shouldRepaint(_PagePainter old) => old.picture != picture || old.scale != scale;
+  bool shouldRepaint(_PagePainter old) =>
+      old.picture != picture || old.scale != scale || old.stretched != stretched;
 }

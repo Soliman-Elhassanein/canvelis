@@ -177,6 +177,10 @@ abstract class NotedEngine implements CanvasEngine {
       answer('addWeb($name, $address, $rect)', (e) => e.addWeb(name, address, rect));
 
   @override
+  bool renewWeb(int id, String address, Uint8List png) =>
+      answer('renewWeb($id, $address)', (e) => e.renewWeb(id, address, png));
+
+  @override
   bool setWebAddress(int id, String address) =>
       answer('setWebAddress($id, $address)', (e) => e.setWebAddress(id, address));
 

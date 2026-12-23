@@ -10,17 +10,31 @@ import '../canvas/adapters/system_web_page.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/windows_web_page.dart';
 import '../canvas/app/web_address.dart';
+import '../canvas/render/website_card.dart' show websiteBarHeight;
 import '../theme/brand.dart';
 import 'helper_page_view.dart';
 import 'pdf_search_bar.dart' show PdfHeaderButton;
 import 'web_address_field.dart';
 import 'web_tab.dart';
 
+const pinnedWebsiteGroup = #pinnedWebsite;
+
+class PinnedUse {
+  const PinnedUse({required this.on, required this.start, required this.leave, this.zoom = 1, this.barShown = true});
+
+  final bool on;
+  final Future<void> Function([String? address]) start;
+  final VoidCallback leave;
+  final double zoom;
+  final bool barShown;
+}
+
 class WebWindow extends StatelessWidget {
-  const WebWindow({super.key, required this.tab, required this.accepts});
+  const WebWindow({super.key, required this.tab, required this.accepts, this.pinned});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
+  final PinnedUse? pinned;
 
   @override
   Widget build(BuildContext context) {
@@ -31,15 +45,12 @@ class WebWindow extends StatelessWidget {
         listenable: tab,
         builder: (context, _) {
           final page = tab.page;
+          final asking = page != null && page.asking;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(
-              height: 49,
-              decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
-              child: _header(page),
-            ),
-            if (page != null && page.asking) _question(t, page),
-            Expanded(
-              child: RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
+            if (pinned?.barShown ?? true) WebBar(tab: tab, pinned: pinned),
+            if (asking && pinned == null) _question(t, page),
+            Expanded(child: Stack(fit: StackFit.expand, children: [
+              RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
                 if (page != null) _pageView(page),
                 if (page == null)
                   _Notice(
@@ -50,23 +61,13 @@ class WebWindow extends StatelessWidget {
                 else if (page.trouble case final trouble?)
                   _Notice(text: _troubleText(trouble, page.address), action: 'Try again', onAction: page.reload),
               ])),
-            ),
+              if (asking && pinned != null) Align(alignment: Alignment.topCenter, child: _question(t, page)),
+            ])),
           ]);
         },
       ),
     );
   }
-
-  Widget _header(WebPage? page) => Row(children: [
-    PdfHeaderButton(Icons.arrow_back, 'Back', page != null && page.canGoBack ? page.back : null),
-    PdfHeaderButton(Icons.arrow_forward, 'Forward', page != null && page.canGoForward ? page.forward : null),
-    if (page != null && page.loading)
-      PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
-    else
-      PdfHeaderButton(Icons.refresh, 'Reload', page?.reload),
-    Expanded(child: _AddressButton(tab: tab)),
-    if (tab.microphoneAllowed) _MicrophoneButton(tab: tab),
-  ]);
 
   Widget _question(BrandTokens t, WebPage page) => Semantics(
     liveRegion: true,
@@ -95,7 +96,8 @@ class WebWindow extends StatelessWidget {
   );
 
   Widget _pageView(WebPage page) => switch (page) {
-    HelperPage() => HelperPageView(key: ObjectKey(page), page: page, focus: tab.focus, accepts: accepts),
+    HelperPage() => HelperPageView(key: ObjectKey(page), page: page, focus: tab.focus, accepts: accepts,
+        zoom: pinned?.zoom, onEscape: pinned?.leave),
     SystemWebPage(:final controller) => WebViewWidget(
       key: ObjectKey(page),
       controller: controller,
@@ -115,6 +117,70 @@ class WebWindow extends StatelessWidget {
     WebTrouble.unsafe =>
       "Your system doesn't let Canvelis run websites safely apart from your files, so they stay closed.",
   };
+}
+
+class WebBar extends StatelessWidget {
+  const WebBar({super.key, required this.tab, this.pinned});
+
+  final WebTab tab;
+  final PinnedUse? pinned;
+
+  VoidCallback _inUse(void Function(WebPage page) act) => () async {
+    await pinned?.start();
+    if (tab.page case final page?) act(page);
+  };
+
+  Future<void> _go(String address) async {
+    if (pinned case final pinned? when tab.page == null) return pinned.start(address);
+    await pinned?.start();
+    tab.go(address);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return ListenableBuilder(
+      listenable: tab,
+      builder: (context, _) {
+        final page = tab.page;
+        final on = pinned?.on ?? true;
+        return Container(
+          height: websiteBarHeight,
+          decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
+          child: Row(children: [
+            PdfHeaderButton(Icons.arrow_back, 'Back', page != null && page.canGoBack ? _inUse((page) => page.back()) : null),
+            PdfHeaderButton(Icons.arrow_forward, 'Forward', page != null && page.canGoForward ? _inUse((page) => page.forward()) : null),
+            if (page != null && page.loading && on)
+              PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
+            else
+              PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : pinned?.start),
+            Expanded(child: _AddressButton(tab: tab, go: _go)),
+            if (tab.microphoneAllowed && on) _MicrophoneButton(tab: tab),
+            if (pinned case final pinned?) _useButton(t, pinned),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _useButton(BrandTokens t, PinnedUse pinned) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    child: FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: pinned.on ? selectionColor : t.ink,
+        foregroundColor: pinned.on ? Colors.white : t.onInk,
+        minimumSize: const Size(64, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+      ),
+      onPressed: pinned.on ? pinned.leave : pinned.start,
+      child: Text(pinned.on ? 'Done' : 'Use',
+          semanticsLabel: pinned.on ? 'Done using ${webSite(tab.address)}' : 'Use ${webSite(tab.address)}'),
+    ),
+  );
 }
 
 class _Notice extends StatelessWidget {
@@ -158,10 +224,13 @@ class _MicrophoneButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MenuAnchor(
     menuChildren: [
-      MenuItemButton(
-        style: MenuItemButton.styleFrom(minimumSize: const Size(200, 48)),
-        onPressed: tab.takeBackMicrophone,
-        child: const Text('Stop allowing the microphone'),
+      TapRegion(
+        groupId: pinnedWebsiteGroup,
+        child: MenuItemButton(
+          style: MenuItemButton.styleFrom(minimumSize: const Size(200, 48)),
+          onPressed: tab.takeBackMicrophone,
+          child: const Text('Stop allowing the microphone'),
+        ),
       ),
     ],
     builder: (context, menu, _) => PdfHeaderButton(
@@ -174,9 +243,10 @@ class _MicrophoneButton extends StatelessWidget {
 }
 
 class _AddressButton extends StatefulWidget {
-  const _AddressButton({required this.tab});
+  const _AddressButton({required this.tab, required this.go});
 
   final WebTab tab;
+  final ValueChanged<String> go;
 
   @override
   State<_AddressButton> createState() => _AddressButtonState();
@@ -216,7 +286,7 @@ class _AddressButtonState extends State<_AddressButton> {
             onLeave: _close,
             onAddress: (address) {
               _close();
-              widget.tab.go(address);
+              widget.go(address);
             },
           ),
         ),

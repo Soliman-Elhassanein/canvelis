@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{valid_address, Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
+use canvas_model::embed::{valid_address, valid_page_size, Embed, EmbedContent, EmbedPlace, FloatingState, WebPicture, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -31,7 +31,9 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 8;
+pub const FORMAT_VERSION: u16 = 9;
+const FORMAT_WITHOUT_PAGE_WIDTH: u16 = 8;
+const UNKNOWN_PAGE_SIDE: f64 = 1024.0;
 const FORMAT_WITHOUT_WEB: u16 = 7;
 const FORMAT_WITHOUT_PDF: u16 = 6;
 pub use canvas_model::document::{MAX_BOOKMARKS, MAX_BOOKMARK_NAME_BYTES};
@@ -121,7 +123,11 @@ fn validate_embeds(
             let content_valid = match &e.content {
                 EmbedContent::Image { asset_id } => *asset_id != 0,
                 EmbedContent::Pdf(pdf) => pdf.is_valid(),
-                EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
+                EmbedContent::Web { address, picture } => valid_address(address) && match (picture, &e.place) {
+                    (None, EmbedPlace::Floating { .. }) => true,
+                    (Some(shown), EmbedPlace::Pinned { size, .. }) => shown.asset_id != 0 && valid_page_size(shown.page_width, *size),
+                    _ => false,
+                },
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, size } => !floating && valid_size(*size)
@@ -261,7 +267,10 @@ impl Writer {
                 EmbedContent::Web { address, picture } => {
                     self.u16(address.len() as u16);
                     self.bytes.extend_from_slice(address.as_bytes());
-                    if let Some(asset_id) = picture { self.u32(*asset_id); }
+                    if let Some(WebPicture { asset_id, page_width }) = picture {
+                        self.u32(*asset_id);
+                        self.f64(*page_width);
+                    }
                 }
             }
             match &e.place {
@@ -476,7 +485,7 @@ impl Reader<'_> {
             let len = self.u16()? as usize;
             if len > MAX_NAME_BYTES { return Err("Embed name too long".into()); }
             let name = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid embed name")?.to_owned();
-            let (content, damaged) = match kind {
+            let (mut content, damaged) = match kind {
                 0 => {
                     let asset_id = self.u32()?;
                     (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
@@ -486,8 +495,11 @@ impl Reader<'_> {
                     let len = self.u16()? as usize;
                     let address = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid web address")?;
                     let address = address.into();
-                    let picture = if floating { None } else { Some(self.u32()?) };
-                    (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
+                    let picture = if floating { None } else {
+                        let asset_id = self.u32()?;
+                        Some(WebPicture { asset_id, page_width: if version > FORMAT_WITHOUT_PAGE_WIDTH { self.f64()? } else { 0.0 } })
+                    };
+                    (EmbedContent::Web { address, picture }, picture.is_some_and(|shown| !assets.contains(&shown.asset_id)))
                 }
                 _ => return Err("Unknown embed type".into()),
             };
@@ -503,6 +515,13 @@ impl Reader<'_> {
             } else {
                 EmbedPlace::Pinned { origin: self.pos()?, size: [self.f64()?, self.f64()?] }
             };
+            if let (true, EmbedContent::Web { picture: Some(shown), .. }, EmbedPlace::Pinned { size, .. }) =
+                (version <= FORMAT_WITHOUT_PAGE_WIDTH, &mut content, &place)
+            {
+                shown.page_width = if valid_page_size(size[0], *size) { size[0] } else {
+                    UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0)
+                };
+            }
             list.push(Embed { id, name, place, content, damaged });
         }
         Ok(list)
@@ -1818,7 +1837,7 @@ mod tests {
     }
 
     #[test]
-    fn format_eight_keeps_a_website_with_a_picture_only_while_it_is_pinned() {
+    fn a_website_keeps_a_picture_and_its_page_width_only_while_it_is_pinned() {
         let mut meta = DocumentMeta::infinite_default();
         let web = |address: &str| Embed {
             content: EmbedContent::Web { address: address.into(), picture: None },
@@ -1826,7 +1845,7 @@ mod tests {
         };
         meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
         let bytes = encoded(&meta).unwrap();
-        assert_eq!(bytes[4], 8);
+        assert_eq!(bytes[4], 9);
         let loaded = parse(&bytes).unwrap().meta;
         assert_eq!(loaded.floating_embeds, meta.floating_embeds);
         assert_eq!(encoded(&loaded).unwrap(), bytes);
@@ -1834,13 +1853,31 @@ mod tests {
         older[4] = 7;
         assert_eq!(classify(&older), DocumentClass::Corrupt);
         let shown = |picture| Embed {
-            content: EmbedContent::Web { address: "https://a.example/".into(), picture }, place: pinned(5, 1, 0).place, ..pinned(5, 1, 0)
+            content: EmbedContent::Web { address: "https://a.example/".into(), picture },
+            place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [280.0, 310.0] }, ..pinned(5, 1, 0)
         };
-        meta.embeds.push(shown(Some(1)));
-        let with_picture = parse(&encoded(&meta).unwrap()).unwrap().meta;
-        assert_eq!(with_picture.embeds, [Embed { damaged: true, ..shown(Some(1)) }]);
-        for picture in [None, Some(0)] {
-            meta.embeds[0] = shown(picture);
+        let picture = |asset_id, page_width| Some(WebPicture { asset_id, page_width });
+        meta.embeds.push(shown(picture(1, 560.0)));
+        let bytes_with_picture = encoded(&meta).unwrap();
+        assert_eq!(parse(&bytes_with_picture).unwrap().meta.embeds, [Embed { damaged: true, ..shown(picture(1, 560.0)) }]);
+        let width = bytes_with_picture.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
+        let mut eight = bytes_with_picture;
+        eight.drain(width..width + 8);
+        eight[4] = 8;
+        assert_eq!(parse(&eight).unwrap().meta.embeds, [Embed { damaged: true, ..shown(picture(1, 280.0)) }]);
+        for size in [[60000.0, 90000.0], [0.5, 0.3]] {
+            let mut far = meta.clone();
+            far.embeds[0].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size };
+            let EmbedContent::Web { picture: Some(shown), .. } = &mut far.embeds[0].content else { panic!() };
+            shown.page_width = 777.0;
+            let mut eight = encoded(&far).unwrap();
+            let width = eight.windows(8).position(|w| w == 777.0_f64.to_le_bytes()).unwrap();
+            eight.drain(width..width + 8);
+            eight[4] = 8;
+            assert!(parse(&eight).is_ok(), "a website pinned at size {size:?} still opens");
+        }
+        for wrong in [None, picture(0, 560.0), picture(1, 0.0), picture(1, f64::NAN), picture(1, 1e9)] {
+            meta.embeds[0] = shown(wrong);
             assert!(encoded(&meta).is_err());
         }
         meta.embeds.clear();

@@ -133,6 +133,16 @@ class CanvasPointerInput {
     _hold.start(at);
   }
 
+  bool get held => _pointers.anyHeld;
+
+  void signal(PointerSignalEvent event) {
+    final arrival = _host.records.nowUs();
+    if (event is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(
+        event, (event) => _enqueue(event, InputKind.wheel, arrival));
+    }
+  }
+
   void restoreQuickSelectTool() {
     bool waiting(Tool tool) => _pointers.quickSelectTool == tool && _pointers.quickSelect == null &&
         _host.controller.selectionCount == 0;
@@ -149,13 +159,7 @@ class CanvasPointerInput {
     onDown: _down,
     onMove: _move,
     onRelease: _release,
-    onSignal: (event) {
-      final arrival = _host.records.nowUs();
-      if (event is PointerScrollEvent) {
-        GestureBinding.instance.pointerSignalResolver.register(
-          event, (event) => _enqueue(event, InputKind.wheel, arrival));
-      }
-    },
+    onSignal: signal,
     onTouchpadStart: (_) => _pinched = 1,
     onTouchpad: _touchpad,
     onTouchpadEnd: (event) => _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs()),

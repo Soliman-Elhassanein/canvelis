@@ -8,6 +8,7 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/website_card.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_clipboard.dart';
@@ -22,6 +23,7 @@ import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
+import '../embeds/pinned_websites.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
@@ -29,7 +31,7 @@ import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
-import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
 import 'canvas_host.dart';
 
 class CanvasEmbeds {
@@ -152,7 +154,10 @@ class CanvasEmbeds {
     cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
   );
 
-  void followHistory() => _windows.followHistory();
+  void followHistory() {
+    _windows.followHistory();
+    _websites.followHistory();
+  }
 
   Future<void> savePdfs() => _windows.save();
 
@@ -234,6 +239,46 @@ class CanvasEmbeds {
     start: openWebPage,
     sites: _DeviceMicrophoneSites(_host),
     accepts: _accepts,
+    images: _host.images,
+    refresh: () {
+      if (_host.mounted()) _host.refresh();
+    },
+  );
+
+  static const _doublePressTime = Duration(milliseconds: 400);
+  static const _doublePressSlop = 24.0;
+
+  List<EmbedFrame> _pinned = const [];
+  PointerDownEvent? _lastPress;
+
+  Future<void> leaveWebsite() => _websites.leave();
+
+  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+    if (_websites.used != null) return true;
+    final last = _lastPress;
+    _lastPress = null;
+    final tool = _host.controller;
+    if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < _doublePressTime &&
+        (event.position - last.position).distance < _doublePressSlop;
+    if (!again) {
+      _lastPress = event;
+      return false;
+    }
+    final website = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    if (website?.pageWidth == null) return false;
+    unawaited(_websites.use(website!.id));
+    return true;
+  }
+
+  Widget pinnedWebsites(Size viewport, {required void Function(PointerSignalEvent event) onSignal}) => Positioned.fill(
+    child: PinnedWebsites(
+      embeds: _pinned,
+      windows: _websites,
+      viewport: viewport,
+      pixelRatio: _host.feed.pixelRatio,
+      onSignal: onSignal,
+    ),
   );
 
   void addWebsite() {
@@ -262,7 +307,9 @@ class CanvasEmbeds {
 
   bool dismissMenus() {
     if (_windows.unpick()) return true;
-    if (actions.layerMenu != null) {
+    if (_websites.used != null) {
+      unawaited(leaveWebsite());
+    } else if (actions.layerMenu != null) {
       actions.dismissLayerMenu();
     } else if (actions.actionsFor case final id?) {
       actions.hideActions(id);
@@ -292,15 +339,16 @@ class CanvasEmbeds {
     });
   }
 
-  static bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
-      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open);
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_websites.used != null ||
+      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
     _windows.follow(frame.floatingEmbeds);
-    _websites.follow(frame.floatingEmbeds);
+    _pinned = (_host.feed.visibleFrame ?? frame).pinned;
+    _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
   }

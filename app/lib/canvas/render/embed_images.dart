@@ -63,6 +63,8 @@ class EmbedImages {
 
   bool failed(int id) => _failed.contains(id);
 
+  bool has(int id) => _images.keys.any((key) => key.$1 == id);
+
   void forgetPdf(int id) {
     final picture = ~id;
     _failed.remove(picture);

@@ -441,7 +441,7 @@ void main() {
       await File(output).create(exclusive: true);
       await File(output).writeAsBytes(saved, flush: true);
     }
-    final newer = Uint8List.fromList(saved)..[4] = 8;
+    final newer = Uint8List.fromList(saved)..[4] = 255;
     final copy = Uint8List.fromList(newer);
     expect(await core.inspectCanvasBytes(bytes: newer), core.FileClass.newerVersion);
     await expectLater(core.openDocument(bytes: newer), throwsA(anything));

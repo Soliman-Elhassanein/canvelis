@@ -219,6 +219,7 @@ pub struct EmbedFrame {
     pub id: u32,
     pub asset_id: u32,
     pub pdf: bool,
+    pub page_width: Option<f64>,
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
@@ -619,9 +620,18 @@ pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
 #[flutter_rust_bridge::frb(sync)]
 pub fn pin_web(id: u32, shown: Vec<f64>, png: Vec<u8>) -> bool {
     let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
+    let Some(picture) = web_picture(png) else { return false; };
+    session().pin_web(id, shown, &picture)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn renew_web(id: u32, address: String, png: Vec<u8>) -> bool {
+    web_picture(png).is_some_and(|picture| session().renew_web(id, &address, &picture))
+}
+
+fn web_picture(png: Vec<u8>) -> Option<images::IntakeItem> {
     let budget = AddBudget { embeds_left: 1, ..session().add_budget() };
-    let Ok(IntakeResult { item: Some(picture), .. }) = intake_bytes(png, budget, Some(Vec::new())) else { return false; };
-    session().pin_web(id, shown, &picture.0)
+    intake_bytes(png, budget, Some(Vec::new())).ok()?.item.map(|picture| picture.0)
 }
 
 #[flutter_rust_bridge::frb(sync)]

@@ -34,6 +34,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
@@ -170,6 +171,12 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/web_page")
+            .setMethodCallHandler { call, result ->
+                val page = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())
+                if (call.method == "rest") page?.onPause() else page?.onResume()
+                result.success(null)
             }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ink_layer")
         channel.setMethodCallHandler { call, result ->

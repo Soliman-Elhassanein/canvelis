@@ -13,6 +13,7 @@ pub const MAX_INPUT_PIXELS: u64 = 100_000_000;
 pub const MAX_ICC_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_IMAGES_PER_ADD: usize = 20;
 pub const MAX_ADDRESS_BYTES: usize = 4096;
+pub const MAX_PAGE_SIDE: f64 = 16384.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Embed {
@@ -27,7 +28,13 @@ pub struct Embed {
 pub enum EmbedContent {
     Image { asset_id: u32 },
     Pdf(Arc<PdfEmbed>),
-    Web { address: Arc<str>, picture: Option<u32> },
+    Web { address: Arc<str>, picture: Option<WebPicture> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WebPicture {
+    pub asset_id: u32,
+    pub page_width: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +57,7 @@ impl EmbedContent {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
             Self::Pdf(_) => None,
-            Self::Web { picture, .. } => *picture,
+            Self::Web { picture, .. } => picture.map(|picture| picture.asset_id),
         }
     }
 }
@@ -98,6 +105,11 @@ pub fn valid_address(address: &str) -> bool {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     !host.is_empty() && !host.contains(['@', '\\']) && address.len() <= MAX_ADDRESS_BYTES
         && !address.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub fn valid_page_size(page_width: f64, size: [f64; 2]) -> bool {
+    let page_height = page_width * size[1] / size[0];
+    [page_width, page_height].iter().all(|side| (1.0..=MAX_PAGE_SIDE).contains(side))
 }
 
 pub fn valid_size(size: [f64; 2]) -> bool {

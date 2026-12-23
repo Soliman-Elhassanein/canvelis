@@ -262,6 +262,8 @@ class CanvasController {
     return id;
   }
 
+  bool renewWeb(int id, String address, Uint8List png) => _editedIf(_engine.renewWeb(id, address, png));
+
   bool setWebAddress(int id, String address) => _editedIf(_engine.setWebAddress(id, address));
 
   bool setPdfView(int id, PdfPlace place) => _editedIf(_engine.setPdfView(id, place));

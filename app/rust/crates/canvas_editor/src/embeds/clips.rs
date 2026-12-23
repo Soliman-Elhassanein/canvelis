@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use canvas_model::coords::Camera;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, WebPicture};
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
 
@@ -20,7 +20,7 @@ pub enum Clip {
 pub enum ClipContent {
     Image(Option<IntakeItem>),
     Pdf(Arc<PdfEmbed>),
-    Web { address: Arc<str>, picture: Option<IntakeItem> },
+    Web { address: Arc<str>, picture: Option<IntakeItem>, page_width: f64 },
 }
 
 pub(crate) struct PlacedClip<'a> {
@@ -56,8 +56,9 @@ impl Session {
         let content = match &embed.content {
             EmbedContent::Image { asset_id } => ClipContent::Image(picture(*asset_id)),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
-            EmbedContent::Web { address, picture: Some(asset_id) } =>
-                ClipContent::Web { address: Arc::clone(address), picture: picture(*asset_id) },
+            EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web {
+                address: Arc::clone(address), picture: picture(shown.asset_id), page_width: shown.page_width,
+            },
             EmbedContent::Web { picture: None, .. } => return None,
         };
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content })
@@ -104,8 +105,9 @@ impl Session {
             let damaged = matches!(content, ClipContent::Image(None) | ClipContent::Web { picture: None, .. });
             let content = match content {
                 ClipContent::Image(picture) => EmbedContent::Image { asset_id: self.clip_asset(picture.as_ref()) },
-                ClipContent::Web { address, picture } => EmbedContent::Web {
-                    address: Arc::clone(address), picture: Some(self.clip_asset(picture.as_ref())),
+                ClipContent::Web { address, picture, page_width } => EmbedContent::Web {
+                    address: Arc::clone(address),
+                    picture: Some(WebPicture { asset_id: self.clip_asset(picture.as_ref()), page_width: *page_width }),
                 },
                 ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             };

@@ -89,6 +89,12 @@ class WindowsWebPage extends WebPage {
   void show(bool visible) {}
 
   @override
+  void rest() => unawaited(controller.executeScript(quietMedia).then((_) => controller.suspend()));
+
+  @override
+  void wake() => unawaited(controller.resume());
+
+  @override
   void dispose() {
     if (_ready) unawaited(controller.dispose());
     super.dispose();

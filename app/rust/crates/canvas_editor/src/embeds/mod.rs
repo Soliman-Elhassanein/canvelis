@@ -13,7 +13,7 @@ pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
 pub use placing::LayerStep;
-pub(crate) use web::{pins_as_picture, swap_picture};
+pub(crate) use web::{pins_as_picture, swap_picture, web_picture};
 
 #[derive(Default)]
 pub struct EmbedState {
