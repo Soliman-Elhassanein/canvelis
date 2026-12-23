@@ -24,8 +24,8 @@ import '../../theme/brand.dart';
 export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
-typedef _Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
-typedef _ShownGlow = ({List<_Glow> under, List<_Glow> floating, InkPose pose});
+typedef Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
+typedef _ShownGlow = ({List<Glow> under, List<Glow> floating, InkPose pose});
 
 class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   TilePictures({
@@ -1060,16 +1060,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     );
   }
 
-  void _paintGlow(ui.Canvas canvas, List<_Glow> glow) {
-    for (final (transform, paths) in glow) {
-      _withTransform(canvas, transform, () {
-        for (final (path, paint) in paths) {
-          canvas.drawPath(path, paint);
-        }
-      });
-    }
-  }
-
   @override
   bool get leftBetween => _shownGlow?.floating.isNotEmpty ?? false;
 
@@ -1080,10 +1070,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       ..translate(x, y)
       ..rotate(angle)
       ..scale(scale);
-    _paintGlow(canvas, floating);
+    paintGlow(canvas, floating);
   }
 
-  List<_Glow> _glowOf(Iterable<(core.Transform, _RetainedInk)> inks, bool dark) => [
+  List<Glow> _glowOf(Iterable<(core.Transform, _RetainedInk)> inks, bool dark) => [
     for (final (transform, picture) in inks)
       if (picture.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
   ];
@@ -1092,7 +1082,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final dark = _isFloatingDarkPaper(frame);
     final last = _lastGlow;
     final under = !texture.coversCommittedWithTexture
-        ? const <_Glow>[]
+        ? const <Glow>[]
         : texture.holdsScreen && last != null
         ? last.under
         : _glowOf([
@@ -1130,7 +1120,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final shown = _shownGlow = _glowOn(texture, frame);
     canvas.save();
     if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
-    _paintGlow(canvas, shown.under);
+    paintGlow(canvas, shown.under);
     canvas.restore();
     if (kept == null) return false;
     final dark = _isFloatingDarkPaper(frame);
@@ -1566,6 +1556,37 @@ ui.RRect _card(EmbedFrame embed) {
   final r = embed.rect;
   final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
   return ui.RRect.fromRectAndRadius(rect, ui.Radius.circular(math.min(embedRadius, rect.shortestSide / 8)));
+}
+
+void paintGlow(ui.Canvas canvas, List<Glow> glow) {
+  final darkened = <ui.Color, int>{};
+  for (final (_, paths) in glow) {
+    for (final (_, paint) in paths) {
+      if (paint.blendMode == ui.BlendMode.darken) darkened.update(paint.color, (n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+  darkened.removeWhere((_, n) => n == 1);
+  void draw(bool Function(ui.Paint) wanted, ui.Paint Function(ui.Paint) paintFor) {
+    for (final (transform, paths) in glow) {
+      canvas
+        ..save()
+        ..translate(transform.translateX, transform.translateY)
+        ..scale(transform.scale);
+      for (final (path, paint) in paths) {
+        if (wanted(paint)) canvas.drawPath(path, paintFor(paint));
+      }
+      canvas.restore();
+    }
+  }
+
+  bool together(ui.Paint paint) => paint.blendMode == ui.BlendMode.darken && darkened.containsKey(paint.color);
+  draw((paint) => !together(paint), (paint) => paint);
+  for (final color in darkened.keys) {
+    final flat = ui.Paint()..color = color;
+    canvas.saveLayer(null, ui.Paint()..blendMode = ui.BlendMode.darken);
+    draw((paint) => together(paint) && paint.color == color, (_) => flat);
+    canvas.restore();
+  }
 }
 
 void paintHighlighter(

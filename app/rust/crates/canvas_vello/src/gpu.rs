@@ -224,7 +224,7 @@ impl Painter for GpuPainter<'_> {
 
 impl Gpu {
     fn new() -> Result<Self, Unopened> {
-        let instance = Instance::default();
+        let instance = super::instance::start(Backends::default());
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
             power_preference: PowerPreference::HighPerformance,
             ..Default::default()

@@ -73,8 +73,16 @@ class CanvasPointerInput {
     _host.feed.cancel();
   }
 
-  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) => _host.feed.enqueue(event, kind, arrivalUs,
-      refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand);
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1}) => _host.feed.enqueue(event, kind, arrivalUs,
+      refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
+
+  double _pinched = 1;
+
+  void _touchpad(PointerPanZoomUpdateEvent event) {
+    final pinched = event.scale > 0 ? event.scale : _pinched;
+    _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+    _pinched = pinched;
+  }
 
   void _down(PointerDownEvent event) {
     if (pressTaken(event)) return;
@@ -148,6 +156,9 @@ class CanvasPointerInput {
           event, (event) => _enqueue(event, InputKind.wheel, arrival));
       }
     },
+    onTouchpadStart: (_) => _pinched = 1,
+    onTouchpad: _touchpad,
+    onTouchpadEnd: (event) => _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs()),
     child: child,
   ));
 

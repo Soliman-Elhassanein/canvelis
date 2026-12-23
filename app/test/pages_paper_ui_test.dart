@@ -722,6 +722,37 @@ void main() {
     await _pumpFrames(tester);
     expect(core.listPages().length, 1);
 
+    core.jumpToPage(index: 0, fitMode: 1);
+    await _pumpFrames(tester);
+    final beforeTouchpad = firstPageRect();
+    final touchpad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await touchpad.panZoomStart(const Offset(590, 500));
+    await touchpad.panZoomUpdate(const Offset(590, 500), pan: const Offset(0, -30));
+    await touchpad.panZoomUpdate(const Offset(590, 500), pan: const Offset(0, -50));
+    await _pumpFrames(tester, 2);
+    expect(firstPageRect()[1], closeTo(beforeTouchpad[1] - 50, 1));
+    expect(find.byKey(const ValueKey('pull-to-add-indicator')), findsOneWidget);
+    await touchpad.panZoomEnd();
+    await _pumpFrames(tester);
+    expect(find.byKey(const ValueKey('pull-to-add-indicator')), findsNothing);
+    expect(core.listPages().length, 1);
+
+    final beforePinch = firstPageRect();
+    double pageHeight(List<double> rect) => rect[3] - rect[1];
+    await touchpad.panZoomStart(const Offset(590, 500));
+    await touchpad.panZoomUpdate(const Offset(590, 500), scale: 1.5);
+    await touchpad.panZoomUpdate(const Offset(590, 500), scale: 2);
+    await touchpad.panZoomEnd();
+    await _pumpFrames(tester);
+    final spread = firstPageRect();
+    expect(pageHeight(spread), closeTo(pageHeight(beforePinch) * 2, 1));
+    expect(500 - spread[1], closeTo((500 - beforePinch[1]) * 2, 1));
+    await touchpad.panZoomStart(const Offset(590, 500));
+    await touchpad.panZoomUpdate(const Offset(590, 500), scale: 0.5);
+    await touchpad.panZoomEnd();
+    await _pumpFrames(tester);
+    expect(pageHeight(firstPageRect()), closeTo(pageHeight(beforePinch), 1));
+
     await tester.tap(find.byTooltip('Highlighter'));
     await _pumpFrames(tester);
     CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));

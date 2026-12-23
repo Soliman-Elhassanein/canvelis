@@ -6,6 +6,8 @@ pub mod direct;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
 #[cfg(not(target_arch = "wasm32"))]
+mod instance;
+#[cfg(not(target_arch = "wasm32"))]
 mod worker;
 
 const SIDE: u16 = 1024;
