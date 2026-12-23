@@ -3,7 +3,7 @@ use std::sync::Arc;
 use canvas_model::asset::{sha256, ImageMime};
 use canvas_model::embed::{EmbedPlace, FloatingState};
 
-use crate::images::{AddAt, IntakeItem};
+use crate::embeds::images::{AddAt, IntakeItem};
 use crate::navigation::MinimapSnapshot;
 use crate::{Session, Tool};
 

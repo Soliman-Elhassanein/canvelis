@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use canvas_model::asset::{validate_image_params, ImageMime, MAX_IMAGE_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos};
@@ -13,7 +12,7 @@ use canvas_model::paper::{
 use canvas_model::scene::Scene;
 
 use crate::history::UndoAction;
-use crate::images::IntakeItem;
+use crate::embeds::images::IntakeItem;
 use crate::session::{move_slot, page_rects_for, SceneEvent, Session};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,19 +138,12 @@ impl Session {
         self.canvas_generation = self.canvas_generation.wrapping_add(1);
         self.next_embed_id = 1;
         self.document.floating_embeds.clear();
-        self.interaction.floating_drag = None;
         self.missing_asset_ids.clear();
         self.document.assets.clear();
         self.next_asset_id = 1;
         self.view.active_page_idx = 0;
         self.view.needs_initial_fit = false;
-        self.interaction.active = None;
-        self.interaction.active_page_id = 0;
-        self.interaction.erasing = None;
-        self.interaction.selection = Arc::default();
-        self.interaction.selected_embeds.clear();
-        self.interaction.selection_page_id = 0;
-        self.interaction.selecting = None;
+        self.interaction.reset();
         self.history.restyled = false;
         self.history.undo.clear();
         self.history.redo.clear();
@@ -168,7 +160,6 @@ impl Session {
         self.canvas_generation = self.canvas_generation.wrapping_add(1);
         self.next_embed_id = 1;
         self.document.floating_embeds.clear();
-        self.interaction.floating_drag = None;
         self.missing_asset_ids.clear();
         self.document.assets.clear();
         self.next_asset_id = 1;
@@ -217,13 +208,7 @@ impl Session {
             config.infinite_zoom
         };
         self.view.active_page_idx = 0;
-        self.interaction.active = None;
-        self.interaction.active_page_id = 0;
-        self.interaction.erasing = None;
-        self.interaction.selection = Arc::default();
-        self.interaction.selected_embeds.clear();
-        self.interaction.selection_page_id = 0;
-        self.interaction.selecting = None;
+        self.interaction.reset();
         self.history.restyled = false;
         self.history.undo.clear();
         self.history.redo.clear();
@@ -624,7 +609,7 @@ impl Session {
     }
 
     pub fn jump_to_page(&mut self, index: u32, fit_mode: u8) -> bool {
-        if self.interaction.selecting.is_some() {
+        if self.interaction.select.gesture().is_some() {
             return false;
         }
         let Space::Pages { pages, .. } = &self.document.space else { return false; };

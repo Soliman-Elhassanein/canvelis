@@ -4,19 +4,17 @@ use std::sync::Arc;
 use canvas_model::asset::{ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{Document, DocumentRevision, DocumentSnapshot, Page, Space};
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
-use canvas_model::interaction::{DragState, InteractionSnapshot, LiveStroke};
+use canvas_model::interaction::InteractionSnapshot;
 use canvas_model::paper::{page_camera_for, page_rects, CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
-use canvas_model::scene::{Change, Scene};
-use canvas_model::stroke::{Stroke, StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX, PEN_WIDTH_PX};
+use canvas_model::scene::Scene;
+use canvas_model::stroke::{StrokeStyle, DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX, PEN_WIDTH_PX};
 use canvas_model::view::ViewState;
 
+use crate::embeds::images::{embed_asset_ids, IntakeItem};
+use crate::embeds::Clip;
 use crate::history::UndoAction;
-use crate::images::IntakeItem;
-use crate::input::Erasing;
 use crate::navigation::{MinimapInkCache, MinimapSnapshot};
-use crate::selection::{corners, Clip, Selecting};
-use crate::{SelectMode, Tool};
+use crate::tools::{Interaction, SelectMode, Tool, Tools};
 
 const PAGES_MAX_MARGIN_FRAC: f64 = 0.20;
 const PAGES_MIN_MARGIN_FRAC: f64 = 0.03;
@@ -49,27 +47,6 @@ pub struct View {
     pub minimap_ink_cache: Option<MinimapInkCache>,
     pub active_page_idx: usize,
     pub needs_initial_fit: bool,
-}
-
-pub struct Tools {
-    pub tool: Tool,
-    pub pen: (u32, f32),
-    pub highlighter: (u32, f32),
-    pub smoothing: usize,
-    pub prediction: bool,
-    pub select_mode: SelectMode,
-}
-
-pub struct Interaction {
-    pub active: Option<(u64, Stroke)>,
-    pub active_page_id: u64,
-    pub erasing: Option<Erasing>,
-    pub selecting: Option<Selecting>,
-    pub selection: Arc<[(usize, usize)]>,
-    pub selected_embeds: Vec<u32>,
-    pub selection_page_id: u64,
-    pub floating_drag: Option<(u32, EmbedPlace)>,
-    pub(crate) drags: u64,
 }
 
 pub struct History {
@@ -121,17 +98,7 @@ impl Default for Session {
                 prediction: false,
                 select_mode: SelectMode::Lasso,
             },
-            interaction: Interaction {
-                active: None,
-                active_page_id: 0,
-                erasing: None,
-                selecting: None,
-                selection: Arc::default(),
-                selected_embeds: Vec::new(),
-                selection_page_id: 0,
-                floating_drag: None,
-                drags: 0,
-            },
+            interaction: Interaction::default(),
             history: History { undo: Vec::new(), redo: Vec::new(), restyled: false },
             clipboard: Vec::new(),
             canvas_generation: 0,
@@ -170,16 +137,7 @@ pub(crate) fn move_slot<T>(vec: &mut Vec<T>, from: usize, to: usize) {
     vec.insert(to, item);
 }
 
-pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl Iterator<Item = (Option<u64>, &'a [Embed])> {
-    let (infinite, pages) = match space {
-        Space::Infinite { scene, .. } => (Some((Some(0_u64), scene.embeds.as_slice())), &[][..]),
-        Space::Pages { pages, .. } => (None, pages.as_slice()),
-    };
-    infinite.into_iter().chain(pages.iter().map(|p| (Some(p.id), p.scene.embeds.as_slice())))
-        .chain(std::iter::once((None, floating)))
-}
-
-pub(crate) fn collect_referenced_asset_ids(space: &Space, floating: &[Embed]) -> (HashSet<u32>, HashSet<u32>) {
+pub(crate) fn paper_asset_ids(space: &Space) -> HashSet<u32> {
     let mut ids = HashSet::new();
     match space {
         Space::Infinite { paper, .. } => {
@@ -201,11 +159,7 @@ pub(crate) fn collect_referenced_asset_ids(space: &Space, floating: &[Embed]) ->
             }
         }
     }
-    let images = embed_lists(space, floating).flat_map(|(_, list)| list).map(|e| {
-        let EmbedContent::Image { asset_id } = e.content;
-        asset_id
-    }).collect();
-    (ids, images)
+    ids
 }
 
 impl Session {
@@ -311,7 +265,7 @@ impl Session {
     }
 
     pub(crate) fn check_paper_asset(&self, id: Option<u32>, len: usize) -> Result<(), String> {
-        let (paper, _) = collect_referenced_asset_ids(&self.document.space, &self.document.floating_embeds);
+        let paper = paper_asset_ids(&self.document.space);
         if len > canvas_model::asset::MAX_IMAGE_ASSET_BYTES {
             return Err("Images must be at most 4 MiB".into());
         }
@@ -330,8 +284,7 @@ impl Session {
         let mut matches = self.document.assets.iter().filter(|a| a.sha256 == item.sha256);
         let mut existing = matches.next();
         if matches.next().is_some() {
-            let (papers, images) = collect_referenced_asset_ids(&self.document.space, &self.document.floating_embeds);
-            let referenced = if paper { papers } else { images };
+            let referenced = if paper { paper_asset_ids(&self.document.space) } else { self.embed_image_ids() };
             existing = self.document.assets.iter().find(|a| a.sha256 == item.sha256 && referenced.contains(&a.id)).or(existing);
         }
         if paper {
@@ -427,31 +380,16 @@ impl Session {
         }
     }
 
-    pub fn active_selection_context(&self) -> Option<(&Scene, Camera)> {
-        match &self.document.space {
-            Space::Infinite { scene, .. } => Some((scene, self.view.camera.clone())),
-            Space::Pages { pages, .. } => {
-                let rects = page_rects_for(pages);
-                pages
-                    .iter()
-                    .zip(rects)
-                    .find(|(p, _)| p.id == self.interaction.selection_page_id)
-                    .map(|(p, rect)| (&p.scene, page_camera_for(&self.view.camera, rect)))
-            }
-        }
-    }
-
-
-    pub fn idle(&self) -> bool {
-        self.interaction.active.is_none() && self.interaction.erasing.is_none() && self.interaction.selecting.is_none()
-    }
-
     pub fn document_now(&self) -> DocumentSnapshot {
         self.document_with(true)
     }
 
+    pub fn has_uncommitted_edit(&self) -> bool {
+        self.interaction.eraser.is_erasing() || self.interaction.embeds.is_dragging()
+    }
+
     pub fn live_snapshot(&self) -> Arc<DocumentSnapshot> {
-        if self.interaction.erasing.is_none() && self.interaction.floating_drag.is_none() {
+        if !self.has_uncommitted_edit() {
             return self.snapshot();
         }
         Arc::new(self.document_with(false))
@@ -460,15 +398,13 @@ impl Session {
     fn document_with(&self, committed: bool) -> DocumentSnapshot {
         let pending = |page_id: u64, scene: &Scene| {
             let mut scene = scene.clone();
-            if let Some(erasing) = self.interaction.erasing.as_ref().filter(|_| committed) {
-                let changes: Vec<Change> =
-                    erasing.changes.iter().filter(|(pid, _)| *pid == page_id).map(|(_, ch)| ch.clone()).collect();
-                scene.apply_all(&changes, false);
+            if committed {
+                scene.apply_all(&self.interaction.eraser.changes_on(page_id), false);
             }
             scene
         };
-        let (mut referenced, images) = collect_referenced_asset_ids(&self.document.space, &self.document.floating_embeds);
-        referenced.extend(images);
+        let mut referenced = paper_asset_ids(&self.document.space);
+        referenced.extend(self.embed_image_ids());
         let assets: Vec<ImageAsset> = self.document.assets.iter().filter(|a| referenced.contains(&a.id)).cloned().collect();
         let (space_kind, scene, default_paper, page_width_mm, page_height_mm, cover, pages) = match &self.document.space {
             Space::Infinite { scene, paper } => {
@@ -486,10 +422,8 @@ impl Session {
             }
         };
         let mut floating_embeds = self.document.floating_embeds.clone();
-        if let Some((id, start)) = self.interaction.floating_drag.as_ref().filter(|_| committed) {
-            if let Some(embed) = floating_embeds.iter_mut().find(|e| e.id == *id) {
-                embed.place = start.clone();
-            }
+        if committed {
+            self.interaction.embeds.undo_drag(&mut floating_embeds);
         }
         DocumentSnapshot {
             revision: DocumentRevision::next(),
@@ -531,28 +465,15 @@ impl Session {
     }
 
     pub fn interaction(&self) -> InteractionSnapshot {
-        let (lasso, drag) = match &self.interaction.selecting {
-            Some(Selecting::Lasso { points, .. }) => {
-                let rectangle = self.tools.select_mode == SelectMode::Rectangle && points.len() > 1;
-                (if rectangle { corners(points[0], points[points.len() - 1]).to_vec() } else { points.clone() }, None)
-            }
-            Some(Selecting::Drag { serial, kind, pivot, start, now, size, .. }) => {
-                let (scale, angle, moved) = Self::drag_amount(*kind, *pivot, *start, *now, *size);
-                (Vec::new(), Some(DragState { id: *serial, pivot: *pivot, scale, angle, moved }))
-            }
-            None => (Vec::new(), None),
-        };
-        let hidden = if drag.is_some() { Arc::clone(&self.interaction.selection) } else { Arc::default() };
+        let (lasso, drag) = self.select_preview();
+        let select = &self.interaction.select;
+        let hidden = if drag.is_some() { Arc::clone(select.strokes()) } else { Arc::default() };
         InteractionSnapshot {
-            live: self.interaction.active.as_ref().map(|(_, stroke)| LiveStroke {
-                stroke: stroke.clone(),
-                page: self.interaction.active_page_id,
-                prediction: self.tools.prediction,
-            }),
+            live: self.interaction.pen.live(self.tools.prediction),
             lasso,
-            selection: Arc::clone(&self.interaction.selection),
-            selected_embeds: self.interaction.selected_embeds.clone(),
-            selection_page: self.interaction.selection_page_id,
+            selection: Arc::clone(select.strokes()),
+            selected_embeds: select.embeds().to_vec(),
+            selection_page: select.page_id(),
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,
             hidden,
@@ -606,23 +527,13 @@ impl Session {
         };
         self.canvas_generation = self.canvas_generation.wrapping_add(1);
         self.next_embed_id = document.all_embeds().map(|e| u64::from(e.id)).max().unwrap_or(0) + 1;
-        self.missing_asset_ids = document.all_embeds().filter(|e| e.damaged).map(|e| {
-            let EmbedContent::Image { asset_id } = e.content;
-            asset_id
-        }).collect();
+        self.missing_asset_ids = embed_asset_ids(document.all_embeds().filter(|e| e.damaged));
         self.document.floating_embeds = document.floating_embeds;
-        self.interaction.floating_drag = None;
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.document.assets = document.assets;
         self.view.active_page_idx = 0;
         self.view.needs_initial_fit = false;
-        self.interaction.active = None;
-        self.interaction.active_page_id = 0;
-        self.interaction.erasing = None;
-        self.interaction.selection = Arc::default();
-        self.interaction.selected_embeds.clear();
-        self.interaction.selection_page_id = 0;
-        self.interaction.selecting = None;
+        self.interaction.reset();
         self.history.restyled = false;
         self.history.undo.clear();
         self.history.redo.clear();

@@ -1,0 +1,139 @@
+mod clips;
+pub mod images;
+mod placing;
+
+use canvas_model::document::Space;
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS};
+
+use crate::history::{EmbedChange, UndoAction};
+use crate::session::Session;
+pub(crate) use clips::CLONE_SHIFT_PX;
+pub use clips::Clip;
+pub use placing::LayerStep;
+
+#[derive(Default)]
+pub struct EmbedState {
+    floating_drag: Option<(u32, EmbedPlace)>,
+}
+
+impl EmbedState {
+    pub fn is_dragging(&self) -> bool { self.floating_drag.is_some() }
+
+    pub(crate) fn undo_drag(&self, floating: &mut [Embed]) {
+        if let Some((id, start)) = &self.floating_drag {
+            if let Some(embed) = floating.iter_mut().find(|e| e.id == *id) {
+                embed.place = start.clone();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmbedListItem {
+    pub id: u32,
+    pub name: String,
+    pub floating: bool,
+    pub page_index: Option<u32>,
+    pub state: Option<FloatingState>,
+    pub asset_id: u32,
+    pub damaged: bool,
+    pub layer_index: u32,
+    pub layer_count: u32,
+}
+
+pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl Iterator<Item = (Option<u64>, &'a [Embed])> {
+    let (infinite, pages) = match space {
+        Space::Infinite { scene, .. } => (Some((Some(0_u64), scene.embeds.as_slice())), &[][..]),
+        Space::Pages { pages, .. } => (None, pages.as_slice()),
+    };
+    infinite.into_iter().chain(pages.iter().map(|p| (Some(p.id), p.scene.embeds.as_slice())))
+        .chain(std::iter::once((None, floating)))
+}
+
+impl Session {
+    pub fn embed_list_mut(&mut self, scene: Option<u64>) -> &mut Vec<Embed> {
+        match scene {
+            Some(pid) => &mut self.scene_by_id_mut(pid).unwrap().embeds,
+            None => &mut self.document.floating_embeds,
+        }
+    }
+
+    pub(crate) fn embeds_idle(&self) -> bool { self.idle() && !self.interaction.embeds.is_dragging() }
+
+    pub fn find_embed(&self, id: u32) -> Option<(Option<u64>, usize)> {
+        embed_lists(&self.document.space, &self.document.floating_embeds)
+            .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)))
+    }
+
+    pub fn list_embeds(&self) -> Vec<EmbedListItem> {
+        let mut items = Vec::new();
+        let groups = std::iter::once((None, None, self.document.floating_embeds.as_slice())).chain(
+            embed_lists(&self.document.space, &[]).filter_map(|(scene, list)| scene.map(|_| list)).enumerate()
+                .map(|(page, list)| (Some(page as u32), Some(()), list)));
+        for (page, pinned, list) in groups {
+            let open = |e: &Embed| pinned.is_some()
+                || matches!(e.place, EmbedPlace::Floating { state: FloatingState::Open, .. });
+            let count = list.iter().filter(|e| open(e)).count() as u32;
+            let mut above = 0;
+            for e in list.iter().rev() {
+                let EmbedContent::Image { asset_id } = e.content;
+                let state = match e.place {
+                    EmbedPlace::Floating { state, .. } => Some(state),
+                    EmbedPlace::Pinned { .. } => None,
+                };
+                let (layer_index, layer_count) = if open(e) { above += 1; (above - 1, count) } else { (0, 1) };
+                items.push(EmbedListItem {
+                    id: e.id, name: e.name.clone(), floating: state.is_some(),
+                    page_index: page.filter(|_| matches!(self.document.space, Space::Pages { .. })),
+                    state, asset_id, damaged: e.damaged, layer_index, layer_count,
+                });
+            }
+        }
+        items
+    }
+
+    pub fn clone_embed(&mut self, id: u32) -> Option<u32> {
+        if !self.embeds_idle() || !self.can_add_embed_copies(1) { return None; }
+        let (None, index) = self.find_embed(id)? else { return None; };
+        let mut copy = self.document.floating_embeds[index].clone();
+        let EmbedPlace::Floating { rect, .. } = &mut copy.place else { return None; };
+        rect[0] += CLONE_SHIFT_PX;
+        rect[1] += CLONE_SHIFT_PX;
+        copy.id = self.next_embed_id as u32;
+        self.next_embed_id += 1;
+        let index = self.document.floating_embeds.len();
+        self.document.floating_embeds.push(copy.clone());
+        let id = copy.id;
+        self.record_edit(vec![], vec![EmbedChange::Added(None, index, copy)]);
+        Some(id)
+    }
+
+    pub(crate) fn can_add_embed_copies(&self, count: usize) -> bool {
+        let current = embed_lists(&self.document.space, &self.document.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
+        current + count <= MAX_EMBEDS && self.next_embed_id + count as u64 <= u64::from(u32::MAX) + 1
+    }
+
+    pub fn delete_embed(&mut self, id: u32) -> bool {
+        if !self.embeds_idle() { return false; }
+        let found = embed_lists(&self.document.space, &self.document.floating_embeds)
+            .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)));
+        let Some((scene, index)) = found else { return false; };
+        self.deselect_embed(id);
+        let embed = self.embed_list_mut(scene).remove(index);
+        self.record_action(UndoAction::Edit {
+            strokes: vec![], embeds: vec![EmbedChange::Removed(scene, index, embed)],
+        });
+        true
+    }
+
+    pub(crate) fn remove_pinned(&mut self, page_id: u64, ids: &[u32]) -> Vec<EmbedChange> {
+        let mut removed = Vec::new();
+        let Some(scene) = self.scene_by_id_mut(page_id) else { return removed; };
+        for index in (0..scene.embeds.len()).rev() {
+            if ids.contains(&scene.embeds[index].id) {
+                removed.push(EmbedChange::Removed(Some(page_id), index, scene.embeds.remove(index)));
+            }
+        }
+        removed
+    }
+}
