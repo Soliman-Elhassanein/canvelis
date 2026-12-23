@@ -61,13 +61,7 @@ impl Limits {
         let discrete = matches!(kind, wgpu::DeviceType::DiscreteGpu) && !mobile;
         let side_cap = if discrete { MAX_SIDE } else { 4096 };
         let max_side = max_texture_2d.min(side_cap).max(1);
-        let base_cap: u64 = if discrete {
-            256 << 20
-        } else if mobile {
-            64 << 20
-        } else {
-            160 << 20
-        };
+        let base_cap: u64 = if discrete { 256 << 20 } else { 160 << 20 };
         let budget_bytes = if device_local_bytes > 0 {
             let share = device_local_bytes / if discrete { 16 } else { 32 };
             base_cap.min(share).max(16 << 20)
@@ -76,6 +70,13 @@ impl Limits {
         };
         Self { max_side, budget_bytes }
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn surface_alpha(offered: &[wgpu::CompositeAlphaMode]) -> Option<wgpu::CompositeAlphaMode> {
+    [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::Inherit]
+        .into_iter()
+        .find(|mode| offered.contains(mode))
 }
 
 pub fn image_bytes(width: u32, height: u32) -> Option<u64> {
@@ -386,6 +387,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_surface_that_only_inherits_its_alpha_is_used() {
+        use wgpu::CompositeAlphaMode::{Inherit, Opaque, PreMultiplied};
+        assert_eq!(surface_alpha(&[Inherit]), Some(Inherit));
+        assert_eq!(surface_alpha(&[Inherit, PreMultiplied]), Some(PreMultiplied));
+        assert_eq!(surface_alpha(&[Opaque]), None);
+    }
+
+    #[test]
     fn limits_scale_with_device_type_and_memory() {
         let discrete = Limits::of_platform(wgpu::DeviceType::DiscreteGpu, 16384, 16 << 30, false);
         assert_eq!(discrete.max_side, MAX_SIDE);
@@ -401,7 +410,8 @@ mod tests {
 
         let mobile_high = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 16384, 8 << 30, true);
         assert_eq!(mobile_high.max_side, 4096);
-        assert_eq!(mobile_high.budget_bytes, 64 << 20);
+        let (width, height, lanes) = (2800, 1840, 2);
+        assert!(target_bytes(width, height).unwrap() * lanes <= mobile_high.budget_bytes);
 
         let mobile_low = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 4096, 512 << 20, true);
         assert_eq!(mobile_low.max_side, 4096);
