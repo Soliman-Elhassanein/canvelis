@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 const _instrumentSans = 'InstrumentSans';
 
 const selectionColor = Color(0xFF3F51B5);
+const pdfHitColor = Color(0xFFFFD0A6);
+const pdfCurrentHitColor = Color(0xFFFF9F4A);
 const _instrumentSerif = 'InstrumentSerif';
 
 @immutable

@@ -7,6 +7,8 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
+import '../canvas/app/pdf_text.dart';
+import '../theme/brand.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
@@ -147,6 +149,7 @@ class PdfPagesPainter extends CustomPainter {
       final page = scroll.layout.pages[spot.index];
       paintPdfPaper(canvas, pdfPageRect(spot, reading.pixelRatio));
       _paintPage(canvas, page, scroll, spot, rasters);
+      _paintHits(canvas, page, pdfPageRect(spot, reading.pixelRatio));
     }
   }
 
@@ -165,6 +168,20 @@ class PdfPagesPainter extends CustomPainter {
     }
   }
 
+  void _paintHits(Canvas canvas, int page, Rect rect) {
+    final finder = reading.finder;
+    if (finder == null) return;
+    for (final (index, match) in finder.matches.indexed) {
+      if (match.page != page) continue;
+      final paint = Paint()
+        ..color = index == finder.current ? pdfCurrentHitColor : pdfHitColor
+        ..blendMode = BlendMode.multiply;
+      for (final line in match.lines) {
+        canvas.drawRect(pdfPartRect(line, rect), paint);
+      }
+    }
+  }
+
   static void _drawImage(Canvas canvas, ui.Image image, Rect rect, bool exact) => canvas.drawImageRect(
     image,
     Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
@@ -180,6 +197,13 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
   double snap(double value) => (value * ratio).round() / ratio;
   return Rect.fromLTWH(snap(spot.left), snap(spot.top), math.max(1, (spot.width * ratio).round()) / ratio, spot.height);
 }
+
+Rect pdfPartRect(PdfPart part, Rect page) => Rect.fromLTRB(
+  page.left + part.left * page.width,
+  page.top + part.top * page.height,
+  page.left + part.right * page.width,
+  page.top + part.bottom * page.height,
+);
 
 void paintPdfPaper(Canvas canvas, Rect rect) => canvas
   ..drawRect(rect.shift(const Offset(0, 1)), Paint()

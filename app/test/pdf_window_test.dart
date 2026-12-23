@@ -28,7 +28,9 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
     folder = Directory.systemTemp.createTempSync('canvelis-pdf-window');
     Directory('${folder.path}/PDFs').createSync();
-    File('test/fixtures/pdf/outline.pdf').copySync('${folder.path}/PDFs/outline.pdf');
+    for (final name in ['outline', 'reading']) {
+      File('test/fixtures/pdf/$name.pdf').copySync('${folder.path}/PDFs/$name.pdf');
+    }
     core.loadScene(seed: BigInt.zero, strokes: 0);
     core.frame(width: _desktop.width, height: _desktop.height, frameIntervalUs: BigInt.zero);
   });
@@ -151,6 +153,52 @@ void main() {
     await wait(tester);
     expect(tester.getRect(window(id)), rectMoreOrLessEquals(before, epsilon: 0.01));
     expect((core.pdfEmbed(id: id)!.page, core.pdfEmbed(id: id)!.down), (place.page, place.down));
+    await close(tester);
+  });
+
+  testWidgets('the contents list the chosen chapters and go to them, covering a narrow window until then', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    await tester.tap(find.byTooltip('Contents'));
+    await wait(tester);
+    expect(find.text('1 Memory'), findsNothing);
+    expect(find.text('2 Caches'), findsOneWidget);
+    await tester.tap(find.text('What to evict'));
+    await wait(tester);
+    expect(core.pdfEmbed(id: id)!.page, 5);
+    expect(find.text('2 Caches'), findsOneWidget);
+    await close(tester);
+    await open(tester, size: const Size(400, 800));
+    await tester.tap(find.byTooltip('Contents'));
+    await wait(tester);
+    await tester.tap(find.text('Writing back'));
+    await wait(tester);
+    expect(core.pdfEmbed(id: id)!.page, 7);
+    expect(find.text('Writing back'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('search steps through the chosen pages and typing never reaches the canvas', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final tool = core.canUndo();
+    await tester.tap(find.byTooltip('Search'));
+    await wait(tester, 3);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'evict');
+    await wait(tester, 40);
+    expect(find.text('1 of 8'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous match'));
+    await wait(tester);
+    expect(find.text('8 of 8'), findsOneWidget);
+    expect(core.pdfEmbed(id: id)!.page, greaterThan(6));
+    await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'Memory');
+    await wait(tester, 40);
+    expect(find.text('No matches'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close search'));
+    await wait(tester, 3);
+    expect(find.byKey(const ValueKey('pdf-page')), findsOneWidget);
+    expect(core.canUndo(), tool);
     await close(tester);
   });
 

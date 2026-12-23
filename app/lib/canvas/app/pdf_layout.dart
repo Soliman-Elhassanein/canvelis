@@ -108,6 +108,17 @@ class PdfScroll {
     return x != _x || y != _y;
   }
 
+  bool reveal(int index, ({double left, double top, double right, double bottom}) part) {
+    final spot = this.spot(index);
+    final left = spot.left + part.left * spot.width;
+    final right = spot.left + part.right * spot.width;
+    final top = spot.top + part.top * spot.height;
+    final bottom = spot.top + part.bottom * spot.height;
+    final dy = top < 0 || bottom > height ? top - height / 3 : 0.0;
+    final dx = left < 0 || right > width ? (left + right - width) / 2 : 0.0;
+    return scrollBy(dx, dy);
+  }
+
   bool zoomAt(double x, double y, double factor) {
     final before = zoom;
     final atX = _x + (x - _side) / _scale;

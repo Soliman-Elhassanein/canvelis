@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../app/pdf_layout.dart';
 import '../app/pdf_pages.dart';
+import '../app/pdf_text.dart';
 
 typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes});
 typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int top, int width, int height});
@@ -12,3 +13,5 @@ Future<PdfBook> readPdfBook(String path) async => _missing();
 Future<PdfContents> openPdf(String path, {String? password}) async => _missing();
 Future<void> closePdf(String path) async {}
 Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted}) async => _missing();
+Future<PdfPageText> readPdfText(String path, int page) async => _missing();
+Future<List<PdfMatch>> searchPdf(String path, String typed, List<int> pages, {bool Function()? wanted}) async => _missing();

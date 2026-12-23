@@ -12,6 +12,10 @@ class PdfMissing implements Exception {
   const PdfMissing();
 }
 
+class PdfJobDropped implements Exception {
+  const PdfJobDropped();
+}
+
 class PdfChapter {
   const PdfChapter({required this.title, required this.first, required this.last, required this.parts});
 
@@ -73,6 +77,24 @@ List<PdfChapter> _chapters(List<_Entry> entries, int pageCount, int lastPage) {
         );
       }(),
   ];
+}
+
+typedef PdfContentsRow = ({String title, int depth, int page});
+
+List<PdfContentsRow> contentsRows(List<PdfChapter> chapters, List<int> shown, [int depth = 0]) => [
+  for (final chapter in chapters)
+    if (shown.where((page) => page >= chapter.first && page <= chapter.last).firstOrNull case final page?) ...[
+      (title: chapter.title, depth: depth, page: page),
+      ...contentsRows(chapter.parts, shown, depth + 1),
+    ],
+];
+
+int? currentRow(List<PdfContentsRow> rows, int page) {
+  int? best;
+  for (final (index, row) in rows.indexed) {
+    if (row.page <= page && (best == null || row.page >= rows[best].page)) best = index;
+  }
+  return best;
 }
 
 bool? chapterTicked(PdfChapter chapter, Set<PdfChapter> ticked) {

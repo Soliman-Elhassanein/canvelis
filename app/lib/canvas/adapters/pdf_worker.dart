@@ -1,11 +1,8 @@
 import 'dart:async';
 import 'dart:isolate';
 
+import '../app/pdf_pages.dart';
 import 'pdf_engine.dart';
-
-class PdfJobDropped implements Exception {
-  const PdfJobDropped();
-}
 
 class _Job {
   _Job(this.work, this.wanted, this.done);

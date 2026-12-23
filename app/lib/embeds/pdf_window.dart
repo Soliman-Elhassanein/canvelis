@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 import 'open_pdf.dart';
 import 'pdf_pages_view.dart';
+import 'pdf_panel.dart';
 import 'pdf_reading.dart';
+import 'pdf_search_bar.dart';
 
 class PdfWindow extends StatelessWidget {
   const PdfWindow({super.key, required this.reading, required this.accepts});
@@ -13,10 +15,15 @@ class PdfWindow extends StatelessWidget {
   final bool Function(PointerDownEvent event) accepts;
 
   static const _step = 60.0;
+  static const _panelWidth = 250.0;
+  static const _narrow = 480.0;
 
   Map<ShortcutActivator, VoidCallback> get _keys {
     void page(int by) => reading.scrollBy(0, by * 0.9 * (reading.scroll?.height ?? 0));
-    final pages = reading.scroll?.layout.pages;
+    int? edge(int? Function(List<int> pages) of) => switch (reading.scroll?.layout.pages) {
+      final pages? => of(pages),
+      null => null,
+    };
     return {
       const SingleActivator(LogicalKeyboardKey.arrowUp): () => reading.scrollBy(0, -_step),
       const SingleActivator(LogicalKeyboardKey.arrowDown): () => reading.scrollBy(0, _step),
@@ -25,8 +32,10 @@ class PdfWindow extends StatelessWidget {
       const SingleActivator(LogicalKeyboardKey.pageUp): () => page(-1),
       const SingleActivator(LogicalKeyboardKey.pageDown): () => page(1),
       const SingleActivator(LogicalKeyboardKey.space): () => page(1),
-      const SingleActivator(LogicalKeyboardKey.home): () => reading.goTo(pages?.first ?? 0),
-      const SingleActivator(LogicalKeyboardKey.end): () => reading.goTo(pages?.last ?? 0, down: 1),
+      const SingleActivator(LogicalKeyboardKey.home): () => reading.goTo(edge((pages) => pages.first) ?? reading.page),
+      const SingleActivator(LogicalKeyboardKey.end): () => reading.goTo(edge((pages) => pages.last) ?? reading.page, down: 1),
+      const SingleActivator(LogicalKeyboardKey.keyF, control: true): reading.find,
+      const SingleActivator(LogicalKeyboardKey.keyF, meta: true): reading.find,
     };
   }
 
@@ -35,28 +44,70 @@ class PdfWindow extends StatelessWidget {
     final t = BrandTokens.of(context);
     return Material(
       color: t.desk,
-      child: ListenableBuilder(
-        listenable: reading.pdf,
-        builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Container(
-            height: 49,
-            padding: const EdgeInsets.only(right: 8),
-            decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
-            child: Row(children: [_PageButton(reading: reading)]),
-          ),
-          Expanded(child: switch (reading.pdf.trouble) {
-            final trouble? => _Trouble(trouble),
-            null => CallbackShortcuts(
-              bindings: _keys,
-              child: Focus(
-                debugLabel: 'PDF pages',
-                child: Semantics(label: 'PDF pages', child: PdfPagesView(reading: reading, accepts: accepts)),
-              ),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final narrow = constraints.maxWidth < _narrow;
+        return ListenableBuilder(
+          listenable: Listenable.merge([reading.pdf, reading.chrome]),
+          builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              height: 49,
+              decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
+              child: switch (reading.finder) {
+                final finder? => PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder),
+                null => _header(),
+              },
             ),
-          }),
-        ]),
+            Expanded(child: _body(t, narrow)),
+          ]),
+        );
+      }),
+    );
+  }
+
+  Widget _header() {
+    final ready = reading.pdf.contents != null;
+    return Row(children: [
+      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents' : 'Contents',
+          ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
+      _PageButton(reading: reading),
+      const Spacer(),
+      PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+    ]);
+  }
+
+  Widget _body(BrandTokens t, bool narrow) {
+    if (reading.pdf.trouble case final trouble?) return _Trouble(trouble);
+    final pages = CallbackShortcuts(
+      bindings: _keys,
+      child: Focus(
+        debugLabel: 'PDF pages',
+        child: Semantics(label: 'PDF pages', child: PdfPagesView(reading: reading, accepts: accepts)),
       ),
     );
+    final open = reading.panelOpen && reading.scroll != null;
+    return Stack(children: [
+      PositionedDirectional(start: open && !narrow ? _panelWidth : 0, top: 0, end: 0, bottom: 0, child: pages),
+      if (open)
+        PositionedDirectional(
+          start: 0,
+          top: 0,
+          end: narrow ? 0 : null,
+          bottom: 0,
+          width: narrow ? null : _panelWidth,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: t.surface,
+              border: narrow ? null : BorderDirectional(end: BorderSide(color: t.line)),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: PdfPanel(reading: reading, onPicked: () {
+                if (narrow) reading.panelOpen = false;
+              }),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 

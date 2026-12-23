@@ -5,8 +5,14 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../canvas/app/pdf_text.dart';
 import 'open_pdf.dart';
+import 'pdf_finder.dart';
 import 'pdf_rasters.dart';
+
+class PdfChrome extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
 
 class PdfReading extends ChangeNotifier {
   PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled}) {
@@ -33,6 +39,40 @@ class PdfReading extends ChangeNotifier {
   double get pixelRatio => _pixelRatio;
 
   int get page => _scroll?.currentPage ?? _place.page;
+
+  final chrome = PdfChrome();
+  bool _panelOpen = false;
+  bool get panelOpen => _panelOpen;
+  set panelOpen(bool open) {
+    _panelOpen = open;
+    chrome.changed();
+  }
+
+  PdfFinder? _finder;
+  PdfFinder? get finder => _finder;
+
+  void find() {
+    final pages = _scroll?.layout.pages;
+    if (_finder != null || pages == null) return;
+    _finder = PdfFinder(path: pdf.path, pages: pages, startPage: () => page, show: (match) => reveal(match.page, match.lines))
+      ..addListener(notifyListeners);
+    chrome.changed();
+  }
+
+  void closeFinder() {
+    _finder?.dispose();
+    _finder = null;
+    chrome.changed();
+    notifyListeners();
+  }
+
+  void reveal(int page, List<PdfPart> lines) {
+    final scroll = _scroll;
+    final index = scroll?.layout.indexOf(page);
+    if (index == null) return;
+    if (lines.isEmpty) return goTo(page);
+    if (scroll!.reveal(index, lines.first)) _moved();
+  }
 
   void _opened() {
     _start();
@@ -135,9 +175,11 @@ class PdfReading extends ChangeNotifier {
   void dispose() {
     settleNow();
     _disposed = true;
+    _finder?.dispose();
     pdf
       ..removeListener(_opened)
       ..rasters?.release(this);
+    chrome.dispose();
     super.dispose();
   }
 }
