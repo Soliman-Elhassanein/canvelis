@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/minimized_button.dart';
 import 'package:canvelis/main.dart';
@@ -161,6 +163,47 @@ void main() {
       expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false).bar, FloatingBarPlace.over);
     });
   });
+
+  testWidgets('a pinned picture hides the outline of the picture under it', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    await addImage(tester, zoom: 1, at: const Offset(600, 400));
+    await addImage(tester, at: const Offset(610, 410));
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+    final [under, over] = [
+      for (final embed in painter.frame.pinnedEmbeds)
+        Rect.fromLTWH(embed.rect[0], embed.rect[1], embed.rect[2], embed.rect[3]),
+    ];
+    expect(over.contains(under.bottomRight), isTrue);
+    expect(over.contains(under.topLeft), isFalse);
+    final blank = ui.PictureRecorder();
+    Canvas(blank);
+    final drawn = ui.PictureRecorder();
+    CanvasPainter(painter.frame, painter.presenter, recording: blank.endRecording()).paint(Canvas(drawn), desktop);
+    final pixels = (await tester.runAsync(() async {
+      final image = await drawn.endRecording().toImage(desktop.width.toInt(), desktop.height.toInt());
+      return image.toByteData();
+    }))!;
+    int alphaNear(Offset at) => [
+      for (var x = at.dx.round() - 2; x <= at.dx.round() + 2; x++)
+        pixels.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + 3),
+    ].reduce(math.max);
+    expect(alphaNear(Offset(under.right, (over.top + under.bottom) / 2)), 0);
+    expect(alphaNear(Offset(under.left, under.center.dy)), greaterThan(0));
+    expect(alphaNear(Offset(over.right, over.center.dy)), greaterThan(0));
+  }));
+
+  testWidgets('the selection bar sits just above a pinned picture', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await addImage(tester);
+    await tester.tap(find.byTooltip('Select'));
+    core.selectEmbeds(ids: [id]);
+    await tester.pump();
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+    final top = painter.frame.pinnedEmbeds.single.rect[1];
+    expect(top - tester.getRect(find.byType(SelectionActionBar)).bottom, closeTo(24, 1));
+  }));
 
   testWidgets('fitting a picture to a smaller window writes nothing back', (tester) => onLinux(() async {
     await openCanvas(tester);

@@ -1665,9 +1665,14 @@ class CanvasPainter extends CustomPainter {
       ..style = ui.PaintingStyle.stroke
       ..strokeWidth = 1.5
       ..color = embedLineColor;
-    for (final embed in _pinned) {
-      final r = embed.rect;
-      canvas.drawRect(ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]), outline);
+    final rects = [for (final EmbedFrame(rect: r) in _pinned) ui.Rect.fromLTWH(r[0], r[1], r[2], r[3])];
+    for (final (index, rect) in rects.indexed) {
+      canvas.save();
+      for (final above in rects.skip(index + 1)) {
+        if (above.overlaps(rect)) canvas.clipRect(above, clipOp: ui.ClipOp.difference);
+      }
+      canvas.drawRect(rect, outline);
+      canvas.restore();
     }
   }
 
