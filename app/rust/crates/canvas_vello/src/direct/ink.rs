@@ -1,19 +1,44 @@
 use std::collections::HashMap;
 
 use vello_cpu::color::AlphaColor;
-use vello_cpu::kurbo::{Affine, BezPath};
+use vello_cpu::kurbo::{Affine, BezPath, Rect, Shape};
+use vello_cpu::peniko::{BlendMode, Compose, Mix};
 use vello_gpu::{ResetOptions, Scene};
 
-use super::{InkRun, Placement, Refusal, MAX_SIDE};
+use super::{InkRun, Placement, Refusal, Tint, MAX_SIDE};
 
 const MAX_TILE_FLOATS: usize = 400_000;
 const MAX_TILES: usize = 4096;
 const MAX_RUNS: usize = 1024;
 const MAX_OFFSET: f64 = 1e7;
 
+struct Fill {
+    color: AlphaColor<vello_cpu::color::Srgb>,
+    tint: Option<Tint>,
+    path: BezPath,
+    bounds: Rect,
+}
+
+fn draw_tint(scene: &mut Scene, fill: &Fill, at: Affine) {
+    let mix = match fill.tint {
+        Some(Tint::Darken) => Some(Mix::Darken),
+        Some(Tint::Multiply) => Some(Mix::Multiply),
+        _ => None,
+    };
+    if let Some(mix) = mix {
+        scene.push_blend_layer(BlendMode::new(mix, Compose::SrcOver));
+    }
+    scene.set_transform(at);
+    scene.set_paint(fill.color);
+    scene.fill_path(&fill.path);
+    if mix.is_some() {
+        scene.pop_layer();
+    }
+}
+
 #[derive(Default)]
 pub struct Tiles {
-    tiles: HashMap<u64, Vec<(AlphaColor<vello_cpu::color::Srgb>, BezPath)>>,
+    tiles: HashMap<u64, Vec<Fill>>,
     scene: Option<Scene>,
 }
 
@@ -38,7 +63,7 @@ impl Tiles {
         for run in runs {
             let first = run.outline_start as usize;
             let end = first.checked_add(run.outline_count as usize).ok_or(Refusal::Invalid)?;
-            if run.argb >> 24 != 0xff || run.outline_count == 0 || end > counts.len()
+            if (run.argb >> 24 != 0xff && run.tint.is_none()) || run.outline_count == 0 || end > counts.len()
                 || starts[first] != u64::from(run.point_start)
             {
                 return Err(Refusal::Invalid);
@@ -58,7 +83,7 @@ impl Tiles {
                 path.close_path();
             }
             let [a, r, g, b] = run.argb.to_be_bytes();
-            paths.push((AlphaColor::from_rgba8(r, g, b, a), path));
+            paths.push(Fill { color: AlphaColor::from_rgba8(r, g, b, a), tint: run.tint, bounds: path.bounding_box(), path });
         }
         self.tiles.insert(id, paths);
         Ok(())
@@ -79,6 +104,7 @@ impl Tiles {
             }
             None => Scene::new(width as u16, height as u16),
         };
+        let mut fills = Vec::new();
         for place in placements {
             let Some(paths) = self.tiles.get(&place.tile) else {
                 scene.reset();
@@ -95,11 +121,29 @@ impl Tiles {
             }
             let (sin, cos) = if place.angle == 0. { (0., 1.) } else { place.angle.sin_cos() };
             let (a, b) = (place.scale * cos, place.scale * sin);
-            scene.set_transform(Affine::new([a, b, -b, a, place.dx, place.dy]));
-            for (color, path) in paths {
-                scene.set_paint(*color);
-                scene.fill_path(path);
+            let at = Affine::new([a, b, -b, a, place.dx, place.dy]);
+            fills.extend(paths.iter().map(|fill| (fill, at, at.transform_rect_bbox(fill.bounds))));
+        }
+        for (n, &(fill, at, bounds)) in fills.iter().enumerate() {
+            if fill.tint.is_some() {
+                continue;
             }
+            let mut tints = fills[n + 1..].iter()
+                .filter(|(above, _, reach)| above.tint.is_some() && reach.overlaps(bounds))
+                .peekable();
+            scene.set_transform(at);
+            scene.set_paint(fill.color);
+            if tints.peek().is_none() {
+                scene.fill_path(&fill.path);
+                continue;
+            }
+            scene.push_clip_layer(&fill.path);
+            let past_edge = 2. / at.determinant().sqrt();
+            scene.fill_rect(&fill.bounds.inflate(past_edge, past_edge));
+            for &(above, at, _) in tints {
+                draw_tint(&mut scene, above, at);
+            }
+            scene.pop_layer();
         }
         Ok(scene)
     }
@@ -122,7 +166,7 @@ mod tests {
     const SQUARE: &[f32] = &[0., 0., 4., 0., 4., 4., 0., 4.];
 
     fn run(argb: u32, outline_start: u32, point_start: u32) -> InkRun {
-        InkRun { argb, outline_start, outline_count: 1, point_start }
+        InkRun { argb, tint: None, outline_start, outline_count: 1, point_start }
     }
 
     #[test]

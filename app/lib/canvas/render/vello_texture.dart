@@ -200,14 +200,17 @@ class RustDirectCore implements DirectCore {
   Future<void> close(int target) => velloDirectClose(target: frb.PlatformInt64Util.from(target));
 }
 
+typedef _Glow = ({VisibleTile source, HighlighterOverlap overlap, bool darkPaper});
+
 class _Ink {
-  _Ink(this.tile, this.version, this.bounds, this.generation)
+  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow)
       : extent = bounds == null ? 0.0 : bounds.topLeft.distance + bounds.bottomRight.distance;
 
   final VelloInkTile? tile;
   final int version;
   final ui.Rect? bounds;
   final BigInt? generation;
+  final _Glow? glow;
   final double extent;
 }
 
@@ -636,10 +639,22 @@ class VelloTexture {
     if (frame.selection case final selection?) {
       if (!liveAbove || (live && selection.pivot.isNotEmpty)) return false;
     }
-    return !live || (liveAbove && !(frame.activeStyle?.isHighlighter ?? false));
+    return !live || liveAbove;
   }
 
-  void update(List<VisibleTile> visible, double ratio, {VelloFloating? floating, InkPose? rested, int? view}) {
+  bool _glowFits(_Glow? glow, VelloStyle style) =>
+      glow == null || (glow.overlap == style.overlap && glow.darkPaper == style.darkPaper.contains(glow.source.id));
+
+  _Ink _built(VisibleTile content, VelloStyle style, BigInt? generation) {
+    final darkPaper = style.darkPaper.contains(content.id);
+    final built = _inkTile(content, style.overlap, darkPaper);
+    final glows = content.changedStyles?.any((run) => run.isHighlighter) ?? false;
+    return _Ink(built?.$1, ++_version, built?.$2, generation,
+        glows ? (source: content, overlap: style.overlap, darkPaper: darkPaper) : null);
+  }
+
+  void update(List<VisibleTile> visible, double ratio,
+      {VelloFloating? floating, InkPose? rested, int? view, VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
     final pieces = floating?.pieces ?? const <VisibleTile>[];
@@ -648,8 +663,7 @@ class VelloTexture {
     for (final tile in visible) {
       if (tile.changedMesh != null) {
         anyChanged = true;
-        final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
+        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
       } else if (tile.clonedFrom case final srcId?
           when tile.contentGeneration == null || _ink[tile.id]?.generation != tile.contentGeneration) {
         final src = _ink[srcId];
@@ -663,19 +677,24 @@ class VelloTexture {
             ++_version,
             src.bounds,
             tile.contentGeneration,
+            src.glow,
           );
         } else {
           allKnown = false;
         }
-      } else if (allKnown && !_ink.containsKey(tile.id)) {
+      } else if (_ink[tile.id] case final ink?) {
+        if (!_glowFits(ink.glow, style)) {
+          anyChanged = true;
+          _ink[tile.id] = _built(ink.glow!.source, style, ink.generation);
+        }
+      } else {
         allKnown = false;
       }
     }
     for (final tile in pieces) {
       if (tile.changedMesh != null) {
         anyChanged = true;
-        final built = _inkTile(tile);
-        _ink[tile.id] = _Ink(built?.$1, ++_version, built?.$2, tile.contentGeneration);
+        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
       }
     }
     if (anyChanged || !allKnown) {
@@ -685,14 +704,14 @@ class VelloTexture {
       };
       _ink.removeWhere((id, _) => !seen.contains(id));
     }
-    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null);
+    final drawable = pieces.every((piece) => switch (_ink[piece.id]) { final ink? => ink.tile != null && ink.glow == null, _ => false });
     final main = _main..covering = null;
     _mainTransform = null;
     _mainFilter = ui.FilterQuality.none;
     main.wanted = drawable ? _keyFor(visible, ratio, resting: [for (final piece in pieces) piece.id]) : null;
     if (main.wanted == null) main.busyReplies = 0;
     _float.covering = null;
-    if (_holdScreen(visible, ratio, floating, rested, view)) return;
+    if (_holdScreen(visible, ratio, floating, rested, view, drawable: drawable)) return;
     final shown = main.shown;
     if (shown != null && shown.key.same(main.wanted)) {
       _mainSettle?.cancel();
@@ -732,7 +751,8 @@ class VelloTexture {
     _rememberScreen(floating, view);
   }
 
-  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view) {
+  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view,
+      {required bool drawable}) {
     _grabHeld = false;
     _grabWaits = false;
     _dropHeld = false;
@@ -741,7 +761,7 @@ class VelloTexture {
     final merging = _merging;
     _merging = null;
     var screen = _screen;
-    if (screen == null || view != screen.view) return false;
+    if (screen == null || view != screen.view || !drawable) return false;
     if (floating != null && merging != null && merging.same(_main.shown?.key)) {
       screen = (main: _main.shown, transform: null, filter: ui.FilterQuality.none, float: null, view: screen.view);
       _screen = screen;
@@ -1077,18 +1097,22 @@ class VelloTexture {
 
   static const _floatingMargin = 2.0;
 
-  static (VelloInkTile, ui.Rect)? _inkTile(VisibleTile tile) {
+  static const _maxRuns = 1024;
+
+  static (VelloInkTile, ui.Rect)? _inkTile(VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
     final styles = tile.changedStyles;
-    if (styles == null || styles.isEmpty || styles.any((run) => run.isHighlighter || run.color >>> 24 != 0xff)) {
-      return null;
-    }
-    final ink = VelloInk.of(tile.changedMesh!, styles);
-    if (ink == null || ink.layers.length != 1) return null;
+    if (styles == null || styles.isEmpty || styles.any((run) => run.color >>> 24 != 0xff)) return null;
+    final ink = VelloInk.of(tile.changedMesh!, styles, overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns);
+    if (ink == null || ink.colors.length > _maxRuns) return null;
+    final blends = [
+      for (final layer in ink.layers)
+        for (var f = layer.fillStart; f < layer.fillEnd; f++) layer.blend,
+    ];
     final runs = <VelloInkRun>[];
     var contour = 0, point = 0;
     for (var f = 0; f < ink.colors.length; f++) {
       final count = ink.fillCounts[f];
-      runs.add(VelloInkRun(color: ink.colors[f], outlineStart: contour, outlineCount: count,
+      runs.add(VelloInkRun(color: ink.colors[f], tint: VelloInk.tintOf(blends[f], ink.colors[f]), outlineStart: contour, outlineCount: count,
           outlinePointStart: point));
       for (var c = contour; c < contour + count; c++) {
         point += ink.counts[c] * 2;
@@ -1508,7 +1532,7 @@ class DirectVelloTiles extends VelloTiles {
     final live = visible.isNotEmpty && visible.last.id == VelloTiles.liveId;
     texture?.writing = live;
     texture?.update(live ? visible.sublist(0, visible.length - 1) : visible, ratio,
-        floating: _floating, rested: _rested, view: _view);
+        floating: _floating, rested: _rested, view: _view, style: style);
     final fallback = this.fallback;
     if (fallback == null) return;
     final pieces = _floating?.pieces ?? const <VisibleTile>[];

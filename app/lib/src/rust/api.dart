@@ -1949,12 +1949,14 @@ class VelloDirectTarget {
 
 class VelloInkRun {
   final int color;
+  final VelloTint? tint;
   final int outlineStart;
   final int outlineCount;
   final int outlinePointStart;
 
   const VelloInkRun({
     required this.color,
+    this.tint,
     required this.outlineStart,
     required this.outlineCount,
     required this.outlinePointStart,
@@ -1963,6 +1965,7 @@ class VelloInkRun {
   @override
   int get hashCode =>
       color.hashCode ^
+      tint.hashCode ^
       outlineStart.hashCode ^
       outlineCount.hashCode ^
       outlinePointStart.hashCode;
@@ -1973,6 +1976,7 @@ class VelloInkRun {
       other is VelloInkRun &&
           runtimeType == other.runtimeType &&
           color == other.color &&
+          tint == other.tint &&
           outlineStart == other.outlineStart &&
           outlineCount == other.outlineCount &&
           outlinePointStart == other.outlinePointStart;
@@ -2079,6 +2083,8 @@ class VelloRaster {
           top == other.top &&
           gpu == other.gpu;
 }
+
+enum VelloTint { normal, darken, multiply }
 
 class ZoomGaugeOut {
   final double currentLog10;

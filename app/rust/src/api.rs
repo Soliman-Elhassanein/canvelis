@@ -5384,8 +5384,15 @@ pub struct VelloDirectTarget {
     pub budget_bytes: u64,
 }
 
+pub enum VelloTint {
+    Normal,
+    Darken,
+    Multiply,
+}
+
 pub struct VelloInkRun {
     pub color: u32,
+    pub tint: Option<VelloTint>,
     pub outline_start: u32,
     pub outline_count: u32,
     pub outline_point_start: u32,

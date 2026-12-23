@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../settings.dart' show DrawingPresets, HighlighterOverlap;
-import '../../src/rust/api.dart' show rasterizeInkFills;
+import '../../src/rust/api.dart' show VelloTint, rasterizeInkFills;
 import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'highlighter.dart';
@@ -146,6 +146,7 @@ class VelloInk {
     HighlighterOverlap overlap = HighlighterOverlap.blend,
     bool darkPaper = false,
     bool frame = false,
+    int layerLimit = maxLayers,
   }) {
     final hasOutlines = mesh.outlineCounts.isNotEmpty;
     if (hasOutlines && (styles == null || styles.isEmpty || styles.every((r) => r.outlineCount > 0))) {
@@ -155,6 +156,7 @@ class VelloInk {
         overlap: overlap,
         darkPaper: darkPaper,
         frame: frame,
+        layerLimit: layerLimit,
       );
     }
     return _ofMixed(
@@ -163,7 +165,35 @@ class VelloInk {
       overlap: overlap,
       darkPaper: darkPaper,
       frame: frame,
+      layerLimit: layerLimit,
     );
+  }
+
+  static VelloTint? tintOf(ui.BlendMode blend, int color) => switch (blend) {
+    ui.BlendMode.darken => VelloTint.darken,
+    ui.BlendMode.multiply => VelloTint.multiply,
+    _ => color >>> 24 == 0xff ? null : VelloTint.normal,
+  };
+
+  List<(ui.Path, ui.Paint)> highlighterPaths() {
+    final paths = <(ui.Path, ui.Paint)>[];
+    for (final layer in layers) {
+      var contour = layer.contourStart;
+      for (var f = layer.fillStart; f < layer.fillEnd; f++) {
+        final end = contour + fillCounts[f];
+        if (tintOf(layer.blend, colors[f]) != null) {
+          final path = ui.Path();
+          for (var c = contour; c < end; c++) {
+            path.addPolygon([
+              for (var i = contourOffsets[c]; i < contourOffsets[c + 1]; i += 2) ui.Offset(points[i], points[i + 1]),
+            ], true);
+          }
+          paths.add((path, ui.Paint()..color = ui.Color(colors[f])..blendMode = layer.blend));
+        }
+        contour = end;
+      }
+    }
+    return paths;
   }
 
   static (int, ui.BlendMode) _runPaint(StyleRun run, HighlighterOverlap overlap, bool darkPaper) =>
@@ -175,6 +205,7 @@ class VelloInk {
     required HighlighterOverlap overlap,
     required bool darkPaper,
     required bool frame,
+    required int layerLimit,
   }) {
     final source = mesh.outlinePoints, sourceCounts = mesh.outlineCounts;
     final colors = <int>[];
@@ -222,7 +253,7 @@ class VelloInk {
         if (colors.length > layerFill) {
           layers.add(VelloLayer(layerBlend, layerFill, colors.length, layerContour, before));
           if (!frame &&
-              (layers.length > maxLayers ||
+              (layers.length > layerLimit ||
                   before - layerContour > _maxContours)) {
             return false;
           }
@@ -236,7 +267,7 @@ class VelloInk {
       if (!frame && totalContours - layerContour > _maxContours) return false;
       if (blend != ui.BlendMode.srcOver) {
         endLayer();
-        if (!frame && layers.length > maxLayers) return false;
+        if (!frame && layers.length > layerLimit) return false;
       }
       return true;
     }
@@ -252,7 +283,7 @@ class VelloInk {
     endLayer();
     if (totalContours == 0 ||
         (!frame &&
-            (layers.length > maxLayers ||
+            (layers.length > layerLimit ||
                 totalFloats > _maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > _maxContours,
@@ -301,6 +332,7 @@ class VelloInk {
     required HighlighterOverlap overlap,
     required bool darkPaper,
     required bool frame,
+    required int layerLimit,
   }) {
     final points = <double>[];
     final counts = <int>[];
@@ -392,7 +424,7 @@ class VelloInk {
     endLayer();
     if (counts.isEmpty ||
         (!frame &&
-            (layers.length > maxLayers ||
+            (layers.length > layerLimit ||
                 points.length > _maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > _maxContours,

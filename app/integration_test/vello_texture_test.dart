@@ -6,6 +6,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/rendering.dart';
@@ -902,4 +903,90 @@ void main() {
     },
     skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on,
   );
+
+  testWidgets('highlighters over and under pen ink match the painter on every paper', (tester) async {
+    core.PaperSpecOut paper(core.PaperPattern pattern, int color) => core.PaperSpecOut(pattern: pattern, paperColor: color,
+        basePattern: pattern, spacingMm: 5, marginEnabled: false, marginMm: 25, lineColor: 0xff8090a0, imageCoverFit: true);
+    var next = 0;
+    void line(core.Tool tool, int color, double width, List<Offset> points) {
+      core.setTool(tool: tool);
+      tool == core.Tool.draw
+          ? core.setPenStyle(color: color, widthPx: width)
+          : core.setHighlighterStyle(color: color, widthPx: width);
+      final id = BigInt.from(++next);
+      final from = next * 1000000;
+      core.pointerDown(id: id, x: points.first.dx, y: points.first.dy, tUs: BigInt.from(from));
+      for (final (i, p) in points.skip(1).indexed) {
+        core.pointerMove(id: id, x: p.dx, y: p.dy, tUs: BigInt.from(from + (i + 1) * 8000));
+      }
+      core.pointerUp(id: id, tUs: BigInt.from(from + points.length * 8000));
+    }
+
+    for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
+      final ticket = core.beginAddImages();
+      final taken = await core.intakeFile(path: 'test/fixtures/embeds/clean/baseline.jpg',
+          budgetLeft: core.AddBudget(embedsLeft: 10, bytesLeft: 1 << 26, hashes: const []));
+      core.addImages(ticket: ticket, items: [taken.item!]);
+      core.clearSelection();
+      for (var i = 0; i < 4; i++) {
+        final y = 360.0 + i * 36;
+        line(core.Tool.draw, [0xff1565c0, 0xffc62828, 0xff202020, 0xffe0c020][i], 9, [Offset(25, y), Offset(205, y + 8)]);
+      }
+      line(core.Tool.highlight, 0xfff5c518, 26, const [Offset(50, 350), Offset(90, 490), Offset(130, 350)]);
+      line(core.Tool.highlight, 0xff40c060, 26, const [Offset(30, 470), Offset(200, 380)]);
+      line(core.Tool.draw, 0xffc62828, 7, const [Offset(30, 352), Offset(200, 492)]);
+      line(core.Tool.highlight, 0xffff60a0, 26, const [Offset(170, 350), Offset(170, 495)]);
+
+      await tester.pumpWidget(Align(
+        alignment: Alignment.topLeft,
+        child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+      ));
+      await tester.pump();
+      final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+      CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+      final pictures = painter().presenter as TilePictures;
+      final direct = pictures.vello! as DirectVelloTiles;
+      for (final color in [0xfffdfbf5, 0xff1c1c1e]) {
+        for (final pattern in [core.PaperPattern.blank, core.PaperPattern.dotted, core.PaperPattern.lined]) {
+          for (final overlap in HighlighterOverlap.values) {
+            final step = '${pattern.name} ${overlap.name} on ${color.toRadixString(16)} at $size';
+            expect(core.setPaper(spec: paper(pattern, color), allPages: true), isNull);
+            pictures.overlap = overlap;
+            core.pan(dx: next.isEven ? 1 : -1, dy: 0);
+            next++;
+            await tester.pump();
+            for (var i = 0; i < 100 && !(direct.usedInLastPaint && direct.texture!.exactCovering); i++) {
+              await tester.pump(const Duration(milliseconds: 10));
+            }
+            expect(direct.usedInLastPaint, isTrue, reason: step);
+            expect(pictures.lastInkPath, InkPresentationPath.gpuDirect, reason: step);
+            final ratio = tester.view.devicePixelRatio;
+            final width = (size.width * ratio).round();
+            final shown = await _screen(tester, size);
+            final recorder = ui.PictureRecorder();
+            pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame);
+            final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
+            final drawn = (await image.toByteData())!;
+            image.dispose();
+            var all = 0, near = 0, far = 0, worst = 0;
+            for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
+              for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+                final gap = _gap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
+                all++;
+                if (gap > 2) near++;
+                if (gap > 40) far++;
+                worst = math.max(worst, gap);
+              }
+            }
+            debugPrint('highlighters $step: over 2 ${(near / all * 100).toStringAsFixed(2)}%, over 40 $far of $all, worst $worst');
+            expect(near / all, lessThan(0.025), reason: '$step: only soft edges may differ');
+            expect(far / all, lessThan(0.002), reason: step);
+          }
+        }
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }, skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force');
 }

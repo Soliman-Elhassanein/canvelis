@@ -4432,6 +4432,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VelloTint dco_decode_box_autoadd_vello_tint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_vello_tint(raw);
+  }
+
+  @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5418,6 +5424,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VelloTint? dco_decode_opt_box_autoadd_vello_tint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_vello_tint(raw);
+  }
+
+  @protected
   Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_prim_u_32_strict(raw);
@@ -5804,13 +5816,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   VelloInkRun dco_decode_vello_ink_run(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return VelloInkRun(
       color: dco_decode_u_32(arr[0]),
-      outlineStart: dco_decode_u_32(arr[1]),
-      outlineCount: dco_decode_u_32(arr[2]),
-      outlinePointStart: dco_decode_u_32(arr[3]),
+      tint: dco_decode_opt_box_autoadd_vello_tint(arr[1]),
+      outlineStart: dco_decode_u_32(arr[2]),
+      outlineCount: dco_decode_u_32(arr[3]),
+      outlinePointStart: dco_decode_u_32(arr[4]),
     );
   }
 
@@ -5857,6 +5870,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       top: dco_decode_f_64(arr[4]),
       gpu: dco_decode_bool(arr[5]),
     );
+  }
+
+  @protected
+  VelloTint dco_decode_vello_tint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return VelloTint.values[raw as int];
   }
 
   @protected
@@ -6243,6 +6262,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_vello_raster(deserializer));
+  }
+
+  @protected
+  VelloTint sse_decode_box_autoadd_vello_tint(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_vello_tint(deserializer));
   }
 
   @protected
@@ -7685,6 +7710,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VelloTint? sse_decode_opt_box_autoadd_vello_tint(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_vello_tint(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Uint32List? sse_decode_opt_list_prim_u_32_strict(
     SseDeserializer deserializer,
   ) {
@@ -8148,11 +8186,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   VelloInkRun sse_decode_vello_ink_run(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_color = sse_decode_u_32(deserializer);
+    var var_tint = sse_decode_opt_box_autoadd_vello_tint(deserializer);
     var var_outlineStart = sse_decode_u_32(deserializer);
     var var_outlineCount = sse_decode_u_32(deserializer);
     var var_outlinePointStart = sse_decode_u_32(deserializer);
     return VelloInkRun(
       color: var_color,
+      tint: var_tint,
       outlineStart: var_outlineStart,
       outlineCount: var_outlineCount,
       outlinePointStart: var_outlinePointStart,
@@ -8208,6 +8248,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       top: var_top,
       gpu: var_gpu,
     );
+  }
+
+  @protected
+  VelloTint sse_decode_vello_tint(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return VelloTint.values[inner];
   }
 
   @protected
@@ -8620,6 +8667,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_vello_raster(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_vello_tint(
+    VelloTint self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_vello_tint(self, serializer);
   }
 
   @protected
@@ -9815,6 +9871,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_vello_tint(
+    VelloTint? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_vello_tint(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_prim_u_32_strict(
     Uint32List? self,
     SseSerializer serializer,
@@ -10169,6 +10238,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_vello_ink_run(VelloInkRun self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.color, serializer);
+    sse_encode_opt_box_autoadd_vello_tint(self.tint, serializer);
     sse_encode_u_32(self.outlineStart, serializer);
     sse_encode_u_32(self.outlineCount, serializer);
     sse_encode_u_32(self.outlinePointStart, serializer);
@@ -10205,6 +10275,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.left, serializer);
     sse_encode_f_64(self.top, serializer);
     sse_encode_bool(self.gpu, serializer);
+  }
+
+  @protected
+  void sse_encode_vello_tint(VelloTint self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

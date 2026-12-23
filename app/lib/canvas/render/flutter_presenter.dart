@@ -804,6 +804,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
         composed = _composed(base, ratio, background);
         if (!composed) background(base);
+        if (direct) _paintUnderTexture(base, frame);
         if (!direct) tiles(base, frame.tiles, dark);
         active(output, frame.activeMesh, frame.activeStyle, frame.activeTransform, dark);
         ink.flush(output);
@@ -1021,6 +1022,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (!composed) background(canvas);
     beforeTiles?.call(canvas);
     final tiles = vello;
+    if (tiles?.coversCommittedWithTexture == true) _paintUnderTexture(canvas, frame);
     if (tiles != null) {
       for (final tile in frame.tiles) {
         _withTransform(
@@ -1049,6 +1051,19 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
     }
     _recordInkPath(hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)));
+  }
+
+  void _paintUnderTexture(ui.Canvas canvas, FrameOut frame) {
+    final dark = _isFloatingDarkPaper(frame);
+    for (final tile in frame.tiles) {
+      final glow = _pictures[tile.id]?.highlightersFor(overlap, dark) ?? const [];
+      if (glow.isEmpty) continue;
+      _withTransform(canvas, tile.transform, () {
+        for (final (path, paint) in glow) {
+          canvas.drawPath(path, paint);
+        }
+      });
+    }
   }
 
   void _drawFloating(VelloCanvas canvas, {required bool darkPaper}) {
@@ -1554,6 +1569,7 @@ class _RetainedInk {
   final Mesh mesh;
   final List<core.StyleRun>? styles;
   ({HighlighterOverlap overlap, bool darkPaper, VelloInk? ink})? _converted;
+  (VelloInk, List<(ui.Path, ui.Paint)>)? _highlighters;
 
   VelloInk? inkFor(HighlighterOverlap overlap, bool darkPaper) {
     final converted = _converted;
@@ -1563,5 +1579,16 @@ class _RetainedInk {
     final ink = VelloInk.of(mesh, styles, overlap: overlap, darkPaper: darkPaper, frame: true);
     _converted = (overlap: overlap, darkPaper: darkPaper, ink: ink);
     return ink;
+  }
+
+  List<(ui.Path, ui.Paint)> highlightersFor(HighlighterOverlap overlap, bool darkPaper) {
+    if (styles?.any((run) => run.isHighlighter) != true) return const [];
+    final ink = inkFor(overlap, darkPaper);
+    if (ink == null) return const [];
+    final kept = _highlighters;
+    if (kept != null && identical(kept.$1, ink)) return kept.$2;
+    final paths = ink.highlighterPaths();
+    _highlighters = (ink, paths);
+    return paths;
   }
 }

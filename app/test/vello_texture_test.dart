@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show StyleRun, VisibleTile;
@@ -194,12 +195,15 @@ VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlight
     transform: base.transform,
     changedMesh: base.changedMesh,
     changedStyles: [
-      StyleRun(color: color, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: 0,
+      StyleRun(color: color, isHighlighter: highlighter, indexStart: 0, indexCount: 0, outlineStart: 0,
           outlineCount: run.outlineCount, outlinePointStart: 0, bounds: run.bounds),
     ],
     bounds: base.bounds,
   );
 }
+
+int _darkest(int a, int b) => [for (final shift in [0, 8, 16, 24]) math.min((a >> shift) & 0xff, (b >> shift) & 0xff) << shift]
+    .reduce((x, y) => x | y);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -348,7 +352,6 @@ void main() {
     texture.orderAllows = false;
     texture.update([_ink(1)], 1);
     texture.orderAllows = true;
-    texture.update([_ink(2, highlighter: true)], 1);
     texture.update([_ink(3, color: 0x80112233)], 1);
     texture.viewport = const ui.Size(100.5, 50);
     texture.update([_ink(4)], 1);
@@ -393,13 +396,42 @@ void main() {
     final triangle = core.renders.last.changed.single;
     expect(triangle.counts, [3, 3], reason: 'each triangle becomes a contour');
     expect([for (final r in triangle.runs) (r.outlineStart, r.outlineCount)], [(0, 2)]);
-    for (final ineligible in [
-      [run(0x80202020, outlines: 2)],
-      [run(0xfff5c518, outlines: 2, highlighter: true)],
-    ]) {
-      texture.update([tileOf(ineligible)], 1);
-      expect(texture.eligible, isFalse, reason: 'translucent and highlighter ink stay with the painter');
+    texture.update([tileOf([run(0x80202020, outlines: 2)])], 1);
+    expect(texture.eligible, isFalse, reason: 'translucent pen ink stays with the painter');
+
+    final glow = [run(0xff1565c0, outlines: 1), run(0xfff5c518, outlines: 1, start: 1, points: 8, highlighter: true)];
+    Future<List<(int, VelloTint?)>> sentAs(VisibleTile content, VelloStyle style) async {
+      texture.update([content], 1, style: style);
+      await pumpEventQueue();
+      return [for (final r in core.renders.last.changed.single.runs) (r.color, r.tint)];
     }
+
+    final light = highlighterInk(0xfff5c518).toARGB32();
+    expect(await sentAs(tileOf(glow), const VelloStyle()), [(0xff1565c0, null), (light, VelloTint.darken)]);
+    expect(await sentAs(tile(1), const VelloStyle(overlap: HighlighterOverlap.darken)),
+        [(0xff1565c0, null), (light, VelloTint.multiply)], reason: 'a new overlap setting sends the kept ink again');
+    expect(await sentAs(tile(1), VelloStyle(overlap: HighlighterOverlap.darken, darkPaper: {BigInt.one})),
+        [(0xff1565c0, null), (0x70f5c518, VelloTint.normal)], reason: 'so does dark paper');
+  });
+
+  test('a tile with hundreds of highlighter strokes still goes to the texture', () async {
+    final texture = await opened();
+    VisibleTile crowded(int strokes) => VisibleTile(
+          id: BigInt.one,
+          transform: tile(1).transform,
+          changedMesh: square(0, 0, 4, 4, copies: strokes),
+          changedStyles: [
+            for (var i = 0; i < strokes; i++)
+              StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: i,
+                  outlineCount: 1, outlinePointStart: i * 8, bounds: Float32List(4)),
+          ],
+          bounds: Float32List(4),
+        );
+    texture.update([crowded(1000)], 1);
+    await pumpEventQueue();
+    expect(core.renders.single.changed.single.runs, hasLength(1000));
+    texture.update([crowded(1025)], 1);
+    expect(texture.eligible, isFalse, reason: 'the GPU takes at most 1,024 runs in a tile');
   });
 
   test('order holds only on the infinite canvas without live ink or a selection', () {
@@ -579,9 +611,61 @@ void main() {
             indexCount: 0, outlineStart: 0, outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([40, 10, 60, 30])),
         activeTransform: tile(1).transform, infinitePaper: moving.infinitePaper, spaceKind: SpaceKind.infinite,
         pages: const [], activePageIndex: 0, pageCount: 0);
-    expect(VelloTexture.keepsOrder(highlight, liveAbove: true), isFalse,
-        reason: 'a live highlighter blends with what is below and cannot sit above the texture');
+    texture.orderAllows = VelloTexture.keepsOrder(highlight, liveAbove: true);
+    presenter.update(highlight);
+    expect(await colors((c) => presenter.paint(c, highlight, pixelRatio: 1)), (paper, paper));
+    expect(presenter.leftAbove, isTrue);
+    final light = highlighterInk(0xfff5c518).toARGB32();
+    expect(await colors((c) {
+      c.drawColor(const ui.Color(0xff1565c0), ui.BlendMode.src);
+      presenter.paintAbove(c);
+    }), (0x1565c0ff, (_darkest(0xff1565c0, light) << 8 & 0xffffffff) | 0xff), reason: 'a live highlighter darkens what is below it');
   });
+
+  for (final (name, overlap, paperColor, onPaper) in [
+    ('light paper', HighlighterOverlap.blend, 0xffffffff, highlighterInk(0xfff5c518).toARGB32()),
+    ('light paper, darker overlaps', HighlighterOverlap.darken, 0xffffffff, highlighterInk(0xfff5c518).toARGB32()),
+    ('dark paper', HighlighterOverlap.blend, 0xff000000, 0xff5c4a09),
+  ]) {
+    test('a committed highlighter is painted under the texture on $name', () async {
+      final texture = await opened();
+      final presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)
+        ..viewport = const ui.Size(100, 50)
+        ..overlap = overlap;
+      final paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: paperColor, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: paperColor, imageCoverFit: true);
+      Future<List<int>> colors(FrameOut frame, List<(int, int)> at) async {
+        final recorder = ui.PictureRecorder();
+        presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+        final image = await recorder.endRecording().toImage(100, 50);
+        final bytes = (await image.toByteData())!;
+        image.dispose();
+        return [for (final (x, y) in at) bytes.getUint32((y * 100 + x) * 4) >>> 8 | 0xff000000];
+      }
+
+      presenter.update(infinite([_ink(1), _ink(2, x: 40, color: 0xfff5c518, highlighter: true)], paper: paper));
+      await pumpEventQueue();
+      final still = infinite([tile(1), tile(2, x: 40)], paper: paper);
+      presenter.update(still);
+      expect(texture.covering, isTrue);
+      final [pen, glow, empty] = await colors(still, [(5, 5), (45, 5), (80, 40)]);
+      expect((pen, empty), (paperColor, paperColor), reason: 'pen ink is left to the texture');
+      for (final shift in [0, 8, 16]) {
+        expect((glow >> shift) & 0xff, closeTo((onPaper >> shift) & 0xff, 1));
+      }
+      expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      expect(presenter.leftAbove, isFalse);
+
+      final panned = infinite([tile(1, x: 10), tile(2, x: 50)], paper: paper);
+      await pumpEventQueue();
+      presenter.update(panned);
+      await pumpEventQueue();
+      presenter.update(panned);
+      final [before, after] = await colors(panned, [(45, 5), (55, 5)]);
+      expect((before, after), (paperColor, glow), reason: 'it moves with the view');
+      presenter.dispose();
+    });
+  }
 
   group('selection drags', () {
     const paper = 0xffffffff, clear = 0;
@@ -823,6 +907,18 @@ void main() {
       final painted = await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]);
       expect(painted.every((color) => color != paper), isTrue);
       expect(presenter.leftAbove, isFalse);
+    });
+
+    test('lifted highlighter ink keeps the painter too', () async {
+      presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10, highlighter: true)]));
+      await pumpEventQueue();
+      presenter.update(infinite([tile(1), tile(2, x: 40, y: 10)]));
+      expect(texture.covering, isTrue);
+      for (final tiles in [[tile(1)], const <VisibleTile>[]]) {
+        final grab = drag(lifted: [tile(2, x: 40, y: 10)], tiles: tiles, view: 1);
+        presenter.update(grab);
+        expect((texture.covering, texture.coversFloating), (false, false));
+      }
     });
 
     Mesh rings(int contours, int points) => Mesh(

@@ -1,4 +1,6 @@
 use crate::api::{VelloDirectFrame, VelloDirectStatus, VelloDirectTarget, VelloInkTile, VelloPlacement};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::api::VelloTint;
 
 #[cfg(not(target_arch = "wasm32"))]
 use canvas_vello::direct::{self, Refusal};
@@ -47,6 +49,11 @@ pub(crate) fn render(target: i64, generation: i64, width: u32, height: u32, chan
         counts: tile.counts,
         runs: tile.runs.iter().map(|run| direct::InkRun {
             argb: run.color,
+            tint: run.tint.as_ref().map(|tint| match tint {
+                VelloTint::Normal => direct::Tint::Normal,
+                VelloTint::Darken => direct::Tint::Darken,
+                VelloTint::Multiply => direct::Tint::Multiply,
+            }),
             outline_start: run.outline_start,
             outline_count: run.outline_count,
             point_start: run.outline_point_start,

@@ -19,8 +19,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::worker::Worker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tint {
+    Normal,
+    Darken,
+    Multiply,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InkRun {
     pub argb: u32,
+    pub tint: Option<Tint>,
     pub outline_start: u32,
     pub outline_count: u32,
     pub point_start: u32,

@@ -197,6 +197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VelloRaster dco_decode_box_autoadd_vello_raster(dynamic raw);
 
   @protected
+  VelloTint dco_decode_box_autoadd_vello_tint(dynamic raw);
+
+  @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw);
 
   @protected
@@ -519,6 +522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VelloRaster? dco_decode_opt_box_autoadd_vello_raster(dynamic raw);
 
   @protected
+  VelloTint? dco_decode_opt_box_autoadd_vello_tint(dynamic raw);
+
+  @protected
   Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw);
 
   @protected
@@ -637,6 +643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster dco_decode_vello_raster(dynamic raw);
+
+  @protected
+  VelloTint dco_decode_vello_tint(dynamic raw);
 
   @protected
   VisibleTile dco_decode_visible_tile(dynamic raw);
@@ -816,6 +825,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_box_autoadd_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_box_autoadd_vello_tint(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
@@ -1196,6 +1208,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  VelloTint? sse_decode_opt_box_autoadd_vello_tint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint32List? sse_decode_opt_list_prim_u_32_strict(
     SseDeserializer deserializer,
   );
@@ -1324,6 +1341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloRaster sse_decode_vello_raster(SseDeserializer deserializer);
+
+  @protected
+  VelloTint sse_decode_vello_tint(SseDeserializer deserializer);
 
   @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
@@ -1543,6 +1563,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_vello_raster(
     VelloRaster self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_vello_tint(
+    VelloTint self,
     SseSerializer serializer,
   );
 
@@ -2038,6 +2064,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_vello_tint(
+    VelloTint? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_32_strict(
     Uint32List? self,
     SseSerializer serializer,
@@ -2192,6 +2224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_vello_raster(VelloRaster self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vello_tint(VelloTint self, SseSerializer serializer);
 
   @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);
