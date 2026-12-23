@@ -407,13 +407,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final content = _RetainedInk(mesh, selection.styles);
       _floatingMesh = content;
       _pieces = [
-        core.VisibleTile(
-          id: VelloTiles.floatingId,
-          transform: _identity,
-          changedMesh: mesh,
-          changedStyles: selection.styles,
-          bounds: _noBounds,
-        ),
+        for (final (i, (piece, styles)) in VelloInk.split(mesh, selection.styles).indexed)
+          core.VisibleTile(
+            id: VelloTiles.floatingId - BigInt.from(i),
+            transform: _identity,
+            changedMesh: piece,
+            changedStyles: styles,
+            bounds: _noBounds,
+          ),
       ];
     } else if (selection.lifted case final lifted?) {
       _lift(lifted, selection.pivot, darkPaper: _isFloatingDarkPaper(frame));

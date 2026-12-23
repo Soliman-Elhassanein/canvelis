@@ -115,6 +115,7 @@ class _Transport implements InkTextureTransport {
   final opened = <int>[];
   final pendingOpens = <Completer<void>>[];
   bool holdOpens = false;
+  Completer<void>? presentGate;
   void Function(int target, String reason)? failed;
 
   @override
@@ -136,6 +137,7 @@ class _Transport implements InkTextureTransport {
   Future<void> present(int target, int slot, int generation,
       {required List<(int, int)> retire, required List<(int, int)> drop, int? width, int? height}) async {
     presented.add(_Present(slot, generation, retire, drop, width, height));
+    await presentGate?.future;
   }
 
   @override
@@ -711,16 +713,29 @@ void main() {
       expect(texture.floatingExact, isTrue, reason: 'until the image at that scale is ready');
     });
 
-    test('a frame never shows a floating image of other ink, nor one the ink did not fit in', () async {
+    test('an image holding all the floating ink follows a drag past the edge of the screen', () async {
       presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
       await pumpEventQueue();
       presenter.update(drag());
       await pumpEventQueue();
       presenter.update(drag(dx: 21));
-      expect(texture.coversFloating, isTrue);
-      presenter.update(drag(dx: 50));
-      expect(texture.coversFloating, isTrue, reason: 'moved to the edge, the image drawn inside it still holds the ink');
       await pumpEventQueue();
+      for (final dx in [50.0, 51.0, 60.0, 51.0, 30.0]) {
+        presenter.update(drag(dx: dx));
+        expect(texture.coversFloating, isTrue, reason: 'at $dx');
+        expect(shownAt(texture.floatingLayer!, const ui.Offset(61, 10)).dx, closeTo(40 + dx, 1e-9));
+        await pumpEventQueue();
+      }
+      presenter.update(drag(dx: 30));
+      expect(texture.floatingExact, isTrue, reason: 'back inside, the drag renders again');
+    });
+
+    test('a frame never shows a floating image of other ink, nor one the ink did not fit in', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)], dx: 50));
+      await pumpEventQueue();
+      presenter.update(drag(dx: 50));
+      await pumpEventQueue();
+      expect(placed(core.of(1).single).single.$4, 90);
       final cutOff = drag(dx: 51);
       presenter.update(cutOff);
       expect(texture.coversFloating, isFalse, reason: 'an image drawn with the ink cut off is never shown');
@@ -808,6 +823,158 @@ void main() {
       final painted = await colors((c) => presenter.paint(c, highlighted, pixelRatio: 1, selectionChrome: false), [(65, 15), (5, 5)]);
       expect(painted.every((color) => color != paper), isTrue);
       expect(presenter.leftAbove, isFalse);
+    });
+
+    Mesh rings(int contours, int points) => Mesh(
+          vertices: Float32List(0),
+          indices: Uint32List(0),
+          outlinePoints: Float32List.fromList([
+            for (var c = 0; c < contours; c++)
+              for (var i = 0; i < points; i++) ...[
+                5 * math.cos(2 * math.pi * i / points), 5 * math.sin(2 * math.pi * i / points),
+              ],
+          ]),
+          outlineCounts: Uint32List.fromList(List.filled(contours, points)),
+        );
+
+    for (final (what, mesh, sizes) in [
+      ('over 1,024 contours', () => square(-5, -5, 5, 5, copies: 2500), [1024, 1024, 452]),
+      ('over 400,000 floats', () => rings(5, 50000), [4, 1]),
+    ]) {
+      test('a floating mesh $what stays on the textures in pieces', () async {
+        final tiles = [tile(1), tile(2, x: 40, y: 10)];
+        final whole = mesh();
+        presenter.update(drag(mesh: whole, tiles: tiles));
+        await pumpEventQueue();
+        presenter.update(drag(tiles: tiles));
+        await pumpEventQueue();
+        final sent = core.of(1).single;
+        expect(sent.changed.map((piece) => piece.counts.length), sizes);
+        expect(sent.placements.map((place) => place.tile), sent.changed.map((piece) => piece.id));
+        expect([for (final piece in sent.changed) ...piece.points], whole.outlinePoints);
+        presenter.update(drag(dx: 23, tiles: tiles));
+        expect((texture.covering, texture.coversFloating), (true, true));
+        await pumpEventQueue();
+        expect(core.of(1).last.changed, isEmpty, reason: 'a move sends no ink again');
+        final still = drag(dx: 23, tiles: tiles);
+        presenter.update(still);
+        expect(await colors((c) => presenter.paint(c, still, pixelRatio: 1, selectionChrome: false), [(5, 5), (68, 15)]),
+            [paper, paper], reason: 'the painter leaves all ink to the textures');
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      });
+    }
+
+    test('one contour too large for the GPU leaves all ink to the painter', () async {
+      final tiles = [tile(1), tile(2, x: 40, y: 10)];
+      presenter.update(drag(mesh: rings(1, 200001), tiles: tiles));
+      await pumpEventQueue();
+      final moving = drag(tiles: tiles);
+      presenter.update(moving);
+      expect((texture.covering, texture.coversFloating), (false, false));
+      final painted = await colors((c) => presenter.paint(c, moving, pixelRatio: 1, selectionChrome: false), [(5, 5), (65, 15)]);
+      expect(painted.every((color) => color != paper), isTrue);
+    });
+
+    test('a drag of everything on screen shows the floating texture alone', () async {
+      presenter.update(drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: []));
+      await pumpEventQueue();
+      presenter.update(drag(tiles: []));
+      await pumpEventQueue();
+      final moving = drag(dx: 22, tiles: []);
+      presenter.update(moving);
+      expect((texture.covering, texture.coversFloating, texture.eligible), (false, true, true));
+      final at = [(27, 5), (67, 15), (5, 5)];
+      expect(await colors((c) => presenter.paint(c, moving, pixelRatio: 1, selectionChrome: false), at),
+          [paper, paper, paper]);
+      expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      final unaligned = await colors(
+          (c) => presenter.paintScreen(c, moving, pixelRatio: 1, deviceAligned: false, selectionChrome: false), at);
+      expect([unaligned[0] != paper, unaligned[1] != paper, unaligned[2]], [true, true, paper],
+          reason: 'an unaligned paint cannot use a texture');
+
+      final dropped = infinite([_ink(1, x: 22), _ink(2, x: 62, y: 10)], selection: selected(bounds: [62, 10, 72, 20], pivot: []));
+      presenter.update(dropped);
+      expect((texture.coversFloating, texture.floatingLayer), (false, null));
+      final settled = await colors((c) => presenter.paint(c, dropped, pixelRatio: 1, selectionChrome: false), at);
+      expect(texture.covering || (settled[0] != paper && settled[1] != paper), isTrue,
+          reason: 'the dropped ink is on the texture or in the painting');
+      expect(settled[2], paper);
+    });
+
+    test('floating ink waits while committed ink on screen has no image', () async {
+      final tiles = [tile(1), tile(2, x: 40, y: 10)];
+      presenter.update(drag(mesh: square(-5, -5, 5, 5), tiles: tiles));
+      await pumpEventQueue();
+      presenter.update(drag(tiles: tiles));
+      await pumpEventQueue();
+      presenter.update(drag(tiles: tiles));
+      expect(texture.coversFloating, isTrue);
+      presenter.update(drag(tiles: [_ink(1, x: 3), tile(2, x: 40, y: 10)]));
+      expect((texture.covering, texture.coversFloating), (false, false));
+    });
+
+    test('the last floating image stays up until the next one is presented', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      final gate = transport.presentGate = Completer<void>();
+      presenter.update(drag(dx: 21));
+      await pumpEventQueue();
+      expect(transport.presented.last.retire, isNotEmpty);
+      presenter.update(drag(dx: 24));
+      expect(texture.coversFloating, isTrue, reason: 'the next image is not up yet');
+      final shown = shownAt(texture.floatingLayer!, const ui.Offset(60, 10));
+      expect(shown.dx, closeTo(64, 1e-9), reason: 'the last image follows the drag');
+      transport.presentGate = null;
+      gate.complete();
+      await pumpEventQueue();
+      presenter.update(drag(dx: 24));
+      await pumpEventQueue();
+      presenter.update(drag(dx: 24));
+      expect(texture.floatingExact, isTrue);
+    });
+
+    test('a new floating image is shown before the next one renders', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      final before = transport.presented.length;
+      final gate = transport.presentGate = Completer<void>();
+      presenter.update(drag(dx: 21));
+      await pumpEventQueue();
+      presenter.update(drag(dx: 22));
+      transport.presentGate = null;
+      gate.complete();
+      await pumpEventQueue();
+      expect(placed(core.of(1).last).single.$4, 61, reason: 'no frame has shown the image of that pose yet');
+      final next = transport.presentGate = Completer<void>();
+      presenter.update(drag(dx: 23));
+      expect(texture.coversFloating, isTrue);
+      await pumpEventQueue();
+      presenter.update(drag(dx: 24));
+      expect(texture.coversFloating, isTrue);
+      transport.presentGate = null;
+      next.complete();
+      await pumpEventQueue();
+      expect(transport.presented.skip(before).every((frame) => frame.drop.isEmpty), isTrue);
+    });
+
+    test('an image that goes back unused is never shown while the next one is presented', () async {
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
+      await pumpEventQueue();
+      presenter.update(drag());
+      await pumpEventQueue();
+      presenter.update(drag(scale: 2));
+      final gate = transport.presentGate = Completer<void>();
+      await pumpEventQueue();
+      expect(transport.presented.last.drop, isNotEmpty);
+      presenter.update(drag(dx: 21));
+      expect(texture.coversFloating, isFalse);
+      transport.presentGate = null;
+      gate.complete();
+      await pumpEventQueue();
     });
 
     test('a floating target that fails leaves floating ink to the painter and committed ink on the texture', () async {
