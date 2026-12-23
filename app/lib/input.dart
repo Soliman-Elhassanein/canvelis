@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
-enum InputKind { down, move, up, cancel, wheel, finish }
+enum InputKind { down, move, up, cancel, wheel, touchpad, touchpadEnd, finish }
 enum InputDevice { touch, pen, mouse }
 
 class InputSample {
   const InputSample({required this.id, required this.kind, this.pointer = 0,
     this.device = InputDevice.touch, this.x = 0, this.y = 0,
     this.pressure, this.timeUs = 0, this.middleButton = false, this.handPan = false,
-    this.scrollDy = 0});
+    this.scrollDy = 0, this.panX = 0, this.panY = 0, this.scale = 1});
 
   final int id;
   final InputKind kind;
@@ -20,6 +20,9 @@ class InputSample {
   final bool middleButton;
   final bool handPan;
   final double scrollDy;
+  final double panX;
+  final double panY;
+  final double scale;
 }
 
 double? penPressure(InputDevice device, double pressure, double min, double max) =>
@@ -148,6 +151,11 @@ class CanvasInput {
 
   String gestureFor(InputSample sample) {
     if (sample.kind == InputKind.wheel) return lockZoom ? 'ignored' : 'zoom';
+    if (sample.kind == InputKind.touchpad || sample.kind == InputKind.touchpadEnd) {
+      if (_drawing != null) return 'ignored';
+      if (sample.scale != 1 && !lockZoom) return 'zoom';
+      return lockPan ? 'ignored' : 'pan';
+    }
     if (sample.device == InputDevice.touch && _isTouchSuppressed(sample)) {
       return 'ignored';
     }
@@ -202,6 +210,19 @@ class CanvasInput {
       if (!lockZoom) {
         sink.zoom(sample.x, sample.y, math.exp(-sample.scrollDy / 200));
       }
+      return;
+    }
+    if (sample.kind == InputKind.touchpad) {
+      if (_drawing != null) return;
+      if (!lockPan && (sample.panX != 0 || sample.panY != 0)) {
+        sink.pan(sample.panX, sample.panY);
+        _panActive = true;
+      }
+      if (!lockZoom && sample.scale != 1) sink.zoom(sample.x, sample.y, sample.scale);
+      return;
+    }
+    if (sample.kind == InputKind.touchpadEnd) {
+      _finishPan(cancelled: false);
       return;
     }
     if (sample.device == InputDevice.pen) {
@@ -290,6 +311,8 @@ class CanvasInput {
           _finishPan(cancelled: sample.kind == InputKind.cancel);
         }
       case InputKind.wheel:
+      case InputKind.touchpad:
+      case InputKind.touchpadEnd:
       case InputKind.finish:
         break;
     }

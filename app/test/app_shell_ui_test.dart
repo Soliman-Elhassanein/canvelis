@@ -22,6 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+import 'support/settings.dart';
+
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('chmod', [mode, path]);
   expect(result.exitCode, 0);
@@ -154,9 +156,9 @@ void main() {
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    final reloaded = await tester.runAsync(store.load);
+    final reloaded = await loadSettings(tester, store);
     await tester.pumpWidget(buildApp(
-      reloaded!,
+      reloaded,
       store,
       pickDirectory: () async => folder.path,
     ));
@@ -166,8 +168,8 @@ void main() {
     await tester.tap(find.byTooltip('Choose canvas folder'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
-    final saved = await tester.runAsync(store.load);
-    expect(saved!.canvasFolder, folder.path);
+    final saved = await loadSettings(tester, store);
+    expect(saved.canvasFolder, folder.path);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => folder.delete(recursive: true));
@@ -183,7 +185,7 @@ void main() {
     await tester.tap(find.text('Choose another folder'));
     await _pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
-    expect((await tester.runAsync(store.load))!.canvasFolder, backupFolder.path);
+    expect((await loadSettings(tester, store)).canvasFolder, backupFolder.path);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -202,7 +204,7 @@ void main() {
     await _pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
 
     expect(find.byType(FirstRunScreen), findsOneWidget);
-    expect((await tester.runAsync(store.load))!.canvasFolder, isNull);
+    expect((await loadSettings(tester, store)).canvasFolder, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -420,8 +422,8 @@ void main() {
     await _pumpRealIo(tester);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    final reloaded = await tester.runAsync(store.load);
-    expect(reloaded!.defaultToolPosition, ToolPosition.right);
+    final reloaded = await loadSettings(tester, store);
+    expect(reloaded.defaultToolPosition, ToolPosition.right);
     expect(reloaded.palmRejection, isFalse);
     expect(reloaded.fingerToPan, isFalse);
 
@@ -542,8 +544,8 @@ void main() {
     await _pumpUntilGone(tester, find.text('Pen detected'));
     expect(find.text('Pen detected'), findsNothing);
 
-    final updated = await tester.runAsync(store.load);
-    expect(updated!.penPopupShown, isTrue);
+    final updated = await loadSettings(tester, store);
+    expect(updated.penPopupShown, isTrue);
     expect(updated.fingerToPan, isFalse);
 
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 12);
@@ -782,8 +784,8 @@ void main() {
     await tester.tap(find.text('Done'));
     await _pumpUntilGone(tester, find.text('Pen detected'));
 
-    var saved = await tester.runAsync(store.load);
-    expect(saved!.penPopupShown, isTrue);
+    var saved = await loadSettings(tester, store);
+    expect(saved.penPopupShown, isTrue);
     expect(saved.palmRejection, isFalse);
 
     await tester.tap(find.byTooltip('Back'));
@@ -803,8 +805,8 @@ void main() {
     expect(switches[0].value, isTrue);
     expect(switches[1].value, isFalse);
 
-    saved = await tester.runAsync(store.load);
-    expect(saved!.palmRejection, isTrue);
+    saved = await loadSettings(tester, store);
+    expect(saved.palmRejection, isTrue);
     expect(saved.fingerToPan, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
