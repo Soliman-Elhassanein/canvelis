@@ -1456,6 +1456,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
     super.key,
     this.onAddImage,
     this.onAddPdf,
+    this.onAddWebsite,
     this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
@@ -1463,6 +1464,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
 
   final VoidCallback? onAddImage;
   final VoidCallback? onAddPdf;
+  final VoidCallback? onAddWebsite;
   final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
@@ -1533,7 +1535,26 @@ class DockMoreOptionsPopover extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (onAddImage != null || onAddPdf != null) Divider(height: 9, thickness: 1, color: t.line),
+              if (onAddWebsite case final addWebsite?)
+                Semantics(
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('dock-add-website'),
+                    onTap: addWebsite,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(children: [
+                          Icon(Icons.language, size: 24, color: t.ink),
+                          const SizedBox(width: 12),
+                          Text('Add website', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
                   minTileHeight: 48,

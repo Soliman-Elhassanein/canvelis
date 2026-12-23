@@ -141,11 +141,11 @@ void main() {
 
     test('a PDF window keeps its own width and height inside the screen', () {
       const chosen = Rect.fromLTWH(300, 200, 900, 300);
-      expect(fitFloating(chosen, area, phone: false, pdf: true).rect, chosen);
-      expect(fitFloating(chosen, area, phone: true, pdf: true).rect, chosen);
-      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, pdf: true).rect;
+      expect(fitFloating(chosen, area, phone: false, window: true).rect, chosen);
+      expect(fitFloating(chosen, area, phone: true, window: true).rect, chosen);
+      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, window: true).rect;
       expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
-      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, pdf: true).rect.size, pdfWindowMin);
+      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, window: true).rect.size, embedWindowMin);
     });
 
     test('the chosen rectangle returns when it fits again', () {

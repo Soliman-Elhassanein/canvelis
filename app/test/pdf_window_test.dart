@@ -307,7 +307,7 @@ void main() {
     expect(after.size, Size(before.width + 200, before.height - 100));
     await tester.dragFrom(after.bottomRight - const Offset(10, 10), const Offset(-900, -900), kind: PointerDeviceKind.mouse);
     await wait(tester, 3);
-    expect(tester.getRect(window(id)).size, pdfWindowMin);
+    expect(tester.getRect(window(id)).size, embedWindowMin);
     await close(tester);
   });
 

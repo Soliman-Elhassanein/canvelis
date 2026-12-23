@@ -109,6 +109,22 @@ bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
+int? addWeb({
+  required String name,
+  required String address,
+  required List<double> rect,
+}) => RustLib.instance.api.crateApiAddWeb(
+  name: name,
+  address: address,
+  rect: rect,
+);
+
+String? webAddress({required int id}) =>
+    RustLib.instance.api.crateApiWebAddress(id: id);
+
+bool setWebAddress({required int id, required String address}) =>
+    RustLib.instance.api.crateApiSetWebAddress(id: id, address: address);
+
 bool floatEmbed({required int id}) =>
     RustLib.instance.api.crateApiFloatEmbed(id: id);
 
@@ -1060,6 +1076,8 @@ class EmbedFrame {
           selected == other.selected;
 }
 
+enum EmbedKind { image, pdf, web }
+
 class EmbedListItem {
   final int id;
   final String name;
@@ -1067,7 +1085,7 @@ class EmbedListItem {
   final int? pageIndex;
   final FloatingState? state;
   final int assetId;
-  final bool pdf;
+  final EmbedKind kind;
   final bool damaged;
   final int layerIndex;
   final int layerCount;
@@ -1079,7 +1097,7 @@ class EmbedListItem {
     this.pageIndex,
     this.state,
     required this.assetId,
-    required this.pdf,
+    required this.kind,
     required this.damaged,
     required this.layerIndex,
     required this.layerCount,
@@ -1093,7 +1111,7 @@ class EmbedListItem {
       pageIndex.hashCode ^
       state.hashCode ^
       assetId.hashCode ^
-      pdf.hashCode ^
+      kind.hashCode ^
       damaged.hashCode ^
       layerIndex.hashCode ^
       layerCount.hashCode;
@@ -1109,7 +1127,7 @@ class EmbedListItem {
           pageIndex == other.pageIndex &&
           state == other.state &&
           assetId == other.assetId &&
-          pdf == other.pdf &&
+          kind == other.kind &&
           damaged == other.damaged &&
           layerIndex == other.layerIndex &&
           layerCount == other.layerCount;
@@ -1120,7 +1138,7 @@ enum FileClass { readable, corrupt, newerVersion }
 class FloatingEmbedOut {
   final int id;
   final int assetId;
-  final bool pdf;
+  final EmbedKind kind;
   final String name;
   final Float64List rect;
   final FloatingState state;
@@ -1129,7 +1147,7 @@ class FloatingEmbedOut {
   const FloatingEmbedOut({
     required this.id,
     required this.assetId,
-    required this.pdf,
+    required this.kind,
     required this.name,
     required this.rect,
     required this.state,
@@ -1140,7 +1158,7 @@ class FloatingEmbedOut {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
-      pdf.hashCode ^
+      kind.hashCode ^
       name.hashCode ^
       rect.hashCode ^
       state.hashCode ^
@@ -1153,7 +1171,7 @@ class FloatingEmbedOut {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
-          pdf == other.pdf &&
+          kind == other.kind &&
           name == other.name &&
           rect == other.rect &&
           state == other.state &&

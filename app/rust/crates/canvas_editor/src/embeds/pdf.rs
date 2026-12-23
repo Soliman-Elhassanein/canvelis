@@ -18,7 +18,7 @@ impl Session {
         let (scene, index) = self.find_embed(id)?;
         match &mut self.embed_list_mut(scene)[index].content {
             EmbedContent::Pdf(pdf) => Some(pdf),
-            EmbedContent::Image { .. } => None,
+            _ => None,
         }
     }
 

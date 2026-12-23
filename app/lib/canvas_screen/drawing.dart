@@ -262,7 +262,7 @@ class CanvasDrawing {
   );
 
   Widget? popover(CanvasChromeLayout layout, {required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onEmbeds}) {
+      required VoidCallback onAddWebsite, required VoidCallback onEmbeds}) {
     if (_tools.moreOpen) {
       return DockMoreSlot(
         layout: layout,
@@ -271,6 +271,7 @@ class CanvasDrawing {
         child: _styleRegion(DockMoreOptionsPopover(
           onAddImage: onAddImage,
           onAddPdf: onAddPdf,
+          onAddWebsite: onAddWebsite,
           onEmbeds: onEmbeds,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,

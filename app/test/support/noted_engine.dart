@@ -167,6 +167,14 @@ abstract class NotedEngine implements CanvasEngine {
           (e) => e.addPdf(name, link: link, original: original, pages: pages, rect: rect));
 
   @override
+  int? addWeb(String name, String address, List<double> rect) =>
+      answer('addWeb($name, $address, $rect)', (e) => e.addWeb(name, address, rect));
+
+  @override
+  bool setWebAddress(int id, String address) =>
+      answer('setWebAddress($id, $address)', (e) => e.setWebAddress(id, address));
+
+  @override
   bool setPdfView(int id, PdfPlace place) => answer('setPdfView($id, $place)', (e) => e.setPdfView(id, place));
 
   @override

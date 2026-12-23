@@ -384,7 +384,7 @@ impl Session {
             .unzip();
         clips.extend(scene.embed_rects(&cam, self.view.viewport)
             .filter(|(e, [_, _, w, h])| self.interaction.select.embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
-            .map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
+            .filter_map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
         (clips, copied, at)
     }
 

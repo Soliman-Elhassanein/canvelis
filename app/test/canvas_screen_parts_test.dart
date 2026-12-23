@@ -11,7 +11,7 @@ import 'package:canvelis/screens/minimap.dart';
 import 'package:canvelis/screens/pages_panel.dart' show PullToAddPageIndicator;
 import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
-import 'package:canvelis/src/rust/api.dart' show FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
+import 'package:canvelis/src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -305,7 +305,7 @@ void main() {
 
   test('a phone keeps the floating image opened last and closes the others', () {
     FloatingEmbedOut image(int id, FloatingState state) => FloatingEmbedOut(
-        id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, pdf: false, damaged: false);
+        id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, kind: EmbedKind.image, damaged: false);
     final actions = CanvasImageActions(
       controller: CanvasController(FakeEngine()),
       list: () => const [],

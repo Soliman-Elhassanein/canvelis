@@ -590,6 +590,7 @@ class DeviceSettings {
     this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
+    this.microphoneSites = const {},
     this.shortcutOverrides = const {},
     this.exportFormat,
     this.exportRange,
@@ -635,6 +636,8 @@ class DeviceSettings {
   final List<RecentCanvas> recent;
 
   final Set<String> seenHints;
+
+  final Set<String> microphoneSites;
 
   final Map<String, List<StoredKey>> shortcutOverrides;
 
@@ -695,6 +698,7 @@ class DeviceSettings {
     double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
+    Set<String>? microphoneSites,
     Map<String, List<StoredKey>>? shortcutOverrides,
     ExportFormat? exportFormat,
     ExportRange? exportRange,
@@ -735,6 +739,7 @@ class DeviceSettings {
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
+    microphoneSites: microphoneSites ?? this.microphoneSites,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
     exportFormat: exportFormat ?? this.exportFormat,
     exportRange: exportRange ?? this.exportRange,
@@ -777,6 +782,7 @@ class DeviceSettings {
     'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
+    'microphoneSites': [...microphoneSites],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
     'exportFormat': exportFormat?.name,
     'exportRange': exportRange?.name,
@@ -860,6 +866,9 @@ class DeviceSettings {
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
+      microphoneSites: json['microphoneSites'] is List
+          ? Set.unmodifiable((json['microphoneSites'] as List).whereType<String>())
           : const {},
       shortcutOverrides: StoredKey.overridesFromJson(json['shortcutOverrides']),
       exportFormat: ExportFormat.values.asNameMap()[json['exportFormat']],

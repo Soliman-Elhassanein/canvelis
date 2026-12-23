@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../src/rust/api.dart' show FloatingEmbedOut;
+import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 import 'embeds_list.dart';
@@ -24,10 +24,10 @@ class MinimizedButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final anyPdf = items.any((item) => item.pdf);
+    final mixed = items.any((item) => item.kind != EmbedKind.image);
     final label = items.length == 1
         ? 'Restore ${items.single.name}'
-        : anyPdf ? '${items.length} minimized embeds' : '${items.length} minimized pictures';
+        : mixed ? '${items.length} minimized embeds' : '${items.length} minimized pictures';
     final icon = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -64,7 +64,7 @@ class MinimizedButton extends StatelessWidget {
         onPressed: press,
         child: Semantics(
           label: items.length == 1
-              ? '${items.single.pdf ? 'PDF' : 'Image'}, ${items.single.name}, floating, minimized. $label'
+              ? '${items.single.kind.title}, ${items.single.name}, floating, minimized. $label'
               : label,
           excludeSemantics: true,
           child: icon,
@@ -89,7 +89,7 @@ class MinimizedButton extends StatelessWidget {
       menuChildren: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-          child: Text(anyPdf ? 'Minimized embeds' : 'Minimized pictures'),
+          child: Text(mixed ? 'Minimized embeds' : 'Minimized pictures'),
         ),
         for (final item in items)
           Tooltip(
@@ -97,7 +97,7 @@ class MinimizedButton extends StatelessWidget {
             excludeFromSemantics: true,
             child: MenuItemButton(
               semanticsLabel:
-                  '${item.pdf ? 'PDF' : 'Image'}, ${item.name}, floating, minimized. Restore',
+                  '${item.kind.title}, ${item.name}, floating, minimized. Restore',
               style: MenuItemButton.styleFrom(
                 minimumSize: const Size(200, height),
               ),

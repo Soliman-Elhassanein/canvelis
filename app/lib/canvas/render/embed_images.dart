@@ -5,18 +5,30 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
-import '../../src/rust/api.dart' show EmbedFrame, EmbedListItem, FloatingEmbedOut;
+import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut;
 import '../../theme/brand.dart';
 
 extension PinnedPicture on EmbedFrame {
   int get picture => pdf ? ~id : assetId;
 }
 
+extension EmbedKindName on EmbedKind {
+  String get noun => switch (this) {
+    EmbedKind.image => 'image',
+    EmbedKind.pdf => 'PDF',
+    EmbedKind.web => 'website',
+  };
+
+  String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
+}
+
 extension ListedPicture on EmbedListItem {
+  bool get pdf => kind == EmbedKind.pdf;
   int get picture => pdf ? ~id : assetId;
 }
 
 extension FloatingPicture on FloatingEmbedOut {
+  bool get pdf => kind == EmbedKind.pdf;
   int get picture => pdf ? ~id : assetId;
 }
 

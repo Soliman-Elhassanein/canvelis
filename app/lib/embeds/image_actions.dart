@@ -4,11 +4,12 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/render/embed_images.dart';
 import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show layerPlace;
 import '../screens/command_bar.dart';
-import '../src/rust/api.dart' show EmbedListItem, FloatingEmbedOut, FloatingState;
+import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState;
 import 'embed_clipboard.dart';
 import 'floating_layer.dart';
 
@@ -308,9 +309,9 @@ class CanvasImageActions extends ChangeNotifier {
   String? layerNote(EmbedListItem image, {required bool pages}) {
     if (!image.floating) {
       if (image.layerCount > 1) return null;
-      return 'Add or clone another ${image.pdf ? 'PDF' : 'image'} on this ${pages ? 'page' : 'canvas'} to change the order.';
+      return 'Add or clone another ${image.kind.noun} on this ${pages ? 'page' : 'canvas'} to change the order.';
     }
-    final kind = image.pdf ? 'PDF' : 'image';
+    final kind = image.kind.noun;
     if (phone) return 'Only one floating $kind can be open on a phone.';
     if (image.state != FloatingState.open) return 'Open this $kind to change its layer.';
     return image.layerCount > 1 ? null : 'Float or clone another $kind to change the order.';
@@ -339,7 +340,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   Rect? shownRect(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
-    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, pdf: embed.pdf).rect;
+    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, window: embed.kind != EmbedKind.image).rect;
   }
 
   List<CommandItem> commands({required bool pages}) {
@@ -355,7 +356,7 @@ class CanvasImageActions extends ChangeNotifier {
       if (selected != null)
         CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',
           keywords: const ['image', 'picture', 'embed'], run: () => float(selected)),
-      if (floatingImage != null && shown != null)
+      if (floatingImage != null && floatingImage.kind != EmbedKind.web && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
           keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),
       if (image != null && layerNote(image, pages: pages) == null)

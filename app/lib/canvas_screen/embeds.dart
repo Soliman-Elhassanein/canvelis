@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
@@ -21,12 +22,14 @@ import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
+import '../embeds/web_tab.dart';
+import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
-import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
 import 'canvas_host.dart';
 
 class CanvasEmbeds {
@@ -223,6 +226,19 @@ class CanvasEmbeds {
     null => null,
   };
 
+  late final _websites = WebWindows(
+    engine: _host.engine,
+    controller: _host.controller,
+    start: openWebPage,
+    sites: _DeviceMicrophoneSites(_host),
+    accepts: _accepts,
+  );
+
+  void addWebsite() {
+    clearPopovers();
+    unawaited(_websites.add(_host.context(), toast: _host.toasts.show, area: () => actions.area, phone: () => actions.phone));
+  }
+
   String? get selectedName => switch (actions.selected) {
     final id? => actions.item(id)?.name,
     null => null,
@@ -274,11 +290,15 @@ class CanvasEmbeds {
     });
   }
 
+  static bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
+      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open);
+
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
     _windows.follow(frame.floatingEmbeds);
+    _websites.follow(frame.floatingEmbeds);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
   }
@@ -313,6 +333,7 @@ class CanvasEmbeds {
       focused: actions.focused,
       accepts: _accepts,
       pdfWindow: _windows.window,
+      webWindow: _websites.window,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: actions.focus,
@@ -367,6 +388,24 @@ class CanvasEmbeds {
 
   void dispose() {
     _windows.dispose();
+    _websites.dispose();
     actions.dispose();
+  }
+}
+
+class _DeviceMicrophoneSites implements MicrophoneSites {
+  _DeviceMicrophoneSites(this._host);
+
+  final CanvasHost _host;
+
+  @override
+  bool allows(String origin) => _host.settings.microphoneSites.contains(origin);
+
+  @override
+  void set(String origin, {required bool allowed}) {
+    final sites = _host.settings.microphoneSites;
+    unawaited(_host.keep(_host.settings.copyWith(
+      microphoneSites: allowed ? {...sites, origin} : ({...sites}..remove(origin)),
+    )));
   }
 }

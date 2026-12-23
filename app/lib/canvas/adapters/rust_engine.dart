@@ -165,6 +165,12 @@ class RustEngine implements CanvasEngine {
           pages: [for (final part in pages) (part.first, part.count)], rect: rect);
 
   @override
+  int? addWeb(String name, String address, List<double> rect) => core.addWeb(name: name, address: address, rect: rect);
+
+  @override
+  bool setWebAddress(int id, String address) => core.setWebAddress(id: id, address: address);
+
+  @override
   bool setPdfView(int id, PdfPlace place) =>
       core.setPdfView(id: id, page: place.page, down: place.down, across: place.across, zoom: place.zoom);
 
@@ -245,6 +251,7 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+  String? webAddress(int id) => core.webAddress(id: id);
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

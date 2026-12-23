@@ -1,0 +1,90 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'web_page.dart';
+
+class SystemWebPage extends WebPage {
+  SystemWebPage(super.address) {
+    unawaited(_prepare());
+  }
+
+  static const _microphone = OptionalMethodChannel('canvelis/microphone');
+  static final _allowedScheme = RegExp('^(https?|about|blob|data):', caseSensitive: false);
+
+  late final controller = WebViewController(onPermissionRequest: _permission);
+
+  Future<void> _prepare() async {
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setOnJavaScriptAlertDialog((_) async {});
+    await controller.setOnJavaScriptConfirmDialog((_) async => false);
+    await controller.setOnJavaScriptTextInputDialog((_) async => '');
+    await controller.setNavigationDelegate(NavigationDelegate(
+      onNavigationRequest: (request) =>
+          _allowedScheme.hasMatch(request.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
+      onPageStarted: (_) => started(),
+      onPageFinished: (_) => unawaited(_settle(loading: false)),
+      onUrlChange: (change) => unawaited(_settle(address: change.url)),
+      onWebResourceError: _failed,
+    ));
+    if (!disposed) go(address);
+  }
+
+  Future<void> _settle({String? address, bool? loading}) async {
+    final back = await controller.canGoBack();
+    final forward = await controller.canGoForward();
+    follow(address: address, loading: loading, canGoBack: back, canGoForward: forward);
+  }
+
+  void _failed(WebResourceError error) {
+    if (error.isForMainFrame != true || _cancelled.contains(error.errorCode)) return;
+    fail(error.errorType == WebResourceErrorType.webContentProcessTerminated ? WebTrouble.crashed : WebTrouble.unreachable);
+  }
+
+  static const _cancelled = {-999, 102};
+
+  void _permission(WebViewPermissionRequest request) {
+    if (request.types.length != 1 || request.types.single != WebViewPermissionResourceType.microphone) {
+      unawaited(request.deny());
+      return;
+    }
+    ask((allowed) => unawaited(_answerMicrophone(request, allowed)));
+  }
+
+  Future<void> _answerMicrophone(WebViewPermissionRequest request, bool allowed) async {
+    final granted = allowed && (await _microphone.invokeMethod<bool>('request') ?? true);
+    await (granted ? request.grant() : request.deny());
+  }
+
+  @override
+  void go(String address) {
+    follow(address: address, loading: true);
+    started();
+    unawaited(controller.loadRequest(Uri.parse(address)));
+  }
+
+  @override
+  void back() => unawaited(controller.goBack());
+
+  @override
+  void forward() => unawaited(controller.goForward());
+
+  @override
+  void reload() => trouble == null ? unawaited(controller.reload()) : go(address);
+
+  @override
+  void stop() {
+    unawaited(controller.runJavaScript('window.stop()'));
+    follow(loading: false);
+  }
+
+  @override
+  void show(bool visible) {}
+
+  @override
+  void dispose() {
+    unawaited(controller.loadRequest(Uri.parse('about:blank')));
+    super.dispose();
+  }
+}

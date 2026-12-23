@@ -7,7 +7,7 @@ use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
 use canvas_model::asset::ImageMime;
-pub use canvas_model::embed::FloatingState;
+pub use canvas_model::embed::{EmbedKind, FloatingState};
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
@@ -565,6 +565,9 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 #[flutter_rust_bridge::frb(mirror(FloatingState))]
 pub enum _FloatingState { Open, Minimized, Closed }
 
+#[flutter_rust_bridge::frb(mirror(EmbedKind))]
+pub enum _EmbedKind { Image, Pdf, Web }
+
 #[flutter_rust_bridge::frb(mirror(LayerStep))]
 pub enum _LayerStep { Up, Down, Top, Bottom }
 
@@ -572,7 +575,7 @@ pub enum _LayerStep { Up, Down, Top, Bottom }
 pub struct FloatingEmbedOut {
     pub id: u32,
     pub asset_id: u32,
-    pub pdf: bool,
+    pub kind: EmbedKind,
     pub name: String,
     pub rect: Vec<f64>,
     pub state: FloatingState,
@@ -587,11 +590,22 @@ pub struct _EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
-    pub pdf: bool,
+    pub kind: EmbedKind,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_web(name: String, address: String, rect: Vec<f64>) -> Option<u32> {
+    session().add_web(&name, &address, rect.try_into().ok()?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn web_address(id: u32) -> Option<String> { session().web_address(id).map(Into::into) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_web_address(id: u32, address: String) -> bool { session().set_web_address(id, &address) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn float_embed(id: u32) -> bool { session().float_embed(id) }

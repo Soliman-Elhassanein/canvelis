@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
+use canvas_model::embed::{valid_address, Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -31,7 +31,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 7;
+pub const FORMAT_VERSION: u16 = 8;
+const FORMAT_WITHOUT_WEB: u16 = 7;
 const FORMAT_WITHOUT_PDF: u16 = 6;
 pub use canvas_model::document::{MAX_BOOKMARKS, MAX_BOOKMARK_NAME_BYTES};
 
@@ -120,6 +121,7 @@ fn validate_embeds(
             let content_valid = match &e.content {
                 EmbedContent::Image { asset_id } => *asset_id != 0,
                 EmbedContent::Pdf(pdf) => pdf.is_valid(),
+                EmbedContent::Web(address) => floating && valid_address(address),
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, size } => !floating && valid_size(*size)
@@ -197,7 +199,7 @@ pub fn copied_pdfs(bytes: &[u8]) -> Result<Vec<String>, String> {
             PdfLink::Copy { file_name } => Some(file_name.to_string()),
             PdfLink::Original { .. } => None,
         },
-        EmbedContent::Image { .. } => None,
+        _ => None,
     }).collect())
 }
 
@@ -249,12 +251,17 @@ impl Writer {
             self.u8(match e.content {
                 EmbedContent::Image { .. } => 0,
                 EmbedContent::Pdf(_) => 1,
+                EmbedContent::Web(_) => 2,
             });
             self.u16(e.name.len() as u16);
             self.bytes.extend_from_slice(e.name.as_bytes());
             match &e.content {
                 EmbedContent::Image { asset_id } => self.u32(*asset_id),
                 EmbedContent::Pdf(pdf) => self.pdf(pdf),
+                EmbedContent::Web(address) => {
+                    self.u16(address.len() as u16);
+                    self.bytes.extend_from_slice(address.as_bytes());
+                }
             }
             match &e.place {
                 EmbedPlace::Pinned { origin, size } => {
@@ -474,6 +481,11 @@ impl Reader<'_> {
                     (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
                 }
                 1 if version >= 7 => (EmbedContent::Pdf(Arc::new(self.pdf()?)), false),
+                2 if version >= 8 && floating => {
+                    let len = self.u16()? as usize;
+                    let address = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid web address")?;
+                    (EmbedContent::Web(address.into()), false)
+                }
                 _ => return Err("Unknown embed type".into()),
             };
             let place = if floating {
@@ -766,8 +778,11 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         .map(|tile| tile.strokes.len()).sum::<usize>();
     let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
-    let has_pdf = document.all_embeds().any(|e| matches!(e.content, EmbedContent::Pdf(_)));
-    let version = if has_pdf { FORMAT_VERSION } else { FORMAT_WITHOUT_PDF };
+    let version = document.all_embeds().map(|e| match e.content {
+        EmbedContent::Image { .. } => FORMAT_WITHOUT_PDF,
+        EmbedContent::Pdf(_) => FORMAT_WITHOUT_WEB,
+        EmbedContent::Web(_) => FORMAT_VERSION,
+    }).max().unwrap_or(FORMAT_WITHOUT_PDF);
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -1800,6 +1815,33 @@ mod tests {
     }
 
     #[test]
+    fn format_eight_keeps_the_address_of_a_floating_website_and_refuses_others() {
+        let mut meta = DocumentMeta::infinite_default();
+        let web = |address: &str| Embed {
+            content: EmbedContent::Web(address.into()),
+            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Closed }, ..pinned(4, 1, 0)
+        };
+        meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 8);
+        let loaded = parse(&bytes).unwrap().meta;
+        assert_eq!(loaded.floating_embeds, meta.floating_embeds);
+        assert_eq!(encoded(&loaded).unwrap(), bytes);
+        let mut older = bytes.clone();
+        older[4] = 7;
+        assert_eq!(classify(&older), DocumentClass::Corrupt);
+        let mut other = bytes;
+        let scheme = other.windows(8).position(|w| w == b"https://").unwrap();
+        other[scheme..scheme + 8].copy_from_slice(b"file:///");
+        assert!(parse(&other).is_err());
+        meta.floating_embeds[0] = web("file:///etc/passwd");
+        assert!(encoded(&meta).is_err());
+        meta.floating_embeds.clear();
+        meta.embeds.push(Embed { place: pinned(4, 1, 0).place, ..web("https://a.example/") });
+        assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
     fn a_pdf_that_breaks_its_own_rules_is_refused_on_save_and_open() {
         let mut meta = DocumentMeta::infinite_default();
         meta.embeds.push(with_pdf(1, pdf(PdfLink::Copy { file_name: "a.pdf".into() })));
@@ -1828,7 +1870,7 @@ mod tests {
         let offset = five.len() - 4;
         five[offset..].copy_from_slice(&65_u32.to_le_bytes());
         assert!(parse(&five).unwrap_err().contains("too many images"));
-        five[4] = 8;
+        five[4] = (FORMAT_VERSION + 1) as u8;
         assert_eq!(classify(&five), DocumentClass::NewerVersion);
     }
 

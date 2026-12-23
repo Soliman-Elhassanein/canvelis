@@ -269,6 +269,7 @@ void main() {
     var settings = (await store.load()).copyWith(
       themeChoice: ThemeChoice.dark,
       seenHints: const {'penMenuHint'},
+      microphoneSites: const {'https://a.example'},
     );
     for (var i = 0; i < 10; i++) {
       settings = settings.withRecent(RecentCanvas(id: 'id$i', path: 'c$i.cnvl'));
@@ -283,6 +284,7 @@ void main() {
     final reopened = await SettingsStore(directory: root.path).load();
     expect(reopened.themeChoice, ThemeChoice.dark);
     expect(reopened.seenHints, {'penMenuHint'});
+    expect(reopened.microphoneSites, {'https://a.example'});
     expect(reopened.recent, settings.recent);
 
     File('${root.path}/settings.json').writeAsStringSync(jsonEncode({
@@ -295,12 +297,14 @@ void main() {
         for (var i = 0; i < 12; i++) {'id': 'n$i', 'path': 'n$i.cnvl'},
       ],
       'seenHints': ['pinchExit', 3],
+      'microphoneSites': 'all',
     }));
     final bad = await SettingsStore(directory: root.path).load();
     expect(bad.themeChoice, ThemeChoice.system);
     expect(bad.recent.first, const RecentCanvas(id: 'a', path: 'a.cnvl'));
     expect(bad.recent.length, RecentCanvas.maxEntries);
     expect(bad.seenHints, {'pinchExit'});
+    expect(bad.microphoneSites, isEmpty);
   });
 
   test('choosing another canvas folder clears Recent, whose paths belong to the old folder', () {

@@ -2,7 +2,7 @@ use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, Canvas
 use canvas_model::document::Space;
 use canvas_model::embed::{EmbedPlace, FloatingState};
 
-use crate::embeds::{pinned_part, window_around};
+use crate::embeds::{pinned_part, stays_floating, window_around};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -98,6 +98,7 @@ impl Session {
             return false;
         }
         let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
+        if stays_floating(&self.document.floating_embeds[found.1]) { return false; }
         let [x, y, w, h] = pinned_part(&self.document.floating_embeds[found.1], [x, y, w, h]);
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;

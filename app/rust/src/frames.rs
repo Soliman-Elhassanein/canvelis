@@ -86,7 +86,7 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
 fn floating_frames(document: &DocumentSnapshot) -> Vec<FloatingEmbedOut> {
     document.floating_embeds.iter().filter_map(|e| {
         let EmbedPlace::Floating { rect, state } = e.place else { return None; };
-        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
+        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
     }).collect()
 }
 

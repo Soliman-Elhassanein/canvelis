@@ -42,6 +42,7 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_CREATE_EXPORT = 4501
         private const val REQUEST_STORAGE_ACCESS = 4502
         private const val REQUEST_PICK_PDF = 4503
+        private const val REQUEST_MICROPHONE = 4504
     }
 
     private data class Point(val x: Float, val y: Float, val pressure: Float)
@@ -59,6 +60,7 @@ class MainActivity : FlutterActivity() {
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
     private var pendingPdf: MethodChannel.Result? = null
+    private var pendingMicrophone: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
@@ -154,6 +156,17 @@ class MainActivity : FlutterActivity() {
                             pendingPdf = null
                             result.error("picker_unavailable", error.message, null)
                         }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/microphone")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "request" -> {
+                        finishMicrophone()
+                        pendingMicrophone = result
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
                     }
                     else -> result.notImplemented()
                 }
@@ -281,11 +294,21 @@ class MainActivity : FlutterActivity() {
         pendingStorageAccess = null
     }
 
+    private fun finishMicrophone() {
+        pendingMicrophone?.success(
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        pendingMicrophone = null
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
     ) {
         if (requestCode == REQUEST_STORAGE_ACCESS) {
             finishStorageAccess()
+            return
+        }
+        if (requestCode == REQUEST_MICROPHONE) {
+            finishMicrophone()
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -611,6 +634,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         pendingStorageAccess = null
         pendingPdf = null
+        pendingMicrophone = null
         pendingCreateDocument?.success(null)
         pendingCreateDocument = null
         exportChannel?.setMethodCallHandler(null)

@@ -231,6 +231,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EmbedFrame dco_decode_embed_frame(dynamic raw);
 
   @protected
+  EmbedKind dco_decode_embed_kind(dynamic raw);
+
+  @protected
   EmbedListItem dco_decode_embed_list_item(dynamic raw);
 
   @protected
@@ -907,6 +910,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EmbedFrame sse_decode_embed_frame(SseDeserializer deserializer);
+
+  @protected
+  EmbedKind sse_decode_embed_kind(SseDeserializer deserializer);
 
   @protected
   EmbedListItem sse_decode_embed_list_item(SseDeserializer deserializer);
@@ -1708,6 +1714,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_embed_frame(EmbedFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_embed_kind(EmbedKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_embed_list_item(EmbedListItem self, SseSerializer serializer);

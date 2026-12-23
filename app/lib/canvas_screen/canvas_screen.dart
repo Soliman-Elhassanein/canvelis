@@ -599,7 +599,9 @@ class _CanvasScreenState extends State<CanvasScreen>
           viewport: viewport,
           padding: MediaQuery.paddingOf(context),
           toolPosition: toolPosition,
-          gaugePosition: _view.gaugePosition(toolPosition),
+          gaugePosition: CanvasEmbeds.windowFillsPhone(frame, viewport)
+              ? ZoomGaugePosition.off
+              : _view.gaugePosition(toolPosition),
           rtl: Directionality.of(context) == TextDirection.rtl,
           minimapVisible: _settings.minimapVisible,
           minimapPosition: _settings.minimapCorner,
@@ -680,7 +682,8 @@ class _CanvasScreenState extends State<CanvasScreen>
               onJumpBookmark: _bookmarks.jump,
             ),
           _drawing.palette(layout),
-          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onEmbeds: _embeds.openList),
+          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
+              onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
           ?_drawing.menuHint(layout),
           if (_inspector case final section?)
             Positioned(

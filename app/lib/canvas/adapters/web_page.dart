@@ -1,0 +1,89 @@
+import 'package:flutter/foundation.dart';
+
+enum WebTrouble { unreachable, crashed, cannotStart, unsafe }
+
+abstract class WebPage extends ChangeNotifier {
+  WebPage(this._address);
+
+  String _address;
+  bool _loading = true;
+  bool _canGoBack = false;
+  bool _canGoForward = false;
+  bool _microphoneOn = false;
+  bool _disposed = false;
+  WebTrouble? _trouble;
+  void Function(bool allowed)? _answer;
+
+  String get address => _address;
+  bool get loading => _loading;
+  bool get canGoBack => _canGoBack;
+  bool get canGoForward => _canGoForward;
+  bool get microphoneOn => _microphoneOn;
+  bool get asking => _answer != null;
+  bool get disposed => _disposed;
+  WebTrouble? get trouble => _trouble;
+
+  void go(String address);
+  void back();
+  void forward();
+  void reload();
+  void stop();
+  void show(bool visible);
+
+  void answer({required bool allow}) {
+    final answer = _answer;
+    if (answer == null) return;
+    _answer = null;
+    answer(allow);
+    changed();
+  }
+
+  @protected
+  void follow({String? address, bool? loading, bool? canGoBack, bool? canGoForward, bool? microphoneOn}) {
+    _address = address ?? _address;
+    _loading = loading ?? _loading;
+    _canGoBack = canGoBack ?? _canGoBack;
+    _canGoForward = canGoForward ?? _canGoForward;
+    _microphoneOn = microphoneOn ?? _microphoneOn;
+    changed();
+  }
+
+  @protected
+  void started() {
+    _trouble = null;
+    _loading = true;
+    _answer?.call(false);
+    _answer = null;
+    changed();
+  }
+
+  @protected
+  void fail(WebTrouble trouble) {
+    _trouble = trouble;
+    _loading = false;
+    changed();
+  }
+
+  @protected
+  void ask(void Function(bool allowed) answer) {
+    if (_answer != null || _disposed) {
+      answer(false);
+      return;
+    }
+    _answer = answer;
+    changed();
+  }
+
+  @protected
+  void changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _answer?.call(false);
+    _answer = null;
+    super.dispose();
+  }
+}

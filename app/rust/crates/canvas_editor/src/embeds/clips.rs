@@ -39,7 +39,7 @@ impl Session {
         let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open } = embed.place else {
             return false;
         };
-        let clip = self.embed_clip(embed, [0.0, 0.0, width, height]);
+        let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height]) else { return false; };
         if cut && !self.delete_embed(id) {
             return false;
         }
@@ -47,7 +47,7 @@ impl Session {
         true
     }
 
-    pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Clip {
+    pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Option<Clip> {
         let content = match &embed.content {
             EmbedContent::Image { asset_id } => ClipContent::Image(
                 self.document.assets.iter().find(|a| a.id == *asset_id && !embed.damaged).map(|a| IntakeItem {
@@ -55,8 +55,9 @@ impl Session {
                     name: embed.name.clone(), sha256: a.sha256,
                 })),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
+            EmbedContent::Web(_) => return None,
         };
-        Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content }
+        Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content })
     }
 
     pub(crate) fn place_embed_clips<'a>(&self, clips: &'a [Clip], at: [f64; 2], cam: &Camera) -> Option<Vec<PlacedClip<'a>>> {

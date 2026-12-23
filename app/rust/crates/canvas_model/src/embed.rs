@@ -12,6 +12,7 @@ pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_INPUT_PIXELS: u64 = 100_000_000;
 pub const MAX_ICC_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_IMAGES_PER_ADD: usize = 20;
+pub const MAX_ADDRESS_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Embed {
@@ -26,13 +27,29 @@ pub struct Embed {
 pub enum EmbedContent {
     Image { asset_id: u32 },
     Pdf(Arc<PdfEmbed>),
+    Web(Arc<str>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmbedKind {
+    Image,
+    Pdf,
+    Web,
 }
 
 impl EmbedContent {
+    pub fn kind(&self) -> EmbedKind {
+        match self {
+            Self::Image { .. } => EmbedKind::Image,
+            Self::Pdf(_) => EmbedKind::Pdf,
+            Self::Web(_) => EmbedKind::Web,
+        }
+    }
+
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
-            Self::Pdf(_) => None,
+            Self::Pdf(_) | Self::Web(_) => None,
         }
     }
 }
@@ -71,6 +88,15 @@ pub fn embed_name(kind: &str, name: &str, number: u32) -> String {
         return format!("{kind} {number}");
     }
     name[..name.floor_char_boundary(MAX_NAME_BYTES)].trim_end().to_owned()
+}
+
+pub fn valid_address(address: &str) -> bool {
+    let Some(rest) = ["https://", "http://"].iter().find_map(|scheme| address.strip_prefix(scheme)) else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !host.contains(['@', '\\']) && address.len() <= MAX_ADDRESS_BYTES
+        && !address.contains(|c: char| c.is_whitespace() || c.is_control())
 }
 
 pub fn valid_size(size: [f64; 2]) -> bool {
@@ -201,6 +227,18 @@ mod tests {
         let prefix = "é".repeat(127);
         assert_eq!(embed_name("Image", &format!("{prefix}🌊"), 2), prefix);
         assert_eq!(embed_name("Image", &format!("{prefix} x"), 2), prefix);
+    }
+
+    #[test]
+    fn only_plain_web_addresses_are_kept() {
+        for good in ["https://chatgpt.com/", "http://localhost:8080/a?b=c@d#e", "https://مثال.example"] {
+            assert!(valid_address(good), "{good}");
+        }
+        for bad in ["", "chatgpt.com", "https://", "https:///x", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x",
+            "https://user:secret@example.com/", "https://a b.com", "https://a.com/\n"] {
+            assert!(!valid_address(bad), "{bad}");
+        }
+        assert!(!valid_address(&format!("https://a.com/{}", "x".repeat(MAX_ADDRESS_BYTES))));
     }
 
     #[test]

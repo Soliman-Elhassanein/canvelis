@@ -251,6 +251,14 @@ class CanvasController {
     return id;
   }
 
+  int? addWeb(String name, String address, List<double> rect) {
+    final id = _engine.addWeb(name, address, rect);
+    if (id != null) edited();
+    return id;
+  }
+
+  bool setWebAddress(int id, String address) => _editedIf(_engine.setWebAddress(id, address));
+
   bool setPdfView(int id, PdfPlace place) => _editedIf(_engine.setPdfView(id, place));
 
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
