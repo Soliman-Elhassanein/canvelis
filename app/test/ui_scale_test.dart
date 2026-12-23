@@ -18,6 +18,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/settings.dart';
+
 Future<void> _onLinux(Future<void> Function() body) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.linux;
   try {
@@ -381,7 +383,7 @@ void main() {
 
       final ctx = tester.element(find.byType(CanvasesScreen));
       expect(AppScale.of(ctx), greaterThan(1.0));
-      expect((await tester.runAsync(store.load))!.uiScale, greaterThan(1.0));
+      expect((await loadSettings(tester, store)).uiScale, greaterThan(1.0));
 
       final resetFinder = find.byKey(const ValueKey('settings-ui-scale-reset'));
       await tester.ensureVisible(resetFinder);
@@ -393,7 +395,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       expect(AppScale.of(tester.element(find.byType(CanvasesScreen))), 1.0);
-      expect((await tester.runAsync(store.load))!.uiScale, 1.0);
+      expect((await loadSettings(tester, store)).uiScale, 1.0);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
