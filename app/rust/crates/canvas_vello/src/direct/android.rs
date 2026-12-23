@@ -10,7 +10,7 @@ use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, 
 
 use super::ink::Tiles;
 use super::ring::Ring;
-use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
+use super::{image_bytes, residency, surface_alpha, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -119,12 +119,10 @@ impl SurfaceBinding {
     ) -> Result<(), Refusal> {
         let surface = self.surface.as_ref().ok_or(Refusal::Lost)?;
         let caps = surface.get_capabilities(adapter);
-        if !caps.formats.contains(&FORMAT)
-            || !caps.usages.contains(wgpu::TextureUsages::COPY_DST)
-            || !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-        {
+        if !caps.formats.contains(&FORMAT) || !caps.usages.contains(wgpu::TextureUsages::COPY_DST) {
             return Err(Refusal::Lost);
         }
+        let alpha_mode = surface_alpha(&caps.alpha_modes).ok_or(Refusal::Lost)?;
         surface.configure(
             device,
             &wgpu::SurfaceConfiguration {
@@ -134,8 +132,8 @@ impl SurfaceBinding {
                 width: size.0,
                 height: size.1,
                 present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 2,
-                alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+                desired_maximum_frame_latency: 1,
+                alpha_mode,
                 view_formats: vec![],
             },
         );
@@ -181,20 +179,31 @@ struct Shares {
     ring: Ring,
 }
 
-pub struct Target {
-    pub info: TargetInfo,
+struct Hardware {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    gpu: Mutex<Gpu>,
-    shares: Mutex<Shares>,
+    name: String,
+    device_uuid: [u8; 16],
+    driver_uuid: [u8; 16],
+    limits: Limits,
     lost: Arc<AtomicBool>,
-    reserved_bytes: AtomicU64,
 }
 
-impl Target {
-    pub fn open(id: u64) -> Result<Self, String> {
+impl Hardware {
+    fn shared() -> Result<Arc<Self>, String> {
+        static SHARED: Mutex<Option<Arc<Hardware>>> = Mutex::new(None);
+        let mut shared = SHARED.lock().map_err(|_| "the GPU device is poisoned")?;
+        if let Some(hardware) = shared.as_ref().filter(|h| !h.lost.load(Ordering::Acquire)) {
+            return Ok(hardware.clone());
+        }
+        let hardware = Arc::new(Self::open()?);
+        *shared = Some(hardware.clone());
+        Ok(hardware)
+    }
+
+    fn open() -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -241,11 +250,40 @@ impl Target {
             device_local_bytes,
         );
         Ok(Self {
-            info: TargetInfo { id, adapter: adapter_info.name, device_uuid, driver_uuid, limits },
             instance,
             adapter,
             device,
             queue,
+            name: adapter_info.name,
+            device_uuid,
+            driver_uuid,
+            limits,
+            lost,
+        })
+    }
+}
+
+pub struct Target {
+    pub info: TargetInfo,
+    hardware: Arc<Hardware>,
+    gpu: Mutex<Gpu>,
+    shares: Mutex<Shares>,
+    lost: AtomicBool,
+    reserved_bytes: AtomicU64,
+}
+
+impl Target {
+    pub fn open(id: u64) -> Result<Self, String> {
+        let hardware = Hardware::shared()?;
+        Ok(Self {
+            info: TargetInfo {
+                id,
+                adapter: hardware.name.clone(),
+                device_uuid: hardware.device_uuid,
+                driver_uuid: hardware.driver_uuid,
+                limits: hardware.limits,
+            },
+            hardware,
             gpu: Mutex::new(Gpu {
                 tiles: Tiles::default(),
                 images: (0..SLOTS).map(|_| None).collect(),
@@ -255,7 +293,7 @@ impl Target {
                 next_serial: 1,
             }),
             shares: Mutex::new(Shares { ring: Ring::new(SLOTS) }),
-            lost,
+            lost: AtomicBool::new(false),
             reserved_bytes: AtomicU64::new(0),
         })
     }
@@ -264,8 +302,12 @@ impl Target {
         self.lost.store(true, Ordering::Release);
     }
 
+    fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire) || self.hardware.lost.load(Ordering::Acquire)
+    }
+
     fn live(&self) -> Result<(), Refusal> {
-        if self.lost.load(Ordering::Acquire) { Err(Refusal::Lost) } else { Ok(()) }
+        if self.is_lost() { Err(Refusal::Lost) } else { Ok(()) }
     }
 
     pub fn ring<T>(&self, change: impl FnOnce(&mut Ring) -> Result<T, Refusal>) -> Result<T, Refusal> {
@@ -356,7 +398,7 @@ impl Target {
         if gpu.images[slot].is_none() {
             let serial = gpu.next_serial;
             gpu.next_serial += 1;
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            let texture = self.hardware.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("canvelis android direct ink"),
                 size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
@@ -372,13 +414,13 @@ impl Target {
         }
         if gpu.draw.as_ref().is_none_or(|d| d.size != size) {
             let config = RenderTargetConfig { format: FORMAT, width: size.0 as u16, height: size.1 as u16 };
-            let (renderer, resources) = Renderer::new(&self.device, &self.queue, &config);
+            let (renderer, resources) = Renderer::new(&self.hardware.device, &self.hardware.queue, &config);
             let depth = renderer.create_depth_texture_view(&RenderSize { width: config.width, height: config.height });
             gpu.draw = Some(Draw { renderer, resources, depth, size });
         }
         let image = gpu.images[slot].as_ref().expect("made above");
         let draw = gpu.draw.as_mut().expect("made above");
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.hardware.device.create_command_encoder(&Default::default());
         draw.renderer
             .render(
                 scene,
@@ -389,13 +431,16 @@ impl Target {
                 Default::default(),
             )
             .map_err(|_| Refusal::Lost)?;
-        let index = self.queue.submit([encoder.finish()]);
-        let waited = self.device.poll(wgpu::PollType::Wait {
+        let index = self.hardware.queue.submit([encoder.finish()]);
+        let waited = self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(5)),
         });
         drop(old);
-        if waited.is_err() || self.lost.load(Ordering::Acquire) {
+        if waited.is_err() {
+            self.hardware.lost.store(true, Ordering::Release);
+        }
+        if self.is_lost() {
             return Err(Refusal::Lost);
         }
         Ok(())
@@ -420,9 +465,9 @@ impl Target {
             if needs_surface {
                 gpu.surfaces[slot] = None;
                 let binding = SurfaceBinding::new(
-                    &self.instance,
-                    &self.adapter,
-                    &self.device,
+                    &self.hardware.instance,
+                    &self.hardware.adapter,
+                    &self.hardware.device,
                     window,
                     (width, height),
                 )?;
@@ -430,7 +475,7 @@ impl Target {
                 imported = true;
             } else if let Some(binding) = gpu.surfaces[slot].as_mut() {
                 if binding.size != (width, height) {
-                    binding.configure(&self.adapter, &self.device, (width, height))?;
+                    binding.configure(&self.hardware.adapter, &self.hardware.device, (width, height))?;
                     imported = true;
                 }
             }
@@ -441,7 +486,7 @@ impl Target {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                     wgpu::CurrentSurfaceTexture::Outdated => {
-                        binding.configure(&self.adapter, &self.device, (width, height))?;
+                        binding.configure(&self.hardware.adapter, &self.hardware.device, (width, height))?;
                         let surface = binding.surface.as_ref().ok_or(Refusal::Lost)?;
                         match surface.get_current_texture() {
                             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -453,19 +498,22 @@ impl Target {
                 }
             };
             let src = &gpu.images[slot].as_ref().ok_or(Refusal::Invalid)?.texture;
-            let mut encoder = self.device.create_command_encoder(&Default::default());
+            let mut encoder = self.hardware.device.create_command_encoder(&Default::default());
             encoder.copy_texture_to_texture(
                 src.as_image_copy(),
                 output.texture.as_image_copy(),
                 wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             );
-            let index = self.queue.submit([encoder.finish()]);
-            self.queue.present(output);
-            let waited = self.device.poll(wgpu::PollType::Wait {
+            let index = self.hardware.queue.submit([encoder.finish()]);
+            self.hardware.queue.present(output);
+            let waited = self.hardware.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(index),
                 timeout: Some(std::time::Duration::from_secs(5)),
             });
-            if waited.is_err() || self.lost.load(Ordering::Acquire) {
+            if waited.is_err() {
+                self.hardware.lost.store(true, Ordering::Release);
+            }
+            if self.is_lost() {
                 return Err(Refusal::Lost);
             }
             Ok(())
@@ -481,7 +529,7 @@ impl Target {
     }
 
     pub fn detach_slot(&self, slot: usize) {
-        let _ = self.device.poll(wgpu::PollType::Wait {
+        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(2)),
         });
@@ -493,7 +541,7 @@ impl Target {
     }
 
     pub fn detach_window(&self) {
-        let _ = self.device.poll(wgpu::PollType::Wait {
+        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(2)),
         });
@@ -507,7 +555,7 @@ impl Target {
 
 impl Drop for Target {
     fn drop(&mut self) {
-        let _ = self.device.poll(wgpu::PollType::Wait {
+        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(5)),
         });
