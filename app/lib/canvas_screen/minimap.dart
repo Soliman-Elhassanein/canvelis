@@ -1,0 +1,100 @@
+import 'package:flutter/widgets.dart';
+
+import '../screens/canvas_layout.dart';
+import '../screens/minimap.dart';
+import '../settings.dart';
+import '../src/rust/api.dart' show MinimapSnapshot;
+import 'canvas_host.dart';
+
+class CanvasMinimap {
+  CanvasMinimap(this._host);
+
+  final CanvasHost _host;
+  final _snapshots = MinimapSnapshots();
+  bool _expanded = false;
+  double _aspect = 1;
+
+  bool collapse() {
+    if (!_expanded) return false;
+    _expanded = false;
+    _host.refresh();
+    return true;
+  }
+
+  Future<void> setVisible(bool visible, {MinimapPosition? corner}) {
+    if (!visible) {
+      _expanded = false;
+      _snapshots.clear();
+    }
+    return _host.keep(_host.settings.copyWith(minimapVisible: visible, minimapCorner: corner));
+  }
+
+  Future<void> toggle() => setVisible(!_host.settings.minimapVisible);
+
+  void setPosition(MinimapPosition position) => setVisible(
+    position != MinimapPosition.off,
+    corner: position == MinimapPosition.off ? null : position,
+  );
+
+  void _begin() {
+    _host.settle();
+    _host.closePopovers();
+    _host.controller.beginMinimap(_aspect);
+  }
+
+  void _jump(double nx, double ny) {
+    _host.controller.jumpMinimap(nx, ny);
+    _host.refresh();
+  }
+
+  void _end() {
+    _host.controller.endMinimap();
+    _host.refresh();
+  }
+
+  MinimapSnapshot? take(Size viewport) {
+    _aspect = CanvasMinimapOverlay.aspectForViewport(viewport.width, viewport.height, expanded: _expanded);
+    if (!_host.settings.minimapVisible) return null;
+    return _snapshots.takeUpdate(
+      (_host.controller.navigationRevision, _aspect, viewport.width, viewport.height),
+      (knownInkRev) => _host.engine.minimapUpdate(_aspect, knownInkRev),
+    );
+  }
+
+  Widget overlay(
+    MinimapSnapshot snapshot,
+    CanvasChromeLayout layout, {
+    required int? infinitePaperColor,
+    required VoidCallback onFitAll,
+    required VoidCallback onHome,
+    required ValueChanged<int> onJumpBookmark,
+  }) => CanvasMinimapOverlay(
+    viewportWidth: layout.viewport.width,
+    viewportHeight: layout.viewport.height,
+    corner: layout.minimapCorner,
+    insets: layout.minimapInsets,
+    snapshot: snapshot,
+    inkScale: _snapshots.inkScale,
+    inkDx: _snapshots.inkDx,
+    inkDy: _snapshots.inkDy,
+    onRefineInk: () {
+      _snapshots.invalidateInk();
+      _host.refresh();
+    },
+    infinitePaperColor: infinitePaperColor,
+    highlighterOverlap: _host.settings.highlighterOverlap,
+    expanded: _expanded,
+    onBeginNavigation: _begin,
+    onJumpNormalized: _jump,
+    onEndNavigation: _end,
+    onExpand: () {
+      _host.closePopovers();
+      _expanded = true;
+      _host.refresh();
+    },
+    onCollapse: collapse,
+    onFitAll: onFitAll,
+    onHome: onHome,
+    onJumpBookmark: onJumpBookmark,
+  );
+}

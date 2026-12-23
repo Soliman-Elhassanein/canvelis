@@ -1,0 +1,94 @@
+import 'package:flutter/widgets.dart';
+
+import '../screens/canvas_controls.dart' show CanvasTopBar;
+import '../screens/canvas_layout.dart';
+import '../settings.dart';
+import 'canvas_host.dart';
+
+class CanvasViewOptions {
+  CanvasViewOptions(this._host, {required this.canvasIdHex});
+
+  final CanvasHost _host;
+  final String? Function() canvasIdHex;
+
+  final _toolbar = GlobalKey();
+  bool _backHidden = false;
+  bool _settingsHidden = false;
+  ToolPosition? _localToolPosition;
+
+  void strokeStarted() {
+    if (_host.settings.keepHeaderHidden) _backHidden = _settingsHidden = true;
+  }
+
+  void setKeepHeaderHidden(bool hidden) {
+    _backHidden = _settingsHidden = false;
+    _host.keep(_host.settings.copyWith(keepHeaderHidden: hidden));
+  }
+
+  ToolPosition toolPosition(double viewportWidth) =>
+      _localToolPosition ?? _host.settings.effectivePosition(canvasIdHex: canvasIdHex(), width: viewportWidth);
+
+  ToolPosition? get toolPositionOverride {
+    final idHex = canvasIdHex();
+    return idHex == null ? _localToolPosition : _host.settings.perCanvasPositions[idHex];
+  }
+
+  Future<void> setToolPosition(ToolPosition? position) async {
+    final idHex = canvasIdHex();
+    if (idHex == null) {
+      _localToolPosition = position;
+      _host.refresh();
+      return;
+    }
+    final saved = _host.prefs.setCanvasToolPosition(idHex, position);
+    _host.refresh();
+    await saved;
+  }
+
+  ZoomGaugePosition gaugePosition(ToolPosition toolbar) =>
+      (_host.settings.zoomGaugePosition ?? (Directionality.of(_host.context()) == TextDirection.rtl
+          ? ZoomGaugePosition.left : ZoomGaugePosition.right)).availableWith(toolbar);
+
+  void setGaugePosition(ZoomGaugePosition position) =>
+      _host.keep(_host.settings.copyWith(zoomGaugePosition: position));
+
+  void remeasure() {
+    final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    _host.ink.followCanvasTop(box.localToGlobal(Offset(0, box.size.height)).dy);
+  }
+
+  Widget topBar(
+    CanvasChromeLayout layout, {
+    required String title,
+    required VoidCallback? onBack,
+    required VoidCallback? onRename,
+    required VoidCallback onMore,
+  }) {
+    final hides = _host.settings.keepHeaderHidden;
+    return Positioned(
+      top: layout.topSafe,
+      left: layout.leftSafe,
+      right: layout.rightSafe,
+      child: _host.quiet(CanvasTopBar(
+        cardKey: _toolbar,
+        title: title,
+        onBack: onBack,
+        onRename: onRename,
+        onRevealBack: hides && _backHidden
+            ? () {
+                _backHidden = false;
+                _host.refresh();
+              }
+            : null,
+        onRevealSettings: hides && _settingsHidden
+            ? () {
+                _settingsHidden = false;
+                _host.refresh();
+              }
+            : null,
+        onMore: onMore,
+      )),
+    );
+  }
+}

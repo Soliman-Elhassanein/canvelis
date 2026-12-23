@@ -1,0 +1,233 @@
+use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
+use canvas_model::document::Space;
+use canvas_model::embed::{EmbedPlace, FloatingState};
+
+use crate::history::{EmbedChange, UndoAction};
+use crate::session::{move_slot, page_rects_for, Session};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerStep { Up, Down, Top, Bottom }
+
+fn moved_place(
+    origin: &CanvasPos, size: [f64; 2], cam: &Camera, [w, h]: [f64; 2], pivot: [f64; 2], k: f64, d: [f64; 2],
+) -> Option<EmbedPlace> {
+    let level = origin.level.max(cam.view_level);
+    let units = cell_scale(origin.level, level, 1.0);
+    let origin = origin.at_level(level);
+    let scale = cell_scale(level, cam.view_level, cam.zoom);
+    let p = cam.canvas_to_screen(&origin, w, h);
+    let delta: [f64; 2] = std::array::from_fn(|i| ((k - 1.0) * (p[i] - pivot[i]) + d[i]) / scale);
+    let size = size.map(|side| side * units * k);
+    (delta.iter().chain(&size).all(|v| v.is_finite()) && size.iter().all(|v| *v > 0.0))
+        .then(|| EmbedPlace::Pinned { origin: origin.shifted(delta), size })
+}
+
+impl Session {
+    pub(crate) fn nearest_page(&self, point: [f64; 2]) -> Option<u64> {
+        let Space::Pages { pages, .. } = &self.document.space else { return None; };
+        let [w, h] = self.view.viewport;
+        let [x, y] = self.view.camera.screen_to_canvas(point[0], point[1], w, h)
+            .relative_to(&CanvasPos::default(), 0, 1.0);
+        pages.iter().zip(page_rects_for(pages)).map(|(p, [l, t, r, b])| {
+            (p.id, (x - x.clamp(l, r)).hypot(y - y.clamp(t, b)))
+        }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
+    pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
+        match change {
+            EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
+                let list = self.embed_list_mut(*scene);
+                if forward == matches!(change, EmbedChange::Added(..)) {
+                    list.insert(*index, e.clone());
+                } else {
+                    list.remove(*index);
+                }
+            }
+            EmbedChange::Placed { id, before, after, before_scene, after_scene, before_index, after_index } => {
+                let (src, dst, index, place) = if forward {
+                    (*before_scene, *after_scene, *after_index, after)
+                } else {
+                    (*after_scene, *before_scene, *before_index, before)
+                };
+                let list = self.embed_list_mut(src);
+                let old = list.iter().position(|e| e.id == *id).unwrap();
+                let mut e = list.remove(old);
+                let kept = match e.place { EmbedPlace::Floating { state, .. } => state, _ => FloatingState::Open };
+                e.place = place.clone();
+                if let EmbedPlace::Floating { state, .. } = &mut e.place { *state = kept; }
+                self.embed_list_mut(dst).insert(index, e);
+            }
+            EmbedChange::Reordered { scene, from, to, .. } => {
+                let list = self.embed_list_mut(*scene);
+                if forward { move_slot(list, *from, *to); } else { move_slot(list, *to, *from); }
+            }
+        }
+    }
+
+    pub(crate) fn move_embed(&mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace) {
+        let mut embed = self.embed_list_mut(from).remove(index);
+        let before = std::mem::replace(&mut embed.place, place.clone());
+        let list = self.embed_list_mut(to);
+        let after_index = list.len();
+        list.push(embed);
+        self.deselect_embed(id);
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
+            id, before, after: place, before_scene: from, after_scene: to, before_index: index, after_index,
+        }] });
+    }
+
+    pub fn float_embed(&mut self, id: u32) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some(found @ (Some(pid), _)) = self.find_embed(id) else { return false; };
+        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
+        let vp = self.view.viewport;
+        let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
+        let Some(rect) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(_, r)| r) else {
+            return false;
+        };
+        if !canvas_model::embed::valid_size([rect[2], rect[3]]) { return false; }
+        self.move_embed(id, found, None, EmbedPlace::Floating { rect, state: FloatingState::Open });
+        true
+    }
+
+    pub fn pin_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4]) -> bool {
+        if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !canvas_model::embed::valid_size([w, h]) {
+            return false;
+        }
+        let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
+        let center = [x + w / 2.0, y + h / 2.0];
+        let [vw, vh] = self.view.viewport;
+        let (pid, shift) = match &self.document.space {
+            Space::Infinite { .. } => (0, [0.0; 2]),
+            Space::Pages { .. } => match self.hit_page_at(center[0], center[1]) {
+                Some((_, pid, _)) => (pid, [0.0; 2]),
+                None => {
+                    let Some(pid) = self.nearest_page(center) else { return false; };
+                    let Some((_, [l, t, r, b])) = self.page_rect_by_id(pid) else { return false; };
+                    let c = self.view.camera.screen_to_canvas(center[0], center[1], vw, vh)
+                        .relative_to(&CanvasPos::default(), 0, 1.0);
+                    (pid, [c[0].clamp(l, r) - c[0], c[1].clamp(t, b) - c[1]])
+                }
+            },
+        };
+        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
+        if !shift.iter().all(|v| v.is_finite()) { return false; }
+        let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
+        let size = [w / cam.zoom, h / cam.zoom];
+        if !canvas_model::embed::valid_size(size) { return false; }
+        self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size });
+        true
+    }
+
+    pub(crate) fn move_pinned(
+        &mut self, page_id: u64, ids: &[u32], cam: &Camera, pivot: [f64; 2], k: f64, d: [f64; 2],
+    ) -> Vec<EmbedChange> {
+        let viewport = self.view.viewport;
+        let mut placed = Vec::new();
+        let Some(scene) = self.scene_by_id_mut(page_id) else { return placed; };
+        for (index, e) in scene.embeds.iter_mut().enumerate() {
+            let EmbedPlace::Pinned { origin, size } = &e.place else { continue; };
+            if !ids.contains(&e.id) {
+                continue;
+            }
+            if let Some(after) = moved_place(origin, *size, cam, viewport, pivot, k, d) {
+                let before = std::mem::replace(&mut e.place, after.clone());
+                placed.push(EmbedChange::Placed {
+                    id: e.id, before, after, before_scene: Some(page_id), after_scene: Some(page_id),
+                    before_index: index, after_index: index,
+                });
+            }
+        }
+        placed
+    }
+
+    pub fn move_floating_embed(&mut self, id: u32, rect: [f64; 4], commit: bool) -> bool {
+        if !rect.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size([rect[2], rect[3]]) { return false; }
+        let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
+        let place = &mut self.document.floating_embeds[index].place;
+        if !matches!(place, EmbedPlace::Floating { state: FloatingState::Open, .. }) { return false; }
+        let start = match self.interaction.embeds.floating_drag.take() {
+            Some((drag, before)) if drag == id => before,
+            _ => place.clone(),
+        };
+        let EmbedPlace::Floating { rect: current, .. } = place else { return false; };
+        *current = rect;
+        if !commit {
+            self.interaction.embeds.floating_drag = Some((id, start));
+        } else if start != *place {
+            let after = place.clone();
+            self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
+                id, before: start, after, before_scene: None, after_scene: None, before_index: index, after_index: index,
+            }] });
+        }
+        self.bump_nav();
+        true
+    }
+
+    pub fn set_floating_embed_state(&mut self, id: u32, state: FloatingState) -> bool {
+        let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
+        let EmbedPlace::Floating { state: current, rect } = self.document.floating_embeds[index].place else { return false; };
+        if current == state { return false; }
+        if state != FloatingState::Open && matches!(self.interaction.embeds.floating_drag, Some((drag, _)) if drag == id) {
+            self.move_floating_embed(id, rect, true);
+        }
+        let EmbedPlace::Floating { state: current, .. } = &mut self.document.floating_embeds[index].place else { return false; };
+        *current = state;
+        self.bump_nav();
+        self.publish();
+        true
+    }
+
+    pub fn reorder_embed(&mut self, id: u32, step: LayerStep) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let list = self.embed_list_mut(scene);
+        let group: Vec<usize> = (0..list.len()).filter(|&i| scene.is_some()
+            || matches!(list[i].place, EmbedPlace::Floating { state: FloatingState::Open, .. })).collect();
+        let Some(pos) = group.iter().position(|&i| i == index) else { return false; };
+        let target = match step {
+            LayerStep::Up => pos + 1,
+            LayerStep::Down => pos.wrapping_sub(1),
+            LayerStep::Top => group.len() - 1,
+            LayerStep::Bottom => 0,
+        };
+        let Some(&to) = group.get(target).filter(|_| target != pos) else { return false; };
+        move_slot(list, index, to);
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Reordered {
+            id, scene, from: index, to,
+        }] });
+        true
+    }
+
+    pub fn go_to_embed(&mut self, id: u32, width: f64, height: f64, offset: [f64; 2]) -> bool {
+        if !self.embeds_idle() || ![width, height, offset[0], offset[1]].iter().all(|v| v.is_finite())
+            || width <= 0.0 || height <= 0.0
+        {
+            return false;
+        }
+        let infinite_zoom = self.document.infinite_zoom;
+        let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
+        let EmbedPlace::Pinned { origin, size } = &self.embed_list_mut(Some(page_id))[index].place else {
+            return false;
+        };
+        let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
+        if !infinite_zoom {
+            let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);
+            if maximum > 0.0 {
+                scale = scale.min(maximum);
+            }
+        }
+        let mut camera = normalize_scale_to_camera(size.map(|side| side / 2.0), origin, origin.level, scale);
+        if let Some((index, [left, top, _, _])) = self.page_rect_by_id(page_id) {
+            camera.pos = camera.pos.shifted_from_level([left, top], 0);
+            self.view.active_page_idx = index;
+        }
+        camera.pan(offset[0], offset[1]);
+        self.push_view_history();
+        self.view.needs_initial_fit = false;
+        self.view.camera = camera;
+        self.view.framed_embed_view = Some(self.view.camera.clone());
+        self.select_embeds(&[id]);
+        true
+    }
+}

@@ -693,10 +693,10 @@ fn sanitize(raw: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const PNG: &[u8] = include_bytes!("../../../../../test/fixtures/embeds/intake/corners.png");
-    const JPEG: &[u8] = include_bytes!("../../../../../test/fixtures/embeds/intake/corners.jpg");
-    const DEVICE: &[u8] = include_bytes!("../../../../../test/fixtures/embeds/intake/device.png");
-    const P3: &[u8] = include_bytes!("../../../../../test/fixtures/embeds/intake/p3.icc");
+    const PNG: &[u8] = include_bytes!("../../../../../../test/fixtures/embeds/intake/corners.png");
+    const JPEG: &[u8] = include_bytes!("../../../../../../test/fixtures/embeds/intake/corners.jpg");
+    const DEVICE: &[u8] = include_bytes!("../../../../../../test/fixtures/embeds/intake/device.png");
+    const P3: &[u8] = include_bytes!("../../../../../../test/fixtures/embeds/intake/p3.icc");
 
     fn read(data: &[u8]) -> Outcome {
         parse(data, None, String::new(), None)
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn jpeg_metadata_and_rotation() {
-        let source = include_bytes!("../../../../../test/fixtures/embeds/intake/p3-profile.jpg");
+        let source = include_bytes!("../../../../../../test/fixtures/embeds/intake/p3-profile.jpg");
         let mut data = source[..2].to_vec();
         segment(&mut data, 0xe1, b"Exif\0\0CNVL-TEST-GPS");
         segment(
@@ -866,9 +866,9 @@ mod tests {
 
     #[test]
     fn malformed_icc_drops_and_lut_survives() {
-        let broken = include_bytes!("../../../../../test/fixtures/embeds/intake/broken-profile.jpg");
+        let broken = include_bytes!("../../../../../../test/fixtures/embeds/intake/broken-profile.jpg");
         assert_eq!(read(broken).unwrap().item.unwrap().bytes.as_ref(), JPEG);
-        let cmyk = include_bytes!("../../../../../test/fixtures/embeds/intake/cmyk-profile.jpg");
+        let cmyk = include_bytes!("../../../../../../test/fixtures/embeds/intake/cmyk-profile.jpg");
         let result = read(cmyk).unwrap().item.unwrap();
         private_data_absent(&result.bytes);
         let lut = cmyk.windows(4).position(|w| w == b"mft1").unwrap();
@@ -877,7 +877,7 @@ mod tests {
             .bytes
             .windows(size)
             .any(|w| w == &cmyk[lut..lut + size]));
-        let plain = include_bytes!("../../../../../test/fixtures/embeds/intake/cmyk.jpg");
+        let plain = include_bytes!("../../../../../../test/fixtures/embeds/intake/cmyk.jpg");
         assert!(result.bytes.ends_with(&plain[2..]));
         let mut raw = P3.to_vec();
         raw[136..140].fill(255);
