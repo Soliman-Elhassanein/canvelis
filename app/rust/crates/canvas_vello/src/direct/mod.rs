@@ -61,12 +61,11 @@ impl Limits {
         let discrete = matches!(kind, wgpu::DeviceType::DiscreteGpu) && !mobile;
         let side_cap = if discrete { MAX_SIDE } else { 4096 };
         let max_side = max_texture_2d.min(side_cap).max(1);
-        let base_cap: u64 = if discrete { 256 << 20 } else { 160 << 20 };
-        let budget_bytes = if device_local_bytes > 0 {
-            let share = device_local_bytes / if discrete { 16 } else { 32 };
-            base_cap.min(share).max(16 << 20)
-        } else {
-            base_cap
+        let budget_bytes = match (device_local_bytes, discrete) {
+            (0, true) => 256 << 20,
+            (0, false) => 160 << 20,
+            (memory, true) => (memory / 16).max(16 << 20),
+            (memory, false) => (memory / 32).max(16 << 20),
         };
         Self { max_side, budget_bytes }
     }
@@ -398,11 +397,11 @@ mod tests {
     fn limits_scale_with_device_type_and_memory() {
         let discrete = Limits::of_platform(wgpu::DeviceType::DiscreteGpu, 16384, 16 << 30, false);
         assert_eq!(discrete.max_side, MAX_SIDE);
-        assert_eq!(discrete.budget_bytes, 256 << 20);
+        assert_eq!(discrete.budget_bytes, 1 << 30);
 
         let integrated = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 16384, 32 << 30, false);
         assert_eq!(integrated.max_side, 4096);
-        assert_eq!(integrated.budget_bytes, 160 << 20);
+        assert_eq!(integrated.budget_bytes, 1 << 30);
 
         let constrained = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 2048, 2 << 30, false);
         assert_eq!(constrained.max_side, 2048);
@@ -427,6 +426,24 @@ mod tests {
                 cfg!(any(target_os = "android", target_os = "ios")),
             ),
         );
+    }
+
+    #[test]
+    fn dragged_ink_gets_its_own_target_in_every_window_the_memory_allows() {
+        use wgpu::DeviceType::{DiscreteGpu, IntegratedGpu};
+        for (kind, memory, mobile, (width, height)) in [
+            (DiscreteGpu, 16 << 30, false, (4048, 2204)),
+            (DiscreteGpu, 8 << 30, false, (5120, 2880)),
+            (IntegratedGpu, 16 << 30, false, (3456, 2234)),
+            (IntegratedGpu, 8 << 30, true, (2960, 1848)),
+        ] {
+            let limits = Limits::of_platform(kind, 16384, memory, mobile);
+            assert!(width <= limits.max_side && height <= limits.max_side);
+            assert!(target_bytes(width, height).unwrap() * 2 <= limits.budget_bytes, "{width}x{height}");
+        }
+        for (kind, bytes) in [(DiscreteGpu, 256 << 20), (IntegratedGpu, 160 << 20)] {
+            assert_eq!(Limits::of_platform(kind, 16384, 0, false).budget_bytes, bytes, "unknown memory");
+        }
     }
 
     #[test]

@@ -880,7 +880,7 @@ class VelloTexture {
     final key = _floatingKey(floating, ratio);
     if (key == null || !screen.main!.key.sameSize(key) || !_floatFits((key.width, key.height))) return false;
     if (visible.isNotEmpty && _main.wanted == null) return false;
-    final ready = _floatingPlacement(_float.shown, key) != null;
+    final ready = _floatingPlacement(_float.shown, key, floating.pose) != null;
     if (ready && visible.isEmpty) return false;
     if (!ready && !(key.fits && (_floatOpened || _float.opening))) return false;
     _updateFloating(floating, ratio, committedShown: false);
@@ -1035,27 +1035,29 @@ class VelloTexture {
     }
     prepareFloating(ratio: ratio);
     final key = _floatOpened ? _floatingKey(floating, ratio) : null;
-    lane.wanted = key;
     if (key == null) {
+      lane.wanted = null;
       lane.busyReplies = 0;
       return;
     }
     final shown = lane.shown;
-    final placement = committedShown ? _floatingPlacement(shown, key) : null;
+    final placement = committedShown ? _floatingPlacement(shown, key, floating.pose) : null;
+    final reachesPastScreen = key.pose != floating.pose;
+    lane.wanted = placement != null && reachesPastScreen ? shown!.key : key;
     if (placement != null) {
       lane.covering = shown!..used = true;
       _floatTransform = placement.$1;
       _floatFilter = placement.$2;
       floatingFrames++;
-      if (_lastFloatingPose != key.pose) floatingPoses++;
-      _lastFloatingPose = key.pose;
+      if (_lastFloatingPose != floating.pose) floatingPoses++;
+      _lastFloatingPose = floating.pose;
     }
     _pump(lane);
   }
 
-  static (Matrix4?, ui.FilterQuality)? _floatingPlacement(_Shown? shown, _Key wanted) =>
+  static (Matrix4?, ui.FilterQuality)? _floatingPlacement(_Shown? shown, _Key wanted, InkPose pose) =>
       shown != null && shown.key.fits && shown.key.sameContent(wanted)
-          ? _placement(shown.key.pose!, wanted.pose!, wanted.ratio)
+          ? _placement(shown.key.pose!, pose, wanted.ratio)
           : null;
 
   static (Matrix4?, ui.FilterQuality)? _placement(InkPose from, InkPose to, double ratio) {
@@ -1137,7 +1139,16 @@ class VelloTexture {
     if (size == null) return null;
     final angle = floating.angle;
     final (sin, cos) = angle == 0 ? (0.0, 1.0) : (math.sin(angle), math.cos(angle));
-    final k = floating.scale, at = floating.at;
+    final k = floating.scale, held = floating.at;
+    final box = MatrixUtils.transformRect(
+        Matrix4(k * cos, k * sin, 0, 0, -k * sin, k * cos, 0, 0, 0, 0, 1, 0, held.dx, held.dy, 0, 1), floating.box);
+    final view = (ui.Offset.zero & viewport).deflate(_floatingMargin);
+    final fits = !box.isEmpty && box.width <= view.width && box.height <= view.height;
+    double inward(double before, double after) =>
+        ((before > 0 ? before : math.min(after, 0.0)) * ratio).roundToDouble() / ratio;
+    final at = fits
+        ? held + ui.Offset(inward(view.left - box.left, view.right - box.right), inward(view.top - box.top, view.bottom - box.bottom))
+        : held;
     final placed = <_Placed>[];
     for (final piece in floating.pieces) {
       final t = piece.transform;
@@ -1145,12 +1156,6 @@ class VelloTexture {
       final dx = (at.dx + cos * x - sin * y) * ratio, dy = (at.dy + sin * x + cos * y) * ratio;
       if (!_place(placed, piece, k * t.scale * ratio, angle, dx, dy)) return null;
     }
-    final view = (ui.Offset.zero & viewport).deflate(_floatingMargin);
-    final box = floating.box;
-    final fits = !box.isEmpty && [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight].every((corner) {
-      final (x, y) = (k * corner.dx, k * corner.dy);
-      return view.contains(ui.Offset(at.dx + cos * x - sin * y, at.dy + sin * x + cos * y));
-    });
     return _Key(size.$1, size.$2, placed,
         pose: (at.dx, at.dy, angle, k),
         content: [
@@ -1207,7 +1212,7 @@ class VelloTexture {
     if (!lane.floating && (_grabWaits || (_mainSettle?.isActive ?? false))) return;
     final key = lane.wanted;
     if (lane.busy || lane.retry != null || !_working(lane) || key == null || key.same(lane.shown?.key)) return;
-    if (lane.floating && _floatingPlacement(lane.shown, key) != null) {
+    if (lane.floating && _floatingPlacement(lane.shown, key, key.pose!) != null) {
       final awaitsFrame = !lane.shown!.used;
       final wouldCutOffInk = !key.fits;
       if (awaitsFrame || wouldCutOffInk) return;

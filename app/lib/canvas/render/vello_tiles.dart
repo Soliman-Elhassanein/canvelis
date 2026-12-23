@@ -690,6 +690,8 @@ class VelloFloating {
   final double angle;
   final double scale;
   final ui.Rect box;
+
+  InkPose get pose => (at.dx, at.dy, angle, scale);
 }
 
 class VelloTiles {
