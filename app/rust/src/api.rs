@@ -836,7 +836,12 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
-    on_frame_path(|session| FrameRead::for_frame(session, width, height), |frames, read| frames.frame(read, frame_interval_us))
+    let mut frame = on_frame_path(
+        |session| FrameRead::for_frame(session, width, height),
+        |frames, read| frames.frame(read, frame_interval_us),
+    );
+    frame.keep_outlines_only();
+    frame
 }
 
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -2362,6 +2367,33 @@ mod selection_tests {
 
     fn near(a: [f64; 4], b: [f64; 4]) {
         assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn a_frame_sent_to_the_painter_has_outlines_and_only_the_triangles_it_needs() {
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        core.pointer_down(60, 500.0, 400.0, None, 0);
+        let mut frame = core.frame(W, H, 0);
+        let outlines = |frame: &FrameOut| {
+            let floating = frame.selection.as_ref().unwrap().mesh.as_ref().unwrap();
+            let tile = frame.tiles[0].changed_mesh.as_ref().unwrap();
+            [floating, tile].map(|mesh| (mesh.outline_points.clone(), mesh.outline_counts.clone()))
+        };
+        let before = outlines(&frame);
+        assert!(before.iter().all(|(points, counts)| !points.is_empty() && !counts.is_empty()));
+        frame.keep_outlines_only();
+        assert_eq!(outlines(&frame), before);
+        assert!(frame.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty());
+        assert!(frame.selection.unwrap().mesh.unwrap().vertices.is_empty());
+
+        let mut core = three_lines();
+        core.frames.invalidate_tiles(&FrameRead::for_frame(&mut core.session, W, H));
+        let mut bare = core.frame(W, H, 0);
+        bare.tiles[0].changed_styles.as_mut().unwrap()[0].outline_count = 0;
+        bare.keep_outlines_only();
+        assert!(!bare.tiles[0].changed_mesh.as_ref().unwrap().indices.is_empty(), "ink without outlines keeps its triangles");
     }
 
     #[test]

@@ -8,7 +8,7 @@ import 'package:canvelis/src/rust/scene.dart';
 
 const strokeCounts = [10000, 100000];
 const fixtureSeed = 42;
-const seedIndicesPerStroke = 60;
+const seedOutlinesPerStroke = 1;
 const minFrames = 1000;
 const minActions = 30;
 
@@ -97,8 +97,8 @@ Replacements replacementMeshes(core.FrameOut frame) => [
     if (tile.changedMesh case final mesh?) (tile.id, mesh),
 ];
 
-Uint32List _vertexBits(Float32List vertices) =>
-  Uint32List.view(vertices.buffer, vertices.offsetInBytes, vertices.length);
+Uint32List _pointBits(Float32List points) =>
+  Uint32List.view(points.buffer, points.offsetInBytes, points.length);
 
 bool _sameWords(Uint32List a, Uint32List b) {
   if (a.length != b.length) return false;
@@ -116,8 +116,8 @@ void verifyReplacements(Replacements expected, Replacements timed) {
     final (expectedId, reference) = expected[i];
     final (timedId, actual) = timed[i];
     if (expectedId != timedId ||
-        !_sameWords(_vertexBits(reference.vertices), _vertexBits(actual.vertices)) ||
-        !_sameWords(reference.indices, actual.indices)) {
+        !_sameWords(_pointBits(reference.outlinePoints), _pointBits(actual.outlinePoints)) ||
+        !_sameWords(reference.outlineCounts, actual.outlineCounts)) {
       throw StateError('Timed replacement at position $i for tile $timedId '
         'differs from validated tile $expectedId');
     }
@@ -128,20 +128,20 @@ int _mix(int hash, int value) => ((hash ^ value) * 16777619) & 0xffffffff;
 
 class _MeshEvidence {
   _MeshEvidence(Mesh mesh)
-      : vertices = mesh.vertices.length,
-        indices = mesh.indices.length,
-        signature = fingerprint(mesh, mesh.vertices.length, mesh.indices.length);
+      : points = mesh.outlinePoints.length,
+        outlines = mesh.outlineCounts.length,
+        signature = fingerprint(mesh, mesh.outlinePoints.length, mesh.outlineCounts.length);
 
-  final int vertices;
-  final int indices;
+  final int points;
+  final int outlines;
   final int signature;
 
-  static int fingerprint(Mesh mesh, int vertices, int indices) {
-    final bits = Uint32List.view(mesh.vertices.buffer,
-      mesh.vertices.offsetInBytes, vertices);
+  static int fingerprint(Mesh mesh, int points, int outlines) {
+    final bits = Uint32List.view(mesh.outlinePoints.buffer,
+      mesh.outlinePoints.offsetInBytes, points);
     var hash = bits.fold(2166136261, _mix);
-    for (var i = 0; i < indices; i++) {
-      hash = _mix(hash, mesh.indices[i]);
+    for (var i = 0; i < outlines; i++) {
+      hash = _mix(hash, mesh.outlineCounts[i]);
     }
     return hash;
   }
@@ -155,36 +155,36 @@ Rect _meshBounds(Mesh mesh) {
   var lowY = double.infinity;
   var highX = double.negativeInfinity;
   var highY = double.negativeInfinity;
-  for (var i = 0; i < mesh.vertices.length; i += 2) {
-    lowX = math.min(lowX, mesh.vertices[i]);
-    lowY = math.min(lowY, mesh.vertices[i + 1]);
-    highX = math.max(highX, mesh.vertices[i]);
-    highY = math.max(highY, mesh.vertices[i + 1]);
+  for (var i = 0; i < mesh.outlinePoints.length; i += 2) {
+    lowX = math.min(lowX, mesh.outlinePoints[i]);
+    lowY = math.min(lowY, mesh.outlinePoints[i + 1]);
+    highX = math.max(highX, mesh.outlinePoints[i]);
+    highY = math.max(highY, mesh.outlinePoints[i + 1]);
   }
   return Rect.fromLTRB(lowX, lowY, highX, highY);
 }
 
 class FixtureAudit {
   FixtureAudit(core.FrameOut first, this.clip, int seededStrokes) {
-    var indices = 0;
+    var outlines = 0;
     for (final tile in first.tiles) {
       final mesh = tile.changedMesh;
       if (mesh == null) {
         throw StateError('Seed tile ${tile.id} has no mesh in the fixture snapshot');
       }
-      if (mesh.indices.isEmpty || mesh.indices.length % seedIndicesPerStroke != 0) {
-        throw StateError('Seed tile ${tile.id} has ${mesh.indices.length} indices '
+      if (mesh.outlineCounts.isEmpty || mesh.outlineCounts.length % seedOutlinesPerStroke != 0) {
+        throw StateError('Seed tile ${tile.id} has ${mesh.outlineCounts.length} outlines '
           'in the fixture snapshot');
       }
       _seed[tile.id] = _MeshEvidence(mesh);
       final transform = tile.transform;
       _primeTransforms[tile.id] =
         (transform.scale, transform.translateX, transform.translateY);
-      indices += mesh.indices.length;
+      outlines += mesh.outlineCounts.length;
     }
-    if (indices != seededStrokes * seedIndicesPerStroke) {
+    if (outlines != seededStrokes * seedOutlinesPerStroke) {
       throw StateError('Expected $seededStrokes seeded strokes, got '
-        '${indices ~/ seedIndicesPerStroke}');
+        '${outlines ~/ seedOutlinesPerStroke}');
     }
     _primePose = frame(first, verifyGeometry: false);
   }
@@ -201,7 +201,10 @@ class FixtureAudit {
   int get signature => _seed.values.fold(2166136261,
     (hash, item) => _mix(hash, item.signature));
 
-  int get committedIndices =>
+  int get committedPoints =>
+      _lengths.values.fold(0, (total, length) => total + length.$1);
+
+  int get committedOutlines =>
       _lengths.values.fold(0, (total, length) => total + length.$2);
 
   void verifyPrime(core.FrameOut painted) {
@@ -227,15 +230,15 @@ class FixtureAudit {
         throw StateError('Seeded tile order changed at tile ${tile.id}');
       }
       if (mesh != null) {
-        if (mesh.indices.isEmpty || (seed != null &&
-            (mesh.vertices.length < seed.vertices ||
-             mesh.indices.length < seed.indices ||
+        if (mesh.outlineCounts.isEmpty || (seed != null &&
+            (mesh.outlinePoints.length < seed.points ||
+             mesh.outlineCounts.length < seed.outlines ||
              (verifyGeometry && _MeshEvidence.fingerprint(
-               mesh, seed.vertices, seed.indices) != seed.signature)))) {
+               mesh, seed.points, seed.outlines) != seed.signature)))) {
           throw StateError('Seeded geometry dropped or changed in tile ${tile.id}');
         }
         _bounds[tile.id] = _meshBounds(mesh);
-        _lengths[tile.id] = (mesh.vertices.length, mesh.indices.length);
+        _lengths[tile.id] = (mesh.outlinePoints.length, mesh.outlineCounts.length);
       }
       final bounds = _bounds[tile.id];
       final t = tile.transform;

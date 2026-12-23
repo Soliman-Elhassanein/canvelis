@@ -25,7 +25,7 @@ double _inkSize([Size viewport = const Size(1000, 800)]) {
   );
   return frame.tiles.fold<num>(
     0,
-    (sum, tile) => sum + (tile.changedMesh == null ? 0 : tile.changedMesh!.vertices.length),
+    (sum, tile) => sum + (tile.changedMesh == null ? 0 : tile.changedMesh!.outlinePoints.length),
   ).toDouble();
 }
 

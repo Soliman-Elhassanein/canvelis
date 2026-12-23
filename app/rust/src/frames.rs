@@ -395,6 +395,27 @@ impl Frames {
     }
 }
 
+fn keep_outlines_only(mesh: &mut Mesh, styles: &[StyleRun]) {
+    if !styles.is_empty() && styles.iter().all(|run| run.outline_count > 0) {
+        mesh.vertices = Vec::new();
+        mesh.indices = Vec::new();
+    }
+}
+
+impl FrameOut {
+    pub(crate) fn keep_outlines_only(&mut self) {
+        let tiles = self.tiles.iter_mut().chain(self.pages.iter_mut().flat_map(|page| &mut page.tiles));
+        for tile in tiles {
+            if let (Some(mesh), Some(styles)) = (&mut tile.changed_mesh, &tile.changed_styles) {
+                keep_outlines_only(mesh, styles);
+            }
+        }
+        if let Some(SelectionOut { mesh: Some(mesh), styles: Some(styles), .. }) = &mut self.selection {
+            keep_outlines_only(mesh, styles);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Canvas {
     pub(crate) session: Session,

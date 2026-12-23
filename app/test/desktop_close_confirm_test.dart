@@ -170,7 +170,7 @@ void main() {
         expect(await core.openDocument(bytes: savedBytes), isNotNull);
         core.invalidateTiles();
         final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16_667));
-        expect(frame.tiles.any((t) => (t.changedMesh?.vertices.length ?? 0) > 0), isTrue);
+        expect(frame.tiles.any((t) => (t.changedMesh?.outlinePoints.length ?? 0) > 0), isTrue);
       });
 
       await tester.pumpWidget(const SizedBox.shrink());
