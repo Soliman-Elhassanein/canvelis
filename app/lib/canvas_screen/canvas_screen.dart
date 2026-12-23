@@ -570,7 +570,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, child: Scaffold(
+    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
