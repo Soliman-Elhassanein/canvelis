@@ -196,6 +196,13 @@ impl Session {
         self.record_action(UndoAction::Edit { strokes: changes, embeds: vec![] });
     }
 
+    pub(crate) fn record_edit(&mut self, strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange>) {
+        if embeds.is_empty() {
+            return self.record_strokes(strokes);
+        }
+        self.record_action(UndoAction::Edit { strokes, embeds });
+    }
+
     pub(crate) fn record_action(&mut self, action: UndoAction) {
         self.history.restyled = false;
         self.history.undo.push(action);

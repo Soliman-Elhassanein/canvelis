@@ -22,6 +22,16 @@ const PURE_TOKENS: &[&str] = &["std::fs", "std::net", "std::thread", "std::proce
 const UNGUARDED: &[&str] = &["canvas_model", "canvas_format"];
 const GUARD_TOKENS: &[&str] = &["Mutex", "RwLock"];
 
+const EDITOR: &str = "crates/canvas_editor/src";
+const FEATURES: &[(&str, &str)] = &[
+    ("embeds/", "embeds"),
+    ("tools/eraser.rs", "eraser"),
+    ("tools/pen.rs", "pen"),
+    ("tools/select.rs", "select"),
+];
+const KIND_FREE: &str = "embeds/placing.rs";
+const KIND_WORDS: &[&str] = &["EmbedContent", "asset", "asset_id", "images", "pdf"];
+
 fn allowed(krate: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     TABLE.iter().find(|(name, ..)| *name == krate).map(|(_, inner, outer)| (*inner, *outer))
 }
@@ -148,6 +158,88 @@ fn workspace_crates() -> Vec<(String, PathBuf)> {
     };
     crates.sort();
     crates
+}
+
+fn words(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty())
+}
+
+fn feature_errors(file: &str, source: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    let own = FEATURES.iter().find(|(place, _)| file.starts_with(place)).map(|(_, state)| *state);
+    if own.is_none() && file.starts_with("tools/") && file != "tools/mod.rs" {
+        errors.push(format!("{file}: this tool is not in the feature table; add its row with the state it owns"));
+    }
+    let mut in_state = false;
+    for (i, line) in source.lines().enumerate() {
+        let mut fail = |rule: String| errors.push(format!("{file}:{}: {rule}", i + 1));
+        if line.starts_with("pub struct ") && line.contains("State {") {
+            in_state = true;
+        } else if line.starts_with('}') {
+            in_state = false;
+        } else if in_state && line.trim_start().starts_with("pub") {
+            fail("live state fields stay private; add a method that says what the caller needs".into());
+        }
+        if file == KIND_FREE {
+            if let Some(word) = words(line).find(|word| KIND_WORDS.contains(word)) {
+                fail(format!("`{word}` belongs to one kind of embed; moving, pinning and layers work the same for every kind"));
+            }
+        }
+        let Some(own) = own else { continue };
+        if words(line).any(|word| word == "Interaction") {
+            fail(format!("a feature reaches only its own state, `interaction.{own}`, never the whole `Interaction`"));
+        }
+        for (_, other) in FEATURES.iter().filter(|(_, state)| *state != own) {
+            let paths = [format!("interaction.{other}"), format!("tools::{other}"), format!("super::{other}")];
+            if paths.iter().any(|path| line.match_indices(path.as_str()).any(|(at, _)| {
+                !line[at + path.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+            })) {
+                fail(format!("`{own}` reaches into the live state of `{other}`; call a `Session` method that `{other}` provides"));
+            }
+        }
+    }
+    errors
+}
+
+#[test]
+fn editor_features_keep_to_their_own_live_state() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(EDITOR);
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    let names: Vec<String> =
+        files.iter().map(|file| file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")).collect();
+    for (place, _) in FEATURES {
+        assert!(names.iter().any(|name| name.starts_with(place)), "no file at {place}");
+    }
+    assert!(names.iter().any(|name| name == KIND_FREE), "no file at {KIND_FREE}");
+    let errors: Vec<String> = files.iter().zip(&names)
+        .flat_map(|(file, name)| feature_errors(name, &fs::read_to_string(file).unwrap()))
+        .collect();
+    assert!(errors.is_empty(), "feature boundaries broken:\n{}", errors.join("\n"));
+}
+
+#[test]
+fn reaching_into_another_feature_fails_naming_both() {
+    let source = "self.interaction.eraser.gesture = None;\nself.interaction.select.reset();\nself.interaction.selection();\n";
+    let errors = feature_errors("tools/eraser.rs", source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("tools/eraser.rs:2: `eraser` reaches into the live state of `select`"), "{}", errors[0]);
+    assert_eq!(feature_errors("embeds/clips.rs", source).len(), 2);
+    assert_eq!(feature_errors("tools/pen.rs", "let Interaction { eraser, .. } = &self.interaction;\n").len(), 1);
+    assert_eq!(feature_errors("tools/pen.rs", "use super::eraser::EraserState;\n").len(), 1);
+    assert!(feature_errors("session.rs", source).is_empty(), "the core may ask every feature");
+}
+
+#[test]
+fn open_state_fields_new_tools_and_kinds_in_shared_moving_code_fail() {
+    let state = "pub struct PenState {\n    stroke: u8,\n    pub page: u64,\n}\npub struct Tools {\n    pub tool: u8,\n}\n";
+    let errors = feature_errors("tools/pen.rs", state);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("tools/pen.rs:3: live state fields stay private"), "{}", errors[0]);
+    assert!(feature_errors("tools/ruler.rs", "")[0].contains("not in the feature table"));
+    let kinds = "let EmbedContent::Image { asset_id } = e.content;\nlet place = &e.place;\n";
+    assert_eq!(feature_errors(KIND_FREE, kinds).len(), 1);
+    assert!(feature_errors("embeds/mod.rs", kinds).is_empty());
 }
 
 #[test]

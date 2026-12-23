@@ -83,6 +83,22 @@ List<String> layerErrors(String file, String source) {
   return errors;
 }
 
+const _canvasScreen = 'canvas_screen/canvas_screen.dart';
+const _canvasHost = 'canvas_screen/canvas_host.dart';
+
+List<String> featureErrors(String file, String source) => [
+  for (final i in _imports(file, source))
+    if (_under(i.target, 'canvas_screen/'))
+      if (file == _canvasScreen || (file == 'main.dart' && i.target == _canvasScreen))
+        ...const <String>[]
+      else if (!file.startsWith('canvas_screen/'))
+        "lib/$file:${i.line}: imports '${i.uri}'; only main.dart opens the canvas screen, and only through "
+            'canvas_screen.dart. Shared widgets belong in screens/ or embeds/.'
+      else if (file == _canvasHost || i.target != _canvasHost)
+        "lib/$file:${i.line}: imports '${i.uri}'; a canvas feature knows the host and no other feature. "
+            'Take a callback and connect the two in canvas_screen.dart.',
+];
+
 bool _mayCallBridge(String file) =>
     file.startsWith('src/rust/') ||
     file.startsWith('export/') ||
@@ -139,6 +155,14 @@ void main() {
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
 
+  test('canvas features know the host and not each other', () {
+    final sources = _libSources();
+    expect(sources.keys, containsAll([_canvasScreen, _canvasHost]));
+    expect(sources['main.dart'], isNot(contains('class _CanvasScreenState')));
+    final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...featureErrors(file, source)];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
   test('only adapters and the legacy list call the bridge', () {
     final errors = legacyErrors(_libSources(), legacyBridgeCallers, legacyCeiling);
     expect(errors, isEmpty, reason: errors.join('\n'));
@@ -181,6 +205,18 @@ void main() {
         "lib/canvas/app/controller.dart:5: imports '../../src/rust/api.dart'",
         "lib/canvas/app/controller.dart:6: imports '../render/x.dart'",
       ]);
+    });
+
+    test('fail when a canvas feature reaches another feature or an outsider reaches in', () {
+      const minimap = "import '../screens/minimap.dart';\nimport 'canvas_host.dart';\nimport 'bookmarks.dart';\n";
+      expect(featureErrors('canvas_screen/minimap.dart', minimap),
+          [startsWith("lib/canvas_screen/minimap.dart:3: imports 'bookmarks.dart'; a canvas feature knows the host")]);
+      expect(featureErrors('canvas_screen/canvas_host.dart', "import 'minimap.dart';"), hasLength(1));
+      expect(featureErrors('canvas_screen/minimap.dart', "import 'canvas_screen.dart';"), hasLength(1));
+      expect(featureErrors('screens/minimap.dart', "import '../canvas_screen/canvas_host.dart';"), hasLength(1));
+      expect(featureErrors('main.dart', "import 'canvas_screen/minimap.dart';"), hasLength(1));
+      expect(featureErrors('main.dart', "import 'canvas_screen/canvas_screen.dart';"), isEmpty);
+      expect(featureErrors('canvas_screen/canvas_screen.dart', minimap), isEmpty);
     });
 
     test('keep the other folders in their direction', () {
