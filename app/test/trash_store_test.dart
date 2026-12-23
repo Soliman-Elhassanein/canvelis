@@ -36,6 +36,39 @@ void main() {
     return core.saveDocument(canvasId: LocalStore.newCanvasId());
   }
 
+  test('a copied PDF stays while a canvas in the library or the Trash uses it, then goes to the Trash', () async {
+    final store = makeStore();
+    final pdf = File('${canvasRoot.path}/PDFs/Physics 0123abcd.pdf')..createSync(recursive: true);
+    void age() => pdf.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
+    age();
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 800, height: 600, frameIntervalUs: BigInt.from(16_667));
+    core.addPdf(name: 'Physics', original: false, link: 'Physics 0123abcd.pdf', pages: [(0, 1)], rect: [0, 0, 400, 400]);
+    final canvas = File('${canvasRoot.path}/Notes.cnvl')..writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()));
+    Directory('${canvasRoot.path}/Lessons').createSync();
+    final copy = await CanvasFolder.copyEntry(canvasRoot.path, canvas.path, '${canvasRoot.path}/Lessons');
+
+    await store.deletePermanently(canvasRoot.path, (await store.moveToTrash(canvasRoot.path, canvas.path)).id);
+    await store.trashUnusedPdfs(canvasRoot.path);
+    expect(pdf.existsSync(), isTrue);
+    final trashed = await store.moveToTrash(canvasRoot.path, copy.path);
+    await store.trashUnusedPdfs(canvasRoot.path);
+    expect(pdf.existsSync(), isTrue);
+    await store.deletePermanently(canvasRoot.path, trashed.id);
+    await store.trashUnusedPdfs(canvasRoot.path);
+    expect(pdf.existsSync(), isFalse);
+
+    final item = (await store.list(canvasRoot.path)).single;
+    expect((item.kind, item.displayName, item.originalParentRel), (TrashItemKind.pdf, 'Physics', 'PDFs'));
+    clock = DateTime.now();
+    await store.restore(canvasRoot.path, item.id);
+    await store.trashUnusedPdfs(canvasRoot.path);
+    expect(pdf.existsSync(), isTrue);
+    age();
+    await store.trashUnusedPdfs(canvasRoot.path);
+    expect(pdf.existsSync(), isFalse);
+  });
+
   test('deletes canvas and folder into Trash, excludes from listing/search, and restores collisions', () async {
     final store = makeStore();
     final physics = Directory('${canvasRoot.path}/Physics')..createSync();

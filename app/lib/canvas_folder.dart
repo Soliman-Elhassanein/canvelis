@@ -267,12 +267,21 @@ class CanvasFolder {
   static String _trashRoot(String realRoot) =>
       '${realRoot == '/' ? '' : realRoot}/.canvelis-trash';
 
-  static const _pdfFolderName = 'PDFs';
+  static const pdfFolderName = 'PDFs';
 
   static String pdfFolder(String rootPath) {
     final root = normalizeDir(rootPath);
-    return '${root == '/' ? '' : root}/$_pdfFolderName';
+    return '${root == '/' ? '' : root}/$pdfFolderName';
   }
+
+  static Future<List<String>> unusedPdfs(String rootPath) async {
+    final folder = pdfFolder(rootPath);
+    if (!Directory(folder).existsSync()) return const [];
+    return [for (final name in await core.unusedPdfs(root: rootPath, folder: folder)) '$folder/$name'];
+  }
+
+  static bool isPdfCopy(String realRoot, String path) =>
+      rawParent(path) == pdfFolder(realRoot) && path.toLowerCase().endsWith('.pdf');
 
   static bool _holdsOnlyPdfs(String realRoot, String path) {
     if (path != pdfFolder(realRoot)) return false;

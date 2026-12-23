@@ -185,6 +185,22 @@ pub fn classify(bytes: &[u8]) -> DocumentClass {
     }
 }
 
+pub fn is_canvas(start: &[u8]) -> bool { start.starts_with(&MAGIC) }
+
+pub fn is_before_pdfs(start: &[u8]) -> bool {
+    is_canvas(start) && start.len() >= 6 && u16::from_le_bytes([start[4], start[5]]) <= FORMAT_WITHOUT_PDF
+}
+
+pub fn copied_pdfs(bytes: &[u8]) -> Result<Vec<String>, String> {
+    Ok(parse(bytes)?.meta.all_embeds().filter_map(|embed| match &embed.content {
+        EmbedContent::Pdf(pdf) => match &pdf.link {
+            PdfLink::Copy { file_name } => Some(file_name.to_string()),
+            PdfLink::Original { .. } => None,
+        },
+        EmbedContent::Image { .. } => None,
+    }).collect())
+}
+
 pub fn replace_canvas_id(bytes: &[u8], new_id: &[u8]) -> Option<Vec<u8>> {
     if new_id.len() != ID_BYTES || classify(bytes) != DocumentClass::Readable {
         return None;

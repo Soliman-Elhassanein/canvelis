@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'canvas_folder.dart';
 
-enum TrashItemKind { canvas, folder }
+enum TrashItemKind { canvas, folder, pdf }
 
 class TrashItem {
   const TrashItem({
@@ -142,10 +142,8 @@ class TrashStore {
     }
 
     final TrashItemKind kind;
-    if (kindRaw == 'folder') {
-      kind = TrashItemKind.folder;
-    } else if (kindRaw == 'canvas') {
-      kind = TrashItemKind.canvas;
+    if (TrashItemKind.values.asNameMap()[kindRaw] case final known?) {
+      kind = known;
     } else {
       return null;
     }
@@ -236,7 +234,11 @@ class TrashStore {
         if (payload is Link) continue;
         final storedName = CanvasFolder.basename(payload.path);
         if (!CanvasFolder.isValidEntryName(storedName)) continue;
-        final isFolder = payload is Directory;
+        final kind = payload is Directory
+            ? TrashItemKind.folder
+            : storedName.toLowerCase().endsWith('.pdf')
+            ? TrashItemKind.pdf
+            : TrashItemKind.canvas;
         DateTime deletedAtUtc;
         try {
           deletedAtUtc = payload.statSync().modified.toUtc();
@@ -245,13 +247,13 @@ class TrashStore {
         }
         final recovered = _TrashRecord(
           id: id,
-          kind: isFolder ? TrashItemKind.folder : TrashItemKind.canvas,
+          kind: kind,
           storedName: storedName,
-          displayName: isFolder ? storedName : CanvasFolder.stripCanvasExtension(storedName),
+          displayName: _displayName(kind, storedName),
           payloadPath: payload.path,
           containerPath: container.path,
           metaPath: '$trashDir/$id.meta.json',
-          originalParentRel: '',
+          originalParentRel: kind == TrashItemKind.pdf ? CanvasFolder.pdfFolderName : '',
           deletedAtUtc: deletedAtUtc,
         );
         try {
@@ -262,6 +264,18 @@ class TrashStore {
     }
 
     return recordsById.values.toList();
+  }
+
+  static String _displayName(TrashItemKind kind, String storedName) => switch (kind) {
+    TrashItemKind.canvas => CanvasFolder.stripCanvasExtension(storedName),
+    TrashItemKind.folder => storedName,
+    TrashItemKind.pdf => storedName.replaceFirst(RegExp(r'( [0-9a-f]{8})?\.pdf$', caseSensitive: false), ''),
+  };
+
+  Future<void> trashUnusedPdfs(String rootPath) async {
+    for (final path in await CanvasFolder.unusedPdfs(rootPath)) {
+      await moveToTrash(rootPath, path);
+    }
   }
 
   Future<TrashItem> moveToTrash(String rootPath, String entryPath) async {
@@ -317,10 +331,10 @@ class TrashStore {
       moved = true;
       final kind = type == FileSystemEntityType.directory
           ? TrashItemKind.folder
+          : CanvasFolder.isPdfCopy(realRoot, cleanEntry)
+          ? TrashItemKind.pdf
           : TrashItemKind.canvas;
-      final displayName = kind == TrashItemKind.folder
-          ? storedName
-          : CanvasFolder.stripCanvasExtension(storedName);
+      final displayName = _displayName(kind, storedName);
       final originalParentRel = _normalizeRelParent(
         CanvasFolder.relativePathFrom(realRoot, realParent),
       );
@@ -463,6 +477,8 @@ class TrashStore {
       match.storedName,
       isCanvasFile: match.kind == TrashItemKind.canvas,
     );
+
+    if (match.kind == TrashItemKind.pdf) await File(moved.path).setLastModified(_now());
 
     final metaFile = File(match.metaPath);
     if (metaFile.existsSync()) await metaFile.delete();

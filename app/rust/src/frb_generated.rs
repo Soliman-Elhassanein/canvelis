@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -84729326;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1968221129;
 
 // Section: executor
 
@@ -3956,6 +3956,40 @@ fn wire__crate__api__undo_impl(
         },
     )
 }
+fn wire__crate__api__unused_pdfs_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "unused_pdfs",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_root = <String>::sse_decode(&mut deserializer);
+            let api_folder = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::unused_pdfs(api_root, api_folder)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__update_verify_file_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7215,13 +7249,14 @@ fn pde_ffi_dispatcher_primary_impl(
         96 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         100 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
         101 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__unused_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7326,17 +7361,17 @@ fn pde_ffi_dispatcher_sync_impl(
         116 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
         117 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
         118 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

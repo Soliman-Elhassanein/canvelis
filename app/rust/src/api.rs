@@ -22,6 +22,7 @@ use crate::export::{
 use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
 use crate::pdf_copy;
+use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
 pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
@@ -533,6 +534,10 @@ pub fn copy_pdf(source: String, folder: String) -> PdfCopyOut {
         Ok(file_name) => PdfCopyOut { file_name: Some(file_name), problem: None },
         Err(problem) => PdfCopyOut { file_name: None, problem: Some(problem) },
     }
+}
+
+pub fn unused_pdfs(root: String, folder: String) -> Result<Vec<String>, String> {
+    pdf_use::unused(root.as_ref(), folder.as_ref()).map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]

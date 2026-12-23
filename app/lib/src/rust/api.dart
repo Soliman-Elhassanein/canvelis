@@ -93,6 +93,11 @@ List<OutsideStep> takeOutsideSteps() =>
 Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
     RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
 
+Future<List<String>> unusedPdfs({
+  required String root,
+  required String folder,
+}) => RustLib.instance.api.crateApiUnusedPdfs(root: root, folder: folder);
+
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
 
