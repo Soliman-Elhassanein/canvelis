@@ -299,7 +299,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     position: DecorationPosition.foreground,
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(6),
-      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.line),
+      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.graphite, width: 1.5),
     ),
     child: DecoratedBox(
       decoration: BoxDecoration(
@@ -384,9 +384,9 @@ class FloatingLayerState extends State<FloatingLayer> {
                     decoration: BoxDecoration(
                       color: t.surface,
                       border: Border(
-                        top: BorderSide(color: focused ? t.penTip : t.line),
-                        left: BorderSide(color: focused ? t.penTip : t.line),
-                        right: BorderSide(color: focused ? t.penTip : t.line),
+                        top: BorderSide(color: focused ? t.penTip : t.graphite),
+                        left: BorderSide(color: focused ? t.penTip : t.graphite),
+                        right: BorderSide(color: focused ? t.penTip : t.graphite),
                       ),
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
                       boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 6, offset: Offset(0, -2))],

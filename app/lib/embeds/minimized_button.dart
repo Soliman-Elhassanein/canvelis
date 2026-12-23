@@ -31,7 +31,7 @@ class MinimizedButton extends StatelessWidget {
     final icon = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.image_outlined, size: 20),
+        Icon(items.every((item) => item.kind == items.first.kind) ? items.first.kind.icon : Icons.layers_outlined, size: 20),
         const SizedBox(width: 6),
         DecoratedBox(
           decoration: BoxDecoration(
@@ -53,7 +53,7 @@ class MinimizedButton extends StatelessWidget {
       visualDensity: VisualDensity.standard,
       backgroundColor: t.surface,
       foregroundColor: t.ink,
-      side: BorderSide(color: t.line),
+      side: BorderSide(color: t.graphite, width: 1.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     );
     Widget button(VoidCallback press) => Tooltip(

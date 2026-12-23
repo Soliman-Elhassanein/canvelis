@@ -1613,14 +1613,18 @@ class CanvasPainter extends CustomPainter {
   final void Function(EmbedListItem)? onGoToEmbed;
   final ui.TextDirection? textDirection;
 
+  List<EmbedFrame> get _pinned {
+    final shown = presentedFrame ?? frame;
+    return [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds];
+  }
+
   @override
   SemanticsBuilderCallback? get semanticsBuilder {
     final onGoTo = onGoToEmbed;
     final direction = textDirection;
     if (onGoTo == null || direction == null) return null;
     return (size) {
-      final shown = presentedFrame ?? frame;
-      final frames = [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds];
+      final frames = _pinned;
       if (frames.isEmpty) return [];
       final items = {for (final item in listEmbeds()) item.id: item};
       final result = <CustomPainterSemantics>[];
@@ -1636,7 +1640,7 @@ class CanvasPainter extends CustomPainter {
             rect: rect,
             properties: SemanticsProperties(
               image: true,
-              label: 'Image, ${item.name}, pinned, $place',
+              label: '${item.kind.title}, ${item.name}, pinned, $place',
               textDirection: direction,
               selected: embed.selected,
               onTap: () => onGoTo(item),
@@ -1656,6 +1660,14 @@ class CanvasPainter extends CustomPainter {
     } else {
       presenter.viewport = size;
       presenter.paint(canvas, frame);
+    }
+    final outline = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = embedLineColor;
+    for (final embed in _pinned) {
+      final r = embed.rect;
+      canvas.drawRect(ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]), outline);
     }
   }
 
