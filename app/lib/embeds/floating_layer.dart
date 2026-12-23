@@ -432,9 +432,10 @@ class FloatingLayerState extends State<FloatingLayer> {
           message: left ? 'Resize, keeping the shape' : 'Resize',
           excludeFromSemantics: true,
           waitDuration: const Duration(milliseconds: 800),
-          child: Transform.flip(
-            flipX: left,
-            child: CustomPaint(key: ValueKey(left ? 'floating-scale' : 'floating-resize'), size: Size.infinite, painter: const _ResizeMark()),
+          child: CustomPaint(
+            key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
+            size: Size.infinite,
+            painter: left ? const _ScaleMark() : const _ResizeMark(),
           ),
         ),
       ), pull: pull, cursor: left ? SystemMouseCursors.resizeUpRightDownLeft : SystemMouseCursors.resizeUpLeftDownRight), 0.12),
@@ -598,17 +599,45 @@ class _ResizeMark extends CustomPainter {
       ..lineTo(corner.dx, corner.dy - 5)
       ..arcToPoint(corner.translate(-5, 0), radius: const Radius.circular(5))
       ..lineTo(corner.dx - 14, corner.dy);
-    canvas.drawPath(path, Paint()
-      ..color = Colors.black.withValues(alpha: 0.7)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 7
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
-    canvas.drawPath(path, Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4);
+    _paintMark(canvas, path, 4);
   }
 
   @override
   bool shouldRepaint(_ResizeMark old) => false;
+}
+
+class _ScaleMark extends CustomPainter {
+  const _ScaleMark();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const reach = 10.0;
+    const head = 5.5;
+    final low = Offset(9, size.height - 9);
+    final high = low.translate(reach, -reach);
+    _paintMark(canvas, Path()
+      ..moveTo(low.dx, low.dy)
+      ..lineTo(high.dx, high.dy)
+      ..moveTo(high.dx - head, high.dy)
+      ..lineTo(high.dx, high.dy)
+      ..lineTo(high.dx, high.dy + head)
+      ..moveTo(low.dx, low.dy - head)
+      ..lineTo(low.dx, low.dy)
+      ..lineTo(low.dx + head, low.dy), 2);
+  }
+
+  @override
+  bool shouldRepaint(_ScaleMark old) => false;
+}
+
+void _paintMark(Canvas canvas, Path path, double width) {
+  canvas.drawPath(path, Paint()
+    ..color = Colors.black.withValues(alpha: 0.7)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = width + 3
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+  canvas.drawPath(path, Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = width);
 }
