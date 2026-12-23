@@ -253,7 +253,7 @@ class _VelloProbe extends _FlutterProbe {
         _gpuComposed = composer.gpuFrames > gpuBefore;
         break;
       }
-      idle = composer.pending ? 0 : idle + 1;
+      idle = composer.pending || presenter.screenUpload.pending ? 0 : idle + 1;
       await Future<void>.delayed(const Duration(milliseconds: 2));
     }
     first.expectSameLayers(view, 'the first screen paint and the one Vello composed');
