@@ -407,7 +407,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     final selection = frame.selection;
     _lastSelectionDropped = selection == null || selection.pivot.isEmpty;
-    if (selection == null || selection.pivot.isEmpty) {
+    if (selection == null || selection.pivot.isEmpty || !selection.hasInk) {
       _restoreRetainedLifted(frame);
       _dropFloating();
     } else if (selection.mesh case final mesh?) {

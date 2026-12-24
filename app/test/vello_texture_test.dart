@@ -1100,6 +1100,45 @@ void main() {
       expect(painted.every((color) => color != paper), isTrue);
     });
 
+    FrameOut embedDrag({Mesh? mesh, double dx = 20, double angle = 0, double scale = 1}) {
+      final at = drag(dx: dx, angle: angle, scale: scale).selection!;
+      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false,
+          outline: at.outline, bounds: at.bounds, mesh: mesh, styles: mesh == null ? null : const [], pivot: at.pivot,
+          scale: at.scale, angle: at.angle, moved: at.moved));
+    }
+
+    test('dragging an embed alone leaves the ink on the texture', () async {
+      for (final (what, frame) in [
+        ('the start', embedDrag(mesh: triangles([]), dx: 0)),
+        ('a move', embedDrag()),
+        ('a resize', embedDrag(scale: 1.5)),
+        ('a turn', embedDrag(angle: 0.25)),
+      ]) {
+        presenter.update(frame);
+        expect(texture.exactCovering, isTrue, reason: what);
+        expect(await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), [(5, 5), (45, 15)]),
+            [paper, paper], reason: 'the painter leaves all ink to the texture at $what');
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect, reason: what);
+      }
+    });
+
+    test('dragging an embed right after ink shows none of the ink dragged before', () async {
+      final tiles = [tile(1), tile(2, x: 40, y: 10)];
+      for (final mesh in [triangles([]), null]) {
+        presenter.update(drag(mesh: square(-5, -5, 5, 5), tiles: tiles));
+        await pumpEventQueue();
+        presenter.update(drag(tiles: tiles));
+        await pumpEventQueue();
+        presenter.update(drag(tiles: tiles));
+        expect(texture.floatingLayer, isNotNull);
+        presenter.update(embedDrag(mesh: mesh));
+        await pumpEventQueue();
+        presenter.update(embedDrag(dx: 21));
+        expect(texture.floatingLayer, isNull,
+            reason: mesh == null ? 'without a floating mesh' : 'with an empty floating mesh');
+      }
+    });
+
     test('a drag of everything on screen shows the floating texture alone', () async {
       presenter.update(drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: []));
       await pumpEventQueue();
