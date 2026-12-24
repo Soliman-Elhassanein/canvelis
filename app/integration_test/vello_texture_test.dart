@@ -957,10 +957,12 @@ void main() {
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
         final shown = await _screen(tester, size);
-        final ink = ui.PictureRecorder();
-        pictures.paint(ui.Canvas(ink), painter().frame);
         final recorder = ui.PictureRecorder();
-        CanvasPainter(painter().frame, pictures, recording: ink.endRecording()).paint(ui.Canvas(recorder)..scale(ratio), size);
+        final canvas = ui.Canvas(recorder)..scale(ratio);
+        pictures.paint(canvas, painter().frame);
+        final blank = ui.PictureRecorder();
+        ui.Canvas(blank);
+        CanvasPainter(painter().frame, pictures, recording: blank.endRecording()).paint(canvas, size);
         final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
         final drawn = (await image.toByteData())!;
         image.dispose();
