@@ -643,6 +643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SelectionOut dco_decode_selection_out(dynamic raw);
 
   @protected
+  ShapeKind dco_decode_shape_kind(dynamic raw);
+
+  @protected
   SkipReason dco_decode_skip_reason(dynamic raw);
 
   @protected
@@ -1402,6 +1405,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SelectionOut sse_decode_selection_out(SseDeserializer deserializer);
+
+  @protected
+  ShapeKind sse_decode_shape_kind(SseDeserializer deserializer);
 
   @protected
   SkipReason sse_decode_skip_reason(SseDeserializer deserializer);
@@ -2361,6 +2367,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_selection_out(SelectionOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shape_kind(ShapeKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_skip_reason(SkipReason self, SseSerializer serializer);

@@ -1,0 +1,357 @@
+import 'dart:math' as math;
+
+import 'package:canvelis/ink_layer.dart';
+import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/floating_palette.dart';
+import 'package:canvelis/screens/hold_to_straighten.dart';
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/app_scale.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _phone = Size(375, 740);
+const _tablet = Size(820, 1180);
+const _desktop = Size(1440, 900);
+const _settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left,
+    floatingPaletteVisible: false, minimapVisible: false, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
+
+const _hold = HoldToStraighten.holdTime;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late DeviceSettings saved;
+  late Size canvas;
+
+  Future<void> on(TargetPlatform platform, Future<void> Function() body) async {
+    debugDefaultTargetPlatformOverride = platform;
+    try {
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
+  Future<void> open(WidgetTester tester, {Size size = _desktop, DeviceSettings settings = _settings, double uiScale = 1,
+      bool inkLayer = false}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    saved = settings;
+    canvas = size / uiScale;
+    await tester.pumpWidget(const SizedBox.shrink());
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.pumpWidget(MaterialApp(home: AppScaleWrapper(scale: uiScale, child: StatefulBuilder(
+      builder: (context, setState) => CanvasScreen(
+        inkLayer: inkLayer,
+        settings: saved,
+        onUpdateSettings: (next) async {
+          setState(() => saved = next);
+          return next;
+        },
+      ),
+    ))));
+    await tester.pump();
+  }
+
+  Rect? ink() {
+    core.invalidateTiles();
+    final frame = core.frame(width: canvas.width, height: canvas.height, frameIntervalUs: BigInt.from(16_667));
+    Rect? bounds;
+    for (final tile in frame.tiles) {
+      final (mesh, t) = (tile.changedMesh!, tile.transform);
+      for (var i = 0; i < mesh.outlinePoints.length; i += 2) {
+        final at = Offset(mesh.outlinePoints[i] * t.scale + t.translateX, mesh.outlinePoints[i + 1] * t.scale + t.translateY);
+        bounds = bounds?.expandToInclude(at & Size.zero) ?? at & Size.zero;
+      }
+    }
+    return bounds;
+  }
+
+  void expectInk(Rect line, {double slack = .1}) {
+    final shown = ink()!;
+    final wanted = line.inflate(1.5);
+    for (final (a, b) in [(shown.left, wanted.left), (shown.top, wanted.top), (shown.right, wanted.right), (shown.bottom, wanted.bottom)]) {
+      expect(a, closeTo(b, slack), reason: '$shown is not $wanted');
+    }
+  }
+
+  Future<void> tool(WidgetTester tester, String name) async {
+    await tester.tap(find.byTooltip(name));
+    await tester.pump();
+  }
+
+  Future<TestGesture> press(WidgetTester tester, List<Offset> points, {PointerDeviceKind kind = PointerDeviceKind.mouse}) async {
+    final gesture = await tester.startGesture(points.first, kind: kind);
+    await tester.pump();
+    for (final p in points.skip(1)) {
+      await gesture.moveTo(p);
+      await tester.pump(const Duration(milliseconds: 4));
+    }
+    return gesture;
+  }
+
+  Future<void> lift(WidgetTester tester, TestGesture gesture) async {
+    await gesture.up();
+    await tester.pump();
+  }
+
+  List<Offset> roughBox(Rect box) {
+    final corners = [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft, box.topLeft];
+    return [
+      for (var side = 0; side < 4; side++)
+        for (var i = 0; i < 30; i++)
+          Offset.lerp(corners[side], corners[side + 1], i / 30)! + Offset(2 * math.sin(i / 2), 2 * math.cos(i / 3)),
+      box.topLeft + const Offset(1, 2),
+    ];
+  }
+
+  Finder ring() => find.byType(StraightenedRing);
+
+  testWidgets('Shapes sits after the highlighter, opens its choice on a second press and remembers it', (tester) => on(TargetPlatform.linux, () async {
+    final semantics = tester.ensureSemantics();
+    for (final size in const [_phone, _tablet, _desktop]) {
+      for (final position in ToolPosition.values) {
+        await open(tester, size: size, settings: _settings.copyWith(defaultToolPosition: position));
+        final dock = find.byType(CanvasDock);
+        double along(String name) {
+          final at = tester.getCenter(find.byTooltip(name)) - tester.getTopLeft(dock);
+          return position == ToolPosition.left || position == ToolPosition.right ? at.dy : at.dx;
+        }
+
+        expect(along('Shapes'), greaterThan(along('Highlighter')), reason: '$size $position');
+        expect(along('Shapes'), lessThan(along('Eraser')), reason: '$size $position');
+        await tool(tester, 'Shapes');
+        expect(find.byType(ShapePopover), findsNothing, reason: 'the first press only takes the tool');
+        expect(tester.widget<CanvasDock>(dock).selectedTool, core.Tool.shape);
+        await tool(tester, 'Shapes');
+        final popover = tester.getRect(find.byType(ShapePopover));
+        expect((Offset.zero & size).intersect(popover), popover, reason: 'all of it shows at $size $position');
+        expect(popover.overlaps(tester.getRect(dock)), isFalse, reason: '$size $position');
+        for (final name in ['Line', 'Arrow', 'Rectangle', 'Ellipse']) {
+          final option = tester.getRect(find.descendant(of: find.byType(ShapePopover), matching: find.bySemanticsLabel(name)));
+          expect(popover.intersect(option), option, reason: '$name at $size $position');
+          expect(option.shortestSide, greaterThanOrEqualTo(48), reason: '$name at $size $position');
+        }
+        expect(tester.takeException(), isNull, reason: '$size $position');
+      }
+    }
+    await tester.tap(find.bySemanticsLabel('Ellipse'));
+    await tester.pump();
+    expect(find.byType(ShapePopover), findsNothing);
+    expect(saved.shapeKind, core.ShapeKind.ellipse);
+    expect(find.bySemanticsLabel(RegExp(r'^Shapes, ellipse')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    semantics.dispose();
+  }));
+
+  testWidgets('U takes the Shapes tool and T is left free', (tester) => on(TargetPlatform.linux, () async {
+    await open(tester);
+    core.Tool chosen() => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pump();
+    expect(chosen(), core.Tool.draw);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+    await tester.pump();
+    expect(chosen(), core.Tool.shape);
+  }));
+
+  testWidgets('pen, touch and mouse drag each shape out where they press, at every size of the controls', (tester) => on(TargetPlatform.linux, () async {
+    for (final uiScale in const [1.0, .75]) {
+      for (final kind in const [PointerDeviceKind.mouse, PointerDeviceKind.stylus, PointerDeviceKind.touch]) {
+        for (final shape in core.ShapeKind.values) {
+          await open(tester, uiScale: uiScale, settings: _settings.copyWith(shapeKind: shape));
+          await tool(tester, 'Shapes');
+          await lift(tester, await press(tester, const [Offset(400, 300), Offset(500, 380), Offset(600, 440)], kind: kind));
+          final line = Rect.fromPoints(const Offset(400, 300) / uiScale, const Offset(600, 440) / uiScale);
+          final sides = shape == core.ShapeKind.line ? null : line;
+          final shown = ink()!;
+          expect(shown.center.dx, closeTo(line.center.dx, 1), reason: '$shape by $kind at $uiScale');
+          expect(shown.center.dy, closeTo(line.center.dy, 1), reason: '$shape by $kind at $uiScale');
+          if (sides != null) expectInk(sides, slack: 1);
+          core.undo();
+          expect(core.canUndo(), isFalse, reason: 'one shape, one step');
+        }
+      }
+    }
+  }));
+
+  testWidgets('a press, Escape, a second finger and a lost pointer leave no shape', (tester) => on(TargetPlatform.linux, () async {
+    await open(tester);
+    await tool(tester, 'Shapes');
+    await lift(tester, await press(tester, const [Offset(500, 300)]));
+    expect(core.canUndo(), isFalse, reason: 'a press');
+
+    var drag = await press(tester, const [Offset(500, 300), Offset(700, 500)]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await drag.moveTo(const Offset(800, 600));
+    await lift(tester, drag);
+    expect(core.canUndo(), isFalse, reason: 'Escape');
+
+    drag = await press(tester, const [Offset(500, 300), Offset(700, 500)], kind: PointerDeviceKind.stylus);
+    await drag.cancel();
+    await tester.pump();
+    expect(core.canUndo(), isFalse, reason: 'a lost pointer');
+
+    await open(tester);
+    await tool(tester, 'Shapes');
+    drag = await press(tester, const [Offset(500, 300), Offset(700, 500)], kind: PointerDeviceKind.touch);
+    final second = await tester.startGesture(const Offset(900, 300), pointer: 77);
+    await tester.pump();
+    await drag.moveTo(const Offset(720, 520));
+    await lift(tester, drag);
+    await lift(tester, second);
+    expect(core.canUndo(), isFalse, reason: 'a second finger');
+
+    await lift(tester, await press(tester, const [Offset(500, 300), Offset(700, 500)]));
+    expect(core.canUndo(), isTrue, reason: 'the next one is drawn again');
+  }));
+
+  testWidgets('Shift makes the sides equal while it is held, even without a move', (tester) => on(TargetPlatform.linux, () async {
+    await open(tester);
+    await tool(tester, 'Shapes');
+    final drag = await press(tester, const [Offset(500, 300), Offset(700, 400)]);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await lift(tester, drag);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expectInk(const Rect.fromLTRB(500, 300, 700, 500));
+  }));
+
+  testWidgets('the shape takes the color and size of the pen, which the palette changes', (tester) => on(TargetPlatform.linux, () async {
+    await open(tester, settings: _settings.copyWith(floatingPaletteVisible: true, penColor: 0xFFD93025));
+    await tool(tester, 'Shapes');
+    final palette = tester.widget<FloatingPalette>(find.byType(FloatingPalette));
+    expect((palette.visible, palette.color, palette.width), (true, 0xFFD93025, 3.0));
+    palette.onChanged(0xFF1F7A3D, 8);
+    await tester.pump();
+    await lift(tester, await press(tester, const [Offset(500, 300), Offset(700, 400)]));
+    core.invalidateTiles();
+    final frame = core.frame(width: canvas.width, height: canvas.height, frameIntervalUs: BigInt.from(16_667));
+    expect(frame.tiles.single.changedStyles!.single.color, 0xFF1F7A3D);
+    expect(ink()!.height, closeTo(108, .1));
+  }));
+
+  testWidgets('holding the pen still at the end straightens a stroke and undo goes back in two steps', (tester) => on(TargetPlatform.linux, () async {
+    const box = Rect.fromLTRB(500, 300, 760, 480);
+    for (final kind in const [PointerDeviceKind.stylus, PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      await open(tester, settings: _settings.copyWith(palmRejection: false, fingerToPan: false));
+      await lift(tester, await press(tester, roughBox(box), kind: kind));
+      final rough = ink();
+
+      await open(tester, settings: _settings.copyWith(palmRejection: false, fingerToPan: false));
+      final pen = await press(tester, roughBox(box), kind: kind);
+      for (var i = 0; i < 40; i++) {
+        await pen.moveTo(box.topLeft + Offset(1 + 1.5 * math.sin(i * 1.0), 2 + 1.5 * math.cos(i * 1.7)));
+        await tester.pump(const Duration(milliseconds: 11));
+      }
+      expect(ring(), findsNothing, reason: 'not before ${_hold.inMilliseconds} ms');
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(ring(), findsOneWidget, reason: 'a trembling hand is still, $kind');
+      expect(tester.getCenter(ring()), within(distance: 9, from: box.topLeft));
+      await pen.moveTo(const Offset(900, 700));
+      await lift(tester, pen);
+      expectInk(box, slack: 3);
+      core.undo();
+      expect(ink(), rough);
+      core.undo();
+      expect(core.canUndo(), isFalse);
+    }
+  }));
+
+  testWidgets('only a hold at the end of a moved pen stroke straightens, and the switch turns it off', (tester) => on(TargetPlatform.linux, () async {
+    const box = Rect.fromLTRB(500, 300, 760, 480);
+    Future<void> held(TestGesture pen) async {
+      await tester.pump(_hold * 2);
+      await tester.pump();
+      expect(ring(), findsNothing);
+      await lift(tester, pen);
+      core.undo();
+      expect(core.canUndo(), isFalse, reason: 'one step only');
+    }
+
+    await open(tester);
+    await held(await press(tester, [box.topLeft, box.topLeft + const Offset(2, 1)]));
+    await held(await press(tester, const [Offset(500, 300), Offset(560, 420), Offset(620, 300), Offset(680, 420), Offset(740, 300)]));
+
+    final early = await press(tester, [box.topLeft]);
+    await tester.pump(_hold * 2);
+    for (final p in roughBox(box)) {
+      await early.moveTo(p);
+      await tester.pump(const Duration(milliseconds: 4));
+    }
+    await lift(tester, early);
+    await tester.pump(_hold * 2);
+    expect(ring(), findsNothing, reason: 'a hold before drawing or after lifting is not this one');
+    core.undo();
+
+    await tool(tester, 'Highlighter');
+    await held(await press(tester, roughBox(box)));
+
+    await open(tester, settings: _settings.copyWith(holdToStraighten: false));
+    await held(await press(tester, roughBox(box)));
+  }));
+
+  testWidgets('a pen held still before it has moved is never a hold to straighten', (tester) async {
+    final held = <Offset>[];
+    final hold = HoldToStraighten(held.add);
+    hold.down(Offset.zero);
+    await tester.pump(_hold * 2);
+    hold.move(const Offset(4, 4));
+    await tester.pump(_hold * 2);
+    expect(held, isEmpty);
+    hold.move(const Offset(40, 0));
+    await tester.pump(_hold);
+    expect(held, const [Offset(40, 0)]);
+  });
+
+  testWidgets('the ring is not shown when motion is turned off', (tester) async {
+    for (final still in [false, true]) {
+      await tester.pumpWidget(MediaQuery(
+        data: MediaQueryData(disableAnimations: still),
+        child: Directionality(textDirection: TextDirection.ltr, child: Stack(children: [StraightenedRing(key: UniqueKey(), at: const Offset(50, 50))])),
+      ));
+      await tester.pump(const Duration(milliseconds: 105));
+      expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, still ? 0 : closeTo(1, .01));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, 0);
+    }
+  });
+
+  testWidgets('the native ink layer lets go of a straightened stroke until the pen lifts', (tester) => on(TargetPlatform.android, () async {
+    final enabled = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
+      if (call.method == 'setEnabled') enabled.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
+    await open(tester, inkLayer: true);
+    await tester.pump();
+    expect(enabled, [true]);
+    final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: PointerDeviceKind.stylus);
+    await tester.pump(_hold);
+    await tester.pump();
+    expect(enabled, [true, false]);
+    await lift(tester, pen);
+    await tester.pump();
+    expect(enabled, [true, false, true]);
+    await lift(tester, await press(tester, const [Offset(500, 600), Offset(700, 640)], kind: PointerDeviceKind.stylus));
+    expect(enabled, [true, false, true], reason: 'a plain stroke leaves the layer alone');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+}

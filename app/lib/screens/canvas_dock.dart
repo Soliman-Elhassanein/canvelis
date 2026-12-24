@@ -4,7 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../settings.dart';
-import '../src/rust/api.dart' show SelectMode, Tool;
+import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import '../theme/brand.dart';
 
 class CanvasDock extends StatelessWidget {
@@ -23,6 +23,7 @@ class CanvasDock extends StatelessWidget {
     required this.onSelectHand,
     this.onHoldTool,
     this.selectMode = SelectMode.lasso,
+    this.shapeKind = ShapeKind.rectangle,
     this.eraserMode = EraserMode.part,
     this.onMoreOptions,
     this.moreOptionsOpen = false,
@@ -37,6 +38,7 @@ class CanvasDock extends StatelessWidget {
   final (int, double) pen;
   final (int, double) highlighter;
   final SelectMode selectMode;
+  final ShapeKind shapeKind;
   final EraserMode eraserMode;
   final bool canUndo;
   final bool canRedo;
@@ -78,6 +80,13 @@ class CanvasDock extends StatelessWidget {
       (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
         'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px',
         Color(highlighter.$1).withValues(alpha: 1), selectedTool == Tool.highlight),
+      (Tool.shape, switch (shapeKind) {
+        ShapeKind.line => DockToolKind.line,
+        ShapeKind.arrow => DockToolKind.arrow,
+        ShapeKind.rectangle => DockToolKind.box,
+        ShapeKind.ellipse => DockToolKind.ellipse,
+      }, 'Shapes', 'Shapes, ${shapeKind.name}, tap again to choose line, arrow, rectangle or ellipse', neutral,
+        selectedTool == Tool.shape),
       (eraserMode.tool, eraserMode == EraserMode.part ? DockToolKind.erasePart : DockToolKind.eraseStroke, 'Eraser',
         'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, erasing),
       (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
@@ -91,7 +100,7 @@ class CanvasDock extends StatelessWidget {
           chip: chip,
           active: active && !handSelected,
           size: tipSize,
-          turns: _turns,
+          turns: tool == Tool.shape ? 0 : _turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'
@@ -153,7 +162,7 @@ class CanvasDock extends StatelessWidget {
   }
 }
 
-enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle, hand }
+enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, hand }
 
 class _DockTip extends StatelessWidget {
   const _DockTip({
@@ -342,6 +351,18 @@ class DockToolPainter extends CustomPainter {
           canvas.drawRect(r, body);
           canvas.drawRect(r, handle);
         }
+      case DockToolKind.line || DockToolKind.arrow || DockToolKind.box || DockToolKind.ellipse:
+        final outline = switch (kind) {
+          DockToolKind.line => Path()..moveTo(4, 43)..lineTo(26, 21),
+          DockToolKind.arrow => Path()..moveTo(4, 43)..lineTo(26, 21)..moveTo(12, 21)..lineTo(26, 21)..lineTo(26, 35),
+          DockToolKind.box => Path()..addRect(const Rect.fromLTRB(3, 21, 27, 43)),
+          _ => Path()..addOval(const Rect.fromLTRB(2, 21, 28, 43)),
+        };
+        edge
+          ..strokeWidth = 6.4
+          ..strokeCap = StrokeCap.round;
+        canvas.drawPath(outline, edge);
+        canvas.drawPath(outline, edge..color = tokens.dockTool..strokeWidth = 4);
       case DockToolKind.hand:
         const fingertip = Radius.circular(1.4);
         edge

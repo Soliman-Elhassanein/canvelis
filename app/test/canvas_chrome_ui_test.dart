@@ -44,7 +44,7 @@ void main() {
   testWidgets('the bottom dock puts Hand after Select at phone, tablet and desktop sizes', (tester) async {
     for (final size in [phone, const Size(820, 1180), desktop]) {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-      final order = ['Pen', 'Highlighter', 'Eraser', 'Select', 'Hand', 'Undo', 'Redo'];
+      final order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Hand', 'Undo', 'Redo'];
       final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
       for (var i = 1; i < xs.length; i++) {
         expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
@@ -52,6 +52,8 @@ void main() {
       final dock = tester.getRect(find.byType(CanvasDock));
       expect(dock.bottom, greaterThan(size.height - 80), reason: 'bottom dock at $size');
       for (final name in order) {
+        await tester.ensureVisible(find.byTooltip(name));
+        await tester.pump();
         final r = tester.getRect(find.byTooltip(name));
         expect(r.width >= 48 && r.height >= 48, isTrue, reason: '$name target at $size is $r');
         expect(dock.contains(r.center), isTrue, reason: '$name is visible at $size');

@@ -1,16 +1,22 @@
 use canvas_model::coords::cell_scale;
 use canvas_model::document::Space;
+use canvas_model::figure::{ShapeKind, Spot};
 use canvas_model::interaction::LiveStroke;
 use canvas_model::paper::page_camera_for;
-use canvas_model::scene::Change;
-use canvas_model::stroke::{Stroke, StrokeStyle};
+use canvas_model::scene::{Change, StrokeEdit, TileStroke};
+use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle};
 
 use crate::session::Session;
+use crate::tools::Tool;
+
+const LEAST_DRAG_PX: f64 = 4.0;
 
 #[derive(Default)]
 pub struct PenState {
     stroke: Option<(u64, Stroke)>,
     page_id: u64,
+    shape: Option<(ShapeKind, Spot)>,
+    rough: Option<Stroke>,
 }
 
 impl PenState {
@@ -45,8 +51,9 @@ impl Session {
         let mut stroke = Stroke::new(anchor, (f64::from(width_px) / page_cam.zoom) as f32, page_cam.zoom)
             .styled(style)
             .smoothed(self.tools.smoothing);
-        stroke.push(0.0, 0.0, pressure, t_us);
-        self.interaction.pen = PenState { stroke: Some((id, stroke)), page_id };
+        let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2]));
+        if shape.is_none() { stroke.push(0.0, 0.0, pressure, t_us); }
+        self.interaction.pen = PenState { stroke: Some((id, stroke)), page_id, shape, rough: None };
     }
 
     pub(crate) fn draw_to(&mut self, [x, y]: [f64; 2], pressure: Option<f32>, t_us: u64) {
@@ -54,18 +61,48 @@ impl Session {
         let Some((_, stroke)) = &mut self.interaction.pen.stroke else { return; };
         let screen_anchor = page_cam.canvas_to_screen(&stroke.anchor, self.view.viewport[0], self.view.viewport[1]);
         let scale = cell_scale(stroke.anchor.level, page_cam.view_level, page_cam.zoom);
-        stroke.push(
-            ((x - screen_anchor[0]) / scale) as f32,
-            ((y - screen_anchor[1]) / scale) as f32,
-            pressure,
-            t_us,
-        );
+        let to = [(x - screen_anchor[0]) / scale, (y - screen_anchor[1]) / scale];
+        if let Some((_, end)) = &mut self.interaction.pen.shape {
+            *end = to.map(|v| v * stroke.px_per_unit());
+            return self.redraw_shape();
+        }
+        stroke.push(to[0] as f32, to[1] as f32, pressure, t_us);
+    }
+
+    fn redraw_shape(&mut self) {
+        let PenState { stroke: Some((_, stroke)), shape: Some((kind, to)), .. } = &mut self.interaction.pen else { return; };
+        let dragged = to[0].hypot(to[1]) > LEAST_DRAG_PX;
+        stroke.redraw(dragged.then(|| kind.between([0.0; 2], *to, self.tools.shape_exact)).as_ref());
+    }
+
+    pub fn set_shape_exact(&mut self, exact: bool) {
+        self.tools.shape_exact = exact;
+        self.redraw_shape();
+    }
+
+    pub fn straighten_stroke(&mut self) -> bool {
+        let PenState { stroke: Some((_, stroke)), rough, .. } = &mut self.interaction.pen else { return false; };
+        if stroke.style.kind != BrushKind::Pen || stroke.is_finished() { return false; }
+        let Some(clean) = stroke.straightened() else { return false; };
+        *rough = Some(std::mem::replace(stroke, clean));
+        true
     }
 
     pub(crate) fn finish_draw(&mut self) -> Option<Vec<(u64, Change)>> {
-        let PenState { stroke, page_id } = std::mem::take(&mut self.interaction.pen);
+        let PenState { stroke, page_id, rough, .. } = std::mem::take(&mut self.interaction.pen);
         let (_, stroke) = stroke?;
-        let change = self.scene_by_id_mut(page_id).and_then(|scene| scene.add(stroke));
-        Some(change.map(|change| (page_id, change)).into_iter().collect())
+        let Some(rough) = rough else {
+            let change = self.scene_by_id_mut(page_id).and_then(|scene| scene.add(stroke));
+            return Some(change.map(|change| (page_id, change)).into_iter().collect());
+        };
+        let drawn = self.scene_by_id_mut(page_id)?.add(rough)?;
+        let place = drawn.tile_index();
+        self.record_strokes(vec![(page_id, drawn)]);
+        let (camera, viewport) = (self.page_camera_for_id(page_id)?, self.view.viewport);
+        let points = stroke.into_points();
+        let swapped = self.scene_by_id_mut(page_id)?.edit(&camera, viewport, &[place], [0.0; 2], |old, _, _| {
+            StrokeEdit::Replace(TileStroke::new(old.style, old.group, points.clone(), old.offset, old.drawn_zoom))
+        });
+        Some(swapped.into_iter().map(|change| (page_id, change)).collect())
     }
 }

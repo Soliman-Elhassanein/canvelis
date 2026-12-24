@@ -68,6 +68,7 @@ Map<ShortcutActivator, VoidCallback> canvasShortcuts(
     for (final key in keysOf(AppShortcuts.undo)) key: on.undo,
     for (final key in keysOf(AppShortcuts.redo)) key: on.redo,
     for (final key in keysOf(AppShortcuts.pen)) key: () => on.tool(Tool.draw),
+    for (final key in keysOf(AppShortcuts.shapes)) key: () => on.tool(Tool.shape),
     for (final key in keysOf(AppShortcuts.eraser)) key: () => on.tool(eraser),
     for (final key in keysOf(AppShortcuts.select)) key: () => on.tool(Tool.select),
     for (final key in keysOf(AppShortcuts.commandBar)) key: on.commandBar,

@@ -378,6 +378,8 @@ void main() {
       final atBottom = tester.getRect(palette);
       expect(atBottom.bottom, closeTo(size.height - 15, 0.5), reason: 'reaches bottom safe edge at $size');
       expect(tester.getCenter(grip).dy, lessThan(atBottom.center.dy), reason: 'grip faces inward (up) at bottom $size');
+      await tester.ensureVisible(find.byTooltip('Redo'));
+      await tester.pump();
       expect(find.byTooltip('Redo').hitTestable(), findsOneWidget,
         reason: 'dock stays hit-testable outside palette at $size');
     }

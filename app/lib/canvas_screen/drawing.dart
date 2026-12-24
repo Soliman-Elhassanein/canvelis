@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../ink_layer.dart';
@@ -10,6 +11,7 @@ import '../screens/canvas_dock.dart';
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
 import '../screens/floating_palette.dart';
+import '../screens/hold_to_straighten.dart';
 import '../screens/pen_setup.dart';
 import '../screens/tool_controls.dart';
 import '../settings.dart';
@@ -29,6 +31,14 @@ class CanvasDrawing {
   bool _inkWanted = false;
   bool _penPopupRequested = false;
   double _uiScale = defaultUiScale;
+  StraightenedRing? ring;
+
+  late final hold = HoldToStraighten((at) {
+    if (!_host.mounted() || !_host.controller.straightenStroke()) return;
+    ring = StraightenedRing(key: UniqueKey(), at: at);
+    if (_host.ink.enabled) unawaited(_host.ink.setEnabled(false));
+    _host.refresh();
+  });
 
   late final _tools = ToolControls(
     controller: _host.controller,
@@ -57,7 +67,8 @@ class CanvasDrawing {
   bool get popoverOpen => _tools.anyOpen;
   bool get inkWanted => _inkWanted;
   bool get _brushTool => !handSelected && (tool == Tool.draw || tool == Tool.highlight);
-  bool get _paletteVisible => _brushTool && _host.settings.floatingPaletteVisible;
+  bool get _shaping => !handSelected && tool == Tool.shape;
+  bool get _paletteVisible => (_brushTool || _shaping) && _host.settings.floatingPaletteVisible;
   double get _cursorDiameter => isEraserTool(tool) ? eraserCursorDiameterPx : _host.prefs.brushWidth;
 
   void start() {
@@ -100,6 +111,20 @@ class CanvasDrawing {
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
 
+  void strokeStarted(Offset at) {
+    ring = null;
+    if (!handSelected && tool == Tool.draw && _host.settings.holdToStraighten) hold.down(at);
+  }
+
+  void strokeEnded() {
+    hold.cancel();
+    if (_inkWanted && _nativeInkDrawsBrush && !_host.ink.enabled) unawaited(_syncInk());
+  }
+
+  void followShift() {
+    if (_shaping) _host.controller.setShapeExact(HardwareKeyboard.instance.isShiftPressed);
+  }
+
   Future<void> _syncInk() async {
     if (!_host.mounted()) return;
     final ink = _host.ink;
@@ -127,6 +152,7 @@ class CanvasDrawing {
 
   void activate(Tool? tool) {
     toolChanging();
+    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()
@@ -199,6 +225,7 @@ class CanvasDrawing {
       handSelected: handSelected || panning,
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
+      shapeKind: settings.shapeKind,
       eraserMode: settings.eraserMode,
       canUndo: _host.controller.canUndo,
       canRedo: _host.controller.canRedo,
@@ -226,7 +253,7 @@ class CanvasDrawing {
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,
     selectMode: _host.settings.selectMode,
-    brush: tool == Tool.draw || tool == Tool.highlight || isEraserTool(tool),
+    brush: tool == Tool.draw || tool == Tool.highlight || tool == Tool.shape || isEraserTool(tool),
     brushDiameter: _cursorDiameter * _uiScale,
     scale: View.of(context).devicePixelRatio.round().clamp(1, 4),
   );
@@ -292,5 +319,8 @@ class CanvasDrawing {
     )));
   }
 
-  void dispose() => _tools.dispose();
+  void dispose() {
+    hold.cancel();
+    _tools.dispose();
+  }
 }

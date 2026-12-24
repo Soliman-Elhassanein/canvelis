@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show LayerStep, SelectMode;
+import '../src/rust/api.dart' show LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -1455,6 +1455,26 @@ class SelectModePopover extends StatelessWidget {
   );
 }
 
+class ShapePopover extends StatelessWidget {
+  const ShapePopover({super.key, required this.shape, required this.onChanged});
+
+  final ShapeKind shape;
+  final ValueChanged<ShapeKind> onChanged;
+
+  @override
+  Widget build(BuildContext context) => _ModePopover(
+    title: 'Shapes',
+    selected: shape,
+    onChanged: onChanged,
+    options: const [
+      (ShapeKind.line, DockToolKind.line, 'Line', 'Line'),
+      (ShapeKind.arrow, DockToolKind.arrow, 'Arrow', 'Arrow'),
+      (ShapeKind.rectangle, DockToolKind.box, 'Rectangle', 'Rectangle'),
+      (ShapeKind.ellipse, DockToolKind.ellipse, 'Ellipse', 'Ellipse'),
+    ],
+  );
+}
+
 class EraserModePopover extends StatelessWidget {
   const EraserModePopover({super.key, required this.mode, required this.onChanged});
 
@@ -1617,9 +1637,8 @@ class _ModePopover<T> extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: _popoverLabelStyle(context)),
           const SizedBox(height: 6),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            for (final (i, (option, kind, label, semantics)) in options.indexed) ...[
-              if (i > 0) const SizedBox(width: 4),
+          Wrap(spacing: 4, runSpacing: 4, children: [
+            for (final (option, kind, label, semantics) in options)
               Semantics(
                 button: true,
                 selected: option == selected,
@@ -1639,7 +1658,6 @@ class _ModePopover<T> extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
           ]),
         ]),
       ),

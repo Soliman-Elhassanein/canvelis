@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../canvas/adapters/rust_engine.dart' show AppSelectMode;
+import '../canvas/adapters/rust_engine.dart' show AppSelectMode, AppShape;
 import '../canvas/app/canvas_controller.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' show SelectMode, Tool;
+import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
 
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
@@ -39,6 +39,7 @@ class ToolControls extends ChangeNotifier {
 
   bool styleOpen = false;
   bool selectModeOpen = false;
+  bool shapesOpen = false;
   bool eraserModeOpen = false;
   bool moreOpen = false;
   bool addingColor = false;
@@ -49,10 +50,10 @@ class ToolControls extends ChangeNotifier {
   Rect? moreButton;
   Rect? dock;
 
-  bool get anyOpen => styleOpen || selectModeOpen || eraserModeOpen || moreOpen || restyleTool != null;
+  bool get anyOpen => styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
 
   void clear() {
-    styleOpen = selectModeOpen = eraserModeOpen = moreOpen = addingColor = false;
+    styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = moreOpen = addingColor = false;
     moreButton = null;
     dock = null;
   }
@@ -70,7 +71,7 @@ class ToolControls extends ChangeNotifier {
       _restyle(restyleTool == tool ? null : tool, tool);
       return;
     }
-    if (!handSelected() && tool == this.tool() && (brush || tool == Tool.select || isEraserTool(tool))) {
+    if (!handSelected() && tool == this.tool() && (brush || tool == Tool.select || tool == Tool.shape || isEraserTool(tool))) {
       moreOpen = false;
       moreButton = null;
       dock = null;
@@ -79,6 +80,8 @@ class ToolControls extends ChangeNotifier {
         addingColor = false;
       } else if (tool == Tool.select) {
         selectModeOpen = !selectModeOpen;
+      } else if (tool == Tool.shape) {
+        shapesOpen = !shapesOpen;
       } else {
         eraserModeOpen = !eraserModeOpen;
       }
@@ -136,6 +139,13 @@ class ToolControls extends ChangeNotifier {
     controller.setSelectMode(mode.app);
     unawaited(prefs.keep(prefs.settings.copyWith(selectMode: mode)));
     selectModeOpen = false;
+    notifyListeners();
+  }
+
+  void setShape(ShapeKind kind) {
+    controller.setShape(kind.app);
+    unawaited(prefs.keep(prefs.settings.copyWith(shapeKind: kind)));
+    shapesOpen = false;
     notifyListeners();
   }
 
@@ -202,6 +212,7 @@ class ToolControlsPopover extends StatelessWidget {
     final prefs = controls.prefs;
     final settings = prefs.settings;
     if (controls.selectModeOpen) return SelectModePopover(mode: settings.selectMode, onChanged: controls.setSelectMode);
+    if (controls.shapesOpen) return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape);
     if (controls.eraserModeOpen) return EraserModePopover(mode: settings.eraserMode, onChanged: controls.setEraserMode);
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;

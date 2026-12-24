@@ -2,6 +2,7 @@ mod eraser;
 mod pen;
 mod select;
 
+use canvas_model::figure::ShapeKind;
 use canvas_model::scene::EraseMode;
 use canvas_model::stroke::{BrushKind, StrokeStyle, MAX_SMOOTHING};
 
@@ -18,6 +19,7 @@ pub enum Tool {
     ErasePart,
     EraseStroke,
     Select,
+    Shape,
 }
 
 pub struct Tools {
@@ -27,6 +29,8 @@ pub struct Tools {
     pub smoothing: usize,
     pub prediction: bool,
     pub select_mode: SelectMode,
+    pub shape: ShapeKind,
+    pub shape_exact: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +66,7 @@ impl Session {
         }
         self.view.needs_initial_fit = false;
         let (kind, (color, width_px)) = match self.tools.tool {
-            Tool::Draw => (BrushKind::Pen, self.tools.pen),
+            Tool::Draw | Tool::Shape => (BrushKind::Pen, self.tools.pen),
             Tool::Highlight => (BrushKind::Highlight, self.tools.highlighter),
             Tool::ErasePart => return self.start_erase(id, x, y, EraseMode::Part),
             Tool::EraseStroke => return self.start_erase(id, x, y, EraseMode::Stroke),
@@ -114,6 +118,8 @@ impl Session {
         }
         self.tools.tool = tool;
     }
+
+    pub fn set_shape_kind(&mut self, kind: ShapeKind) { self.tools.shape = kind; }
 
     pub fn set_pen_style(&mut self, color: u32, width_px: f32) {
         if let Some(style) = brush(color, width_px, 64.0) {
