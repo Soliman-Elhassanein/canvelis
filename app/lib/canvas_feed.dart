@@ -192,12 +192,15 @@ class CanvasFeed {
     }
   }
 
-  void alignTo(GlobalKey key, double windowRatio) {
+  void alignTo(GlobalKey key, double windowRatio, {required VoidCallback changed}) {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       final box = key.currentContext?.findRenderObject();
       final origin = box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) * windowRatio : null;
-      _onDevicePixel = origin != null &&
+      final aligned = origin != null &&
           (origin - Offset(origin.dx.roundToDouble(), origin.dy.roundToDouble())).distanceSquared < 1e-6;
+      if (aligned == _onDevicePixel) return;
+      _onDevicePixel = aligned;
+      changed();
     });
   }
 
