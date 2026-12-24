@@ -305,6 +305,19 @@ Future<IntakeItem?> fixtureImage({
   jpeg: jpeg,
 );
 
+void logPanics({required String path, required String about}) =>
+    RustLib.instance.api.crateApiLogPanics(path: path, about: about);
+
+Future<void> writeFailure({
+  required String path,
+  required String head,
+  required String body,
+}) => RustLib.instance.api.crateApiWriteFailure(
+  path: path,
+  head: head,
+  body: body,
+);
+
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
 
@@ -504,6 +517,14 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
+
+void setShapeKind({required ShapeKind kind}) =>
+    RustLib.instance.api.crateApiSetShapeKind(kind: kind);
+
+void setShapeExact({required bool exact}) =>
+    RustLib.instance.api.crateApiSetShapeExact(exact: exact);
+
+bool straightenStroke() => RustLib.instance.api.crateApiStraightenStroke();
 
 void clearSelection() => RustLib.instance.api.crateApiClearSelection();
 
@@ -2234,6 +2255,8 @@ class SelectionOut {
           stretch == other.stretch;
 }
 
+enum ShapeKind { line, arrow, rectangle, ellipse }
+
 enum SkipReason {
   notImage,
   damaged,
@@ -2301,7 +2324,7 @@ class TextEmbed {
           stamp == other.stamp;
 }
 
-enum Tool { draw, highlight, erasePart, eraseStroke, select, text }
+enum Tool { draw, highlight, erasePart, eraseStroke, select, shape, text }
 
 class VelloDirectFrame {
   final VelloDirectStatus status;

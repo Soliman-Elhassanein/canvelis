@@ -34,6 +34,9 @@ class RustEngine implements CanvasEngine {
   void cancelStroke() => core.cancelStroke();
 
   @override
+  bool straightenStroke() => core.straightenStroke();
+
+  @override
   void pan(double dx, double dy) => core.pan(dx: dx, dy: dy);
 
   @override
@@ -47,6 +50,12 @@ class RustEngine implements CanvasEngine {
 
   @override
   void setSelectMode(CanvasSelectMode mode) => core.setSelectMode(mode: mode.bridge);
+
+  @override
+  void setShape(CanvasShape shape) => core.setShapeKind(kind: shape.bridge);
+
+  @override
+  void setShapeExact(bool exact) => core.setShapeExact(exact: exact);
 
   @override
   void setSmoothing(double strength) => core.setSmoothing(strength: strength);
@@ -302,6 +311,7 @@ extension BridgeTool on CanvasTool {
     CanvasTool.erasePart => core.Tool.erasePart,
     CanvasTool.eraseStroke => core.Tool.eraseStroke,
     CanvasTool.select => core.Tool.select,
+    CanvasTool.shape => core.Tool.shape,
     CanvasTool.text => core.Tool.text,
   };
 }
@@ -313,6 +323,7 @@ extension AppTool on core.Tool {
     core.Tool.erasePart => CanvasTool.erasePart,
     core.Tool.eraseStroke => CanvasTool.eraseStroke,
     core.Tool.select => CanvasTool.select,
+    core.Tool.shape => CanvasTool.shape,
     core.Tool.text => CanvasTool.text,
   };
 }
@@ -369,5 +380,23 @@ extension AppSelectMode on core.SelectMode {
   CanvasSelectMode get app => switch (this) {
     core.SelectMode.lasso => CanvasSelectMode.lasso,
     core.SelectMode.rectangle => CanvasSelectMode.rectangle,
+  };
+}
+
+extension BridgeShape on CanvasShape {
+  core.ShapeKind get bridge => switch (this) {
+    CanvasShape.line => core.ShapeKind.line,
+    CanvasShape.arrow => core.ShapeKind.arrow,
+    CanvasShape.rectangle => core.ShapeKind.rectangle,
+    CanvasShape.ellipse => core.ShapeKind.ellipse,
+  };
+}
+
+extension AppShape on core.ShapeKind {
+  CanvasShape get app => switch (this) {
+    core.ShapeKind.line => CanvasShape.line,
+    core.ShapeKind.arrow => CanvasShape.arrow,
+    core.ShapeKind.rectangle => CanvasShape.rectangle,
+    core.ShapeKind.ellipse => CanvasShape.ellipse,
   };
 }

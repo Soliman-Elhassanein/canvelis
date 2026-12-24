@@ -77,6 +77,12 @@ class CanvasPointerInput {
     _host.feed.cancel();
   }
 
+  bool dropShape() {
+    if (_hand || _tool != Tool.shape || !held) return false;
+    _cancelInput();
+    return true;
+  }
+
   void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1}) => _host.feed.enqueue(event, kind, arrivalUs,
       refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
 

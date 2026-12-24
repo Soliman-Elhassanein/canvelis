@@ -1,6 +1,7 @@
 pub mod api;
 pub mod canvas_file;
 pub mod export;
+mod failure_log;
 mod frames;
 #[cfg(test)]
 mod export_tests;
@@ -12,6 +13,8 @@ mod pdf_use;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod shape_tests;
 mod frb_generated;
 pub mod scene;
 pub mod stroke;

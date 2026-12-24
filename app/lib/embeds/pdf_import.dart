@@ -1,10 +1,10 @@
-import 'dart:developer' show log;
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
@@ -74,7 +74,7 @@ class PdfImport {
     try {
       picked = await pickPdf();
     } catch (error, stack) {
-      log('Opening the PDF picker failed', error: error, stackTrace: stack);
+      logFailure('Opening the PDF picker failed', error, stack);
       if (alive()) toast("Canvelis couldn't get a PDF from the file picker.");
       return;
     }
@@ -86,7 +86,7 @@ class PdfImport {
       bytes = await File(path).length();
       read = await readPdfAskingPassword(context, alive, path);
     } catch (error, stack) {
-      log('Reading the PDF failed', error: error, stackTrace: stack);
+      logFailure('Reading the PDF failed', error, stack);
       if (alive()) toast("Canvelis couldn't open that PDF. It may be damaged.");
       return;
     }

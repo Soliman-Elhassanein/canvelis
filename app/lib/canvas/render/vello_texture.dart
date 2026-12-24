@@ -83,6 +83,8 @@ class ChannelInkTransport implements InkTextureTransport {
         if (seq > _collectedSeq) _collectedSeq = seq;
         if (pending == 0 && _collectedSeq >= _collectorSeq) {
           collectorTextureId.value = null;
+        } else {
+          WidgetsBinding.instance.scheduleFrame();
         }
       }
       return null;
@@ -1293,6 +1295,7 @@ class VelloTexture {
             lane.retry = Timer(const Duration(milliseconds: 16), () {
               lane.retry = null;
               _pump(lane);
+              _onChange();
             });
           }
         case VelloDirectStatus.stale:

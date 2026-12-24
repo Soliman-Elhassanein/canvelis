@@ -1,6 +1,8 @@
 use crate::coords::CanvasPos;
+use crate::figure::{Figure, Spot};
 use crate::predictor::Predictor;
 use crate::shape::{curve_bounds, tail_curve_bounds, Mesh};
+use crate::straighten::straighten;
 
 pub const PEN_WIDTH_PX: f32 = 3.0;
 pub const HIGHLIGHTER_WIDTH_PX: f32 = 20.0;
@@ -79,6 +81,20 @@ impl Stroke {
         if !self.points.is_empty() {
             self.bounds = curve_bounds(&self.points, [0.0, 0.0]);
         }
+    }
+
+    pub fn redraw(&mut self, figure: Option<&Figure>) {
+        self.points = figure.map(|figure| figure.points(self.base_width, self.px_per_unit)).unwrap_or_default();
+        self.finish();
+    }
+
+    pub fn straightened(&self) -> Option<Self> {
+        let path: Vec<Spot> = self.points.iter().map(|p| [p.x, p.y].map(|v| f64::from(v) * self.px_per_unit)).collect();
+        let figure = straighten(&path)?;
+        let base_width = self.points.iter().map(|p| p.width).sum::<f32>() / self.points.len() as f32;
+        let mut clean = Self::new(self.anchor.clone(), base_width, self.px_per_unit).styled(self.style);
+        clean.redraw(Some(&figure));
+        Some(clean)
     }
 
     pub fn push(&mut self, x: f32, y: f32, pressure: Option<f32>, t_us: u64) {

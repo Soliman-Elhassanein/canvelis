@@ -12,6 +12,7 @@ class CanvasViewOptions {
   final String? Function() canvasIdHex;
 
   final _toolbar = GlobalKey();
+  final _titleText = TextPainter(maxLines: 1);
   bool _backHidden = false;
   bool _settingsHidden = false;
   ToolPosition? _localToolPosition;
@@ -57,6 +58,17 @@ class CanvasViewOptions {
     if (box == null || !box.hasSize) return;
     _host.ink.followCanvasTop(box.localToGlobal(Offset(0, box.size.height)).dy);
   }
+
+  double titleWidth(BuildContext context, String title, {required bool back}) {
+    _titleText
+      ..text = TextSpan(text: title, style: CanvasTopBar.titleStyle(context))
+      ..textDirection = Directionality.of(context)
+      ..textScaler = MediaQuery.textScalerOf(context)
+      ..layout();
+    return CanvasTopBar.titleWidth(_titleText.width, back: back);
+  }
+
+  void dispose() => _titleText.dispose();
 
   Widget topBar(
     CanvasChromeLayout layout, {

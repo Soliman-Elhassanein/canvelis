@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -9,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' show Colors;
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/render/flutter_presenter.dart';
 import '../canvas/render/vello_screen_ink.dart';
 import '../canvas/render/vello_tiles.dart' show VelloInk;
@@ -85,7 +85,7 @@ Future<String?> pickSaveLocation(
 class ExportJob {
   ExportJob(this.format, this.suggestedName, Future<Uint8List> bytes, {this.openCanvasPath})
     : bytes = bytes.then<Uint8List?>((value) => value, onError: (Object error, StackTrace stack) {
-        developer.log('Making the export failed', error: error, stackTrace: stack);
+        logFailure('Making the export failed', error, stack);
         return null;
       });
 

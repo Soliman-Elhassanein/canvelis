@@ -121,6 +121,7 @@ class WebCanvas {
     final rect = [at.left, at.top, at.width, at.height];
     final id = core.addWeb(name: site, address: 'https://$site/', rect: rect)!;
     expect(core.pinWeb(id: id, shown: rect, png: _png), isTrue);
+    tester.binding.scheduleFrame();
     await tester.pump();
     await tester.pump();
     return id;

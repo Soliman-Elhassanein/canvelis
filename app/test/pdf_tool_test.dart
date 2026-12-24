@@ -174,6 +174,22 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('the Shapes tool scrolls a PDF that takes the tool of the canvas and never erases in it', (tester) async {
+    final id = _addKept();
+    await open(tester);
+    final page = _pages(tester);
+    await _choose(tester, 'Pen');
+    await _drag(tester, page.center - const Offset(0, 60));
+    await _choose(tester, 'Same tool as the canvas');
+    await tester.tap(find.byTooltip('Shapes'));
+    await wait(tester, 2);
+    await tester.dragFrom(page.center, const Offset(0, -150), kind: PointerDeviceKind.mouse);
+    await wait(tester, 40);
+    expect(core.pdfEmbed(id: id)!.down, greaterThan(0));
+    expect(_marks(id), hasLength(1));
+    await close(tester);
+  });
+
   testWidgets('Escape and a press elsewhere close the row of tools and nothing else', (tester) async {
     final id = _addKept();
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);

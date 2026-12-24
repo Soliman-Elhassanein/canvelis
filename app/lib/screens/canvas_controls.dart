@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show LayerStep, SelectMode;
+import '../src/rust/api.dart' show LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -25,6 +25,18 @@ class CanvasTopBar extends StatelessWidget {
   });
 
   static const actionSize = 48.0;
+  static const optionsWidth = actionSize + 2 * 2;
+
+  static TextStyle titleStyle(BuildContext context) => Theme.of(context).textTheme.bodyMedium!.copyWith(
+    fontSize: 15,
+    fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : FontWeight.w600,
+    color: BrandTokens.of(context).ink,
+  );
+
+  static double titleWidth(double text, {required bool back}) =>
+      math.min(_maxTitleWidth, 2 * 2 + (back ? actionSize + 2 : 16) + text + 16);
+
+  static const _maxTitleWidth = 420.0;
 
   final String title;
   final VoidCallback? onBack;
@@ -51,7 +63,7 @@ class CanvasTopBar extends StatelessWidget {
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
+      style: titleStyle(context),
     );
     Widget revealable(Widget child, VoidCallback? onReveal, String label) {
       if (onReveal == null) return child;
@@ -77,7 +89,7 @@ class CanvasTopBar extends StatelessWidget {
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: _maxTitleWidth),
             child: revealable(chip(
               key: cardKey,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1455,6 +1467,26 @@ class SelectModePopover extends StatelessWidget {
   );
 }
 
+class ShapePopover extends StatelessWidget {
+  const ShapePopover({super.key, required this.shape, required this.onChanged});
+
+  final ShapeKind shape;
+  final ValueChanged<ShapeKind> onChanged;
+
+  @override
+  Widget build(BuildContext context) => _ModePopover(
+    title: 'Shapes',
+    selected: shape,
+    onChanged: onChanged,
+    options: const [
+      (ShapeKind.line, DockToolKind.line, 'Line', 'Line'),
+      (ShapeKind.arrow, DockToolKind.arrow, 'Arrow', 'Arrow'),
+      (ShapeKind.rectangle, DockToolKind.box, 'Rectangle', 'Rectangle'),
+      (ShapeKind.ellipse, DockToolKind.ellipse, 'Ellipse', 'Ellipse'),
+    ],
+  );
+}
+
 class EraserModePopover extends StatelessWidget {
   const EraserModePopover({super.key, required this.mode, required this.onChanged});
 
@@ -1617,9 +1649,8 @@ class _ModePopover<T> extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: _popoverLabelStyle(context)),
           const SizedBox(height: 6),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            for (final (i, (option, kind, label, semantics)) in options.indexed) ...[
-              if (i > 0) const SizedBox(width: 4),
+          Wrap(spacing: 4, runSpacing: 4, children: [
+            for (final (option, kind, label, semantics) in options)
               Semantics(
                 button: true,
                 selected: option == selected,
@@ -1639,7 +1670,6 @@ class _ModePopover<T> extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
           ]),
         ]),
       ),

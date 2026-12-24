@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
@@ -101,8 +102,8 @@ class CanvasScreen extends StatefulWidget {
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
 
-class _CanvasScreenState extends State<CanvasScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver {
+  static const _awakeAfterPointer = Duration(seconds: 2);
   static const _quitSaveTimeout = Duration(seconds: 5);
   static const _rust = RustEngine();
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
@@ -111,7 +112,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final CanvasController _controller;
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
-  late final Ticker _ticker;
+  late int _nextFrame;
+  bool _refreshing = true;
+  bool _pointerSeen = false;
+  Duration _awakeUntil = Duration.zero;
+  bool _onScreen = true;
 
   late final CanvasBookmarks _bookmarks = CanvasBookmarks(
     _host,
@@ -196,6 +201,32 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _refreshing = true;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _pointed(PointerEvent event) {
+    if (!_onScreen) return;
+    _pointerSeen = true;
+    _refresh();
+  }
+
+  void _frameStarted(Duration time) {
+    if (_pointerSeen) _awakeUntil = time + _awakeAfterPointer;
+    final settle = _refreshing;
+    final awake = settle || _onScreen && time < _awakeUntil;
+    _refreshing = _pointerSeen = false;
+    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted,
+        rescheduling: true, scheduleNewFrame: awake);
+    if (!_onScreen && !settle) return;
+    _feed.tick(time);
+    if (!awake) _feed.pause(away: false);
+    super.setState(() {});
+  }
+
+  @override
   void initState() {
     super.initState();
     _rust.invalidateTiles();
@@ -243,6 +274,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         _controller,
         _host.ink,
         _texts,
+        drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
         onPan: _pages.panned,
@@ -271,10 +303,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
-    _ticker = createTicker((elapsed) {
-      _feed.tick(elapsed);
-      setState(() {});
-    })..start();
+    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
     _openDirect();
   }
 
@@ -295,6 +325,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _drawing.scaled(AppScale.of(context));
+    _onScreen = TickerMode.valuesOf(context).enabled;
+    _refresh();
   }
 
   @override
@@ -313,6 +345,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _host.input.palmRejection = _settings.palmRejection;
       _host.input.fingerToPan = _settings.fingerToPan;
     }
+    _refresh();
   }
 
   void _settle() {
@@ -320,6 +353,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pointers.drain();
     _host.ink.clear();
     _pages.resetPull();
+    _refresh();
   }
 
   void _spaceChanged() {
@@ -345,10 +379,10 @@ class _CanvasScreenState extends State<CanvasScreen>
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
         ask,
-        failed: (error, stack, {required retry}) => developer.log(
+        failed: (error, stack, {required retry}) => logFailure(
             retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
-            error: error,
-            stackTrace: stack),
+            error,
+            stack),
       );
       if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
       _prefs.saveWaitingBrushes();
@@ -529,6 +563,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   );
 
   void _closeOrClear() {
+    if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
       _drawing.closePopovers();
@@ -540,6 +575,9 @@ class _CanvasScreenState extends State<CanvasScreen>
       _selection.clear();
     }
   }
+
+  @override
+  void didChangeMetrics() => _refresh();
 
   @override
   void didHaveMemoryPressure() {
@@ -560,6 +598,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
+      _refresh();
     }
   }
 
@@ -571,8 +610,9 @@ class _CanvasScreenState extends State<CanvasScreen>
       await _embeds.settleBeforeClose();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
-      developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
+      logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
+    await failuresWritten();
   }
 
   @override
@@ -593,6 +633,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _embeds.dispose();
     _texts.dispose();
     _drawing.dispose();
+    _view.dispose();
     _bookmarks.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -602,7 +643,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       ..clear()
       ..followPalette(null)
       ..dispose();
-    _ticker.dispose();
+    SchedulerBinding.instance.cancelFrameCallbackWithId(_nextFrame);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
     _pointers.drain();
     unawaited(_controller.flush());
     _host.presenter.dispose();
@@ -624,9 +666,10 @@ class _CanvasScreenState extends State<CanvasScreen>
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
         final refreshRate = View.of(context).display.refreshRate;
+        _drawing.followShift();
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
-        _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio);
+        _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio, changed: _refresh);
         _navigation.finishPinchExit(taken.samples);
         final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
         final frame = _embeds.fitPhone(first, viewport);
@@ -648,6 +691,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final layout = CanvasChromeLayout(
           viewport: viewport,
           padding: MediaQuery.paddingOf(context),
+          titleWidth: _view.titleWidth(context, widget.title, back: widget.onBack != null),
           toolPosition: toolPosition,
           gaugePosition: _embeds.windowFillsPhone(frame, viewport)
               ? ZoomGaugePosition.off
@@ -697,6 +741,7 @@ class _CanvasScreenState extends State<CanvasScreen>
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
+          ?_drawing.ring,
           _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
@@ -788,11 +833,13 @@ class _CanvasScreenState extends State<CanvasScreen>
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, this._texts, {required this.pixelRatio, this.onZoom, this.onPan});
+  _CanvasInputSink(this._controller, this._ink, this._texts,
+      {required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
   final CanvasTexts _texts;
+  final CanvasDrawing drawing;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy)? onPan;
@@ -803,27 +850,36 @@ class _CanvasInputSink implements InputSink {
     _texts.cancel();
     _controller.cancelStroke();
     _ink.clear();
+    drawing.strokeEnded();
   }
 
   @override
   void down(InputSample sample) {
-    if (_texts.chosen) {
-      _texts.down(_point(sample));
-    } else {
-      _controller.pointerDown(_point(sample));
-    }
+    if (_texts.chosen) return _texts.down(_point(sample));
+    _controller.pointerDown(_point(sample));
+    drawing.strokeStarted(Offset(sample.x, sample.y));
   }
 
   @override
-  void move(InputSample sample) => _texts.chosen ? _texts.move(_point(sample)) : _controller.pointerMove(_point(sample));
+  void move(InputSample sample) {
+    if (_texts.chosen) return _texts.move(_point(sample));
+    _controller.pointerMove(_point(sample));
+    drawing.hold.move(Offset(sample.x, sample.y));
+  }
 
   @override
-  void up(InputSample sample) => _texts.chosen ? _texts.up() : _controller.pointerUp(sample.pointer, sample.timeUs);
+  void up(InputSample sample) {
+    if (_texts.chosen) return _texts.up();
+    if (sample.kind == InputKind.cancel && _controller.tool == CanvasTool.shape) return cancel();
+    _controller.pointerUp(sample.pointer, sample.timeUs);
+    drawing.strokeEnded();
+  }
 
   @override
   void finish() {
     _texts.up();
     _controller.finishStroke();
+    drawing.strokeEnded();
   }
 
   @override

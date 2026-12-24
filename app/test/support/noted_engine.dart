@@ -34,6 +34,9 @@ abstract class NotedEngine implements CanvasEngine {
   void cancelStroke() => answer('cancelStroke()', (e) => e.cancelStroke());
 
   @override
+  bool straightenStroke() => answer('straightenStroke()', (e) => e.straightenStroke());
+
+  @override
   void pan(double dx, double dy) => answer('pan($dx, $dy)', (e) => e.pan(dx, dy));
 
   @override
@@ -47,6 +50,12 @@ abstract class NotedEngine implements CanvasEngine {
 
   @override
   void setSelectMode(CanvasSelectMode mode) => answer('setSelectMode(${mode.name})', (e) => e.setSelectMode(mode));
+
+  @override
+  void setShape(CanvasShape shape) => answer('setShape(${shape.name})', (e) => e.setShape(shape));
+
+  @override
+  void setShapeExact(bool exact) => answer('setShapeExact($exact)', (e) => e.setShapeExact(exact));
 
   @override
   void setSmoothing(double strength) => answer('setSmoothing($strength)', (e) => e.setSmoothing(strength));

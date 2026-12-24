@@ -93,6 +93,7 @@ class CanvasEmbeds {
         _host.closePopovers();
       },
     ),
+    busyChanged: _host.refresh,
   );
 
   late final actions = CanvasImageActions(

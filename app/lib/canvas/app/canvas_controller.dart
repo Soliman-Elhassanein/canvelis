@@ -17,6 +17,7 @@ class CanvasController {
 
   CanvasTool _tool = CanvasTool.draw;
   bool _handSelected = false;
+  bool? _shapeExact;
   bool _restyleMerge = false;
 
   CanvasTool get tool => _tool;
@@ -32,6 +33,7 @@ class CanvasController {
   void endPull(int pointer, int timeUs) => _onSelection(() => _engine.pointerUp(pointer, timeUs));
   void finishStroke() => _engine.finishStroke();
   void cancelStroke() => _engine.cancelStroke();
+  bool straightenStroke() => _engine.straightenStroke();
   void pan(double dx, double dy) => _engine.pan(dx, dy);
   void zoomAt(double x, double y, double factor) => _engine.zoomAt(x, y, factor);
 
@@ -83,6 +85,14 @@ class CanvasController {
   }
 
   void setSelectMode(CanvasSelectMode mode) => _engine.setSelectMode(mode);
+
+  void setShape(CanvasShape shape) => _engine.setShape(shape);
+
+  void setShapeExact(bool exact) {
+    if (exact == _shapeExact) return;
+    _shapeExact = exact;
+    _engine.setShapeExact(exact);
+  }
 
   void applyBrushes({required BrushStyle pen, required BrushStyle highlighter}) {
     _engine.setPenStyle(pen);

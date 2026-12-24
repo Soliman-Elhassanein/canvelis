@@ -12,6 +12,7 @@ abstract interface class CanvasEngine {
   void pointerUp(int pointer, int timeUs);
   void finishStroke();
   void cancelStroke();
+  bool straightenStroke();
   void pan(double dx, double dy);
   void zoomAt(double x, double y, double factor);
 
@@ -19,6 +20,8 @@ abstract interface class CanvasEngine {
 
   void setTool(CanvasTool tool);
   void setSelectMode(CanvasSelectMode mode);
+  void setShape(CanvasShape shape);
+  void setShapeExact(bool exact);
   void setSmoothing(double strength);
   void setPrediction(bool on);
   void setPenStyle(BrushStyle style);

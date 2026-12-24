@@ -1,6 +1,8 @@
-enum CanvasTool { draw, highlight, erasePart, eraseStroke, select, text }
+enum CanvasTool { draw, highlight, erasePart, eraseStroke, select, shape, text }
 
 enum CanvasSelectMode { lasso, rectangle }
+
+enum CanvasShape { line, arrow, rectangle, ellipse }
 
 enum SelectionCorner { shape, size }
 

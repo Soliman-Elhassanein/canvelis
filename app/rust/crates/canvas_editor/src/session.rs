@@ -4,6 +4,7 @@ use std::sync::Arc;
 use canvas_model::asset::{ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{Document, DocumentRevision, DocumentSnapshot, Page, Space};
+use canvas_model::figure::ShapeKind;
 use canvas_model::interaction::InteractionSnapshot;
 use canvas_model::paper::{page_camera_for, page_rects, CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::scene::Scene;
@@ -99,6 +100,8 @@ impl Default for Session {
                 smoothing: 0,
                 prediction: false,
                 select_mode: SelectMode::Lasso,
+                shape: ShapeKind::Rectangle,
+                shape_exact: false,
             },
             interaction: Interaction::default(),
             history: History { undo: Vec::new(), redo: Vec::new(), restyled: false, outside_count: 0, outside_steps: Vec::new() },
