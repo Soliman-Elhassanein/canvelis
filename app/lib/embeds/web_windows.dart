@@ -10,7 +10,7 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/web_address.dart';
 import '../canvas/render/embed_images.dart';
-import '../canvas/render/website_card.dart';
+import '../canvas/render/pinned_card.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, SkipReason;
 import 'embed_messages.dart';
@@ -42,6 +42,8 @@ class WebWindows {
   bool _disposed = false;
 
   int? get used => _used;
+
+  bool get leaving => _leaving != null;
 
   Widget window(int id) => _of(id).window;
 
@@ -132,10 +134,13 @@ class WebWindows {
     final tab = _of(id).tab;
     final steps = _historySteps;
     tab.page?.answer(allow: false);
-    final picture = tab.settled ? await _pictureOf(tab) : null;
-    while (!_disposed && engine.gestureActive()) {
-      await WidgetsBinding.instance.endOfFrame;
-    }
+    Uint8List? picture;
+    do {
+      while (!_disposed && engine.gestureActive()) {
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (!_disposed && _used == id && tab.settled) picture = await _pictureOf(tab);
+    } while (!_disposed && engine.gestureActive());
     if (_disposed || _used != id) return;
     if (picture != null && steps == _historySteps && controller.renewWeb(id, tab.savedAddress, picture)) await _shown(id);
     if (_disposed || _used != id) return;

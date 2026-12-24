@@ -127,7 +127,8 @@ class CanvasHost {
     final box = context?.findRenderObject() as RenderBox?;
     final stackBox = stackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || stackBox == null || !box.hasSize || !stackBox.hasSize) return null;
-    return box.localToGlobal(Offset.zero, ancestor: stackBox) & box.size;
+    return Rect.fromPoints(box.localToGlobal(Offset.zero, ancestor: stackBox),
+        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: stackBox));
   }
 
   Widget quiet(Widget child, {double opacity = 0}) => ValueListenableBuilder<bool>(

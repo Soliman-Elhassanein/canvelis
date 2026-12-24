@@ -14,7 +14,7 @@ import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
-import 'website_card.dart';
+import 'pinned_card.dart';
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
@@ -1398,8 +1398,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ..strokeWidth = 1.5,
       );
     }
-    for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
-      _handle(canvas, corner, 7, null);
+    if (!selection.windowCorners) {
+      for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
+        _handle(canvas, corner, 7, null);
+      }
     }
     _handle(canvas, box.center, 16, Icons.open_with);
     if (!selection.hasEmbed) _handle(canvas, top, 16, Icons.rotate_right);

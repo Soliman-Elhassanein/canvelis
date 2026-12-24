@@ -77,6 +77,7 @@ abstract interface class CanvasEngine {
   bool copyFloatingEmbed(int id, {required bool cut});
 
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit});
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit});
   bool reorderEmbed(int id, ImageLayerStep step);
 
   int addPage({required bool afterActive});

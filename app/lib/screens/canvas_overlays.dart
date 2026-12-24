@@ -118,12 +118,14 @@ class PagePullSlot extends StatelessWidget {
   }
 }
 
-List<Widget> selectionHandleLabels(Rect box, {required bool image, required int selected}) => [
+List<Widget> selectionHandleLabels(Rect box, {required bool image, required bool corners, required int selected}) => [
   for (final (at, label) in [
-    (box.topLeft, 'Resize from top left corner'),
-    (box.topRight, 'Resize from top right corner'),
-    (box.bottomRight, 'Resize from bottom right corner'),
-    (box.bottomLeft, 'Resize from bottom left corner'),
+    if (corners) ...[
+      (box.topLeft, 'Resize from top left corner'),
+      (box.topRight, 'Resize from top right corner'),
+      (box.bottomRight, 'Resize from bottom right corner'),
+      (box.bottomLeft, 'Resize from bottom left corner'),
+    ],
     (box.center, image ? 'Move selection' : 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
     if (!image) (box.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
   ])

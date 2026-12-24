@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/local_store_io.dart';
-import 'package:canvelis/canvas/render/website_card.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
@@ -41,6 +41,7 @@ const _next = '''
 const say = (what) => fetch('/said?' + encodeURIComponent(what));
 words.oninput = () => say('typed ' + words.value);
 let presses = 0;
+onresize = () => say('wide ' + innerWidth);
 count.onclick = () => say('press ' + ++presses + ' at ' + Math.round(scrollY));
 say('next');
 </script>''';
@@ -204,6 +205,13 @@ void main() {
       await pressOnPage(90, 244);
       await until(tester, 'a press at zoom $zoom', () => said.contains('press ${presses[index]} at 0'));
     }
+    final wide = card().pageWidth!.round();
+    said.clear();
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-40, 0), kind: kind);
+    await until(tester, 'the page laid out narrower', () => said.contains('wide ${wide - 40}'));
+    core.undo();
+    await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
+    expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.tap(find.text('Done'));
     await until(tester, 'the page at rest', () => find.text('Use').evaluate().isNotEmpty);
     expect(card().assetId, isNot(asset), reason: 'a fresh picture');
@@ -224,7 +232,7 @@ void main() {
     }
     await tester.tapAt(floating + const Offset(90, 244), kind: kind);
     await until(tester, 'the presses counted before', () => said.contains('press 5 at 0'));
-    expect(said.where((what) => what == 'next'), hasLength(1), reason: 'the page never loaded again');
+    expect(said, isNot(contains('next')), reason: 'the page never loaded again');
 
     await tester.tap(find.byKey(const ValueKey('web-address')));
     await tester.pump(const Duration(milliseconds: 300));

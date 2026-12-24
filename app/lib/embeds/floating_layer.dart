@@ -8,6 +8,7 @@ import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/vello_compose.dart';
+import 'embed_corner.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
@@ -260,13 +261,11 @@ class FloatingLayerState extends State<FloatingLayer> {
   }
 
   Rect _scaledFromLeft(Rect from, Offset by, {required bool window}) {
-    final wanted = 1 + (from.height * by.dy - from.width * by.dx) / (from.width * from.width + from.height * from.height);
     final most = math.min((from.right - widget.area.left) / from.width, (widget.area.bottom - from.top) / from.height);
     final least = window
         ? math.max(embedWindowMin.width / from.width, embedWindowMin.height / from.height)
         : floatingMinSide / from.longestSide;
-    final k = math.max(least, math.min(wanted, most));
-    return Rect.fromLTWH(from.right - from.width * k, from.top, from.width * k, from.height * k);
+    return scaledFromLeft(from, by, least: least, most: most);
   }
 
   void _up(PointerUpEvent event) {
@@ -420,27 +419,19 @@ class FloatingLayerState extends State<FloatingLayer> {
 
   Widget _corner(FloatingEmbedOut embed, _Pull pull, double room) {
     final left = pull == _Pull.scale;
+    final corner = left ? EmbedCorner.lowerLeft : EmbedCorner.lowerRight;
     return Positioned(
       left: left ? 0 : null,
       right: left ? null : 0,
       bottom: 0,
-      width: (room / 3).clamp(math.min(24, room / 2), 48).toDouble(),
-      height: 48,
-      child: widget.controls(_input(embed, Semantics(
-        label: left ? 'Resize ${embed.name}, keeping its shape' : 'Resize ${embed.name}',
-        onIncrease: () => step(embed.id, resize: 1),
-        onDecrease: () => step(embed.id, resize: -1),
-        child: Tooltip(
-          message: left ? 'Resize, keeping the shape' : 'Resize',
-          excludeFromSemantics: true,
-          waitDuration: const Duration(milliseconds: 800),
-          child: CustomPaint(
-            key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
-            size: Size.infinite,
-            painter: left ? const _ScaleMark() : const _ResizeMark(),
-          ),
-        ),
-      ), pull: pull, cursor: left ? SystemMouseCursors.resizeUpRightDownLeft : SystemMouseCursors.resizeUpLeftDownRight), 0.12),
+      width: (room / 3).clamp(math.min(24, room / 2), EmbedCornerMark.side).toDouble(),
+      height: EmbedCornerMark.side,
+      child: widget.controls(_input(embed, EmbedCornerMark(
+        corner,
+        key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
+        name: embed.name,
+        onStep: (by) => step(embed.id, resize: by),
+      ), pull: pull, cursor: EmbedCornerMark.cursorOf(corner)), 0.12),
     );
   }
 
@@ -588,58 +579,4 @@ class _SixDots extends CustomPainter {
 
   @override
   bool shouldRepaint(_SixDots old) => old.color != color;
-}
-
-class _ResizeMark extends CustomPainter {
-  const _ResizeMark();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final corner = Offset(size.width - 8, size.height - 8);
-    final path = Path()
-      ..moveTo(corner.dx, corner.dy - 14)
-      ..lineTo(corner.dx, corner.dy - 5)
-      ..arcToPoint(corner.translate(-5, 0), radius: const Radius.circular(5))
-      ..lineTo(corner.dx - 14, corner.dy);
-    _paintMark(canvas, path, 4);
-  }
-
-  @override
-  bool shouldRepaint(_ResizeMark old) => false;
-}
-
-class _ScaleMark extends CustomPainter {
-  const _ScaleMark();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const reach = 10.0;
-    const head = 5.5;
-    final low = Offset(9, size.height - 9);
-    final high = low.translate(reach, -reach);
-    _paintMark(canvas, Path()
-      ..moveTo(low.dx, low.dy)
-      ..lineTo(high.dx, high.dy)
-      ..moveTo(high.dx - head, high.dy)
-      ..lineTo(high.dx, high.dy)
-      ..lineTo(high.dx, high.dy + head)
-      ..moveTo(low.dx, low.dy - head)
-      ..lineTo(low.dx, low.dy)
-      ..lineTo(low.dx + head, low.dy), 2);
-  }
-
-  @override
-  bool shouldRepaint(_ScaleMark old) => false;
-}
-
-void _paintMark(Canvas canvas, Path path, double width) {
-  canvas.drawPath(path, Paint()
-    ..color = Colors.black.withValues(alpha: 0.7)
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width + 3
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
-  canvas.drawPath(path, Paint()
-    ..color = Colors.white
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width);
 }

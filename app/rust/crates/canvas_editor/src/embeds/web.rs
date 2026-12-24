@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use canvas_model::asset::validate_image_params;
-use canvas_model::embed::{embed_name, valid_address, valid_page_size, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState, WebPicture};
+use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
 
 use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
@@ -10,16 +10,11 @@ use crate::session::Session;
 
 pub(crate) fn pins_as_picture(embed: &Embed) -> bool { matches!(embed.content, EmbedContent::Web { .. }) }
 
-pub(crate) fn swap_picture(embed: &mut Embed, picture: Option<WebPicture>) -> Option<EmbedChange> {
+pub(crate) fn swap_picture(embed: &mut Embed, picture: Option<u32>) -> Option<EmbedChange> {
     let EmbedContent::Web { address, .. } = &embed.content else { return None; };
     let after = EmbedContent::Web { address: Arc::clone(address), picture };
     embed.damaged = false;
     Some(EmbedChange::Shown { id: embed.id, before: std::mem::replace(&mut embed.content, after.clone()), after })
-}
-
-pub(crate) fn web_picture(asset_id: Option<u32>, page_width: f64, size: [f64; 2]) -> Result<Option<WebPicture>, ()> {
-    if asset_id.is_some() && !valid_page_size(page_width, size) { return Err(()); }
-    Ok(asset_id.map(|asset_id| WebPicture { asset_id, page_width }))
 }
 
 fn valid_picture(picture: &IntakeItem) -> bool {
@@ -44,14 +39,16 @@ impl Session {
     pub fn renew_web(&mut self, id: u32, address: &str, picture: &IntakeItem) -> bool {
         if !self.embeds_idle() || !valid_address(address) || !valid_picture(picture) { return false; }
         let Some((scene @ Some(_), index)) = self.find_embed(id) else { return false; };
-        let EmbedContent::Web { picture: Some(shown), .. } = self.embed_list_mut(scene)[index].content else { return false; };
+        if !pins_as_picture(&self.embed_list_mut(scene)[index]) { return false; }
         let Ok(asset_id) = self.register_asset_internal(picture, false) else { return false; };
-        let after = EmbedContent::Web { address: address.into(), picture: Some(WebPicture { asset_id, ..shown }) };
+        let after = EmbedContent::Web { address: address.into(), picture: Some(asset_id) };
         let embed = &mut self.embed_list_mut(scene)[index];
-        if embed.content == after { return false; }
         embed.damaged = false;
         let before = std::mem::replace(&mut embed.content, after.clone());
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Shown { id, before, after }] });
+        let mut embeds = self.history.take_resizes(id);
+        if before != after { embeds.push(EmbedChange::Shown { id, before, after }); }
+        if embeds.is_empty() { return false; }
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds });
         true
     }
 
@@ -147,6 +144,7 @@ mod tests {
         assert_eq!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned {
             origin: session.view.camera.screen_to_canvas(10.0, 69.0, 1000.0, 800.0).at_level(session.view.camera.view_level),
             size: [400.0, 251.0],
+            window: Some(400.0),
         });
         assert!(session.float_embed(id));
         assert_eq!(shown(&session), (true, None));
@@ -184,8 +182,8 @@ mod tests {
     }
 
     fn page_width(session: &Session, id: u32) -> f64 {
-        match session.infinite_scene().embeds.iter().find(|e| e.id == id).unwrap().content {
-            EmbedContent::Web { picture: Some(shown), .. } => shown.page_width,
+        match session.infinite_scene().embeds.iter().find(|e| e.id == id).unwrap().place {
+            EmbedPlace::Pinned { window: Some(width), .. } => width,
             _ => panic!("a pinned website"),
         }
     }
@@ -213,5 +211,95 @@ mod tests {
         assert_eq!(shown(&session), ("https://a.example/".into(), 1));
         session.redo();
         assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
+    }
+
+    fn pinned(address: &str) -> (Session, u32) {
+        let mut session = Session::default();
+        session.view.viewport = [1000.0, 800.0];
+        session.view.camera.zoom = 2.0;
+        let id = session.add_web("a.example", address, RECT).unwrap();
+        assert!(session.pin_web(id, RECT, &picture(1)));
+        (session, id)
+    }
+
+    fn rect(session: &Session, id: u32) -> [f64; 4] {
+        session.infinite_scene().embed_rects(&session.view.camera, session.view.viewport)
+            .find(|(e, _)| e.id == id).unwrap().1.map(f64::round)
+    }
+
+    #[test]
+    fn a_corner_drag_on_a_pinned_website_is_one_step_and_is_not_saved_before_it_ends() {
+        let (mut session, id) = pinned("https://a.example/");
+        let steps = session.history.undo.len();
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], 500.0, false));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, false));
+        assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 600.0, 320.0], 600.0));
+        assert!(!session.can_undo());
+        session.publish();
+        let saved = session.snapshot().scene.embeds[0].place.clone();
+        assert!(matches!(saved, EmbedPlace::Pinned { window: Some(400.0), .. }), "a save during the drag keeps the old size");
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, true));
+        assert_eq!(session.history.undo.len(), steps + 1);
+        session.undo();
+        assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 400.0, 251.0], 400.0));
+        session.redo();
+        assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 600.0, 320.0], 600.0));
+        for (bad, width) in [([f64::NAN, 0.0, 9.0, 9.0], 9.0), ([0.0, 0.0, 0.0, 9.0], 9.0), ([0.0, 0.0, 9.0, 9.0], 0.0)] {
+            assert!(!session.resize_pinned_embed(id, bad, width, true));
+        }
+        assert!(session.float_embed(id));
+        assert!(!session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], 500.0, true), "a floating window has its own sizes");
+    }
+
+    #[test]
+    fn one_undo_brings_back_the_old_size_and_the_old_picture_of_a_resized_website() {
+        let (mut session, id) = pinned("https://a.example/");
+        let shown = |session: &Session| {
+            let asset = session.list_embeds()[0].asset_id;
+            (rect(session, id), page_width(session, id), session.snapshot().assets.iter().find(|a| a.id == asset).unwrap().bytes[8])
+        };
+        let first = shown(&session);
+        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 400.0, 251.0], 400.0, true));
+        let moved = shown(&session);
+        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 600.0, 320.0], 600.0, true));
+        assert!(session.resize_pinned_embed(id, [320.0, 80.0, 300.0, 160.0], 600.0, true));
+        assert!(session.renew_web(id, "https://a.example/", &picture(2)));
+        let last = shown(&session);
+        session.undo();
+        assert_eq!(shown(&session), moved);
+        session.undo();
+        assert_eq!(shown(&session), first);
+        session.redo();
+        session.redo();
+        assert_eq!(shown(&session), last);
+    }
+
+    #[test]
+    fn a_website_resized_and_put_back_never_rests_at_a_size_its_picture_does_not_fit() {
+        let (mut session, id) = pinned("https://a.example/");
+        let steps = session.history.undo.len();
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, true));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 400.0, 251.0], 400.0, true));
+        assert!(session.renew_web(id, "https://a.example/", &picture(1)));
+        assert_eq!(session.history.undo.len(), steps + 1);
+        session.undo();
+        assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 400.0, 251.0], 400.0));
+    }
+
+    #[test]
+    fn a_large_selected_website_leaves_its_corners_to_the_window_marks() {
+        let (mut session, id) = pinned("https://a.example/");
+        session.select_embeds(&[id]);
+        assert!(session.interaction().window_corners);
+        let grabs = |session: &mut Session, at: [f64; 2]| {
+            session.start_select(1, at);
+            session.interaction().drag.is_some()
+        };
+        assert!(!grabs(&mut session, [414.0, 324.0]));
+        session.view.camera.zoom = 0.4;
+        session.select_embeds(&[id]);
+        let [x, y, w, h] = rect(&session, id);
+        assert!(!session.interaction().window_corners, "a small card keeps the round handles");
+        assert!(grabs(&mut session, [x + w + 4.0, y + h + 4.0]));
     }
 }

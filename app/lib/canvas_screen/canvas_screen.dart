@@ -309,7 +309,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _pointers.drain();
       _embeds.settlePdfs();
       _host.ink.clear();
-      await _embeds.leaveWebsite();
+      await _embeds.leaveUsed();
       if (!mounted) return;
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
@@ -529,7 +529,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pointers.drain();
     _embeds.settlePdfs();
     try {
-      await _embeds.leaveWebsite();
+      await _embeds.leaveUsed();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
       developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
@@ -650,7 +650,8 @@ class _CanvasScreenState extends State<CanvasScreen>
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
-          _embeds.pinnedWebsites(viewport, onSignal: _pointers.signal),
+          _embeds.pinnedEmbeds(viewport, cornersOn: _selection.windowCornersOn,
+              onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(

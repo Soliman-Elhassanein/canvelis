@@ -1,0 +1,238 @@
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/pdf_pages_view.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/pdf_windows.dart';
+
+core.EmbedFrame _card(int id) => core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero)
+    .pinned.firstWhere((embed) => embed.id == id);
+
+Future<int> _pinned(WidgetTester tester, {String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) async {
+  final id = add(link: link, pages: pages);
+  expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+  await open(tester);
+  return id;
+}
+
+Future<void> _use(WidgetTester tester) async {
+  await tester.tap(find.text('Use'));
+  await wait(tester);
+}
+
+Future<Uint8List> _pixels(WidgetTester tester, Rect part) async => (await tester.runAsync(() async {
+  final image = await captureImage(tester.element(find.byType(MaterialApp)));
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawImageRect(image, part, Offset.zero & part.size, Paint());
+  final cut = await recorder.endRecording().toImage(part.width.round(), part.height.round());
+  return (await cut.toByteData())!.buffer.asUint8List();
+}))!;
+
+double _difference(Uint8List a, Uint8List b) {
+  var sum = 0;
+  for (var i = 0; i < a.length; i++) {
+    sum += (a[i] - b[i]).abs();
+  }
+  return sum / a.length;
+}
+
+void main() {
+  setUpPdfWindows();
+
+  testWidgets('a pinned PDF scrolls in place, and its picture shows the pages where they were left', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final place = _card(id).pictureRect;
+    final inner = Rect.fromLTRB(place.left + 20, place.top + 20, place.right - 60, place.bottom - 60);
+    final first = await _pixels(tester, inner);
+    await _use(tester);
+    expect(_difference(first, await _pixels(tester, inner)), lessThan(2), reason: 'the picture showed the same page');
+    expect(find.text('Done'), findsOneWidget);
+    expect(tester.getRect(find.byType(PdfPagesView)), rectMoreOrLessEquals(place, epsilon: 1));
+    final view = core.zoomReadout();
+    await wheel(tester, place.center, 690);
+    expect(find.text('Page 4'), findsOneWidget);
+    expect(core.zoomReadout(), view);
+    expect(_card(id).pictureRect, place, reason: 'the canvas stays still');
+    final used = await _pixels(tester, inner);
+    await tester.tap(find.text('Done'));
+    await tester.pump();
+    while (find.text('Done').evaluate().isNotEmpty) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+      await tester.pump();
+    }
+    expect(_difference(await _pixels(tester, inner), used), lessThan(5), reason: 'the new picture is there at once');
+    await wait(tester);
+    expect(find.byType(PdfPagesView), findsNothing);
+    expect(find.text('Page 4'), findsOneWidget);
+    final saved = core.pdfEmbed(id: id)!;
+    expect((saved.page, saved.down > 0), (2, true), reason: 'the place is saved from the top edge');
+    final rested = await _pixels(tester, inner);
+    expect(_difference(rested, used), lessThan(5));
+    expect(_difference(rested, first), greaterThan(5));
+    await close(tester);
+  });
+
+  testWidgets('a canvas that opens with a pinned PDF shows its pages at once', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final place = _card(id).pictureRect;
+    final paper = await _pixels(tester, Rect.fromLTWH(place.right - 60, place.top + 100, 20, 20));
+    expect(paper.toSet(), {255}, reason: "white paper, not the message that it can't be shown");
+    await close(tester);
+  });
+
+  testWidgets('a canvas that opens with a scrolled PDF names the page that fills it', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    expect(core.setPdfView(id: id, page: 2, down: .9, across: 0, zoom: 1), isTrue);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    await open(tester);
+    await wait(tester);
+    expect(find.text('Page 4'), findsOneWidget);
+    await _use(tester);
+    expect(find.text('Page 4'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('text in a pinned PDF is selected and highlighted at any zoom, with the buttons beside it', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    await _use(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await wait(tester, 3);
+    expect(find.text('Done'), findsOneWidget, reason: 'choosing a tool keeps the PDF in use');
+    final popup = find.byKey(const ValueKey('pdf-popup'));
+    Future<double> lineAt(double zoom) async {
+      final page = _card(id).pictureRect;
+      await tester.dragFrom(page.topLeft + const Offset(60, 40) * zoom, const Offset(300, 60) * zoom, kind: PointerDeviceKind.mouse);
+      await wait(tester);
+      return tester.getRect(popup).bottom + 8 - page.top;
+    }
+    final line = await lineAt(1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    core.zoomAt(x: 570, y: 199, factor: 1.4);
+    await wait(tester);
+    expect(await lineAt(1.4), closeTo(line * 1.4, .5), reason: 'the buttons sit on the chosen line');
+    final page = _card(id).pictureRect;
+    await tester.tap(find.byTooltip('Highlight'));
+    await wait(tester);
+    expect(find.text('Done'), findsOneWidget);
+    await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
+    await wait(tester, 100);
+    expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), contains(PdfTextMark));
+    expect(core.canUndo(), isTrue);
+    await close(tester);
+  });
+
+  testWidgets('Escape lets go of the text first and then leaves; a press on the canvas leaves without drawing', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final page = _card(id).pictureRect;
+    await _use(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await selectSome(tester, page);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 5);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
+    expect(find.text('Done'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester);
+    expect(find.text('Use'), findsOneWidget);
+    await _use(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await wait(tester, 3);
+    final steps = core.canUndo();
+    await tester.dragFrom(const Offset(120, 400), const Offset(80, 40), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+    expect(find.text('Use'), findsOneWidget);
+    expect(core.canUndo(), steps);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Done with text still selected takes its buttons away too', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    await _use(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await selectSome(tester, _card(id).pictureRect);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await wait(tester);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
+    expect(find.text('Use'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('at rest the pen draws ink on the canvas over a pinned PDF', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final original = file().readAsBytesSync();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await wait(tester, 3);
+    await tester.dragFrom(_card(id).pictureRect.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
+    await wait(tester, 60);
+    expect(find.text('Use'), findsOneWidget);
+    expect(file().readAsBytesSync(), original);
+    expect(core.canUndo(), isTrue);
+    expect(core.pdfMarks(id: id), isEmpty);
+    await close(tester);
+  });
+
+  testWidgets('the lower corners of a selected pinned PDF resize it, each in one step', (tester) async {
+    final id = await _pinned(tester);
+    final before = _card(id);
+    expect(find.byKey(ValueKey('pinned-scale-$id')), findsNothing, reason: 'nothing is selected');
+    core.setTool(tool: core.Tool.select);
+    core.selectEmbeds(ids: [id]);
+    await wait(tester, 3);
+    expect(find.bySemanticsLabel('Resize from bottom right corner'), findsNothing, reason: 'one set of corners');
+    await tester.drag(find.byKey(ValueKey('pinned-scale-$id')), const Offset(-108, 0), kind: PointerDeviceKind.mouse);
+    await wait(tester, 5);
+    expect(find.text('Use'), findsOneWidget, reason: 'scaling needs no live pages');
+    final scaled = _card(id);
+    expect(scaled.pageWidth, 540);
+    expect(scaled.pictureRect.right, closeTo(before.pictureRect.right, .01));
+    expect(scaled.pictureRect.width, greaterThan(before.pictureRect.width + 40));
+    expect(scaled.pictureRect.size.aspectRatio, closeTo(before.pictureRect.size.aspectRatio, .001));
+    core.selectEmbeds(ids: [id]);
+    await wait(tester, 3);
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(120, -60), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+    expect(find.text('Done'), findsOneWidget);
+    final wider = _card(id);
+    expect(wider.pictureRect.topLeft, offsetMoreOrLessEquals(scaled.pictureRect.topLeft, epsilon: .01));
+    expect(wider.pictureRect.width, closeTo(scaled.pictureRect.width + 120, .01));
+    expect(wider.pictureRect.height, closeTo(scaled.pictureRect.height - 60, .01));
+    expect(wider.pageZoom, closeTo(scaled.pageZoom, .0001), reason: 'the text keeps its size');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester);
+    await undo(tester);
+    expect(_card(id).pictureRect, rectMoreOrLessEquals(scaled.pictureRect, epsilon: .01));
+    await undo(tester);
+    expect(_card(id).pictureRect, rectMoreOrLessEquals(before.pictureRect, epsilon: .01));
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('two fingers on a touchpad scroll a PDF in use', (tester) async {
+    final id = await _pinned(tester);
+    await _use(tester);
+    final place = _card(id).pictureRect;
+    final pad = TestPointer(7, PointerDeviceKind.trackpad);
+    await tester.sendEventToBinding(pad.panZoomStart(place.center));
+    await tester.sendEventToBinding(pad.panZoomUpdate(place.center, pan: const Offset(0, -900)));
+    await tester.sendEventToBinding(pad.panZoomEnd());
+    await wait(tester);
+    expect(find.text('Page 4'), findsOneWidget);
+    expect(_card(id).pictureRect, place);
+    await close(tester);
+  });
+
+  testWidgets('Contents and Search on the resting bar first put the PDF in use', (tester) async {
+    await _pinned(tester);
+    await tester.tap(find.byTooltip('Search'));
+    await wait(tester);
+    expect(find.byKey(const ValueKey('pdf-search-field')), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    await close(tester);
+  });
+}

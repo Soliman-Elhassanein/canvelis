@@ -13,7 +13,7 @@ pub const MAX_INPUT_PIXELS: u64 = 100_000_000;
 pub const MAX_ICC_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_IMAGES_PER_ADD: usize = 20;
 pub const MAX_ADDRESS_BYTES: usize = 4096;
-pub const MAX_PAGE_SIDE: f64 = 16384.0;
+pub const MAX_WINDOW_SIDE: f64 = 16384.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Embed {
@@ -28,13 +28,7 @@ pub struct Embed {
 pub enum EmbedContent {
     Image { asset_id: u32 },
     Pdf(Arc<PdfEmbed>),
-    Web { address: Arc<str>, picture: Option<WebPicture> },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WebPicture {
-    pub asset_id: u32,
-    pub page_width: f64,
+    Web { address: Arc<str>, picture: Option<u32> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,18 +47,20 @@ impl EmbedContent {
         }
     }
 
+    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. }) }
+
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
             Self::Pdf(_) => None,
-            Self::Web { picture, .. } => picture.map(|picture| picture.asset_id),
+            Self::Web { picture, .. } => *picture,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedPlace {
-    Pinned { origin: CanvasPos, size: [f64; 2] },
+    Pinned { origin: CanvasPos, size: [f64; 2], window: Option<f64> },
     Floating { rect: [f64; 4], state: FloatingState },
 }
 
@@ -82,7 +78,7 @@ pub fn pinned_rects<'a>(
 ) -> impl Iterator<Item = (&'a Embed, [f64; 4])> + use<'a> {
     let camera = camera.clone();
     embeds.iter().filter_map(move |embed| {
-        let EmbedPlace::Pinned { origin, size } = &embed.place else { return None; };
+        let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { return None; };
         let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
         let [w, h] = size.map(|side| side * scale);
         let [x, y] = ExactView::new(&camera, origin, width, height).screen_origin();
@@ -107,9 +103,8 @@ pub fn valid_address(address: &str) -> bool {
         && !address.contains(|c: char| c.is_whitespace() || c.is_control())
 }
 
-pub fn valid_page_size(page_width: f64, size: [f64; 2]) -> bool {
-    let page_height = page_width * size[1] / size[0];
-    [page_width, page_height].iter().all(|side| (1.0..=MAX_PAGE_SIDE).contains(side))
+pub fn valid_window(width: f64, size: [f64; 2]) -> bool {
+    [width, width * size[1] / size[0]].iter().all(|side| (1.0..=MAX_WINDOW_SIDE).contains(side))
 }
 
 pub fn valid_size(size: [f64; 2]) -> bool {

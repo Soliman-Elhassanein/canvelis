@@ -13,19 +13,19 @@ pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
 pub use placing::LayerStep;
-pub(crate) use web::{pins_as_picture, swap_picture, web_picture};
+pub(crate) use web::{pins_as_picture, swap_picture};
 
 #[derive(Default)]
 pub struct EmbedState {
-    floating_drag: Option<(u32, EmbedPlace)>,
+    drag: Option<(u32, EmbedPlace)>,
 }
 
 impl EmbedState {
-    pub fn is_dragging(&self) -> bool { self.floating_drag.is_some() }
+    pub fn is_dragging(&self) -> bool { self.drag.is_some() }
 
-    pub(crate) fn undo_drag(&self, floating: &mut [Embed]) {
-        if let Some((id, start)) = &self.floating_drag {
-            if let Some(embed) = floating.iter_mut().find(|e| e.id == *id) {
+    pub(crate) fn undo_drag(&self, embeds: &mut [Embed]) {
+        if let Some((id, start)) = &self.drag {
+            if let Some(embed) = embeds.iter_mut().find(|e| e.id == *id) {
                 embed.place = start.clone();
             }
         }

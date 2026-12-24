@@ -971,7 +971,7 @@ void main() {
       expect(core.of(1).last.changed, isEmpty);
       expect(placed(core.of(1).last).single.$3, 0.25);
 
-      final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: Float32List(0),
+      final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: Float32List(0),
           bounds: Float32List.fromList([40, 10, 50, 20]), mesh: mesh,
           styles: [StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: 0,
               outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([-5, -5, 5, 5]))],
@@ -993,7 +993,7 @@ void main() {
         final spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: color, basePattern: PaperPattern.blank,
             spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: color, imageCoverFit: true);
         final from = drag(mesh: square(-5, -5, 5, 5)).selection!;
-        final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
+        final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
             styles: _ink(9, color: 0xfff5c518, highlighter: true).changedStyles, pivot: from.pivot, scale: 1, angle: 0,
             moved: from.moved);
         presenter.update(infinite([tile(1)], paper: spec, selection: glow));

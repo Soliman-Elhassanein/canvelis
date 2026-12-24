@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-import '../canvas/render/website_card.dart';
+import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
 import '../screens/canvas_controls.dart' show SelectionActionBar;
 import '../screens/canvas_layout.dart';
@@ -34,6 +34,8 @@ class CanvasSelection {
     null => null,
   };
 
+  int? windowCornersOn;
+
   void follow(FrameOut frame) {
     final box = frame.selection?.bounds;
     _box = box != null && box.length == 4 ? Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
@@ -45,6 +47,7 @@ class CanvasSelection {
         if (e.selected) e,
     ];
     _onePicture = count == 1 && pictures.length == 1 ? pictures.first : null;
+    windowCornersOn = frame.selection?.windowCorners ?? false ? _onePicture?.id : null;
   }
 
   void _changed(bool changed) {
@@ -98,7 +101,7 @@ class CanvasSelection {
   void resize(double step) => _changed(_host.controller.resizeSelection(step));
 
   List<Widget> handles() => [
-    if (_box case final box? when !_dragging) ...selectionHandleLabels(box, image: _hasEmbed, selected: count),
+    if (_box case final box? when !_dragging) ...selectionHandleLabels(box, image: _hasEmbed, corners: windowCornersOn == null, selected: count),
   ];
 
   Widget? actionBar(

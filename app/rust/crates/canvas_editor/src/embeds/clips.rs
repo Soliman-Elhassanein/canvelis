@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use canvas_model::coords::Camera;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, WebPicture};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
 
@@ -14,13 +14,13 @@ pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
 pub enum Clip {
     Ink(ScreenInstance),
-    Embed { source_id: u32, name: String, rect: [f64; 4], content: ClipContent },
+    Embed { source_id: u32, name: String, rect: [f64; 4], window: Option<f64>, content: ClipContent },
 }
 
 pub enum ClipContent {
     Image(Option<IntakeItem>),
     Pdf(Arc<PdfEmbed>),
-    Web { address: Arc<str>, picture: Option<IntakeItem>, page_width: f64 },
+    Web { address: Arc<str>, picture: Option<IntakeItem> },
 }
 
 pub(crate) struct PlacedClip<'a> {
@@ -56,24 +56,26 @@ impl Session {
         let content = match &embed.content {
             EmbedContent::Image { asset_id } => ClipContent::Image(picture(*asset_id)),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
-            EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web {
-                address: Arc::clone(address), picture: picture(shown.asset_id), page_width: shown.page_width,
-            },
+            EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web { address: Arc::clone(address), picture: picture(*shown) },
             EmbedContent::Web { picture: None, .. } => return None,
         };
-        Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, content })
+        let window = match embed.place {
+            EmbedPlace::Pinned { window, .. } => window,
+            EmbedPlace::Floating { rect: [_, _, width, _], .. } => embed.content.has_window().then_some(width),
+        };
+        Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content })
     }
 
     pub(crate) fn place_embed_clips<'a>(&self, clips: &'a [Clip], at: [f64; 2], cam: &Camera) -> Option<Vec<PlacedClip<'a>>> {
         let [w, h] = self.view.viewport;
         let mut places = Vec::new();
         for clip in clips {
-            let Clip::Embed { name, rect: [x, y, width, height], content, .. } = clip else { continue; };
+            let Clip::Embed { name, rect: [x, y, width, height], window, content, .. } = clip else { continue; };
             let point = [at[0] + x, at[1] + y];
             let size = [width / cam.zoom, height / cam.zoom];
             if !point.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size(size) { return None; }
             let origin = cam.screen_to_canvas(point[0], point[1], w, h).at_level(cam.view_level);
-            places.push(PlacedClip { name, place: EmbedPlace::Pinned { origin, size }, content });
+            places.push(PlacedClip { name, place: EmbedPlace::Pinned { origin, size, window: *window }, content });
         }
         if !places.is_empty() {
             if !self.can_add_embed_copies(places.len()) { return None; }
@@ -105,9 +107,9 @@ impl Session {
             let damaged = matches!(content, ClipContent::Image(None) | ClipContent::Web { picture: None, .. });
             let content = match content {
                 ClipContent::Image(picture) => EmbedContent::Image { asset_id: self.clip_asset(picture.as_ref()) },
-                ClipContent::Web { address, picture, page_width } => EmbedContent::Web {
+                ClipContent::Web { address, picture } => EmbedContent::Web {
                     address: Arc::clone(address),
-                    picture: Some(WebPicture { asset_id: self.clip_asset(picture.as_ref()), page_width: *page_width }),
+                    picture: Some(self.clip_asset(picture.as_ref())),
                 },
                 ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             };

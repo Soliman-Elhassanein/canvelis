@@ -439,6 +439,7 @@ SelectionOut selected({
   double angle = 0,
   double scale = 1,
 }) => SelectionOut(
+  windowCorners: false,
   hasEmbed: false,
   hasInk: true,
   outline: Float32List(0),

@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
-import 'package:canvelis/canvas/render/website_card.dart';
-import 'package:canvelis/embeds/pinned_websites.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/pdf_pages_view.dart' show PdfPress;
+import 'package:canvelis/embeds/pdf_windows.dart';
+import 'package:canvelis/embeds/pinned_embeds.dart';
+import 'package:canvelis/embeds/pinned_in_use.dart';
 import 'package:canvelis/embeds/web_tab.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/embeds/web_windows.dart';
@@ -61,9 +65,10 @@ class _Sites implements MicrophoneSites {
 }
 
 class _Canvas extends StatefulWidget {
-  const _Canvas(this.windows, {super.key});
+  const _Canvas(this.inUse, this.controller, {super.key});
 
-  final WebWindows windows;
+  final PinnedInUse inUse;
+  final CanvasController controller;
 
   @override
   State<_Canvas> createState() => _CanvasState();
@@ -72,19 +77,28 @@ class _Canvas extends StatefulWidget {
 class _CanvasState extends State<_Canvas> {
   var outside = 0;
   Offset? wheel;
+  final touchpad = <PointerEvent>[];
+  int? cornersOn;
 
   @override
   Widget build(BuildContext context) {
     final frame = _frame();
-    widget.windows.follow(frame.floatingEmbeds, pinned: frame.pinned);
+    final websites = widget.inUse.websites;
+    websites.follow(frame.floatingEmbeds, pinned: frame.pinned);
     return Stack(children: [
       Positioned.fill(child: Listener(behavior: HitTestBehavior.opaque, onPointerDown: (_) => outside++)),
-      Positioned.fill(child: PinnedWebsites(
-        embeds: frame.pinned, windows: widget.windows, viewport: _view, pixelRatio: 1,
+      Positioned.fill(child: PinnedEmbeds(
+        embeds: frame.pinned, inUse: widget.inUse, cornersOn: cornersOn, viewport: _view, pixelRatio: 1,
+        accepts: (_) => true, controls: (child) => child,
+        onResize: (embed, rect, {required width, required commit}) {
+          widget.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
+          setState(() {});
+        },
         onSignal: (event) => wheel = event.localPosition,
+        onTouchpad: touchpad.add,
       )),
       for (final embed in frame.floatingEmbeds)
-        Positioned(width: 400, height: 300, child: widget.windows.window(embed.id)),
+        Positioned(width: 400, height: 300, child: websites.window(embed.id)),
     ]);
   }
 }
@@ -97,6 +111,7 @@ void main() {
   late Uint8List png;
   late List<_Page> started;
   late WebWindows windows;
+  late PinnedInUse inUse;
 
   setUpAll(() async {
     await RustLib.init();
@@ -123,9 +138,11 @@ void main() {
     const engine = RustEngine();
     final images = EmbedImages(engine.imageAssetBytes);
     final key = GlobalKey();
+    final controller = CanvasController(engine);
+    void refresh() => (key.currentContext as Element?)?.markNeedsBuild();
     windows = WebWindows(
       engine: engine,
-      controller: CanvasController(engine),
+      controller: controller,
       start: (address) {
         final page = _Page(address);
         started.add(page);
@@ -134,11 +151,17 @@ void main() {
       sites: _Sites(),
       accepts: (_) => true,
       images: images,
-      refresh: () => (key.currentContext as Element?)?.markNeedsBuild(),
+      refresh: refresh,
     );
-    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: _Canvas(key: key, windows)));
+    final pdfs = PdfWindows(
+      engine: engine, controller: controller, images: images, folder: () => null, refresh: refresh,
+      press: (_) => PdfPress.ignore, cursor: () => MouseCursor.defer, pen: () => (color: 0, width: 1, highlighter: false),
+      saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
+    );
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: _Canvas(key: key, inUse = PinnedInUse(websites: windows, pdfs: pdfs), controller)));
     addTearDown(images.dispose);
     addTearDown(windows.dispose);
+    addTearDown(pdfs.dispose);
   }
 
   int add(String site, {List<double> at = const [200, 100, 400, 300]}) =>
@@ -339,6 +362,122 @@ void main() {
     expect(windows.used, isNull, reason: 'the Use button of the lower card is covered');
     await tester.sendEventToBinding(const PointerScrollEvent(position: Offset(230, 120), scrollDelta: Offset(0, 20)));
     expect(canvas.wheel, const Offset(230, 120));
+  });
+
+  testWidgets('two fingers on a touchpad reach the canvas from a resting bar, never from a website in use', (tester) async {
+    await show(tester);
+    await pinned(tester, 'a.example', at: const [100, 100, 400, 300]);
+    final canvas = tester.state<_CanvasState>(find.byType(_Canvas));
+    Future<void> swipe(Offset at) async {
+      final pad = TestPointer(7, PointerDeviceKind.trackpad);
+      await tester.sendEventToBinding(pad.panZoomStart(at));
+      await tester.sendEventToBinding(pad.panZoomUpdate(at, pan: const Offset(0, -30)));
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await tester.pump();
+    }
+    await swipe(const Offset(230, 120));
+    expect(canvas.touchpad.map((event) => event.runtimeType.toString()), hasLength(3));
+    expect(canvas.touchpad.first.localPosition, const Offset(230, 120));
+    canvas.touchpad.clear();
+    await tester.tap(find.text('Use'));
+    await tester.pump();
+    await tester.pump();
+    for (final at in const [Offset(230, 120), Offset(300, 300)]) {
+      await swipe(at);
+      await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: const Offset(0, 20)));
+    }
+    expect(canvas.touchpad, isEmpty);
+    expect(canvas.wheel, isNull);
+  });
+
+  testWidgets('a website in use changes size from its corners, and one undo brings back the old size and picture', (tester) async {
+    await show(tester);
+    final id = await pinned(tester, 'a.example', at: const [250, 50, 400, 300]);
+    final before = _card(id);
+    await tester.tap(find.text('Use'));
+    await tester.pump();
+    await tester.pump();
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(60, 80), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(_card(id).pageWidth, closeTo(460, .01));
+    expect(_card(id).pictureRect, rectMoreOrLessEquals(const Rect.fromLTWH(250, 99, 460, 331), epsilon: .01));
+    expect(tester.getSize(find.byType(WebWindow)), within(distance: .01, from: const Size(460, 380)));
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-600, -600), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(_card(id).pictureRect.size, within(distance: .01, from: const Size(340, 151)), reason: 'as small as a floating window');
+    await tester.drag(find.byKey(ValueKey('pinned-scale-$id')), const Offset(-68, 0), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    final last = _card(id);
+    expect(last.pageWidth, closeTo(340, .01));
+    expect(last.pictureRect.right, closeTo(590, .01));
+    expect(last.pageZoom, greaterThan(1.1));
+    expect(windows.used, id);
+    await tester.tap(find.text('Done'));
+    await finish(tester);
+    expect(_card(id).assetId, isNot(before.assetId));
+    core.undo();
+    expect(_card(id).pictureRect, rectMoreOrLessEquals(before.pictureRect, epsilon: .01));
+    expect((_card(id).assetId, _card(id).pageWidth), (before.assetId, before.pageWidth));
+    core.redo();
+    expect(_card(id).pictureRect, rectMoreOrLessEquals(last.pictureRect, epsilon: .01));
+  });
+
+  testWidgets('leaving during a corner drag waits for its end and pictures the last size', (tester) async {
+    await show(tester);
+    final id = await pinned(tester, 'a.example', at: const [200, 50, 400, 300]);
+    await tester.tap(find.text('Use'));
+    await tester.pump();
+    await tester.pump();
+    final corner = await tester.startGesture(tester.getCenter(find.byKey(ValueKey('pinned-resize-$id'))));
+    await corner.moveBy(const Offset(40, 0));
+    await tester.pump();
+    unawaited(inUse.leave());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+    expect(inUse.id, id);
+    await corner.moveBy(const Offset(100, 0));
+    await tester.pump();
+    await corner.up();
+    await finish(tester);
+    expect(inUse.id, isNull);
+    expect(_card(id).pageWidth, closeTo(540, .01));
+    final picture = await tester.runAsync(() async =>
+        (await (await ui.instantiateImageCodec(core.imageAssetBytes(assetId: _card(id).assetId)!)).getNextFrame()).image);
+    expect(picture!.width / picture.height, closeTo(540 / 251, .02));
+    await inUse.use(_card(id));
+    await tester.pump();
+    unawaited(inUse.leave());
+    await tester.pump();
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-50, 0), kind: PointerDeviceKind.mouse);
+    await finish(tester);
+    expect(_card(id).pageWidth, closeTo(540, .01), reason: 'no drag starts while the picture is taken');
+  });
+
+  testWidgets('a website and a PDF are never in use together', (tester) async {
+    await show(tester);
+    final web = await pinned(tester, 'a.example', at: const [0, 100, 350, 300]);
+    final pdf = core.addPdf(name: 'b', original: false, link: 'b.pdf', pages: [(0, 1)], rect: [400, 100, 350, 300])!;
+    expect(core.pinEmbed(id: pdf, shown: [400, 100, 350, 300]), isTrue);
+    await redraw(tester);
+    await tester.tap(find.text('Use').first);
+    await tester.pump();
+    await tester.pump();
+    expect(inUse.id, web);
+    started.single.load('https://a.example/next');
+    await tester.pump();
+    await tester.tap(find.text('Use'));
+    await finish(tester);
+    expect(inUse.id, pdf);
+    expect(find.text('Done'), findsOneWidget);
+    expect(core.webAddress(id: web), 'https://a.example/next', reason: 'the website kept its last page');
+    unawaited(inUse.use(_card(web)));
+    unawaited(inUse.use(_card(pdf)));
+    await finish(tester);
+    expect((windows.used, inUse.id), (null, pdf), reason: 'the last one asked for wins');
+    await inUse.leave();
+    await tester.pump();
+    expect(inUse.id, isNull);
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('on a phone the zoom gauge makes room for a website in use', (tester) async {

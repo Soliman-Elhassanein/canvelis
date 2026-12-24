@@ -402,6 +402,7 @@ impl Session {
             let mut scene = scene.clone();
             if committed {
                 scene.apply_all(&self.interaction.eraser.changes_on(page_id), false);
+                self.interaction.embeds.undo_drag(&mut scene.embeds);
             }
             scene
         };
@@ -477,6 +478,7 @@ impl Session {
             lasso,
             selection: Arc::clone(select.strokes()),
             selected_embeds: select.embeds().to_vec(),
+            window_corners: self.selects_window(),
             selection_page: select.page_id(),
             selection_box: self.selection_box().map(|(b, _)| b),
             drag,

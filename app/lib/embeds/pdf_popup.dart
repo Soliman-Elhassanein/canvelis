@@ -30,7 +30,7 @@ class PdfPopup extends StatelessWidget {
       final beside = note != null ? reading.noteRect : reading.picker.picking ? null : reading.pickedRect;
       if (window == null || beside == null) return const SizedBox.shrink();
       return CustomSingleChildLayout(
-        delegate: PdfPopupPlace(beside.shift(window.topLeft), below: note != null),
+        delegate: PdfPopupPlace(_onScreen(beside, window), below: note != null),
         child: Material(
           key: const ValueKey('pdf-popup'),
           color: BrandTokens.of(context).surface,
@@ -45,6 +45,11 @@ class PdfPopup extends StatelessWidget {
       );
     },
   );
+
+  Rect _onScreen(Rect part, Rect window) {
+    final zoom = window.width / reading.width;
+    return Rect.fromLTRB(part.left * zoom, part.top * zoom, part.right * zoom, part.bottom * zoom).shift(window.topLeft);
+  }
 
   void _say(void Function(PdfReading reading) say) {
     say(reading);

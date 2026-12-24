@@ -209,6 +209,10 @@ class RustEngine implements CanvasEngine {
       core.moveFloatingEmbed(id: id, rect: rect, commit: commit);
 
   @override
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
+      core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
+
+  @override
   bool reorderEmbed(int id, ImageLayerStep step) => core.reorderEmbed(id: id, step: step.bridge);
 
   @override

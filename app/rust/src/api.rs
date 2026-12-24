@@ -276,6 +276,7 @@ pub struct SelectionOut {
     pub moved: Vec<f32>,
     pub has_embed: bool,
     pub has_ink: bool,
+    pub window_corners: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -558,7 +559,10 @@ pub fn delete_embed(id: u32) -> bool { session().delete_embed(id) }
 pub fn clone_embed(id: u32) -> Option<u32> { session().clone_embed(id) }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn gesture_active() -> bool { !session().idle() }
+pub fn gesture_active() -> bool {
+    let session = session();
+    !session.idle() || session.has_uncommitted_edit()
+}
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
@@ -638,6 +642,12 @@ fn web_picture(png: Vec<u8>) -> Option<images::IntakeItem> {
 pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
     session().move_floating_embed(id, rect, commit)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn resize_pinned_embed(id: u32, rect: Vec<f64>, width: f64, commit: bool) -> bool {
+    let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
+    session().resize_pinned_embed(id, rect, width, commit)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -4147,7 +4157,7 @@ mod pages_paper_tests {
         assert_eq!(page.pinned_embeds[0].id, id);
         assert!(!page.has_overflow);
         pages.embed_list_mut(Some(page.page_id))[0].place = EmbedPlace::Pinned {
-            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0],
+            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0], window: None,
         };
         pages.publish();
         let frame = pages.frame(1000.0, 1200.0, 0);
@@ -4193,7 +4203,7 @@ mod pages_paper_tests {
         core.pointer_move(1, 390.0, 300.0, None, 4000);
         core.pointer_up(1, 8000);
         assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Added);
-        let EmbedPlace::Pinned { origin, size } = &core.infinite_scene().embeds[0].place else { panic!() };
+        let EmbedPlace::Pinned { origin, size, .. } = &core.infinite_scene().embeds[0].place else { panic!() };
         assert_eq!(camera.canvas_to_screen(origin, W, H), [68.0, 96.0]);
         assert_eq!(*size, [64.0, 48.0]);
         core.undo();
@@ -4361,7 +4371,7 @@ mod pages_paper_tests {
         lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
         add_centered(&mut core, &vec![clean_item(); 10]);
         for (i, e) in core.infinite_scene().embeds.iter().enumerate() {
-            let EmbedPlace::Pinned { origin, size } = &e.place else { panic!() };
+            let EmbedPlace::Pinned { origin, size, .. } = &e.place else { panic!() };
             assert_eq!(*size, [60.0, 45.0]);
             assert_eq!(core.view.camera.canvas_to_screen(origin, W, H)[0], 200.0 + 60.0 * i as f64);
         }
@@ -4487,6 +4497,26 @@ mod pages_paper_tests {
         assert_eq!(core.history.undo.len(), steps + 1);
         for bad in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, -1.0]] {
             assert!(!core.move_floating_embed(id, bad, true));
+        }
+    }
+
+    #[test]
+    fn a_website_pinned_resized_and_renewed_at_any_zoom_can_be_saved_and_opened() {
+        let picture = |shade: u8| sized_item(100 + usize::from(shade));
+        for zoom in [-40.0, -2.0, 0.0, 2.5, 40.0] {
+            let mut core = Canvas::default();
+            core.frame(W, H, 0);
+            core.document.infinite_zoom = true;
+            core.set_zoom_log10(zoom, false);
+            let id = core.add_web("a.example", "https://a.example/", [10.0, 20.0, 400.0, 300.0]).unwrap();
+            assert!(core.pin_web(id, [10.0, 20.0, 400.0, 300.0], &picture(1)), "{zoom}");
+            assert!(core.resize_pinned_embed(id, [10.0, 69.0, 700.0, 500.0], 700.0, true), "{zoom}");
+            assert!(core.renew_web(id, "https://a.example/b", &picture(2)), "{zoom}");
+            let bytes = core.save_document(&[7; 16]).unwrap();
+            let kept = core.infinite_scene().embeds.clone();
+            core.new_canvas();
+            core.open_document(&bytes).unwrap();
+            assert_eq!(core.infinite_scene().embeds, kept, "{zoom}");
         }
     }
 

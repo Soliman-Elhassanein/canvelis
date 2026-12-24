@@ -78,10 +78,17 @@ class CanvasPointerInput {
 
   double _pinched = 1;
 
-  void _touchpad(PointerPanZoomUpdateEvent event) {
-    final pinched = event.scale > 0 ? event.scale : _pinched;
-    _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
-    _pinched = pinched;
+  void touchpad(PointerEvent event) {
+    switch (event) {
+      case PointerPanZoomStartEvent():
+        _pinched = 1;
+      case PointerPanZoomUpdateEvent():
+        final pinched = event.scale > 0 ? event.scale : _pinched;
+        _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+        _pinched = pinched;
+      case PointerPanZoomEndEvent():
+        _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs());
+    }
   }
 
   void _down(PointerDownEvent event) {
@@ -173,9 +180,9 @@ class CanvasPointerInput {
     onMove: _move,
     onRelease: _release,
     onSignal: signal,
-    onTouchpadStart: (_) => _pinched = 1,
-    onTouchpad: _touchpad,
-    onTouchpadEnd: (event) => _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs()),
+    onTouchpadStart: touchpad,
+    onTouchpad: touchpad,
+    onTouchpadEnd: touchpad,
     child: child,
   ));
 

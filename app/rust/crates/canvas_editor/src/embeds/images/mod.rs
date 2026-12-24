@@ -184,7 +184,7 @@ impl Session {
             x += w * scale;
             let embed = Embed {
                 id, name: embed_name("Image", &item.name, id), content: EmbedContent::Image { asset_id },
-                place: EmbedPlace::Pinned { origin, size }, damaged: false,
+                place: EmbedPlace::Pinned { origin, size, window: None }, damaged: false,
             };
             let list = &mut self.scene_by_id_mut(pid).unwrap().embeds;
             changes.push(EmbedChange::Added(Some(pid), list.len(), embed.clone()));

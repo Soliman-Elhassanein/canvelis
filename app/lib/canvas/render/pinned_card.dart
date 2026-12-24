@@ -4,7 +4,7 @@ import 'dart:ui';
 import '../../src/rust/api.dart' show EmbedFrame, FrameOut;
 import '../../theme/brand.dart' show embedRadius;
 
-const websiteBarHeight = 49.0;
+const embedBarHeight = 49.0;
 const _smallestBar = 24.0;
 
 extension PinnedInFrame on FrameOut {
@@ -18,7 +18,7 @@ extension PinnedCard on EmbedFrame {
 
   Rect? bar(Size viewport) {
     if (pageWidth == null) return null;
-    final height = websiteBarHeight * pageZoom;
+    final height = embedBarHeight * pageZoom;
     if (height < _smallestBar || height > viewport.height / 2) return null;
     return Rect.fromLTWH(rect[0], rect[1] - height, rect[2], height);
   }

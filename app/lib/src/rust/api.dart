@@ -153,6 +153,18 @@ bool moveFloatingEmbed({
   commit: commit,
 );
 
+bool resizePinnedEmbed({
+  required int id,
+  required List<double> rect,
+  required double width,
+  required bool commit,
+}) => RustLib.instance.api.crateApiResizePinnedEmbed(
+  id: id,
+  rect: rect,
+  width: width,
+  commit: commit,
+);
+
 bool setFloatingEmbedState({required int id, required FloatingState state}) =>
     RustLib.instance.api.crateApiSetFloatingEmbedState(id: id, state: state);
 
@@ -2055,6 +2067,7 @@ class SelectionOut {
   final Float32List moved;
   final bool hasEmbed;
   final bool hasInk;
+  final bool windowCorners;
 
   const SelectionOut({
     required this.outline,
@@ -2068,6 +2081,7 @@ class SelectionOut {
     required this.moved,
     required this.hasEmbed,
     required this.hasInk,
+    required this.windowCorners,
   });
 
   @override
@@ -2082,7 +2096,8 @@ class SelectionOut {
       angle.hashCode ^
       moved.hashCode ^
       hasEmbed.hashCode ^
-      hasInk.hashCode;
+      hasInk.hashCode ^
+      windowCorners.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2099,7 +2114,8 @@ class SelectionOut {
           angle == other.angle &&
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
-          hasInk == other.hasInk;
+          hasInk == other.hasInk &&
+          windowCorners == other.windowCorners;
 }
 
 enum SkipReason {
