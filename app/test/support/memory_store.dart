@@ -27,10 +27,10 @@ class MemoryStore implements CanvasStore {
 }
 
 class NotedAutosave extends Autosave {
-  NotedAutosave(void Function(String line) note, {MemoryStore? store, void Function(Object error)? onFailure})
+  NotedAutosave(void Function(String line) note, {MemoryStore? store, void Function(Object error, StackTrace stack)? onFailure})
     : this._(note, store ?? MemoryStore(), onFailure);
 
-  NotedAutosave._(this.note, this.store, void Function(Object error)? onFailure) : super(store, onFailure: onFailure) {
+  NotedAutosave._(this.note, this.store, void Function(Object error, StackTrace stack)? onFailure) : super(store, onFailure: onFailure) {
     store.onSave = () => note('autosave.save');
   }
 

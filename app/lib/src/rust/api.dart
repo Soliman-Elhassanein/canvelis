@@ -236,6 +236,19 @@ Future<IntakeItem?> fixtureImage({
   jpeg: jpeg,
 );
 
+void logPanics({required String path, required String about}) =>
+    RustLib.instance.api.crateApiLogPanics(path: path, about: about);
+
+Future<void> writeFailure({
+  required String path,
+  required String head,
+  required String body,
+}) => RustLib.instance.api.crateApiWriteFailure(
+  path: path,
+  head: head,
+  body: body,
+);
+
 void loadScene({required BigInt seed, required int strokes}) =>
     RustLib.instance.api.crateApiLoadScene(seed: seed, strokes: strokes);
 

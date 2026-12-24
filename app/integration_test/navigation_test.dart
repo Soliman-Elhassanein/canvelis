@@ -231,8 +231,8 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Canvas at $size');
 
       final dockRect = tester.getRect(find.byType(CanvasDock));
-      final headerBottom = tester.getRect(find.byTooltip('More')).bottom;
-      expect(dockRect.top - headerBottom, 8, reason: 'Top dock gap at $size');
+      final options = tester.getRect(find.byTooltip('More'));
+      expect(dockRect.top, size.width < 820 ? options.bottom + 8 : options.top, reason: 'Top dock place at $size');
       expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: 'Pen at $size');
       final mmCardRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
       expect(mmCardRect.overlaps(dockRect), isFalse, reason: 'Overlap at $size');

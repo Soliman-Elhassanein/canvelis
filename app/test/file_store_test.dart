@@ -77,7 +77,7 @@ void main() {
     final session = FileStore(
       journalDirectory: journal.path,
       onSaveOutcome: outcomes.add,
-      onSaveFailure: failures.add,
+      onSaveFailure: (error, _) => failures.add(error),
     );
 
     expect(await session.openPath(targetPath), CanvasOpenResult.opened);
@@ -246,7 +246,7 @@ void main() {
     final session = FileStore(
       journalDirectory: journal.path,
       onSaveOutcome: outcomes.add,
-      onSaveFailure: failures.add,
+      onSaveFailure: (error, _) => failures.add(error),
     );
     await session.createAt(targetPath);
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));

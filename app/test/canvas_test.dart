@@ -377,6 +377,114 @@ void main() {
     expect(rgb(data, 1, 1), 0xffffff, reason: 'outside stays white');
   });
 
+  FrameOut selecting({
+    List<double> bounds = const [],
+    List<double> outline = const [],
+    List<double> pivot = const [],
+    double scale = 1,
+    double angle = 0,
+    bool page = false,
+  }) => FrameOut(
+    floatingEmbeds: const [],
+    pinnedEmbeds: const [],
+    tiles: const [],
+    activeMesh: triangles([]),
+    selection: SelectionOut(
+      outline: Float32List.fromList(outline),
+      bounds: Float32List.fromList(bounds),
+      pivot: Float32List.fromList(pivot),
+      scale: scale,
+      angle: angle,
+      moved: Float32List(2),
+      hasEmbed: false,
+      hasInk: false,
+    ),
+    spaceKind: page ? SpaceKind.pages : SpaceKind.infinite,
+    pages: [
+      if (page)
+        PageFrameOut(
+          pinnedEmbeds: const [],
+          pageId: BigInt.one,
+          pageNumber: 1,
+          rectScreen: Float32List.fromList([0, 0, 64, 64]),
+          paper: const PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xFFFFFFFF,
+            basePattern: PaperPattern.blank, spacingMm: 8, marginEnabled: false, marginMm: 25,
+            lineColor: 0xFFD6DCE6, imageCoverFit: true),
+          tiles: [VisibleTile(id: BigInt.one, transform: const Transform(scale: 1, translateX: 0, translateY: 0),
+            bounds: Float32List(4))],
+          activeMesh: triangles([]),
+          hasOverflow: false,
+        ),
+    ],
+    activePageIndex: 0,
+    pageCount: page ? 1 : 0,
+  );
+
+  test('a selection box or lasso of any size is drawn at once', () async {
+    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    addTearDown(pictures.dispose);
+    for (final far in [2e7, 1e17, 3e38, double.infinity, double.nan]) {
+      final box = [10.0, 10.0, far, far];
+      final around = [-far, -far, far, far];
+      for (final (name, frame) in [
+        ('box', selecting(bounds: box)),
+        ('box around the window', selecting(bounds: around)),
+        ('box off the window', selecting(bounds: [far / 2, far / 2, far, far])),
+        ('turned and shrunk box', selecting(bounds: box, pivot: [10, 10], scale: 1e-7, angle: 0.4)),
+        ('grown box', selecting(bounds: box, pivot: [10, 10], scale: 1e6)),
+        ('lasso', selecting(outline: [10, 10, far, 10, far, far, 10, far])),
+        ('box on a page', selecting(bounds: box, page: true)),
+        ('lasso on a page', selecting(outline: [10, 10, far, 10, far, far, 10, far], page: true)),
+      ]) {
+        pictures.update(frame);
+        final recorder = ui.PictureRecorder();
+        final watch = Stopwatch()..start();
+        pictures.paint(ui.Canvas(recorder), frame);
+        recorder.endRecording().dispose();
+        expect(watch.elapsedMilliseconds, lessThan(500), reason: '$name reaching to $far');
+      }
+    }
+    final edge = selecting(bounds: [-1e30, 10, 1e30, 1e30]);
+    pictures.update(edge);
+    final data = await pixels((canvas) => pictures.paint(canvas, edge));
+    expect([for (var x = 0; x < 64; x++) if (alpha(data, x, 10) > 128) x].length, inInclusiveRange(30, 40),
+      reason: 'the edge in the window is still dashed');
+  });
+
+  test('dashes in the window stay in place however far the box or lasso reaches', () async {
+    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    addTearDown(pictures.dispose);
+    Future<Uint8List> shown(FrameOut frame, {double panned = 0}) async {
+      pictures.update(frame);
+      return (await pixels((canvas) => pictures.paint(canvas..translate(-panned, -panned), frame))).buffer.asUint8List();
+    }
+
+    int marks(Uint8List data) => [for (var i = 3; i < data.length; i += 4) if (data[i] > 128) 1].length;
+    int farthest(Uint8List a, Uint8List b) => [for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs()].reduce(math.max);
+    List<double> corners(double l, double t, double r, double b) => [l, t, r, t, r, b, l, b];
+    for (final (name, near, far) in [
+      ('top left', [10.0, 10.0, 1310.0, 1310.0], [10.0, 10.0, 130010.0, 130010.0]),
+      ('bottom right', [-1253.0, -1253.0, 47.0, 47.0], [-129953.0, -129953.0, 47.0, 47.0]),
+      ('sides', [30.0, -1270.0, 1330.0, 1330.0], [30.0, -129970.0, 130030.0, 130030.0]),
+    ]) {
+      for (final (angle, scale) in [(0.0, 1.0), (0.4, 1.0), (-0.3, 0.7)]) {
+        final expected = await shown(selecting(bounds: near, pivot: [32, 32], angle: angle, scale: scale));
+        expect(marks(expected), greaterThan(20), reason: name);
+        final reaching = await shown(selecting(bounds: far, pivot: [32, 32], angle: angle, scale: scale));
+        expect(farthest(expected, reaching), lessThan(8), reason: '$name box at $angle and $scale');
+      }
+      final [l, t, r, b] = near;
+      final [fl, ft, fr, fb] = far;
+      final expected = await shown(selecting(outline: corners(l, t, r, b)));
+      expect(marks(expected), greaterThan(20), reason: '$name lasso');
+      expect(farthest(expected, await shown(selecting(outline: corners(fl, ft, fr, fb)))), lessThan(8),
+        reason: '$name lasso');
+      final moved = [for (final side in far) side + 5];
+      expect(farthest(await shown(selecting(bounds: far)), await shown(selecting(bounds: moved), panned: 5)), lessThan(8),
+        reason: '$name box after panning');
+    }
+  });
+
   Future<ByteData> raster(int w, int h, void Function(ui.Canvas) draw) async {
     final recorder = ui.PictureRecorder();
     draw(ui.Canvas(recorder));
