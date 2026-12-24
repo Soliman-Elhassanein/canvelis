@@ -167,7 +167,7 @@ void main() {
       final strip = tester.getRect(find.byType(EmbedBar));
       expect(strip.bottomLeft, offsetMoreOrLessEquals(picture.topLeft, epsilon: 0.01));
       expect(strip.width, moreOrLessEquals(picture.width, epsilon: 0.01));
-      expect(strip.height, moreOrLessEquals(embedBarHeight * imageBarZoom(picture.width), epsilon: 0.01));
+      expect(strip.height, moreOrLessEquals(embedBarHeight * picture.width / 340, epsilon: 0.01));
     }
     expect(_pinned().pictureRect.width, moreOrLessEquals(world.width, epsilon: 0.01));
     expect(_pinned().pictureRect.topLeft, offsetMoreOrLessEquals(world.topLeft, epsilon: 0.01));

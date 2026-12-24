@@ -1,0 +1,217 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/embed_bar.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/web_pages.dart';
+
+const _viewport = Size(1440, 900);
+const _smallImageShare = 49 / 340;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => RustLib.init());
+
+  late WebCanvas canvas;
+
+  Future<void> redraw(WidgetTester tester) async {
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> open(WidgetTester tester, {double uiScale = 1}) async {
+    await tester.pumpWidget(const SizedBox());
+    canvas = WebCanvas(tester, uiScale: uiScale, size: _viewport * uiScale);
+    await canvas.show();
+  }
+
+  Future<int> addImage(WidgetTester tester, Uint8List bytes) async {
+    final ticket = core.beginAddImages();
+    final intake = (await tester.runAsync(() => core.intakeBytes(bytes: bytes, budgetLeft: core.addBudget(ticket: ticket))))!;
+    final id = core.addImages(ticket: ticket, items: [intake.item!]).added.single;
+    await redraw(tester);
+    return id;
+  }
+
+  Future<int> smallImage(WidgetTester tester) =>
+      addImage(tester, File('test/fixtures/embeds/clean/opaque.png').readAsBytesSync());
+
+  core.EmbedFrame card(int id) => canvas.frame.pinned.firstWhere((embed) => embed.id == id);
+
+  Future<void> zoomTo(WidgetTester tester, int id, double width) async {
+    final picture = card(id).pictureRect;
+    core.zoomAt(x: picture.center.dx, y: picture.center.dy, factor: width / picture.width);
+    await redraw(tester);
+    expect(card(id).pictureRect.width, closeTo(width, .1));
+  }
+
+  double pinnedBar(WidgetTester tester, int id) =>
+      tester.getRect(find.byKey(ValueKey('pinned-bar-$id'))).height / canvas.uiScale;
+
+  double pinnedShare(WidgetTester tester, int id) => pinnedBar(tester, id) / card(id).pictureRect.width;
+
+  double floatingShare(WidgetTester tester, int id) => tester.getRect(find.byType(EmbedBar)).height /
+      tester.getRect(find.byKey(ValueKey('floating-picture-$id'))).width;
+
+  Future<void> select(WidgetTester tester, int id) async {
+    core.selectEmbeds(ids: [id]);
+    await redraw(tester);
+  }
+
+  Future<void> drag(WidgetTester tester, String mark, Offset by) async {
+    final from = tester.getCenter(find.byKey(ValueKey(mark)));
+    final gesture = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+    for (var step = 1; step <= 4; step++) {
+      await gesture.moveTo(from + canvas.on(by) * (step / 4));
+      await tester.pump();
+    }
+    await gesture.up();
+    await redraw(tester);
+  }
+
+  final kinds = <String, Future<int> Function(WidgetTester)>{
+    'image': smallImage,
+    'website': (_) => canvas.pin('a.example', const Rect.fromLTWH(550, 300, 340, 300)),
+  };
+
+  for (final MapEntry(key: kind, value: add) in kinds.entries) {
+    testWidgets('the bar of a pinned $kind and its width keep one ratio at every canvas zoom', (tester) async {
+      await open(tester);
+      final id = await add(tester);
+      for (final zoom in const [.25, 1.0, 4.0]) {
+        await zoomTo(tester, id, 700 * zoom);
+        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: 'at $zoom');
+      }
+      await canvas.close();
+    }, variant: onLinux);
+
+    testWidgets('the left corner of a pinned $kind scales its bar and the right corner leaves the bar as it is', (tester) async {
+      for (final uiScale in const [1.0, .75]) {
+        await open(tester, uiScale: uiScale);
+        final id = await add(tester);
+        await zoomTo(tester, id, 500);
+        await select(tester, id);
+        final first = card(id).pictureRect;
+
+        await drag(tester, 'pinned-scale-$id', Offset(-100, 100 * first.height / first.width));
+        final scaled = card(id).pictureRect;
+        expect(scaled.width, closeTo(600, 1), reason: '$uiScale');
+        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: '$uiScale');
+
+        final bar = pinnedBar(tester, id);
+        await drag(tester, 'pinned-resize-$id', const Offset(90, 40));
+        expect(card(id).pictureRect.size, within(distance: 1, from: scaled.size + const Offset(90, 40)), reason: '$uiScale');
+        expect(pinnedBar(tester, id), closeTo(bar, .05), reason: '$uiScale');
+        final share = pinnedShare(tester, id);
+        await zoomTo(tester, id, 1000);
+        expect(pinnedShare(tester, id), closeTo(share, 1e-4), reason: '$uiScale');
+
+        core.undo();
+        await redraw(tester);
+        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: 'undone at $uiScale');
+        core.redo();
+        await redraw(tester);
+        expect(pinnedShare(tester, id), closeTo(share, 1e-4), reason: 'done again at $uiScale');
+      }
+      await canvas.close();
+    }, variant: onLinux);
+  }
+
+  testWidgets('an image keeps the ratio of its bar when it floats, is resized there, pinned, copied and reopened', (tester) async {
+    for (final uiScale in const [1.0, .75]) {
+      await open(tester, uiScale: uiScale);
+      final id = await smallImage(tester);
+      await zoomTo(tester, id, 500);
+      await select(tester, id);
+      await tester.tap(find.byTooltip('Float on screen'));
+      await redraw(tester);
+      expect(floatingShare(tester, id), closeTo(_smallImageShare, 1e-3), reason: '$uiScale');
+
+      final picture = find.byKey(ValueKey('floating-picture-$id'));
+      core.moveFloatingEmbed(id: id, rect: [500, 0, 500, 375], commit: true);
+      await redraw(tester);
+      final before = tester.getRect(picture);
+      final card = before.expandToInclude(tester.getRect(find.byType(EmbedBar)));
+      final by = Offset(-60, 60 * card.height / card.width);
+      await drag(tester, 'floating-scale', by);
+      expect(tester.getSize(picture).width, closeTo(560, 1), reason: '$uiScale');
+      expect(tester.getRect(picture).bottomLeft, within(distance: 1, from: before.bottomLeft + canvas.on(by)), reason: '$uiScale');
+      expect(floatingShare(tester, id), closeTo(_smallImageShare, 1e-3), reason: '$uiScale');
+
+      final bar = tester.getRect(find.byType(EmbedBar)).height;
+      await drag(tester, 'floating-resize', const Offset(-120, -30));
+      expect(tester.getSize(picture).width, closeTo(440, 1), reason: '$uiScale');
+      expect(tester.getRect(find.byType(EmbedBar)).height, closeTo(bar, .05), reason: '$uiScale');
+      final share = floatingShare(tester, id);
+      expect(share, closeTo(_smallImageShare * 560 / 440, 1e-3));
+
+      final center = tester.getCenter(picture);
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Pin to canvas'));
+      await redraw(tester);
+      expect(pinnedShare(tester, id), closeTo(share, 1e-3), reason: '$uiScale');
+
+      await select(tester, id);
+      expect(core.copySelection(), isTrue);
+      await zoomTo(tester, id, 300);
+      core.paste(x: 900, y: 500);
+      await redraw(tester);
+      final copy = canvas.frame.pinned.last;
+      expect(copy.id, isNot(id));
+      expect(pinnedShare(tester, copy.id), closeTo(share, 1e-3), reason: '$uiScale');
+
+      final saved = (await tester.runAsync(() => core.saveDocument(canvasId: Uint8List(16))))!;
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.runAsync(() => core.openDocument(bytes: saved));
+      await redraw(tester);
+      for (final embed in [id, copy.id]) {
+        expect(pinnedShare(tester, embed), closeTo(share, 1e-3), reason: 'reopened at $uiScale');
+      }
+    }
+    await canvas.close();
+  }, variant: onLinux);
+
+  testWidgets('a big photo starts with a bar of its own size on screen, whatever the canvas zoom', (tester) async {
+    final photo = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(webPicture, BlendMode.src);
+      final image = await recorder.endRecording().toImage(2000, 1500);
+      return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    }))!;
+    for (final zoom in const [.1, 1.0, 8.0]) {
+      await open(tester);
+      core.zoomAt(x: 720, y: 450, factor: zoom);
+      final id = await addImage(tester, photo);
+      expect(card(id).pictureRect.width, closeTo(720, 1));
+      expect(pinnedBar(tester, id), closeTo(embedBarHeight, .05), reason: 'at $zoom');
+    }
+    await canvas.close();
+  }, variant: onLinux);
+
+  testWidgets('images of an older file open with a bar that keeps its ratio', (tester) async {
+    await open(tester);
+    final older = File('test/fixtures/corpus/images_pinned_floating.cnvl').readAsBytesSync();
+    expect(older[4], lessThan(11));
+    await tester.runAsync(() => core.openDocument(bytes: older));
+    await redraw(tester);
+    for (final embed in canvas.frame.pinned) {
+      core.goToEmbed(id: embed.id, width: _viewport.width, height: _viewport.height);
+      for (final width in const [200.0, 700.0, 2800.0]) {
+        await zoomTo(tester, embed.id, width);
+        expect(card(embed.id).bar(_viewport)!.height / width, closeTo(_smallImageShare, 1e-4), reason: '${embed.name} at $width');
+      }
+    }
+    await canvas.close();
+  }, variant: onLinux);
+}

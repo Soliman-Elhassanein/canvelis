@@ -377,7 +377,7 @@ void main() {
     final pictures = TilePictures()..deskColor = Colors.black;
     addTearDown(pictures.dispose);
     final left = page.rectScreen.first;
-    final crossing = core.EmbedFrame(id: 1, assetId: 1, name: '', pdf: false, damaged: true, selected: false,
+    final crossing = core.EmbedFrame(id: 1, assetId: 1, name: '', kind: core.EmbedKind.image, pageWidth: 340, damaged: true, selected: false,
         rect: Float32List.fromList([left - 30, 200, 60, 220]));
     final sample = core.FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [], tiles: const [], activeMesh: frame.activeMesh,

@@ -14,7 +14,7 @@ pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
 pub enum Clip {
     Ink(ScreenInstance),
-    Embed { source_id: u32, name: String, rect: [f64; 4], window: Option<f64>, content: ClipContent },
+    Embed { source_id: u32, name: String, rect: [f64; 4], window: f64, content: ClipContent },
 }
 
 pub enum ClipContent {

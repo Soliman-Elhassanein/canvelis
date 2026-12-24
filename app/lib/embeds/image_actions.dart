@@ -6,11 +6,12 @@ import 'package:flutter/material.dart';
 
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/render/embed_images.dart';
+import '../canvas/render/pinned_card.dart';
 import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show layerPlace;
 import '../screens/command_bar.dart';
-import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState;
 import 'embed_clipboard.dart';
 import 'floating_layer.dart';
 
@@ -59,8 +60,7 @@ class CanvasImageActions extends ChangeNotifier {
   int? focused;
   ({int id, Rect anchor})? layerMenu;
 
-  int? selected;
-  Rect? selectedRect;
+  EmbedFrame? _selected;
   Rect area = Rect.zero;
   Rect areaWithoutInspector = Rect.zero;
   List<FloatingEmbedOut> floating = const [];
@@ -68,17 +68,18 @@ class CanvasImageActions extends ChangeNotifier {
 
   bool _disposed = false;
 
+  int? get selected => _selected?.id;
+
   void _changed() => notifyListeners();
 
   EmbedListItem? item(int id) => list().where((e) => e.id == id).firstOrNull;
 
   void showFrame(List<FloatingEmbedOut> embeds, {required Rect area, required Rect withoutInspector,
-      required int? selected, required Rect? selectedRect}) {
+      required EmbedFrame? selected}) {
     floating = embeds;
     this.area = area;
     areaWithoutInspector = withoutInspector;
-    this.selected = selected;
-    this.selectedRect = selectedRect;
+    _selected = selected;
     final open = {for (final e in embeds) if (e.state == FloatingState.open) e.id};
     if (!open.contains(actionsFor)) actionsFor = null;
     if (!open.contains(focused)) focused = null;
@@ -237,8 +238,9 @@ class CanvasImageActions extends ChangeNotifier {
     _changed();
     closeStyle();
     _focusPicture(id);
-    final shown = selectedRect;
-    final fitted = shown != null && selected == id && image.kind == EmbedKind.image ? fitFloating(shown, area, phone: phone).rect : shown;
+    final shown = _selected?.pictureRect;
+    final fitted = shown != null && selected == id && image.kind == EmbedKind.image
+        ? fitFloating(shown, area, phone: phone, kind: image.kind, pageWidth: _selected!.pageWidth).rect : shown;
     final moved = shown != null && fitted != null &&
         [fitted.left - shown.left, fitted.top - shown.top, fitted.width - shown.width].any((d) => d.abs() > 0.5);
     announce('${image.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
@@ -328,7 +330,7 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} ${cut ? 'cut' : 'copied'}.');
   }
 
-  void move(int id, Rect rect, double? width, bool commit) {
+  void move(int id, Rect rect, double width, bool commit) {
     controller.moveImage(id, _sides(rect), width: width, commit: commit);
     _changed();
   }
@@ -381,7 +383,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   FloatingFit? _shown(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
-    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, pageWidth: embed.pageWidth);
+    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, kind: embed.kind, pageWidth: embed.pageWidth);
   }
 
   List<CommandItem> commands({required bool pages}) {

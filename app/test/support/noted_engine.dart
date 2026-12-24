@@ -225,7 +225,7 @@ abstract class NotedEngine implements CanvasEngine {
       answer('moveFloatingEmbed($id, $rect, $width, $commit)', (e) => e.moveFloatingEmbed(id, rect, width: width, commit: commit));
 
   @override
-  bool resizePinnedEmbed(int id, List<double> rect, {required double? width, required bool commit}) =>
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
       answer('resizePinnedEmbed($id, $rect, $width, $commit)', (e) => e.resizePinnedEmbed(id, rect, width: width, commit: commit));
 
   @override

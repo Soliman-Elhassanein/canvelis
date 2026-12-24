@@ -298,7 +298,7 @@ class CanvasController {
     if (commit) edited();
   }
 
-  void resizePinned(int id, List<double> rect, {required double? width, required bool commit}) {
+  void resizePinned(int id, List<double> rect, {required double width, required bool commit}) {
     if (_engine.resizePinnedEmbed(id, rect, width: width, commit: commit) && commit) edited();
   }
 

@@ -44,38 +44,38 @@ Rect _inside(Rect rect, Rect room) => Rect.fromLTWH(
   rect.height,
 );
 
+Rect _scaled(Rect rect, double k) => Rect.fromCenter(center: rect.center, width: rect.width * k, height: rect.height * k);
+
 Rect _fitPicture(Rect chosen, Rect area, Rect room, {required bool phone}) {
   var rect = chosen;
   final cap = (phone ? 0.5 : 0.8) * area.width * area.height;
   if (room.width > 0 && room.height > 0 && rect.width > 0 && rect.height > 0) {
     final k = [1.0, math.sqrt(cap / (rect.width * rect.height)), room.width / rect.width, room.height / rect.height]
         .reduce(math.min);
-    if (k < 1) rect = Rect.fromCenter(center: rect.center, width: rect.width * k, height: rect.height * k);
+    if (k < 1) rect = _scaled(rect, k);
   }
   final side = rect.longestSide;
-  if (side > 0 && side < floatingMinSide) {
-    final g = floatingMinSide / side;
-    rect = Rect.fromCenter(center: rect.center, width: rect.width * g, height: rect.height * g);
-  }
-  return rect;
+  return side > 0 && side < floatingMinSide ? _scaled(rect, floatingMinSide / side) : rect;
 }
 
-typedef FloatingFit = ({Rect rect, double? width, Rect? strip, FloatingBarPlace bar});
+typedef FloatingFit = ({Rect rect, double width, Rect? strip, FloatingBarPlace bar});
 
 extension FloatingCard on FloatingFit {
   Rect get card => strip?.expandToInclude(rect) ?? rect;
 
-  double get zoom => switch (width) { final width? => pageZoomOf(rect.width, width), null => 1 };
+  double get zoom => pageZoomOf(rect.width, width);
 }
 
-FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, double? pageWidth}) {
-  Rect? stripOver(Rect rect) => pageWidth != null ? null : embedBar(rect, imageBarZoom(rect.width), area.size);
+FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, required EmbedKind kind, required double pageWidth}) {
+  final image = kind == EmbedKind.image;
+  Rect? stripOver(Rect rect) => image ? embedBar(rect, pageZoomOf(rect.width, pageWidth), area.size) : null;
   var room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
-  final window = pageWidth == null ? null : _fitWindow(chosen, room, pageWidth);
+  final window = image ? null : _fitWindow(chosen, room, pageWidth);
   var rect = window?.rect ?? _fitPicture(chosen, area, room, phone: phone);
   if (stripOver(rect) case final strip?) {
-    room = Rect.fromLTRB(room.left, room.top + strip.height, room.right, room.bottom);
-    rect = _fitPicture(chosen, area, room, phone: phone);
+    final k = room.height / (rect.height + strip.height);
+    if (k < 1) rect = _scaled(rect, k);
+    room = Rect.fromLTRB(room.left, room.top + (stripOver(rect)?.height ?? 0), room.right, room.bottom);
   }
   rect = _inside(rect, room);
   final strip = stripOver(rect);
@@ -85,7 +85,7 @@ FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, double? pa
       : rect.bottom + _barGap + _barHeight <= room.bottom
           ? FloatingBarPlace.below
           : FloatingBarPlace.over;
-  return (rect: rect, width: window?.width, strip: strip, bar: bar);
+  return (rect: rect, width: window?.width ?? pageWidth, strip: strip, bar: bar);
 }
 
 Rect floatingRectOf(FloatingEmbedOut embed) =>
@@ -129,7 +129,7 @@ class FloatingLayer extends StatefulWidget {
   final int? focused;
 
   final bool Function(PointerDownEvent event) accepts;
-  final void Function(int id, Rect rect, double? width, bool commit) onMove;
+  final void Function(int id, Rect rect, double width, bool commit) onMove;
   final ValueChanged<int?> onActions;
   final ValueChanged<int> onFocus;
   final void Function(int id, FloatingFit shown) onPin;
@@ -164,7 +164,7 @@ class _Drag {
   final FloatingFit from;
   final _Pull pull;
   Rect rect;
-  double? width;
+  double width;
   bool moved = false;
 }
 
@@ -183,18 +183,18 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (embed == null) return;
     final fit = _shown(embed);
     final shown = fit.rect;
-    var scale = math.max(_leastScale(fit), 1 + resize / shown.longestSide);
-    if (fit.width != null && scale > 1) {
+    var scale = math.max(_leastScale(embed, fit), 1 + resize / shown.longestSide);
+    if (embed.kind != EmbedKind.image && scale > 1) {
       final room = math.min(widget.area.width / shown.width, (widget.area.height - floatingGripHeight) / shown.height);
       scale = math.min(scale, math.max(1, room));
     }
-    final next = _fit(shown.shift(move).topLeft & shown.size * scale, fit.width);
+    final next = _fit(embed, shown.shift(move).topLeft & shown.size * scale, fit.width);
     if ((next.rect.topLeft - shown.topLeft).distance + (next.rect.width - shown.width).abs() > _leastStep) {
       widget.onMove(id, next.rect, next.width, true);
     }
   }
 
-  static double _leastScale(FloatingFit from) => math.min(1, floatingMinSide / (from.width == null
+  static double _leastScale(FloatingEmbedOut embed, FloatingFit from) => math.min(1, floatingMinSide / (embed.kind == EmbedKind.image
       ? from.rect.longestSide
       : math.min(from.rect.width, from.rect.height - embedBarHeight * from.zoom)));
 
@@ -250,10 +250,10 @@ class FloatingLayerState extends State<FloatingLayer> {
   static const _moveSlop = 2.0;
   static const _leastStep = 0.001;
 
-  FloatingFit _fit(Rect chosen, double? pageWidth) =>
-      fitFloating(chosen, widget.area, phone: widget.phone, pageWidth: pageWidth);
+  FloatingFit _fit(FloatingEmbedOut embed, Rect chosen, double pageWidth) =>
+      fitFloating(chosen, widget.area, phone: widget.phone, kind: embed.kind, pageWidth: pageWidth);
 
-  FloatingFit _shown(FloatingEmbedOut embed) => _fit(floatingRectOf(embed), embed.pageWidth);
+  FloatingFit _shown(FloatingEmbedOut embed) => _fit(embed, floatingRectOf(embed), embed.pageWidth);
 
   @override
   void didUpdateWidget(FloatingLayer oldWidget) {
@@ -285,27 +285,29 @@ class FloatingLayerState extends State<FloatingLayer> {
     drag.moved = true;
     final from = drag.from.rect;
     if (drag.pull == _Pull.scale) {
-      drag.rect = _scaledFromLeft(drag.from, d);
-    } else if (drag.pull == _Pull.resize && drag.width != null) {
-      final zoom = drag.from.zoom;
-      final least = Size(math.max(embedWindowMin.width, floatingMinSide / zoom), math.max(embedWindowMin.height, floatingMinSide / zoom));
-      drag.rect = resizedWindow(from, d, zoom: zoom, least: least);
-      drag.width = drag.rect.width / zoom;
+      drag.rect = _scaledFromLeft(drag, d);
     } else if (drag.pull == _Pull.resize) {
+      final zoom = drag.from.zoom;
       double side(double was, double by, double room) =>
           math.max(math.min(was, floatingMinSide), math.min(was + by, math.max(was, room)));
-      drag.rect = Rect.fromLTWH(from.left, from.top, side(from.width, d.dx, widget.area.right - from.left),
-          side(from.height, d.dy, widget.area.bottom - from.top));
+      final least = Size(math.max(embedWindowMin.width, floatingMinSide / zoom), math.max(embedWindowMin.height, floatingMinSide / zoom));
+      drag.rect = drag.embed.kind == EmbedKind.image
+          ? Rect.fromLTWH(from.left, from.top, side(from.width, d.dx, widget.area.right - from.left),
+              side(from.height, d.dy, widget.area.bottom - from.top))
+          : resizedWindow(from, d, zoom: zoom, least: least);
+      drag.width = drag.rect.width / zoom;
     } else {
       drag.rect = from.shift(d);
     }
     widget.onMove(drag.embed.id, drag.rect, drag.width, false);
   }
 
-  Rect _scaledFromLeft(FloatingFit fit, Offset by) {
-    final from = fit.rect;
+  Rect _scaledFromLeft(_Drag drag, Offset by) {
+    final from = drag.from.card;
     final most = math.min((from.right - widget.area.left) / from.width, (widget.area.bottom - from.top) / from.height);
-    return scaledFromLeft(from, by, least: _leastScale(fit), most: most);
+    final card = scaledFromLeft(from, by, least: _leastScale(drag.embed, drag.from), most: most);
+    final strip = (drag.from.strip?.height ?? 0) * (card.width / from.width);
+    return Rect.fromLTRB(card.left, card.top + strip, card.right, card.bottom);
   }
 
   void _up(PointerUpEvent event) {
@@ -314,7 +316,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     _drag = null;
     if (drag.moved) {
       _lastTap = null;
-      final fit = _fit(drag.rect, drag.width);
+      final fit = _fit(drag.embed, drag.rect, drag.width);
       widget.onMove(drag.embed.id, fit.rect, fit.width, true);
       return;
     }
@@ -368,7 +370,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       label: '${embed.kind.title}, ${embed.name}, floating, open',
       child: KeyedSubtree(
         key: ValueKey('floating-picture-${embed.id}'),
-        child: scaledWindow(context, shown: fit.rect.size, width: fit.width!, pixelRatio: widget.pixelRatio, pdf: embed.pdf, child: embed.pdf
+        child: scaledWindow(context, shown: fit.rect.size, width: fit.width, pixelRatio: widget.pixelRatio, pdf: embed.pdf, child: embed.pdf
             ? widget.pdfWindow(embed.id, widget.titleOf(embed.id, embed.name))
             : widget.webWindow(embed.id, widget.titleOf(embed.id, embed.name), fit.zoom)),
       ),
@@ -437,7 +439,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             left: rect.width / 2 - 24,
             top: 0,
             width: 48,
-            height: floatingGripHeight * (1 + math.min(1, fit.zoom)),
+            height: floatingGripHeight * (embed.kind == EmbedKind.image ? 2 : 1 + math.min(1, fit.zoom)),
             child: widget.controls(_keyboardTarget(embed.id, _input(embed, Semantics(
               button: true,
               enabled: true,
@@ -582,7 +584,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     final pictures = <Widget>[];
     Widget? bar;
     for (final embed in open) {
-      final fit = drag != null && drag.embed.id == embed.id && drag.moved ? _fit(drag.rect, drag.width) : _shown(embed);
+      final fit = drag != null && drag.embed.id == embed.id && drag.moved ? _fit(embed, drag.rect, drag.width) : _shown(embed);
       pictures.add(_card(embed, fit, t));
       if (widget.actionsFor == embed.id) bar = _bar(embed, fit, t);
     }

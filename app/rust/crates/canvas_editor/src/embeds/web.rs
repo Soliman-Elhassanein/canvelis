@@ -74,7 +74,7 @@ impl Session {
         self.next_embed_id += 1;
         let embed = Embed {
             id, name: embed_name("Website", name, id), content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect, window: Some(rect[2]), state: FloatingState::Open }, damaged: false,
+            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
         let added = EmbedChange::Added(None, floating.len(), embed.clone());
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned {
             origin: session.view.camera.screen_to_canvas(10.0, 69.0, 1000.0, 800.0).at_level(session.view.camera.view_level),
             size: [400.0, 251.0],
-            window: Some(400.0),
+            window: 400.0,
         });
         assert!(session.float_embed(id));
         assert_eq!(shown(&session), (true, None));
@@ -220,7 +220,7 @@ mod tests {
 
     fn page_width(session: &Session, id: u32) -> f64 {
         match session.infinite_scene().embeds.iter().find(|e| e.id == id).unwrap().place {
-            EmbedPlace::Pinned { window: Some(width), .. } => width,
+            EmbedPlace::Pinned { window: width, .. } => width,
             _ => panic!("a pinned website"),
         }
     }
@@ -294,7 +294,7 @@ mod tests {
         assert!(!session.can_undo());
         session.publish();
         let saved = session.snapshot().scene.embeds[0].place.clone();
-        assert!(matches!(saved, EmbedPlace::Pinned { window: Some(400.0), .. }), "a save during the drag keeps the old size");
+        assert!(matches!(saved, EmbedPlace::Pinned { window: 400.0, .. }), "a save during the drag keeps the old size");
         assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], Some(600.0), true));
         assert_eq!(session.history.undo.len(), steps + 1);
         session.undo();
@@ -345,7 +345,7 @@ mod tests {
 
     fn floating(session: &Session, id: u32) -> ([f64; 4], f64) {
         match session.document.floating_embeds.iter().find(|e| e.id == id).unwrap().place {
-            EmbedPlace::Floating { rect, window: Some(width), .. } => (rect, width),
+            EmbedPlace::Floating { rect, window: width, .. } => (rect, width),
             _ => panic!("a floating website"),
         }
     }

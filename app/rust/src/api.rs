@@ -219,8 +219,8 @@ pub struct EmbedFrame {
     pub id: u32,
     pub name: String,
     pub asset_id: u32,
-    pub pdf: bool,
-    pub page_width: Option<f64>,
+    pub kind: EmbedKind,
+    pub page_width: f64,
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
@@ -600,7 +600,7 @@ pub struct FloatingEmbedOut {
     pub asset_id: u32,
     pub kind: EmbedKind,
     pub name: String,
-    pub page_width: Option<f64>,
+    pub page_width: f64,
     pub rect: Vec<f64>,
     pub state: FloatingState,
     pub damaged: bool,
@@ -1720,7 +1720,7 @@ mod tests {
         assert_ne!(copy, original.id);
         assert_eq!(core.document.floating_embeds[0], original);
         assert_eq!(core.document.floating_embeds[1].place,
-            EmbedPlace::Floating { rect: [492.0, 400.0, 64.0, 48.0], window: None, state: FloatingState::Open });
+            EmbedPlace::Floating { rect: [492.0, 400.0, 64.0, 48.0], window: 340.0, state: FloatingState::Open });
         assert_eq!(core.history.undo.len(), history + 1);
         assert!(core.set_floating_embed_state(copy, FloatingState::Minimized));
         let removed = core.document.floating_embeds[1].clone();
@@ -4316,22 +4316,26 @@ mod pages_paper_tests {
         let before = image_frame(&mut core);
         let [x, y] = [0, 1].map(|i| f64::from(before.rect[i]));
         let wide = [x, y, 400.0, 60.0];
-        assert!(!core.resize_pinned_embed(before.id, wide, Some(400.0), true), "an image has no page width");
-        assert!(core.resize_pinned_embed(before.id, [x, y, 300.0, 50.0], None, false));
-        assert!(core.resize_pinned_embed(before.id, wide, None, true));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!core.resize_pinned_embed(before.id, wide, Some(bad), true), "{bad}");
+        }
+        assert!(core.resize_pinned_embed(before.id, [x, y, 300.0, 50.0], Some(1593.75), false));
+        assert!(core.resize_pinned_embed(before.id, wide, Some(2125.0), true));
         let is_wide = |rect: &[f32]| rect.iter().zip(wide).all(|(a, b)| (f64::from(*a) - b).abs() < 1e-3);
-        assert!(is_wide(&image_frame(&mut core).rect));
+        let shown = |core: &mut Canvas| { let image = image_frame(core); (is_wide(&image.rect), image.page_width) };
+        assert_eq!(shown(&mut core), (true, 2125.0));
         core.undo();
-        assert_eq!(image_frame(&mut core).rect, before.rect);
+        assert_eq!((image_frame(&mut core).rect, image_frame(&mut core).page_width), (before.rect, 340.0));
         core.redo();
-        assert!(is_wide(&image_frame(&mut core).rect));
+        assert_eq!(shown(&mut core), (true, 2125.0));
 
         let bytes = core.save_document(&[1; 16]).unwrap();
         let mut opened = Canvas::default();
         opened.open_document(&bytes).unwrap();
-        assert!(is_wide(&image_frame(&mut opened).rect));
+        assert_eq!(shown(&mut opened), (true, 2125.0));
 
         assert!(core.float_embed(before.id));
+        assert_eq!(core.frame(W, H, 0).floating_embeds[0].page_width, 2125.0);
         let floating = core.frame(W, H, 0).floating_embeds[0].rect.clone();
         assert!((floating[2] / floating[3] - 400.0 / 60.0).abs() < 1e-3, "{floating:?}");
     }
@@ -4414,7 +4418,7 @@ mod pages_paper_tests {
         assert_eq!(page.pinned_embeds[0].id, id);
         assert!(!page.has_overflow);
         pages.embed_list_mut(Some(page.page_id))[0].place = EmbedPlace::Pinned {
-            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0], window: None,
+            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0], window: 340.0,
         };
         pages.publish();
         let frame = pages.frame(1000.0, 1200.0, 0);
@@ -4430,7 +4434,7 @@ mod pages_paper_tests {
         add_centered(&mut core, &[sized_item(5 * 1024 * 1024)]);
         let mut closed = core.infinite_scene_mut().embeds.pop().unwrap();
         closed.place = EmbedPlace::Floating {
-            rect: [10.0, 15.0, 64.0, 48.0], window: None, state: canvas_model::embed::FloatingState::Closed,
+            rect: [10.0, 15.0, 64.0, 48.0], window: 340.0, state: canvas_model::embed::FloatingState::Closed,
         };
         core.document.floating_embeds.push(closed.clone());
         core.publish();
@@ -4485,7 +4489,7 @@ mod pages_paper_tests {
         assert_eq!(added.added.len(), 2);
         let mut closed = core.embed_list_mut(Some(pid)).pop().unwrap();
         closed.place = EmbedPlace::Floating {
-            rect: [10.0, 15.0, 64.0, 48.0], window: None, state: canvas_model::embed::FloatingState::Closed,
+            rect: [10.0, 15.0, 64.0, 48.0], window: 340.0, state: canvas_model::embed::FloatingState::Closed,
         };
         core.document.floating_embeds.push(closed.clone());
         core.publish();
@@ -4914,7 +4918,7 @@ mod pages_paper_tests {
         let pinned = add_centered(&mut core, &[clean_item(), clean_item(), clean_item()]).added;
         let floats = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), clean_item()]).added;
         for &id in &floats { assert!(core.float_embed(id)); }
-        core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], window: None, state: FloatingState::Minimized };
+        core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], window: 340.0, state: FloatingState::Minimized };
         core.publish();
         let hidden = floats[1];
         let open = [floats[0], floats[2], floats[3]];

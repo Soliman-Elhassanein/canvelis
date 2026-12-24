@@ -48,7 +48,7 @@ pub enum UndoAction {
 
 impl History {
     pub(crate) fn take_resizes(&mut self, id: u32) -> Vec<EmbedChange> {
-        let window = |place: &EmbedPlace| match place { EmbedPlace::Pinned { window, .. } => *window, _ => None };
+        let window = |place: &EmbedPlace| match place { EmbedPlace::Pinned { window, .. } => Some(*window), _ => None };
         let steps = self.undo.iter().rev().map_while(|step| match step {
             UndoAction::Edit { strokes, embeds } if strokes.is_empty() => match embeds.as_slice() {
                 [EmbedChange::Placed { id: placed, before, after, before_scene: Some(_), after_scene: Some(_), .. }] if *placed == id =>

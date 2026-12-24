@@ -8,6 +8,7 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/embed_images.dart' show PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
@@ -335,8 +336,8 @@ class CanvasEmbeds {
     _host.refresh();
   });
 
-  void _resizePinned(EmbedFrame embed, Rect rect, {required double? width, required bool commit}) {
-    if (width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
+  void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+    if (embed.kind != EmbedKind.image && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
     _host.refresh();
@@ -450,19 +451,22 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
-  void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
+  void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected}) {
     _windows.follow(frame.floatingEmbeds);
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
-        if (!floating.contains(embed.id) &&
-            (embed.pageWidth == null || (embed.pdf ? _host.engine.pdfEmbed(embed.id) : _host.engine.webAddress(embed.id)) != null))
+        if (!floating.contains(embed.id) && switch (embed.kind) {
+          EmbedKind.image => true,
+          EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
+          EmbedKind.web => _host.engine.webAddress(embed.id) != null,
+        })
           embed,
     ];
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
-          selected: selected?.id, selectedRect: selected?.rect);
+          selected: selected);
   }
 
   Widget panel() => EmbedsList(

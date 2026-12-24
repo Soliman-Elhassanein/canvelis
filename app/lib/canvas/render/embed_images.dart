@@ -10,6 +10,7 @@ import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, Floa
 import '../../theme/brand.dart';
 
 extension PinnedPicture on EmbedFrame {
+  bool get pdf => kind == EmbedKind.pdf;
   int get picture => pdf ? ~id : assetId;
 }
 

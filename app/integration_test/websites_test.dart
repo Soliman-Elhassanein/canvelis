@@ -206,7 +206,7 @@ void main() {
       await pressOnPage(90, 244);
       await until(tester, 'a press at zoom $zoom', () => said.contains('press ${presses[index]} at 0'));
     }
-    final wide = card().pageWidth!.round();
+    final wide = card().pageWidth.round();
     said.clear();
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-40, 0), kind: kind);
     await until(tester, 'the page laid out narrower', () => said.contains('wide ${wide - 40}'));

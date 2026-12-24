@@ -5325,8 +5325,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: dco_decode_u_32(arr[0]),
       name: dco_decode_String(arr[1]),
       assetId: dco_decode_u_32(arr[2]),
-      pdf: dco_decode_bool(arr[3]),
-      pageWidth: dco_decode_opt_box_autoadd_f_64(arr[4]),
+      kind: dco_decode_embed_kind(arr[3]),
+      pageWidth: dco_decode_f_64(arr[4]),
       rect: dco_decode_list_prim_f_32_strict(arr[5]),
       damaged: dco_decode_bool(arr[6]),
       selected: dco_decode_bool(arr[7]),
@@ -5558,7 +5558,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       assetId: dco_decode_u_32(arr[1]),
       kind: dco_decode_embed_kind(arr[2]),
       name: dco_decode_String(arr[3]),
-      pageWidth: dco_decode_opt_box_autoadd_f_64(arr[4]),
+      pageWidth: dco_decode_f_64(arr[4]),
       rect: dco_decode_list_prim_f_64_strict(arr[5]),
       state: dco_decode_floating_state(arr[6]),
       damaged: dco_decode_bool(arr[7]),
@@ -7342,8 +7342,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_u_32(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_assetId = sse_decode_u_32(deserializer);
-    var var_pdf = sse_decode_bool(deserializer);
-    var var_pageWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_kind = sse_decode_embed_kind(deserializer);
+    var var_pageWidth = sse_decode_f_64(deserializer);
     var var_rect = sse_decode_list_prim_f_32_strict(deserializer);
     var var_damaged = sse_decode_bool(deserializer);
     var var_selected = sse_decode_bool(deserializer);
@@ -7351,7 +7351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       name: var_name,
       assetId: var_assetId,
-      pdf: var_pdf,
+      kind: var_kind,
       pageWidth: var_pageWidth,
       rect: var_rect,
       damaged: var_damaged,
@@ -7630,7 +7630,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_assetId = sse_decode_u_32(deserializer);
     var var_kind = sse_decode_embed_kind(deserializer);
     var var_name = sse_decode_String(deserializer);
-    var var_pageWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_pageWidth = sse_decode_f_64(deserializer);
     var var_rect = sse_decode_list_prim_f_64_strict(deserializer);
     var var_state = sse_decode_floating_state(deserializer);
     var var_damaged = sse_decode_bool(deserializer);
@@ -9944,8 +9944,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_u_32(self.assetId, serializer);
-    sse_encode_bool(self.pdf, serializer);
-    sse_encode_opt_box_autoadd_f_64(self.pageWidth, serializer);
+    sse_encode_embed_kind(self.kind, serializer);
+    sse_encode_f_64(self.pageWidth, serializer);
     sse_encode_list_prim_f_32_strict(self.rect, serializer);
     sse_encode_bool(self.damaged, serializer);
     sse_encode_bool(self.selected, serializer);
@@ -10137,7 +10137,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.assetId, serializer);
     sse_encode_embed_kind(self.kind, serializer);
     sse_encode_String(self.name, serializer);
-    sse_encode_opt_box_autoadd_f_64(self.pageWidth, serializer);
+    sse_encode_f_64(self.pageWidth, serializer);
     sse_encode_list_prim_f_64_strict(self.rect, serializer);
     sse_encode_floating_state(self.state, serializer);
     sse_encode_bool(self.damaged, serializer);
