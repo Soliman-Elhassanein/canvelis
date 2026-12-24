@@ -227,16 +227,19 @@ void main() {
       }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
-    testWidgets('clears left and top docks on phone', (tester) async {
+    testWidgets('clears left and top docks', (tester) async {
       await triggerExportToast(tester, const Size(375, 740), toolPosition: ToolPosition.left);
       var toast = tester.getRect(find.byType(CanvasToast));
       var dock = tester.getRect(find.byType(CanvasDock));
       expect(toast.overlaps(dock), isFalse, reason: 'toast clears left dock');
 
-      await triggerExportToast(tester, const Size(375, 740), toolPosition: ToolPosition.top);
-      toast = tester.getRect(find.byType(CanvasToast));
-      dock = tester.getRect(find.byType(CanvasDock));
-      expect(toast.overlaps(dock), isFalse, reason: 'toast clears top dock');
+      for (final size in const [Size(375, 740), Size(1280, 800)]) {
+        await triggerExportToast(tester, size, toolPosition: ToolPosition.top);
+        toast = tester.getRect(find.byType(CanvasToast));
+        dock = tester.getRect(find.byType(CanvasDock));
+        expect(toast.overlaps(dock), isFalse, reason: 'toast clears top dock at $size');
+        expect(toast.top, dock.top + 64, reason: 'toast follows the top dock at $size');
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });

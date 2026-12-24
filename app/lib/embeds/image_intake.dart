@@ -19,6 +19,7 @@ class ImageIntake {
     required this.hideProgress,
     required this.added,
     required this.pastedHere,
+    required this.busyChanged,
   });
 
   final CanvasController controller;
@@ -35,6 +36,8 @@ class ImageIntake {
   final void Function(List<int> ids) added;
 
   final ({void Function() prepare, void Function() done}) pastedHere;
+
+  final void Function() busyChanged;
 
   bool external = false;
 
@@ -83,6 +86,7 @@ class ImageIntake {
       await run(add);
     } finally {
       _adding = null;
+      busyChanged();
     }
   }
 

@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'export/export_choice.dart';
+import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
@@ -914,7 +914,7 @@ class SettingsStore {
           return const DeviceSettings();
         case core.OpenStatus.denied:
         case core.OpenStatus.other:
-          developer.log('Reading settings failed; using defaults and keeping file', error: opened.message);
+          logFailure('Reading settings failed; using defaults and keeping file', (opened.status, opened.message));
           _handle = null;
           return const DeviceSettings();
         case core.OpenStatus.ok:
@@ -925,7 +925,7 @@ class SettingsStore {
       try {
         raw = await platform.readFile(filePath);
       } catch (error, stack) {
-        developer.log('Reading settings failed; using defaults', error: error, stackTrace: stack);
+        logFailure('Reading settings failed; using defaults', error, stack);
         return const DeviceSettings();
       }
       if (raw == null) return const DeviceSettings();
@@ -940,7 +940,7 @@ class SettingsStore {
         return DeviceSettings.fromJson(decoded.map((k, v) => MapEntry(k.toString(), v)));
       }
     } catch (error, stack) {
-      developer.log('Parsing settings failed; using defaults and keeping file', error: error, stackTrace: stack);
+      logFailure('Parsing settings failed; using defaults and keeping file', error, stack);
       _handle = null;
       _corruptOnLoad = true;
       return const DeviceSettings();

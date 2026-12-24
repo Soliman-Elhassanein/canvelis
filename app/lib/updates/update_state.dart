@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'dart:io';
+
+import '../canvas/adapters/failure_log.dart';
 
 class ReadyUpdate {
   const ReadyUpdate({required this.version, required this.package, required this.path, required this.sha256});
@@ -139,16 +140,22 @@ class UpdateStateStore {
       if (decoded is Map<String, Object?>) return UpdateState.fromJson(decoded);
     } on PathNotFoundException {
       return const UpdateState();
-    } catch (error) {
-      developer.log('Reading the update state failed; starting fresh', error: error);
+    } catch (error, stack) {
+      logFailure('Reading the update state failed; starting fresh', error, stack);
     }
     return const UpdateState();
   }
 
-  void saveSync(UpdateState state) {
-    Directory(folder).createSync(recursive: true);
-    final temp = File('$folder/state.json.tmp');
-    temp.writeAsStringSync(jsonEncode(state.toJson()), flush: true);
-    temp.renameSync(_file.path);
+  bool saveSync(UpdateState state) {
+    try {
+      Directory(folder).createSync(recursive: true);
+      final temp = File('$folder/state.json.tmp');
+      temp.writeAsStringSync(jsonEncode(state.toJson()), flush: true);
+      temp.renameSync(_file.path);
+      return true;
+    } on FileSystemException catch (error, stack) {
+      logFailure('Saving the update state failed', error, stack);
+      return false;
+    }
   }
 }

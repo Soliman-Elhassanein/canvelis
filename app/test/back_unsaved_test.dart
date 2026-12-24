@@ -34,7 +34,7 @@ void main() {
   Future<(_Store, bool Function())> open(WidgetTester tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     final store = _Store();
-    final autosave = Autosave(store, onFailure: (_) => throw StateError('the failure report failed'));
+    final autosave = Autosave(store, onFailure: (_, _) => throw StateError('the failure report failed'));
     var left = false;
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
