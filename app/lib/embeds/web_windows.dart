@@ -9,7 +9,6 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/web_address.dart';
-import '../canvas/render/embed_images.dart';
 import '../canvas/render/pinned_card.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, SkipReason;
@@ -21,7 +20,7 @@ import 'web_window.dart';
 
 class WebWindows {
   WebWindows({required this.engine, required this.controller, required this.start, required this.sites, required this.accepts,
-      required this.images, required this.refresh});
+      required this.refresh});
 
   final RustEngine engine;
   final CanvasController controller;
@@ -29,29 +28,28 @@ class WebWindows {
   final MicrophoneSites sites;
   final bool Function(PointerDownEvent event) accepts;
 
-  final EmbedImages images;
   final VoidCallback refresh;
 
+  static const liveLimit = 3;
   static const restingLimit = 3;
   static const _pictureWait = Duration(seconds: 3);
+  static const _listeningWait = Duration(milliseconds: 500);
 
   final _windows = <int, WebTab>{};
   final _built = <int, WebWindow>{};
+  final _pinned = <int>{};
+  final _leaving = <int>{};
+  final _renewing = <int, Future<void>>{};
   int? _used;
-  Future<void>? _leaving;
-  double _zoom = 1;
-  int _historySteps = 0;
   bool _disposed = false;
 
   int? get used => _used;
 
-  bool get leaving => _leaving != null;
-
-  Widget window(int id, EmbedTitle title) {
+  Widget window(int id, EmbedTitle title, double zoom) {
     final tab = this.tab(id);
     final built = _built[id];
-    if (built != null && built.tab == tab && built.title.name == title.name) return built;
-    return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title);
+    if (built != null && built.tab == tab && built.title.name == title.name && built.zoom == zoom) return built;
+    return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title, zoom: zoom);
   }
 
   WebTab tab(int id) => _windows[id] ??= WebTab(
@@ -63,7 +61,7 @@ class WebWindows {
 
   void open(int id) => tab(id).open();
 
-  Future<Uint8List?> picture(int id) async => _windows[id]?.picture();
+  Future<Uint8List?> picture(int id, double zoom) async => (_windows[id]?..zoom = zoom)?.picture();
 
   Future<void> add(BuildContext context, {required ShowCanvasToast toast, required Rect Function() area, required bool Function() phone}) async {
     if (engine.embedsLeft() == 0) {
@@ -81,97 +79,167 @@ class WebWindows {
     tab(id).open();
   }
 
+  bool loaded(int id) => _windows[id]?.page != null;
+
+  bool live(int id) => _pinned.contains(id) && (_windows[id]?.live ?? false);
+
   void follow(List<FloatingEmbedOut> embeds, {List<EmbedFrame> pinned = const []}) {
     if (_windows.isEmpty) return;
-    _zoom = pinned.where((embed) => embed.id == _used).firstOrNull?.pageZoom ?? _zoom;
+    final shown = {for (final embed in pinned) embed.id};
+    for (final embed in pinned) {
+      _windows[embed.id]?.zoom = embed.pageZoom;
+    }
     final states = {for (final e in embeds) if (e.kind == EmbedKind.web) e.id: e.state};
     if (states.containsKey(_used)) _used = null;
     final gone = <WebTab>[];
     for (final MapEntry(key: id, value: tab) in _windows.entries.toList()) {
       final state = states[id];
       if (state == null && engine.webAddress(id) != null) {
-        if (id != _used) _rest(id, tab);
+        if (_pinned.add(id)) _latest(id);
+        if (id == _used && !shown.contains(id) && tab.mayListen) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (id == _used) release();
+          });
+        }
+        if (id == _used || _leaving.contains(id)) continue;
+        tab.attended = false;
+        if (tab.mayListen) tab.close();
       } else if (state == null || state == FloatingState.closed) {
         _windows.remove(id);
+        _pinned.remove(id);
         if (id == _used) _used = null;
         gone.add(tab);
       } else {
-        tab.wake();
-        tab.page?.show(state == FloatingState.open);
+        _pinned.remove(id);
+        tab
+          ..attended = true
+          ..wake()
+          ..page?.show(state == FloatingState.open);
       }
     }
     _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (gone.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => gone.forEach(_finish));
+    final live = [
+      for (final MapEntry(key: id, value: tab) in _windows.entries)
+        if (_pinned.contains(id) && tab.live && !_leaving.contains(id)) id,
+    ];
+    for (final id in live.where((id) => id != _used).take(math.max(0, live.length - liveLimit)).toList()) {
+      unawaited(_rest(id));
+    }
   }
 
-  void _rest(int id, WebTab tab) {
-    if (tab.page == null || tab.resting) return;
-    _windows[id] = _windows.remove(id)!;
-    tab.rest();
+  void _latest(int id) => _windows[id] = _windows.remove(id)!;
+
+  Future<void> _rest(int id) async {
+    _leaving.add(id);
+    await _renew(id);
+    _leaving.remove(id);
+    if (_disposed || id == _used || !_pinned.contains(id)) return;
+    _windows[id]!.rest();
     final resting = [for (final tab in _windows.values) if (tab.resting) tab];
     for (final oldest in resting.take(math.max(0, resting.length - restingLimit))) {
       oldest.close();
     }
   }
 
-  Future<void> use(int id, [String? address]) async {
-    if (_used == id && _leaving == null) return;
-    await leave();
+  void use(int id, [String? address]) {
     if (_disposed || engine.webAddress(id) == null) return;
-    _used = id;
-    controller.clearSelection();
-    final tab = this.tab(id)..open(address);
+    if (id != _used) {
+      release();
+      _used = id;
+      controller.clearSelection();
+    }
+    final tab = this.tab(id)
+      ..attended = true
+      ..open(address);
+    _latest(id);
+    tab.focus
+      ..removeListener(_focusMoved)
+      ..addListener(_focusMoved)
+      ..requestFocus();
     refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_used == id) tab.focus.requestFocus();
     });
   }
 
-  Future<void> leave() => _leaving ??= _leave().whenComplete(() => _leaving = null);
+  void _focusMoved() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return;
+    if (_windows[_used]?.focus.hasFocus == false) release();
+  }
 
-  Future<void> _leave() async {
+  void release() {
     final id = _used;
     if (id == null) return;
-    final tab = this.tab(id);
-    final steps = _historySteps;
-    tab.page?.answer(allow: false);
-    Uint8List? picture;
-    do {
-      while (!_disposed && engine.gestureActive()) {
-        await WidgetsBinding.instance.endOfFrame;
-      }
-      if (!_disposed && _used == id && tab.settled) picture = await _pictureOf(tab);
-    } while (!_disposed && engine.gestureActive());
-    if (_disposed || _used != id) return;
-    if (picture != null && steps == _historySteps && controller.renewWeb(id, tab.savedAddress, picture)) await _shown(id);
-    if (_disposed || _used != id) return;
     _used = null;
+    final tab = _windows[id]!
+      ..focus.removeListener(_focusMoved)
+      ..attended = false;
+    tab.page?.answer(allow: false);
     if (tab.focus.hasFocus) tab.focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
-    tab.returnTo(engine.webAddress(id) ?? tab.savedAddress);
+    unawaited(tab.mayListen ? _renewing[id] = _silence(id, tab) : _renew(id));
     refresh();
   }
 
-  Future<Uint8List?> _pictureOf(WebTab tab) async {
+  Future<void> _silence(int id, WebTab tab) async {
+    _leaving.add(id);
+    final picture = tab.settled ? await _pictureOf(tab, _listeningWait) : null;
+    _leaving.remove(id);
+    if (!_disposed && id != _used) tab.close();
+    await _still();
+    _keep(id, tab, picture, controller.renewWeb);
+    unawaited(_renewing.remove(id));
+  }
+
+  Future<void> renewPictures({bool saving = false}) => Future.wait([
+    for (final MapEntry(key: id, value: tab) in _windows.entries)
+      if (_pinned.contains(id) && (tab.live || _renewing.containsKey(id))) _renew(id, saving: saving),
+  ]);
+
+  Future<void> _renew(int id, {bool saving = false}) =>
+      _renewing[id] ??= _takePicture(id, saving: saving).whenComplete(() {
+        _renewing.remove(id);
+      });
+
+  Future<void> _takePicture(int id, {required bool saving}) async {
+    final tab = _windows[id]!;
+    Uint8List? picture;
+    Size? size;
+    do {
+      if (saving && engine.gestureActive()) return;
+      await _still();
+      if (_disposed || !tab.live || !tab.settled) return;
+      size = tab.shownSize;
+      picture = await _pictureOf(tab, _pictureWait);
+      if (!saving) await _still();
+    } while (!_disposed && !saving && tab.shownSize != size);
+    if (saving && engine.gestureActive()) return;
+    _keep(id, tab, picture, saving ? engine.renewWeb : controller.renewWeb);
+  }
+
+  void _keep(int id, WebTab tab, Uint8List? picture, bool Function(int id, String address, Uint8List png) renew) {
+    if (!_disposed && picture != null && _windows[id] == tab) renew(id, tab.savedAddress, picture);
+  }
+
+  Future<void> _still() async {
+    while (!_disposed && engine.gestureActive()) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  Future<Uint8List?> _pictureOf(WebTab tab, Duration wait) async {
     try {
-      return await tab.picture(zoom: _zoom).timeout(_pictureWait);
+      return await tab.picture().timeout(wait);
     } catch (error) {
       log('Taking the picture of a website failed', error: error);
       return null;
     }
   }
 
-  Future<void> _shown(int id) async {
-    final picture = engine.listEmbeds().firstWhere((embed) => embed.id == id).assetId;
-    for (var frames = 0; frames < 30 && !_disposed && !images.has(picture); frames++) {
-      refresh();
-      await WidgetsBinding.instance.endOfFrame;
-    }
-  }
-
   void followHistory() {
-    _historySteps++;
     for (final MapEntry(key: id, value: tab) in _windows.entries) {
-      if (id == _used) continue;
+      if (tab.live) continue;
       if (engine.webAddress(id) case final address?) tab.returnTo(address);
     }
   }

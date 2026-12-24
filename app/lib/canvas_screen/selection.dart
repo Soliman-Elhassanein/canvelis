@@ -140,6 +140,12 @@ class CanvasSelection {
     _host.refresh();
   }
 
+  bool onHandle(Offset at) {
+    final box = _box;
+    if (box == null || _host.controller.handSelected) return false;
+    return [moveHandle(box), if (!_hasEmbed) rotateHandle(box)].any((handle) => handle.contains(at));
+  }
+
   void _changed(bool changed) {
     if (!changed) return;
     _host.refresh();

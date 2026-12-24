@@ -49,7 +49,7 @@ class CanvasImageActions extends ChangeNotifier {
   final Size? Function() viewport;
 
   final void Function(int id) openWebsite;
-  final Future<Uint8List?> Function(int id) websitePicture;
+  final Future<Uint8List?> Function(int id, double zoom) websitePicture;
 
   final layerKey = GlobalKey<FloatingLayerState>();
   final layerMenuFocus = FocusScopeNode(debugLabel: 'Embed layer menu');
@@ -244,23 +244,24 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} is floating on screen.${moved ? ' It was fitted to the screen.' : ''}');
   }
 
-  void pin(int id, Rect shown) {
+  void pin(int id, FloatingFit shown) {
     final image = item(id);
     if (image == null) return;
-    final rect = [shown.left, shown.top, shown.width, shown.height];
     if (image.kind == EmbedKind.web) {
-      unawaited(_pinWebsite(image, rect));
-    } else if (controller.pinImage(id, rect)) {
+      unawaited(_pinWebsite(image, shown));
+    } else if (controller.pinImage(id, _sides(shown.rect), width: shown.width)) {
       _pinned(image);
     }
   }
 
-  Future<void> _pinWebsite(EmbedListItem website, List<double> rect) async {
-    final picture = await websitePicture(website.id);
+  static List<double> _sides(Rect rect) => [rect.left, rect.top, rect.width, rect.height];
+
+  Future<void> _pinWebsite(EmbedListItem website, FloatingFit shown) async {
+    final picture = await websitePicture(website.id, shown.zoom);
     if (_disposed) return;
     if (picture == null) {
       toast('Open ${website.name} first, then pin it.');
-    } else if (controller.pinWeb(website.id, rect, picture)) {
+    } else if (controller.pinWeb(website.id, _sides(shown.rect), picture, width: shown.width)) {
       _pinned(website);
     } else {
       toast("Canvelis couldn't pin ${website.name}.");
@@ -280,7 +281,7 @@ class CanvasImageActions extends ChangeNotifier {
   void switchPlace(EmbedListItem image) {
     if (!image.floating) {
       float(image.id);
-    } else if (shownRect(image.id) case final shown?) {
+    } else if (_shown(image.id) case final shown?) {
       pin(image.id, shown);
     }
   }
@@ -327,8 +328,8 @@ class CanvasImageActions extends ChangeNotifier {
     announce('${image.name} ${cut ? 'cut' : 'copied'}.');
   }
 
-  void move(int id, Rect rect, bool commit) {
-    controller.moveImage(id, [rect.left, rect.top, rect.width, rect.height], commit: commit);
+  void move(int id, Rect rect, double? width, bool commit) {
+    controller.moveImage(id, _sides(rect), width: width, commit: commit);
     _changed();
   }
 
@@ -378,9 +379,9 @@ class CanvasImageActions extends ChangeNotifier {
     if (layerMenuFocus.hasFocus && anchor?.context != null) anchor!.requestFocus();
   }
 
-  Rect? shownRect(int id) {
+  FloatingFit? _shown(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
-    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, window: embed.kind != EmbedKind.image).rect;
+    return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, pageWidth: embed.pageWidth);
   }
 
   List<CommandItem> commands({required bool pages}) {
@@ -391,7 +392,7 @@ class CanvasImageActions extends ChangeNotifier {
     final image = target == null ? null : item(target);
     final shown = floatingImage == null || floatingImage.state != FloatingState.open
         ? null
-        : shownRect(floatingImage.id);
+        : _shown(floatingImage.id);
     return [
       if (selected != null)
         CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',

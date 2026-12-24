@@ -1,8 +1,8 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{valid_size, valid_window, EmbedPlace, FloatingState};
+use canvas_model::embed::{valid_floating_window, valid_size, valid_window, EmbedPlace, FloatingState};
 
-use crate::embeds::{pinned_part, pins_as_picture, swap_picture, window_around};
+use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -93,24 +93,28 @@ impl Session {
         let Some(cam) = self.page_camera_for_id(pid) else { return false; };
         let vp = self.view.viewport;
         let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
-        let Some(rect) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id)
-            .map(|(e, r)| window_around(e, r)) else {
+        let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, r)| {
+            let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = e.place;
+            let window = window.map(|width| page_width(width, r[2]));
+            (window_around(r, window), window)
+        }) else {
             return false;
         };
         if !valid_size([rect[2], rect[3]]) { return false; }
-        self.move_embed(id, found, None, EmbedPlace::Floating { rect, state: FloatingState::Open }, None);
+        self.move_embed(id, found, None, EmbedPlace::Floating { rect, window, state: FloatingState::Open }, None);
         true
     }
 
-    pub fn pin_embed(&mut self, id: u32, shown: [f64; 4]) -> bool { self.pin(id, shown, None) }
+    pub fn pin_embed(&mut self, id: u32, shown: [f64; 4], width: Option<f64>) -> bool { self.pin(id, shown, width, None) }
 
-    pub(crate) fn pin(&mut self, id: u32, [x, y, w, h]: [f64; 4], picture: Option<u32>) -> bool {
+    pub(crate) fn pin(&mut self, id: u32, [x, y, w, h]: [f64; 4], width: Option<f64>, picture: Option<u32>) -> bool {
         if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !valid_size([w, h]) {
             return false;
         }
         let Some(found @ (None, _)) = self.find_embed(id) else { return false; };
         if pins_as_picture(&self.document.floating_embeds[found.1]) != picture.is_some() { return false; }
-        let [x, y, w, h] = pinned_part(&self.document.floating_embeds[found.1], [x, y, w, h]);
+        let window = self.document.floating_embeds[found.1].content.has_window().then(|| width.unwrap_or(w));
+        let [x, y, w, h] = pinned_part([x, y, w, h], window);
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;
         let (pid, shift) = match &self.document.space {
@@ -131,7 +135,6 @@ impl Session {
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let size = [w / cam.zoom, h / cam.zoom];
         if !valid_size(size) { return false; }
-        let window = self.document.floating_embeds[found.1].content.has_window().then_some(w);
         if window.is_some_and(|width| !valid_window(width, size)) { return false; }
         self.move_embed(id, found, Some(pid), EmbedPlace::Pinned { origin, size, window }, picture);
         true
@@ -159,11 +162,14 @@ impl Session {
         placed
     }
 
-    pub fn move_floating_embed(&mut self, id: u32, rect: [f64; 4], commit: bool) -> bool {
+    pub fn move_floating_embed(&mut self, id: u32, rect: [f64; 4], width: Option<f64>, commit: bool) -> bool {
         if !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]]) { return false; }
         let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
-        let EmbedPlace::Floating { state: state @ FloatingState::Open, .. } = self.document.floating_embeds[index].place else { return false; };
-        self.drag_place(id, (None, index), EmbedPlace::Floating { rect, state }, commit);
+        let embed = &self.document.floating_embeds[index];
+        let EmbedPlace::Floating { state: state @ FloatingState::Open, .. } = embed.place else { return false; };
+        let window = embed.content.has_window().then(|| page_width(width.unwrap_or(rect[2]), rect[2]));
+        if window.is_some_and(|width| !valid_floating_window(width, rect[2])) { return false; }
+        self.drag_place(id, (None, index), EmbedPlace::Floating { rect, window, state }, commit);
         true
     }
 
@@ -198,10 +204,10 @@ impl Session {
 
     pub fn set_floating_embed_state(&mut self, id: u32, state: FloatingState) -> bool {
         let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
-        let EmbedPlace::Floating { state: current, rect } = self.document.floating_embeds[index].place else { return false; };
+        let EmbedPlace::Floating { state: current, rect, window } = self.document.floating_embeds[index].place else { return false; };
         if current == state { return false; }
         if state != FloatingState::Open && matches!(self.interaction.embeds.drag, Some((drag, _)) if drag == id) {
-            self.move_floating_embed(id, rect, true);
+            self.move_floating_embed(id, rect, window, true);
         }
         let EmbedPlace::Floating { state: current, .. } = &mut self.document.floating_embeds[index].place else { return false; };
         *current = state;

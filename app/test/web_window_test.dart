@@ -1,8 +1,9 @@
+import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
+import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
-import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/web_tab.dart';
@@ -13,7 +14,9 @@ import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +57,24 @@ class _Page extends WebPage {
   void rest() => asked.add('rest');
   @override
   void wake() => asked.add('wake');
+}
+
+class _Helper implements WebHelper {
+  final said = <(String, Map<String, Object?>)>[];
+
+  Iterable<Map<String, Object?>> told(String what) => [for (final (kind, values) in said) if (kind == what) values];
+
+  @override
+  int open(void Function(WebEvent event) hear, Map<String, Object?> page) {
+    said.add(('open', page));
+    return 1;
+  }
+
+  @override
+  void tell(int id, String what, [Map<String, Object?> values = const {}]) => said.add((what, values));
+
+  @override
+  void close(int id) {}
 }
 
 class _Sites implements MicrophoneSites {
@@ -108,12 +129,11 @@ void main() {
       await show(tester);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (330.0, false, false)]) {
+      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (300.0, false, false)]) {
         tester.view.physicalSize = Size(width, 600);
         await tester.pump();
         await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Column(children: [
-          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar'),
-              pinned: width == 330 ? PinnedUse(on: false, start: ([_]) async {}, leave: () {}) : null),
+          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar')),
         ]))));
         expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(100), reason: '$width');
         expect(tester.getSize(find.byKey(const ValueKey('web-address'))).width, address ? greaterThan(100) : 48, reason: '$width');
@@ -196,14 +216,58 @@ void main() {
     });
   });
 
+  testWidgets('a scaled Linux page keeps its size, is drawn sharp, and hears the pointer in its own units', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1000, 800)
+      ..devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final helper = _Helper();
+    final tab = WebTab(address: 'https://a.example/', start: (address) => HelperPage(address, helper: helper), sites: _Sites(), onSettled: (_) {});
+    addTearDown(tab.dispose);
+    tab.open();
+    Future<void> show(double zoom) => tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Builder(builder: (context) => Stack(children: [
+      Positioned.fromRect(
+        rect: const Offset(20, 30) & const Size(300, 240.5) * zoom,
+        child: scaledWindow(context, shown: const Size(300, 240.5) * zoom, width: 300, pixelRatio: 2, pdf: false,
+            child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'), zoom: zoom)),
+      ),
+    ]))));
+    await show(1);
+    expect(helper.said.single.$2, {'url': 'https://a.example/', 'width': 300, 'height': 192, 'scale': 2.0});
+    for (final zoom in [.9, .77, .6, .31, 1.3, 1.5]) {
+      await show(zoom);
+      for (var waited = 0; waited < 50 && (helper.told('size').lastOrNull?['scale'] as double?)?.toStringAsFixed(6) != (2 * zoom).toStringAsFixed(6); waited++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(helper.told('size').last, {'width': 300, 'height': 192, 'scale': closeTo(2 * zoom, 1e-9)});
+      final at = const Offset(20, 30) + const Offset(120, 49 + 60) * zoom;
+      final mouse = TestPointer(3, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.hover(at));
+      expect(helper.told('move').last, containsPair('x', 120));
+      expect(helper.told('move').last, containsPair('y', 60));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 40)));
+      expect(helper.told('wheel').last, allOf(containsPair('x', 120), containsPair('y', 60)));
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      expect(helper.told('press').last, allOf(containsPair('x', 120), containsPair('y', 60)));
+      await tester.tapAt(at);
+      expect(helper.told('touch').last, allOf(containsPair('x', closeTo(120, 1e-6)), containsPair('y', closeTo(60, 1e-6))));
+    }
+    expect(helper.told('size').map((size) => (size['width'], size['height'])).toSet(), {(300, 192)}, reason: 'the page never reflows');
+    await tester.tap(find.byKey(const ValueKey('web-address')));
+    await tester.pump();
+    final field = tester.getRect(find.byType(EditableText));
+    expect(tester.getRect(find.byType(EmbedBar)).contains(field.center), isTrue, reason: 'the caret and the keyboard follow the bar');
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a minimized website keeps running and a closed one ends', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     const engine = RustEngine();
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
-        sites: _Sites(), accepts: (_) => true, images: EmbedImages((_) => null), refresh: () {});
-    (windows.window(id, _title('a.example')) as WebWindow).tab.open();
+        sites: _Sites(), accepts: (_) => true, refresh: () {});
+    (windows.window(id, _title('a.example'), 1) as WebWindow).tab.open();
     List<core.FloatingEmbedOut> embeds() =>
         core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds;
     core.setFloatingEmbedState(id: id, state: core.FloatingState.minimized);
@@ -215,6 +279,51 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(page.disposed, isTrue);
     windows.dispose();
+  });
+
+  testWidgets('the lower left corner scales a website with its bar at every UI scale, and its page never reflows', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1280, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final uiScale in const [.75, 1.0, 1.25]) {
+      await tester.pumpWidget(const SizedBox());
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [300, 150, 560, 420.5])!;
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(),
+          builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
+          home: const CanvasScreen(inkLayer: false, settings: DeviceSettings())));
+      await tester.pump();
+      final page = tester.getSize(find.byType(WebWindow));
+      expect(page, const Size(560, 420.5));
+      final corner = find.byKey(const ValueKey('floating-scale'));
+      final grip = find.byKey(ValueKey('floating-grip-$id'));
+      final before = tester.getRect(find.byType(WebWindow));
+      final (cornerSize, gripSize) = (tester.getRect(corner).size, tester.getRect(grip).size);
+      final hold = await tester.startGesture(tester.getCenter(corner), kind: PointerDeviceKind.mouse);
+      for (var step = 1; step <= 7; step++) {
+        final from = tester.getCenter(corner);
+        await hold.moveBy(Offset(before.width, -before.height) / 20);
+        await tester.pump();
+        expect(tester.getCenter(corner) - from, within(distance: .01, from: Offset(before.width, -before.height) / 20));
+        expect(tester.getSize(find.byType(WebWindow)), page);
+        expect(tester.getRect(find.byType(EmbedBar)).height, closeTo(49 * uiScale * (1 - step / 20), .01));
+      }
+      await hold.up();
+      await tester.pump();
+      final after = tester.getRect(find.byType(WebWindow));
+      expect(after.size, within(distance: .01, from: before.size * .65), reason: '$uiScale');
+      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: .01));
+      expect(tester.getSize(find.byType(WebWindow)), page);
+      expect(tester.widget<WebWindow>(find.byType(WebWindow)).zoom, closeTo(.65, 1e-4), reason: 'the page is told the scale it is drawn at');
+      expect(tester.getRect(corner).size, within(distance: .01, from: cornerSize));
+      expect(tester.getRect(grip).size, within(distance: .01, from: gripSize));
+      core.undo();
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(tester.getRect(find.byType(WebWindow)), before);
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('on a phone the zoom gauge makes room for an open website, which is pinned only once it shows a page', (tester) async {

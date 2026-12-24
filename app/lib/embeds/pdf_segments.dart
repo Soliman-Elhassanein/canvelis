@@ -3,29 +3,28 @@ import 'package:flutter/material.dart';
 import '../theme/brand.dart';
 
 class PdfSegments<T> extends StatelessWidget {
-  const PdfSegments({super.key, required this.values, required this.selected, required this.name, required this.onChanged, this.compact = false});
+  const PdfSegments({super.key, required this.values, required this.selected, required this.name, required this.onChanged});
 
   final List<T> values;
   final T selected;
   final String Function(T value) name;
   final ValueChanged<T>? onChanged;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     return Container(
-      padding: EdgeInsets.all(compact ? 2 : 3),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: t.desk,
         border: Border.all(color: t.line),
         borderRadius: BorderRadius.circular(10),
       ),
       child: IntrinsicHeight(
-        child: Row(mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final value in values)
             Flexible(
-              fit: compact ? FlexFit.loose : FlexFit.tight,
+              fit: FlexFit.tight,
               child: Semantics(
                 button: true,
                 inMutuallyExclusiveGroup: true,
@@ -37,15 +36,15 @@ class PdfSegments<T> extends StatelessWidget {
                   child: InkWell(
                     onTap: switch (onChanged) { final change? => () => change(value), null => null },
                     child: Container(
-                      constraints: BoxConstraints(minHeight: compact ? 34 : 42),
-                      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 8),
+                      constraints: const BoxConstraints(minHeight: 42),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Center(
                         widthFactor: 1,
                         child: Text(
                           name(value),
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: compact ? 13 : 14,
+                            fontSize: 14,
                             fontWeight: FontWeight.w500,
                             color: value == selected ? t.onInk : t.ink,
                           ),

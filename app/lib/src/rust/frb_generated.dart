@@ -314,6 +314,7 @@ abstract class RustLibApi extends BaseApi {
   bool crateApiMoveFloatingEmbed({
     required int id,
     required List<double> rect,
+    double? width,
     required bool commit,
   });
 
@@ -341,11 +342,16 @@ abstract class RustLibApi extends BaseApi {
 
   List<PdfMarkData> crateApiPdfMarks({required int id});
 
-  bool crateApiPinEmbed({required int id, required List<double> shown});
+  bool crateApiPinEmbed({
+    required int id,
+    required List<double> shown,
+    double? width,
+  });
 
   bool crateApiPinWeb({
     required int id,
     required List<double> shown,
+    double? width,
     required List<int> png,
   });
 
@@ -2548,6 +2554,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool crateApiMoveFloatingEmbed({
     required int id,
     required List<double> rect,
+    double? width,
     required bool commit,
   }) {
     return handler.executeSync(
@@ -2556,6 +2563,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(id, serializer);
           sse_encode_list_prim_f_64_loose(rect, serializer);
+          sse_encode_opt_box_autoadd_f_64(width, serializer);
           sse_encode_bool(commit, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 71)!;
         },
@@ -2564,7 +2572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiMoveFloatingEmbedConstMeta,
-        argValues: [id, rect, commit],
+        argValues: [id, rect, width, commit],
         apiImpl: this,
       ),
     );
@@ -2572,7 +2580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiMoveFloatingEmbedConstMeta => const TaskConstMeta(
     debugName: "move_floating_embed",
-    argNames: ["id", "rect", "commit"],
+    argNames: ["id", "rect", "width", "commit"],
   );
 
   @override
@@ -2869,13 +2877,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "pdf_marks", argNames: ["id"]);
 
   @override
-  bool crateApiPinEmbed({required int id, required List<double> shown}) {
+  bool crateApiPinEmbed({
+    required int id,
+    required List<double> shown,
+    double? width,
+  }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(id, serializer);
           sse_encode_list_prim_f_64_loose(shown, serializer);
+          sse_encode_opt_box_autoadd_f_64(width, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 84)!;
         },
         codec: SseCodec(
@@ -2883,19 +2896,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiPinEmbedConstMeta,
-        argValues: [id, shown],
+        argValues: [id, shown, width],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPinEmbedConstMeta =>
-      const TaskConstMeta(debugName: "pin_embed", argNames: ["id", "shown"]);
+  TaskConstMeta get kCrateApiPinEmbedConstMeta => const TaskConstMeta(
+    debugName: "pin_embed",
+    argNames: ["id", "shown", "width"],
+  );
 
   @override
   bool crateApiPinWeb({
     required int id,
     required List<double> shown,
+    double? width,
     required List<int> png,
   }) {
     return handler.executeSync(
@@ -2904,6 +2920,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(id, serializer);
           sse_encode_list_prim_f_64_loose(shown, serializer);
+          sse_encode_opt_box_autoadd_f_64(width, serializer);
           sse_encode_list_prim_u_8_loose(png, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 85)!;
         },
@@ -2912,7 +2929,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiPinWebConstMeta,
-        argValues: [id, shown, png],
+        argValues: [id, shown, width, png],
         apiImpl: this,
       ),
     );
@@ -2920,7 +2937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiPinWebConstMeta => const TaskConstMeta(
     debugName: "pin_web",
-    argNames: ["id", "shown", "png"],
+    argNames: ["id", "shown", "width", "png"],
   );
 
   @override
@@ -5534,16 +5551,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FloatingEmbedOut dco_decode_floating_embed_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return FloatingEmbedOut(
       id: dco_decode_u_32(arr[0]),
       assetId: dco_decode_u_32(arr[1]),
       kind: dco_decode_embed_kind(arr[2]),
       name: dco_decode_String(arr[3]),
-      rect: dco_decode_list_prim_f_64_strict(arr[4]),
-      state: dco_decode_floating_state(arr[5]),
-      damaged: dco_decode_bool(arr[6]),
+      pageWidth: dco_decode_opt_box_autoadd_f_64(arr[4]),
+      rect: dco_decode_list_prim_f_64_strict(arr[5]),
+      state: dco_decode_floating_state(arr[6]),
+      damaged: dco_decode_bool(arr[7]),
     );
   }
 
@@ -7612,6 +7630,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_assetId = sse_decode_u_32(deserializer);
     var var_kind = sse_decode_embed_kind(deserializer);
     var var_name = sse_decode_String(deserializer);
+    var var_pageWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_rect = sse_decode_list_prim_f_64_strict(deserializer);
     var var_state = sse_decode_floating_state(deserializer);
     var var_damaged = sse_decode_bool(deserializer);
@@ -7620,6 +7639,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       assetId: var_assetId,
       kind: var_kind,
       name: var_name,
+      pageWidth: var_pageWidth,
       rect: var_rect,
       state: var_state,
       damaged: var_damaged,
@@ -10117,6 +10137,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.assetId, serializer);
     sse_encode_embed_kind(self.kind, serializer);
     sse_encode_String(self.name, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.pageWidth, serializer);
     sse_encode_list_prim_f_64_strict(self.rect, serializer);
     sse_encode_floating_state(self.state, serializer);
     sse_encode_bool(self.damaged, serializer);

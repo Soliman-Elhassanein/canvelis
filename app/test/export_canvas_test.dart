@@ -10,6 +10,7 @@ import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/embeds/embed_title.dart';
+import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
@@ -317,7 +318,7 @@ void main() {
     final intake = await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket)));
     expect(core.addImages(ticket: ticket, items: [intake!.item!]).added, hasLength(1));
     await pumpUntil(tester, () => find.byType(EmbedTitle).evaluate().length == 2, waitingFor: 'both titles');
-    expect(find.text('Use'), findsOneWidget);
+    expect(find.byType(WebBar), findsOneWidget);
     expect(find.byType(EmbedTitle), findsNWidgets(2));
     await openSheet(tester);
     await exportTo(tester, 'Notes.png');

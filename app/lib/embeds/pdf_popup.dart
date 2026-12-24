@@ -12,7 +12,7 @@ import 'pdf_speaker.dart';
 
 class PdfPopup extends StatelessWidget {
   const PdfPopup({super.key, required this.reading, required this.windowRect, required this.copyLabel, required this.onCopy,
-      required this.highlight, required this.speaker});
+      required this.highlight, required this.speaker, required this.keepsNote});
 
   final PdfReading reading;
   final Rect? Function() windowRect;
@@ -20,6 +20,7 @@ class PdfPopup extends StatelessWidget {
   final VoidCallback onCopy;
   final int Function() highlight;
   final PdfSpeaker? speaker;
+  final bool Function(PointerDownEvent press) keepsNote;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -40,7 +41,7 @@ class PdfPopup extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: BrandTokens.of(context).line),
           ),
-          child: note != null ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote) : _buttons(),
+          child: note != null ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote, keepsNote: keepsNote) : _buttons(),
         ),
       );
     },
@@ -73,17 +74,18 @@ class PdfPopup extends StatelessWidget {
 }
 
 class _NoteCard extends StatefulWidget {
-  const _NoteCard({super.key, required this.note, required this.onDone});
+  const _NoteCard({super.key, required this.note, required this.onDone, required this.keepsNote});
 
   final PdfNote note;
   final ValueChanged<String> onDone;
+  final bool Function(PointerDownEvent press) keepsNote;
 
   @override
   State<_NoteCard> createState() => _NoteCardState();
 }
 
 class _NoteCardState extends State<_NoteCard> {
-  late final _text = TextEditingController(text: widget.note.existing?.text);
+  late final _text = TextEditingController(text: widget.note.typed);
 
   @override
   void dispose() {
@@ -97,7 +99,9 @@ class _NoteCardState extends State<_NoteCard> {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     return TapRegion(
-      onTapOutside: (_) => _done(),
+      onTapOutside: (press) {
+        if (!widget.keepsNote(press)) _done();
+      },
       child: SizedBox(
         width: 290,
         child: Padding(
@@ -111,6 +115,7 @@ class _NoteCardState extends State<_NoteCard> {
                   child: TextField(
                     key: const ValueKey('pdf-note'),
                     controller: _text,
+                    onChanged: (text) => widget.note.typed = text,
                     autofocus: !widget.note.readOnly,
                     readOnly: widget.note.readOnly,
                     expands: true,

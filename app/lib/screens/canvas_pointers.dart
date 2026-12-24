@@ -12,6 +12,10 @@ enum CanvasPress {
 }
 
 class CanvasPointers {
+  CanvasPointers({this.elsewhere});
+
+  final bool Function(PointerEvent event)? elsewhere;
+
   final _held = <int>{};
   ({int pointer, Offset origin})? _middleClick;
 
@@ -37,13 +41,15 @@ class CanvasPointers {
     return event.buttons & mask != 0;
   }
 
-  void track(PointerEvent event) => position.value = event.kind == PointerDeviceKind.touch ? null : event.localPosition;
+  void track(PointerEvent event) => position.value =
+      event.kind == PointerDeviceKind.touch || (elsewhere?.call(event) ?? false) ? null : event.localPosition;
 
   void hovered(PointerEvent? event) {
     if (event == null) {
       hover = position.value = null;
     } else if (event.kind != PointerDeviceKind.touch) {
-      position.value = hover = event.localPosition;
+      hover = event.localPosition;
+      track(event);
     }
   }
 

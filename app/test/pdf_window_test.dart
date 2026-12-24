@@ -1,7 +1,10 @@
 
 import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
+import 'package:canvelis/embeds/pdf_window.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +12,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdf_windows.dart';
+
+double _zoom(WidgetTester tester, int id) => tester.getRect(window(id)).width / tester.getSize(find.byType(PdfWindow)).width;
+
+Future<void> _pullLeft(WidgetTester tester, int id, {required double by}) async {
+  final from = tester.getRect(window(id));
+  final reach = (from.bottomLeft - from.topRight) * (by - 1);
+  await tester.dragFrom(from.bottomLeft + const Offset(10, -10), reach, kind: PointerDeviceKind.mouse);
+  await wait(tester, 3);
+}
 
 void main() {
   setUpPdfWindows();
@@ -125,12 +137,12 @@ void main() {
     expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark]);
   });
 
-  testWidgets('Canvelis marks stay in the canvas and never touch the PDF', (tester) async {
+  testWidgets('marks kept in the canvas never touch the PDF, and the bar has no switch for it', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     final original = file().readAsBytesSync();
+    core.keepPdfMarksInCanvas(id: id, stay: true);
     await open(tester);
-    await tester.tap(find.text('Canvelis'));
-    await wait(tester, 3);
+    expect(find.byTooltip('Where marks are saved'), findsNothing);
     final page = tester.getRect(find.byType(PdfPagesView));
     await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
@@ -297,7 +309,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('width and height change on their own', (tester) async {
+  testWidgets('the lower right corner gives the pages more or less room at the scale they have', (tester) async {
     final id = add();
     await open(tester);
     final before = tester.getRect(window(id));
@@ -305,34 +317,165 @@ void main() {
     await wait(tester, 3);
     final after = tester.getRect(window(id));
     expect(after.size, Size(before.width + 200, before.height - 100));
-    await tester.dragFrom(after.bottomRight - const Offset(10, 10), const Offset(-900, -900), kind: PointerDeviceKind.mouse);
+    expect(tester.getSize(find.byType(PdfWindow)), after.size);
+    await _pullLeft(tester, id, by: .5);
+    final scaled = tester.getRect(window(id));
+    final zoom = _zoom(tester, id);
+    expect(zoom, closeTo(.5, 1e-3));
+    await tester.dragFrom(scaled.bottomRight - const Offset(10, 10), const Offset(60, 40), kind: PointerDeviceKind.mouse);
     await wait(tester, 3);
-    expect(tester.getRect(window(id)).size, embedWindowMin);
+    expect(tester.getRect(window(id)).size, within(distance: .01, from: Size(scaled.width + 60, scaled.height + 40)));
+    expect(_zoom(tester, id), closeTo(zoom, 1e-9));
+    await tester.dragFrom(tester.getRect(window(id)).bottomRight - const Offset(10, 10), const Offset(-900, -900),
+        kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    expect(tester.getSize(find.byType(PdfWindow)), within(distance: .01, from: embedWindowMin), reason: 'the least size counts in page units');
+    expect(_zoom(tester, id), closeTo(zoom, 1e-9));
+    await _pullLeft(tester, id, by: .9);
+    expect(_zoom(tester, id), closeTo(zoom, 1e-9), reason: 'already as small as it can be, so it stays');
+    await _pullLeft(tester, id, by: 1.5);
+    expect(_zoom(tester, id), closeTo(zoom * 1.5, 1e-3));
     await close(tester);
   });
 
-  testWidgets('the lower left corner scales a window and keeps its shape, its limits included', (tester) async {
+  testWidgets('the lower left corner scales the bar, the text and the pages together, and nothing reflows', (tester) async {
     final id = add();
     await open(tester);
     final before = tester.getRect(window(id));
-    final shape = before.width / before.height;
-    Future<Rect> pull(Offset by) async {
-      final from = tester.getRect(window(id)).bottomLeft + const Offset(10, -10);
-      await tester.dragFrom(from, by, kind: PointerDeviceKind.mouse);
-      await wait(tester, 3);
+    final page = tester.getSize(find.byType(PdfPagesView));
+    final bar = tester.getRect(find.byType(EmbedBar)).height;
+    void expectScaled() {
       final after = tester.getRect(window(id));
-      expect(after.width / after.height, closeTo(shape, 1e-3));
-      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
-      return after;
+      final k = after.width / before.width;
+      expect(after.height / before.height, closeTo(k, 1e-9));
+      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: .01));
+      expect(tester.getSize(find.byType(PdfPagesView)), page);
+      expect(tester.getRect(find.byType(EmbedBar)).height, closeTo(bar * k, .01));
     }
 
-    final smaller = await pull(Offset(before.width / 10, -before.height / 10));
-    expect(smaller.width, closeTo(before.width * 0.9, 0.01));
-    expect((await pull(const Offset(-60, 0))).width, greaterThan(smaller.width));
-    final biggest = await pull(const Offset(-3000, 3000));
-    expect(biggest.width, greaterThan(before.width));
-    final smallest = await pull(const Offset(3000, -3000));
-    expect(smallest.width == embedWindowMin.width || smallest.height == embedWindowMin.height, isTrue);
+    final corner = await tester.startGesture(before.bottomLeft + const Offset(10, -10), kind: PointerDeviceKind.mouse);
+    for (var step = 1; step <= 6; step++) {
+      await corner.moveBy(Offset(before.width / 20, -before.height / 20));
+      await tester.pump();
+      expectScaled();
+    }
+    await corner.up();
+    await wait(tester, 3);
+    expectScaled();
+    expect(tester.getRect(window(id)).width, closeTo(before.width * .7, .01));
+    await _pullLeft(tester, id, by: 9);
+    expectScaled();
+    expect(tester.getRect(window(id)).width, greaterThan(before.width));
+    await _pullLeft(tester, id, by: 0);
+    expectScaled();
+    final smallest = tester.getRect(find.byType(PdfPagesView));
+    expect(smallest.shortestSide, closeTo(floatingMinSide, .01), reason: 'as small as a pinned one');
+    await _pullLeft(tester, id, by: 2);
+    expectScaled();
+    expect(tester.getRect(find.byType(PdfPagesView)).shortestSide, greaterThan(floatingMinSide * 1.5));
+    await close(tester);
+  });
+
+  testWidgets('text, marks, the pen, notes and the wheel land where they should in a scaled window', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final popup = find.byKey(const ValueKey('pdf-popup'));
+    var ink = 0;
+    for (final by in [1.0, .6, 2.0]) {
+      await _pullLeft(tester, id, by: by);
+      final zoom = _zoom(tester, id);
+      expect(tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading.pixelRatio, closeTo(zoom, 1e-9), reason: 'the pages are drawn for the size they have');
+      final page = tester.getRect(find.byType(PdfPagesView));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.dragFrom(page.topLeft + const Offset(60, 40) * zoom, const Offset(300, 60) * zoom, kind: PointerDeviceKind.mouse);
+      await wait(tester);
+      final line = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading.pickedRect!;
+      expect((line.left - 60).abs(), lessThan(12), reason: 'the text under the pointer is chosen at $zoom');
+      expect(tester.getRect(popup).bottom + 8, closeTo(page.top + line.top * zoom, .5), reason: 'the buttons sit on the chosen line');
+      if (zoom < 1) {
+        final field = find.byKey(const ValueKey('pdf-note'));
+        await tester.tap(find.byTooltip('Add note'));
+        await wait(tester, 5);
+        await tester.enterText(field, 'Small print');
+        await tester.tap(find.text('Done'));
+        await wait(tester, 100);
+        final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+        final sheet = pdfPageRect(reading.scroll!.visible.first, reading.pixelRatio);
+        final at = (await marksIn(tester, 2)).whereType<PdfNoteMark>().single.at;
+        await tester.tapAt(page.topLeft + Offset(sheet.left + (at.x + .02) * sheet.width, sheet.top + at.y * sheet.height + 10) * zoom, kind: PointerDeviceKind.touch);
+        await wait(tester, 5);
+        expect(tester.widget<TextField>(field).controller!.text, 'Small print', reason: 'a note opens from its marker at $zoom');
+        await tester.tap(find.text('Done'));
+        await wait(tester, 5);
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.dragFrom(page.center, Offset(80, 40 + 20.0 * ink) * zoom, kind: PointerDeviceKind.stylus);
+      await wait(tester, 100);
+      final strokes = (await marksIn(tester, 2)).whereType<PdfInkMark>().toList();
+      expect(strokes, hasLength(++ink));
+      final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+      final sheet = pdfPageRect(reading.scroll!.visible.first, reading.pixelRatio);
+      final (:x, :y) = strokes.last.strokes.first.first;
+      expect(Offset(sheet.left + x * sheet.width, sheet.top + y * sheet.height),
+          within(distance: 1.5, from: page.size.center(Offset.zero) / zoom), reason: 'the stroke starts under the pen at $zoom');
+    }
+    final down = core.pdfEmbed(id: id)!.down;
+    await wheel(tester, tester.getCenter(find.byType(PdfPagesView)), 200);
+    expect(core.pdfEmbed(id: id)!.down, greaterThan(down));
+    await close(tester);
+  });
+
+  testWidgets('a scaled window keeps its scale when it is pinned and floated again', (tester) async {
+    final id = add();
+    await open(tester);
+    await _pullLeft(tester, id, by: .6);
+    final before = tester.getRect(window(id));
+    for (var press = 0; press < 2; press++) {
+      await tester.tapAt(tester.getCenter(find.byKey(ValueKey('floating-grip-$id'))));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await wait(tester, 3);
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await wait(tester);
+    final pinned = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
+    expect(pinned.pageZoom, closeTo(.6, 1e-3));
+    expect(pinned.card(desktop).outerRect, rectMoreOrLessEquals(before, epsilon: .01));
+    expect(core.floatEmbed(id: id), isTrue);
+    await wait(tester);
+    expect(tester.getRect(window(id)), rectMoreOrLessEquals(before, epsilon: .01));
+    expect(tester.getSize(find.byType(PdfWindow)), within(distance: .02, from: const Size(540, 500)));
+    await close(tester);
+  });
+
+  testWidgets('the keys scale a window as its lower left corner does', (tester) async {
+    final id = add();
+    await open(tester);
+    await tester.tapAt(tester.getCenter(find.byKey(ValueKey('floating-grip-$id'))));
+    await tester.pump();
+    final before = tester.getRect(window(id));
+    final layer = tester.state<FloatingLayerState>(find.byType(FloatingLayer));
+    layer.step(id, resize: -54);
+    await wait(tester, 3);
+    expect(tester.getRect(window(id)), rectMoreOrLessEquals(before.topLeft & before.size * .9, epsilon: .01));
+    expect(tester.getSize(find.byType(PdfWindow)), within(distance: .01, from: before.size));
+    layer.step(id, resize: 5000);
+    await wait(tester, 3);
+    expect(tester.getSize(find.byType(PdfWindow)), within(distance: .01, from: before.size), reason: 'it grows no further than the screen');
+    expect(tester.getRect(window(id)).height, greaterThan(before.height));
+    layer.step(id, resize: -5000);
+    await wait(tester, 3);
+    final undo = core.canUndo();
+    expect(tester.getRect(find.byType(PdfPagesView)).shortestSide, closeTo(floatingMinSide, .01));
+    final smallest = tester.getRect(window(id));
+    layer.step(id, resize: -10);
+    await wait(tester, 3);
+    core.undo();
+    tester.binding.scheduleFrame();
+    await wait(tester, 3);
+    expect(undo, isTrue);
+    expect(tester.getRect(window(id)).height, greaterThan(smallest.height), reason: 'a step that changes nothing is not a step to undo');
     await close(tester);
   });
 

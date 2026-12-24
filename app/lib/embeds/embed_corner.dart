@@ -76,6 +76,15 @@ Rect scaledFromLeft(Rect from, Offset by, {required double least, double most = 
   return Rect.fromLTWH(from.right - from.width * k, from.top, from.width * k, from.height * k);
 }
 
+const _mostWindowSide = 16000.0;
+
+Rect resizedWindow(Rect from, Offset by, {required double zoom, required Size least}) => Rect.fromLTWH(
+  from.left,
+  from.top,
+  (from.width + by.dx).clamp(least.width * zoom, _mostWindowSide * zoom).toDouble(),
+  (from.height + by.dy).clamp(least.height * zoom, _mostWindowSide * zoom).toDouble(),
+);
+
 class _ResizeMark extends CustomPainter {
   const _ResizeMark();
 

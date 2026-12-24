@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
+import 'package:canvelis/embeds/pdf_panel.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,14 +11,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdf_windows.dart';
+import 'support/web_pages.dart' show webPicture, webPicturePng;
 
-core.EmbedFrame _card(int id) => core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero)
+final _ring = find.byKey(const ValueKey('pinned-ring'));
+
+core.EmbedFrame _card(int id, {double uiScale = 1}) => core
+    .frame(width: desktop.width / uiScale, height: desktop.height / uiScale, frameIntervalUs: BigInt.zero)
     .pinned.firstWhere((embed) => embed.id == id);
 
-Future<int> _pinned(WidgetTester tester, {String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) async {
+Future<int> _pinned(WidgetTester tester, {String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)],
+    double uiScale = 1, VoidCallback? onBack}) async {
   final id = add(link: link, pages: pages);
   expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
-  await open(tester);
+  await open(tester, uiScale: uiScale, onBack: onBack);
   return id;
 }
 
@@ -127,7 +133,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Escape lets go of the text first and then leaves; a press on the canvas leaves without drawing', (tester) async {
+  testWidgets('Escape lets go of the text first and then gives the keyboard back; only Done ends the use', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
     final page = _card(id).pictureRect;
     await _use(tester);
@@ -136,20 +142,162 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await wait(tester, 5);
     expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
-    expect(find.text('Done'), findsOneWidget);
+    expect(_ring, findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 3);
+    expect(_ring, findsNothing);
+    expect(find.text('Done'), findsOneWidget);
+    await tester.tap(find.text('Done'));
     await wait(tester);
     expect(find.text('Use'), findsOneWidget);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  for (final scale in [1.0, 0.75]) {
+    testWidgets('a PDF stays in use, as it was left, while the canvas is drawn on, moved and undone at a UI scale of $scale', (tester) async {
+      final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], uiScale: scale);
+      final page = _card(id, uiScale: scale).pictureRect;
+      int strokes() => core.debugSessionStats().strokeCount.toInt();
+      Future<void> stroke(Offset from, Offset by) async {
+        final pen = await tester.startGesture(from * scale, kind: PointerDeviceKind.mouse);
+        for (final part in [.3, .6, 1.0]) {
+          await pen.moveTo((from + by * part) * scale);
+          await tester.pump();
+          expect(find.text('Use'), findsNothing);
+        }
+        await pen.up();
+        await wait(tester, 3);
+      }
+      await _use(tester);
+      await tester.tap(find.byTooltip('Contents and marks'));
+      await wheel(tester, page.center * scale, 690);
+      expect(find.text('Page 4'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await wait(tester, 3);
+      final outside = page.centerLeft - const Offset(150, 0);
+      await stroke(outside, const Offset(60, 30));
+      expect(strokes(), 1, reason: 'the first stroke outside is drawn at once');
+      expect(_ring, findsNothing);
+      await stroke(outside, page.centerRight + const Offset(60, 0) - outside);
+      expect(strokes(), 2, reason: 'a stroke that crosses the PDF stays on the canvas');
+      expect(await marksIn(tester, 3), isEmpty);
+      core.pan(dx: 3000, dy: 0);
+      await wait(tester, 3);
+      core.pan(dx: -3000, dy: 0);
+      core.zoomAt(x: 0, y: 0, factor: 1.2);
+      await wait(tester, 3);
+      core.zoomAt(x: 0, y: 0, factor: 1 / 1.2);
+      await undo(tester);
+      await undo(tester, redo: true);
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Page 4'), findsOneWidget);
+      expect(find.byType(PdfPanel), findsOneWidget);
+      await stroke(page.center + const Offset(60, 0), const Offset(80, 40));
+      await wait(tester, 100);
+      expect(strokes(), 2, reason: 'a press inside goes to the PDF without Use');
+      expect(_ring, findsOneWidget);
+      expect(await marksIn(tester, 3), hasLength(1));
+      await stroke(outside, const Offset(0, 60));
+      expect(strokes(), 3);
+      await undo(tester);
+      expect(strokes(), 2, reason: 'undo takes the last stroke on the canvas');
+      await undo(tester);
+      await wait(tester, 100);
+      expect(strokes(), 2);
+      expect(await marksIn(tester, 3), isEmpty, reason: 'and then the mark in the PDF');
+      await undo(tester);
+      expect(strokes(), 1);
+      await close(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
+  testWidgets('ink and a picture over a PDF in use show above it while drawn and after', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final page = _card(id).pictureRect;
+    final on = page.centerRight - const Offset(60, 0);
+    final rect = [on.dx - 40, on.dy - 60, 200.0, 200.0];
+    final high = core.addWeb(name: 'high.example', address: 'https://high.example/', rect: rect)!;
+    expect(core.pinWeb(id: high, shown: rect, png: await webPicturePng(tester)), isTrue);
     await _use(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     await wait(tester, 3);
-    final steps = core.canUndo();
-    await tester.dragFrom(const Offset(120, 400), const Offset(80, 40), kind: PointerDeviceKind.mouse);
-    await wait(tester);
-    expect(find.text('Use'), findsOneWidget);
-    expect(core.canUndo(), steps);
+    Future<Color> at(Offset point) async {
+      final pixel = await _pixels(tester, Rect.fromLTWH(point.dx.roundToDouble(), point.dy.roundToDouble(), 1, 1));
+      return Color.fromARGB(255, pixel[0], pixel[1], pixel[2]);
+    }
+    const ink = Color(0xFF202020);
+    expect(await at(Offset(page.left + 20, page.center.dy)), isNot(ink));
+    expect(await at(on + const Offset(20, 40)), webPicture);
+    final outside = page.centerLeft - const Offset(150, 0);
+    final pen = await tester.startGesture(outside, kind: PointerDeviceKind.mouse);
+    for (final x in [page.left + 40, page.center.dx, on.dx + 30]) {
+      await pen.moveTo(Offset(x, outside.dy));
+      await tester.pump();
+    }
+    await wait(tester, 1);
+    for (final done in [false, true]) {
+      if (done) {
+        await pen.up();
+        await wait(tester, 3);
+      }
+      for (final x in [page.left + 20, page.center.dx, on.dx]) {
+        expect([for (final y in [-1, 0, 1]) await at(Offset(x, outside.dy + y))], contains(ink), reason: 'done $done at $x');
+      }
+      expect(await at(on + const Offset(20, 40)), webPicture);
+    }
+    expect(find.text('Done'), findsOneWidget);
     await close(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('two PDFs are in use together, each with its picked text and its open note', (tester) async {
+    final first = add(link: 'reading.pdf', pages: [(2, 7)]);
+    expect(core.pinEmbed(id: first, shown: [140, 130, 420, 430]), isTrue);
+    final second = add(link: 'outline.pdf', pages: [(0, 5)]);
+    expect(core.pinEmbed(id: second, shown: [620, 130, 420, 430]), isTrue);
+    await open(tester);
+    await tester.tap(find.text('Use').first);
+    await wait(tester);
+    await tester.tap(find.text('Use'));
+    await wait(tester);
+    expect(find.text('Done'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Select'));
+    await wait(tester, 3);
+    await selectSome(tester, _card(first).pictureRect);
+    await tester.tap(find.byTooltip('Add note'));
+    await wait(tester, 3);
+    final note = find.byKey(const ValueKey('pdf-note'));
+    await tester.enterText(note, 'half a thought');
+    await wait(tester, 3);
+    await tester.tapAt(const Offset(1130, 600), kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    await tester.tapAt(_card(second).pictureRect.center, kind: PointerDeviceKind.mouse);
+    await wait(tester, 3);
+    expect(tester.widget<TextField>(note).controller!.text, 'half a thought');
+    expect(find.text('Done'), findsNWidgets(3), reason: 'both bars and the note');
+    await tester.tap(find.descendant(of: find.byKey(ValueKey('pinned-bar-$first')), matching: find.text('Done')));
+    await wait(tester, 100);
+    expect((await marksIn(tester, 2)).whereType<PdfNoteMark>().single.text, 'half a thought');
+    expect(note, findsNothing);
+    expect(find.text('Done'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('leaving the canvas writes the marks and the open note of a PDF in use', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], onBack: () {});
+    await _use(tester);
+    await tester.tap(find.byTooltip('Select'));
+    await wait(tester, 3);
+    await selectSome(tester, _card(id).pictureRect);
+    await tester.tap(find.byTooltip('Add note'));
+    await wait(tester, 3);
+    await tester.enterText(find.byKey(const ValueKey('pdf-note')), 'kept');
+    await tester.tapAt(const Offset(130, 600), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Back'));
+    await wait(tester, 5);
+    await close(tester);
+    expect((await marksIn(tester, 2)).whereType<PdfNoteMark>().single.text, 'kept');
+  });
 
   testWidgets('Done with text still selected takes its buttons away too', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);

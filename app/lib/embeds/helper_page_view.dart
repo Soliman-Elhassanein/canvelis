@@ -11,12 +11,12 @@ import '../canvas/adapters/web_keys.dart';
 
 class HelperPageView extends StatefulWidget {
   const HelperPageView({super.key, required this.page, required this.focus, required this.accepts,
-      this.zoom, this.onEscape});
+      required this.zoom, this.onEscape});
 
   final HelperPage page;
   final FocusNode focus;
   final bool Function(PointerDownEvent event) accepts;
-  final double? zoom;
+  final double zoom;
   final VoidCallback? onEscape;
 
   @override
@@ -35,7 +35,8 @@ class _HelperPageViewState extends State<HelperPageView> {
   static const _mostPixels = 4096;
   static const _leastScale = 0.25;
 
-  late double _sharpFor = widget.zoom ?? 1;
+  late double _sharpFor = widget.zoom;
+  late bool _scaled = widget.zoom != 1 || widget.onEscape != null;
   Timer? _sharpen;
 
   HelperPage get _page => widget.page;
@@ -44,8 +45,9 @@ class _HelperPageViewState extends State<HelperPageView> {
   void didUpdateWidget(HelperPageView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.zoom == oldWidget.zoom) return;
+    _scaled = true;
     _sharpen?.cancel();
-    _sharpen = Timer(_zoomRests, () => setState(() => _sharpFor = widget.zoom ?? 1));
+    _sharpen = Timer(_zoomRests, () => setState(() => _sharpFor = widget.zoom));
   }
 
   @override
@@ -167,9 +169,7 @@ class _HelperPageViewState extends State<HelperPageView> {
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
-      final scale = widget.zoom == null
-          ? pixelRatio
-          : (pixelRatio * _sharpFor).clamp(_leastScale, math.max(pixelRatio, _mostPixels / size.longestSide)).toDouble();
+      final scale = (pixelRatio * _sharpFor).clamp(_leastScale, math.max(pixelRatio, _mostPixels / size.longestSide)).toDouble();
       _page.resize(size.width.round(), size.height.round(), scale);
       return Focus(
         focusNode: widget.focus,
@@ -188,7 +188,7 @@ class _HelperPageViewState extends State<HelperPageView> {
           child: ValueListenableBuilder(
             valueListenable: _page.cursor,
             builder: (context, cursor, child) => MouseRegion(cursor: cursor, child: child),
-            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: widget.zoom != null))),
+            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: _scaled))),
           ),
         ),
       );

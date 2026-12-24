@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
+import '../embeds/page_presses.dart';
 import '../input.dart';
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
@@ -19,6 +20,7 @@ class CanvasPointerInput {
     required this.canPaste,
     required this.paste,
     required this.pressTaken,
+    required this.pages,
   });
 
   final CanvasHost _host;
@@ -28,8 +30,9 @@ class CanvasPointerInput {
   final Future<bool> Function() canPaste;
   final Future<void> Function(Offset at) paste;
   final bool Function(PointerDownEvent event) pressTaken;
+  final PagePresses pages;
 
-  final _pointers = CanvasPointers();
+  late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
     canPaste: canPaste,
     stillWanted: () => _host.mounted() && _selecting && ModalRoute.of(_host.context())?.isCurrent != false,
@@ -78,8 +81,11 @@ class CanvasPointerInput {
       refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
 
   double _pinched = 1;
+  bool _touchpadOnPage = false;
 
   void touchpad(PointerEvent event) {
+    if (event is PointerPanZoomStartEvent) _touchpadOnPage = pages.owns(event);
+    if (_touchpadOnPage) return;
     switch (event) {
       case PointerPanZoomStartEvent():
         _pinched = 1;
@@ -93,6 +99,8 @@ class CanvasPointerInput {
   }
 
   void _down(PointerDownEvent event) {
+    if (pages.owns(event)) return;
+    if (pages.takeTouchFor(event) case final first?) _down(first);
     if (pressTaken(event)) return;
     final press = _pointers.down(event, hand: _hand, selectTool: _tool == Tool.select);
     if (press == CanvasPress.ignore) return;
@@ -106,6 +114,23 @@ class CanvasPointerInput {
     if (_pointers.hold(event, hand: _hand)) _host.refresh();
     _enqueue(event, InputKind.down, _host.records.nowUs());
     if (press != CanvasPress.quickSelect) _startLongPress(event);
+  }
+
+  void hold(PointerEvent event, {required VoidCallback select}) {
+    switch (event) {
+      case PointerDownEvent():
+        if (held) return;
+        final before = _hand ? Tool.select : _tool;
+        if (!_selecting) activate(Tool.select);
+        select();
+        if (before != Tool.select) _pointers.quickSelectTool = before;
+        _pointers.hold(event, hand: false);
+        _enqueue(event, InputKind.down, _host.records.nowUs());
+      case PointerMoveEvent():
+        _move(event);
+      default:
+        _release(event);
+    }
   }
 
   void _move(PointerMoveEvent event) {

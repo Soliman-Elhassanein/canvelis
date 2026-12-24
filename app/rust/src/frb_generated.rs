@@ -2404,11 +2404,12 @@ fn wire__crate__api__move_floating_embed_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <u32>::sse_decode(&mut deserializer);
             let api_rect = <Vec<f64>>::sse_decode(&mut deserializer);
+            let api_width = <Option<f64>>::sse_decode(&mut deserializer);
             let api_commit = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::move_floating_embed(
-                    api_id, api_rect, api_commit,
+                    api_id, api_rect, api_width, api_commit,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -2815,9 +2816,10 @@ fn wire__crate__api__pin_embed_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <u32>::sse_decode(&mut deserializer);
             let api_shown = <Vec<f64>>::sse_decode(&mut deserializer);
+            let api_width = <Option<f64>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::pin_embed(api_id, api_shown))?;
+                let output_ok = Ok::<_, ()>(crate::api::pin_embed(api_id, api_shown, api_width))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -2846,10 +2848,12 @@ fn wire__crate__api__pin_web_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <u32>::sse_decode(&mut deserializer);
             let api_shown = <Vec<f64>>::sse_decode(&mut deserializer);
+            let api_width = <Option<f64>>::sse_decode(&mut deserializer);
             let api_png = <Vec<u8>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::pin_web(api_id, api_shown, api_png))?;
+                let output_ok =
+                    Ok::<_, ()>(crate::api::pin_web(api_id, api_shown, api_width, api_png))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -5707,6 +5711,7 @@ impl SseDecode for crate::api::FloatingEmbedOut {
         let mut var_assetId = <u32>::sse_decode(deserializer);
         let mut var_kind = <crate::api::EmbedKind>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_pageWidth = <Option<f64>>::sse_decode(deserializer);
         let mut var_rect = <Vec<f64>>::sse_decode(deserializer);
         let mut var_state = <crate::api::FloatingState>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
@@ -5715,6 +5720,7 @@ impl SseDecode for crate::api::FloatingEmbedOut {
             asset_id: var_assetId,
             kind: var_kind,
             name: var_name,
+            page_width: var_pageWidth,
             rect: var_rect,
             state: var_state,
             damaged: var_damaged,
@@ -8480,6 +8486,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FloatingEmbedOut {
             self.asset_id.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
+            self.page_width.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
             self.damaged.into_into_dart().into_dart(),
@@ -10175,6 +10182,7 @@ impl SseEncode for crate::api::FloatingEmbedOut {
         <u32>::sse_encode(self.asset_id, serializer);
         <crate::api::EmbedKind>::sse_encode(self.kind, serializer);
         <String>::sse_encode(self.name, serializer);
+        <Option<f64>>::sse_encode(self.page_width, serializer);
         <Vec<f64>>::sse_encode(self.rect, serializer);
         <crate::api::FloatingState>::sse_encode(self.state, serializer);
         <bool>::sse_encode(self.damaged, serializer);

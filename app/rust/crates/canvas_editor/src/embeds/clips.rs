@@ -37,7 +37,7 @@ impl Session {
         let Some(embed) = self.document.floating_embeds.iter().find(|embed| embed.id == id) else {
             return false;
         };
-        let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open } = embed.place else {
+        let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open, .. } = embed.place else {
             return false;
         };
         let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height]) else { return false; };
@@ -59,10 +59,7 @@ impl Session {
             EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web { address: Arc::clone(address), picture: picture(*shown) },
             EmbedContent::Web { picture: None, .. } => return None,
         };
-        let window = match embed.place {
-            EmbedPlace::Pinned { window, .. } => window,
-            EmbedPlace::Floating { rect: [_, _, width, _], .. } => embed.content.has_window().then_some(width),
-        };
+        let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content })
     }
 

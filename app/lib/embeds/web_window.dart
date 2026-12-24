@@ -19,45 +19,57 @@ import 'web_address_field.dart';
 import 'web_tab.dart';
 
 class WebWindow extends StatelessWidget {
-  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.pinned});
+  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.zoom = 1});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
   final EmbedTitle title;
-  final PinnedUse? pinned;
+  final double zoom;
 
   @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    return Material(
-      color: t.desk,
-      child: ListenableBuilder(
-        listenable: tab,
-        builder: (context, _) {
-          final page = tab.page;
-          final asking = page != null && page.asking;
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (pinned?.barShown ?? true) WebBar(tab: tab, title: title, pinned: pinned),
-            if (asking && pinned == null) _question(t, page),
-            Expanded(child: Stack(fit: StackFit.expand, children: [
-              RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
-                if (page != null) _pageView(page),
-                if (page == null)
-                  _Notice(
-                    text: 'This website opens when you ask for it.',
-                    action: 'Open ${webSite(tab.address)}',
-                    onAction: tab.open,
-                  )
-                else if (page.trouble case final trouble?)
-                  _Notice(text: _troubleText(trouble, page.address), action: 'Try again', onAction: page.reload),
-              ])),
-              if (asking && pinned != null) Align(alignment: Alignment.topCenter, child: _question(t, page)),
-            ])),
-          ]);
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Material(
+    color: BrandTokens.of(context).desk,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      WebBar(tab: tab, title: title),
+      Expanded(child: WebPageArea(tab: tab, accepts: accepts, zoom: zoom)),
+    ]),
+  );
+}
+
+class WebPageArea extends StatelessWidget {
+  const WebPageArea({super.key, required this.tab, required this.accepts, required this.zoom, this.onEscape});
+
+  final WebTab tab;
+  final bool Function(PointerDownEvent event) accepts;
+  final double zoom;
+  final VoidCallback? onEscape;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: tab,
+    builder: (context, _) {
+      final t = BrandTokens.of(context);
+      final page = tab.page;
+      final question = page != null && page.asking ? _question(t, page) : null;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (onEscape == null) ?question,
+        Expanded(child: Stack(fit: StackFit.expand, children: [
+          RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
+            if (page != null) _pageView(page),
+            if (page == null)
+              _Notice(
+                text: 'This website opens when you ask for it.',
+                action: 'Open ${webSite(tab.address)}',
+                onAction: tab.open,
+              )
+            else if (page.trouble case final trouble?)
+              _Notice(text: _troubleText(trouble, page.address), action: 'Try again', onAction: page.reload),
+          ])),
+          if (onEscape != null && question != null) Align(alignment: Alignment.topCenter, child: question),
+        ])),
+      ]);
+    },
+  );
 
   Widget _question(BrandTokens t, WebPage page) => Semantics(
     liveRegion: true,
@@ -87,7 +99,7 @@ class WebWindow extends StatelessWidget {
 
   Widget _pageView(WebPage page) => switch (page) {
     HelperPage() => HelperPageView(key: ObjectKey(page), page: page, focus: tab.focus, accepts: accepts,
-        zoom: pinned?.zoom, onEscape: pinned?.leave),
+        zoom: zoom, onEscape: onEscape),
     SystemWebPage(:final controller) => WebViewWidget(
       key: ObjectKey(page),
       controller: controller,
@@ -110,11 +122,11 @@ class WebWindow extends StatelessWidget {
 }
 
 class WebBar extends StatefulWidget {
-  const WebBar({super.key, required this.tab, required this.title, this.pinned});
+  const WebBar({super.key, required this.tab, required this.title, this.start});
 
   final WebTab tab;
   final EmbedTitle title;
-  final PinnedUse? pinned;
+  final void Function([String? address])? start;
 
   @override
   State<WebBar> createState() => _WebBarState();
@@ -122,7 +134,6 @@ class WebBar extends StatefulWidget {
 
 class _WebBarState extends State<WebBar> {
   static const _button = 48.0;
-  static const _useButton = 76.0;
   static const _roomForBoth = 240.0;
   static const _roomForName = 120.0;
 
@@ -130,15 +141,15 @@ class _WebBarState extends State<WebBar> {
 
   WebTab get _tab => widget.tab;
 
-  VoidCallback _inUse(void Function(WebPage page) act) => () async {
-    await widget.pinned?.start();
+  VoidCallback _inUse(void Function(WebPage page) act) => () {
+    widget.start?.call();
     if (_tab.page case final page?) act(page);
   };
 
-  Future<void> _go(String address) async {
+  void _go(String address) {
     _close();
-    if (widget.pinned case final pinned? when _tab.page == null) return pinned.start(address);
-    await widget.pinned?.start();
+    if (widget.start case final start? when _tab.page == null) return start(address);
+    widget.start?.call();
     _tab.go(address);
   }
 
@@ -153,10 +164,8 @@ class _WebBarState extends State<WebBar> {
     listenable: _tab,
     builder: (context, _) {
       final page = _tab.page;
-      final pinned = widget.pinned;
-      final on = pinned?.on ?? true;
-      final microphone = _tab.microphoneAllowed && on;
-      final room = constraints.maxWidth - 3 * _button - (pinned == null ? 0 : _useButton) - (microphone ? _button : 0);
+      final microphone = _tab.microphoneAllowed && _tab.attended;
+      final room = constraints.maxWidth - 3 * _button - (microphone ? _button : 0);
       final wide = room >= _roomForBoth;
       final tight = room < _roomForName + _button;
       final back = page != null && page.canGoBack;
@@ -164,14 +173,13 @@ class _WebBarState extends State<WebBar> {
       return EmbedBar(
         title: widget.title,
         named: wide || !_typing,
-        pinned: pinned,
         children: [
           if (back || !tight) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
           if (forward || !tight) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
-          if (page != null && page.loading && on)
+          if (page != null && page.loading && _tab.live)
             PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
           else
-            PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : pinned?.start),
+            PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
           if (_typing)
             Expanded(child: _AddressField(address: _tab.address, go: _go, onLeave: _close))
           else if (wide)

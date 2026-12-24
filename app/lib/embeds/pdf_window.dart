@@ -9,13 +9,58 @@ import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
-import 'pdf_segments.dart';
 import 'pdf_speaker.dart';
 import 'pdf_trouble_view.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind,
-      required this.speaker, required this.title, this.pinned});
+  const PdfWindow({super.key, required this.reading, required this.title, required this.pages});
+
+  final PdfReading reading;
+  final EmbedTitle title;
+  final PdfPagesArea pages;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    PdfBar(reading: reading, title: title),
+    Expanded(child: pages),
+  ]);
+}
+
+class PdfBar extends StatelessWidget {
+  const PdfBar({super.key, required this.reading, required this.title, this.pinned});
+
+  final PdfReading reading;
+  final EmbedTitle title;
+  final PinnedUse? pinned;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    child: LayoutBuilder(builder: (context, constraints) => ListenableBuilder(
+      listenable: Listenable.merge([reading.pdf, reading.chrome]),
+      builder: (context, _) {
+        final narrow = constraints.maxWidth < _narrow;
+        return EmbedBar(title: title, named: reading.finder == null, pinned: pinned, children: switch (reading.finder) {
+          final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
+          null => _header(short: narrow),
+        });
+      },
+    )),
+  );
+
+  List<Widget> _header({required bool short}) {
+    final ready = reading.pdf.contents != null;
+    return [
+      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
+          ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
+      _PageButton(reading: reading, short: short),
+      PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+    ];
+  }
+}
+
+class PdfPagesArea extends StatelessWidget {
+  const PdfPagesArea({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind,
+      required this.speaker});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
@@ -23,13 +68,9 @@ class PdfWindow extends StatelessWidget {
   final PdfPen Function() pen;
   final VoidCallback onFind;
   final PdfSpeaker? speaker;
-  final EmbedTitle title;
-  final PinnedUse? pinned;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
-  static const _roomForSegments = 460.0;
-  static const _roomForSmallest = 200.0;
 
   Map<ShortcutActivator, VoidCallback> get _keys {
     void page(int by) => reading.scrollBy(0, by * 0.9 * (reading.scroll?.height ?? 0));
@@ -62,46 +103,12 @@ class PdfWindow extends StatelessWidget {
         return ListenableBuilder(
           listenable: Listenable.merge([reading.pdf, reading.chrome, speaker]),
           builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (pinned?.barShown ?? true)
-              EmbedBar(title: title, named: reading.finder == null, pinned: pinned, children: switch (reading.finder) {
-                final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
-                null => _header(constraints.maxWidth, segments: pinned == null || constraints.maxWidth >= _roomForSegments),
-              }),
             Expanded(child: _body(t, narrow)),
             if (speaker case final speaker? when speaker.speaksIn(reading)) PdfPlayer(speaker: speaker),
           ]),
         );
       }),
     );
-  }
-
-  List<Widget> _header(double width, {required bool segments}) {
-    final ready = reading.pdf.contents != null;
-    return [
-      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
-          ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-      _PageButton(reading: reading, short: width < _narrow),
-      PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-      if (segments) ...[
-        Tooltip(
-          message: 'Where marks are saved',
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width - _roomForSmallest),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: PdfSegments(
-                compact: true,
-                values: const [false, true],
-                selected: reading.marking.stay,
-                name: (stay) => stay ? 'Canvelis' : 'PDF',
-                onChanged: (stay) => reading.marking.stay = stay,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-      ],
-    ];
   }
 
   Widget _body(BrandTokens t, bool narrow) {
@@ -149,7 +156,7 @@ class PdfRestingBar extends StatelessWidget {
   final PdfReading? Function() reading;
 
   VoidCallback _inUse(void Function(PdfReading reading) act) => () async {
-    await pinned.start();
+    pinned.start();
     await WidgetsBinding.instance.endOfFrame;
     final opened = reading();
     await opened?.pdf.ready;

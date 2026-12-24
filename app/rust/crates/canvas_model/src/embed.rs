@@ -61,7 +61,7 @@ impl EmbedContent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedPlace {
     Pinned { origin: CanvasPos, size: [f64; 2], window: Option<f64> },
-    Floating { rect: [f64; 4], state: FloatingState },
+    Floating { rect: [f64; 4], window: Option<f64>, state: FloatingState },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +105,10 @@ pub fn valid_address(address: &str) -> bool {
 
 pub fn valid_window(width: f64, size: [f64; 2]) -> bool {
     [width, width * size[1] / size[0]].iter().all(|side| (1.0..=MAX_WINDOW_SIDE).contains(side))
+}
+
+pub fn valid_floating_window(width: f64, shown: f64) -> bool {
+    width == shown || (1.0..=MAX_WINDOW_SIDE).contains(&width)
 }
 
 pub fn valid_size(size: [f64; 2]) -> bool {
