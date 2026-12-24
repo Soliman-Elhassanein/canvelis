@@ -77,7 +77,8 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
         EmbedFrame {
-            id: embed.id, asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
+            id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
+            page_width: match embed.place { EmbedPlace::Pinned { window, .. } => window, _ => None },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
         }
     }).collect()
@@ -86,7 +87,7 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
 fn floating_frames(document: &DocumentSnapshot) -> Vec<FloatingEmbedOut> {
     document.floating_embeds.iter().filter_map(|e| {
         let EmbedPlace::Floating { rect, state } = e.place else { return None; };
-        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
+        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), name: e.name.clone(), rect: rect.to_vec(), state, damaged: e.damaged })
     }).collect()
 }
 
@@ -418,7 +419,7 @@ impl Frames {
         };
         let has_embed = !interaction.selected_embeds.is_empty();
         let has_ink = !interaction.selection.is_empty();
-        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink })
+        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, window_corners: interaction.window_corners })
     }
 }
 

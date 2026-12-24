@@ -76,7 +76,7 @@ void main() {
 
     Future<Uint8List> paintImage(TilePictures presenter) async {
       final frame = core.FrameOut(floatingEmbeds: const [], tiles: const [], activeMesh: _noMesh,
-        pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, rect: Float32List.fromList([0, 0, 8, 8]),
+        pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float32List.fromList([0, 0, 8, 8]),
           pdf: false, damaged: false, selected: false)],
         spaceKind: core.SpaceKind.infinite, pages: const [], activePageIndex: 0, pageCount: 0);
       presenter.viewport = const Size(8, 8);
@@ -93,7 +93,7 @@ void main() {
 
     for (var i = 0; i < 2; i++) {
       final presenter = TilePictures(embeds: images);
-      expect((await paintImage(presenter))[3], 255, reason: 'presenter $i draws the shared image');
+      expect((await paintImage(presenter))[(4 * 8 + 4) * 4 + 3], 255, reason: 'presenter $i draws the shared image');
       presenter.dispose();
       expect(images.lookup(1, 12, 1), same(kept), reason: 'disposing presenter $i keeps the shared image');
       expect(disposals[kept], isNull);

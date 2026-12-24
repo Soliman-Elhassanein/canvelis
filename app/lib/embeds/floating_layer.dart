@@ -4,14 +4,18 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState;
+import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
+import '../canvas/render/pinned_card.dart';
 import '../canvas/render/vello_compose.dart';
+import 'embed_bar.dart';
+import 'embed_corner.dart';
+import 'embed_title.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
-const pdfWindowMin = Size(340, 200);
+const embedWindowMin = Size(340, 200);
 const _barHeight = 48.0;
 const _barGap = 6.0;
 
@@ -22,8 +26,8 @@ enum FloatingBarPlace { above, below, over }
 Rect _fitWindow(Rect chosen, Rect room) => Rect.fromLTWH(
   chosen.left,
   chosen.top,
-  math.max(pdfWindowMin.width, math.min(chosen.width, room.width)),
-  math.max(pdfWindowMin.height, math.min(chosen.height, room.height)),
+  math.max(embedWindowMin.width, math.min(chosen.width, room.width)),
+  math.max(embedWindowMin.height, math.min(chosen.height, room.height)),
 );
 
 Rect _inside(Rect rect, Rect room) => Rect.fromLTWH(
@@ -49,16 +53,29 @@ Rect _fitPicture(Rect chosen, Rect area, Rect room, {required bool phone}) {
   return rect;
 }
 
-({Rect rect, FloatingBarPlace bar}) fitFloating(Rect chosen, Rect area, {required bool phone, bool pdf = false}) {
-  final room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
-  final rect = _inside(pdf ? _fitWindow(chosen, room) : _fitPicture(chosen, area, room, phone: phone), room);
+typedef FloatingFit = ({Rect rect, Rect? strip, FloatingBarPlace bar});
+
+extension FloatingCard on FloatingFit {
+  Rect get card => strip?.expandToInclude(rect) ?? rect;
+}
+
+FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, bool window = false}) {
+  Rect? stripOver(Rect rect) => window ? null : embedBar(rect, imageBarZoom(rect.width), area.size);
+  var room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
+  var rect = window ? _fitWindow(chosen, room) : _fitPicture(chosen, area, room, phone: phone);
+  if (stripOver(rect) case final strip?) {
+    room = Rect.fromLTRB(room.left, room.top + strip.height, room.right, room.bottom);
+    rect = _fitPicture(chosen, area, room, phone: phone);
+  }
+  rect = _inside(rect, room);
+  final strip = stripOver(rect);
   final need = floatingGripHeight + _barGap + _barHeight;
-  final bar = rect.top - need >= area.top
+  final bar = (strip ?? rect).top - need >= area.top
       ? FloatingBarPlace.above
       : rect.bottom + _barGap + _barHeight <= room.bottom
           ? FloatingBarPlace.below
           : FloatingBarPlace.over;
-  return (rect: rect, bar: bar);
+  return (rect: rect, strip: strip, bar: bar);
 }
 
 Rect floatingRectOf(FloatingEmbedOut embed) =>
@@ -83,8 +100,11 @@ class FloatingLayer extends StatefulWidget {
     required this.onLayer,
     required this.onMinimize,
     required this.onClose,
+    required this.onRename,
+    required this.titleOf,
     required this.controls,
     required this.pdfWindow,
+    required this.webWindow,
     this.paletteBounds,
     this.composer,
   });
@@ -109,8 +129,11 @@ class FloatingLayer extends StatefulWidget {
 
   final ValueChanged<int> onMinimize;
   final ValueChanged<int> onClose;
+  final ValueChanged<int> onRename;
+  final EmbedTitle Function(int id, String name) titleOf;
   final Widget Function(Widget child, double quietOpacity) controls;
-  final Widget Function(int id) pdfWindow;
+  final Widget Function(int id, EmbedTitle title) pdfWindow;
+  final Widget Function(int id, EmbedTitle title) webWindow;
   final Rect? paletteBounds;
 
   final VelloComposer? composer;
@@ -119,8 +142,10 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
+enum _Pull { move, resize, scale }
+
 class _Drag {
-  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.resize, required this.pdf}) : rect = from;
+  _Drag(this.id, this.pointer, this.start, this.from, this.chosen, {required this.pull, required this.window}) : rect = from;
 
   final int id;
   final int pointer;
@@ -128,8 +153,8 @@ class _Drag {
 
   final Rect from;
   final Rect chosen;
-  final bool resize;
-  final bool pdf;
+  final _Pull pull;
+  final bool window;
   Rect rect;
   bool moved = false;
 }
@@ -137,7 +162,7 @@ class _Drag {
 class FloatingLayerState extends State<FloatingLayer> {
   final _layerFocus = FocusNode(skipTraversal: true);
   final _pictureFocus = <int, FocusNode>{};
-  final _firstAction = FocusNode(debugLabel: 'Pin floating image');
+  final _firstAction = FocusNode(debugLabel: 'First floating action');
 
   bool get hasKeyboardFocus => _layerFocus.hasFocus;
 
@@ -147,11 +172,11 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (_drag != null || widget.area.isEmpty) return;
     final embed = widget.embeds.where((e) => e.id == id && e.state == FloatingState.open).firstOrNull;
     if (embed == null) return;
-    final shown = _fit(floatingRectOf(embed), pdf: embed.pdf).rect;
+    final shown = _fit(floatingRectOf(embed), window: embed.kind != EmbedKind.image).rect;
     final scale = math.max(floatingMinSide, shown.longestSide + resize) / shown.longestSide;
     final next = _fit(Rect.fromLTWH(
       shown.left + move.dx, shown.top + move.dy, shown.width * scale, shown.height * scale,
-    ), pdf: embed.pdf).rect;
+    ), window: embed.kind != EmbedKind.image).rect;
     if (next != shown) widget.onMove(id, next, true);
   }
 
@@ -206,8 +231,8 @@ class FloatingLayerState extends State<FloatingLayer> {
   static const _doubleTapSlop = 24.0;
   static const _moveSlop = 2.0;
 
-  ({Rect rect, FloatingBarPlace bar}) _fit(Rect chosen, {required bool pdf}) =>
-      fitFloating(chosen, widget.area, phone: widget.phone, pdf: pdf);
+  FloatingFit _fit(Rect chosen, {required bool window}) =>
+      fitFloating(chosen, widget.area, phone: widget.phone, window: window);
 
   @override
   void didUpdateWidget(FloatingLayer oldWidget) {
@@ -223,27 +248,29 @@ class FloatingLayerState extends State<FloatingLayer> {
     }
   }
 
-  void _down(FloatingEmbedOut embed, PointerDownEvent event, {required bool resize}) {
+  void _down(FloatingEmbedOut embed, PointerDownEvent event, _Pull pull) {
     if (_drag != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     widget.onFocus(embed.id);
     focusPicture(embed.id);
     final chosen = floatingRectOf(embed);
-    _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen, pdf: embed.pdf).rect, chosen,
-        resize: resize, pdf: embed.pdf);
+    _drag = _Drag(embed.id, event.pointer, event.localPosition, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
+        pull: pull, window: embed.kind != EmbedKind.image);
   }
 
   void _move(PointerMoveEvent event) {
     final drag = _drag;
     if (drag == null || drag.pointer != event.pointer) return;
-    final d = event.position - drag.start;
+    final d = event.localPosition - drag.start;
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     drag.moved = true;
     final from = drag.from;
-    if (drag.resize && drag.pdf) {
-      drag.rect = Rect.fromLTWH(from.left, from.top, math.max(pdfWindowMin.width, from.width + d.dx),
-          math.max(pdfWindowMin.height, from.height + d.dy));
-    } else if (drag.resize) {
+    if (drag.pull == _Pull.scale) {
+      drag.rect = _scaledFromLeft(from, d, window: drag.window);
+    } else if (drag.pull == _Pull.resize && drag.window) {
+      drag.rect = Rect.fromLTWH(from.left, from.top, math.max(embedWindowMin.width, from.width + d.dx),
+          math.max(embedWindowMin.height, from.height + d.dy));
+    } else if (drag.pull == _Pull.resize) {
       final k = [(from.width + d.dx) / from.width, (from.height + d.dy) / from.height, floatingMinSide / from.longestSide]
           .reduce(math.max);
       drag.rect = Rect.fromLTWH(from.left, from.top, from.width * k, from.height * k);
@@ -253,16 +280,24 @@ class FloatingLayerState extends State<FloatingLayer> {
     widget.onMove(drag.id, drag.rect, false);
   }
 
+  Rect _scaledFromLeft(Rect from, Offset by, {required bool window}) {
+    final most = math.min((from.right - widget.area.left) / from.width, (widget.area.bottom - from.top) / from.height);
+    final least = window
+        ? math.max(embedWindowMin.width / from.width, embedWindowMin.height / from.height)
+        : floatingMinSide / from.longestSide;
+    return scaledFromLeft(from, by, least: least, most: most);
+  }
+
   void _up(PointerUpEvent event) {
     final drag = _drag;
     if (drag == null || drag.pointer != event.pointer) return;
     _drag = null;
     if (drag.moved) {
       _lastTap = null;
-      widget.onMove(drag.id, _fit(drag.rect, pdf: drag.pdf).rect, true);
+      widget.onMove(drag.id, _fit(drag.rect, window: drag.window).rect, true);
       return;
     }
-    if (drag.resize) return;
+    if (drag.pull != _Pull.move) return;
     final last = _lastTap;
     if (last != null && last.id == drag.id && event.timeStamp - last.time <= _doubleTapTime &&
         (event.position - last.at).distance < _doubleTapSlop) {
@@ -280,10 +315,10 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag.moved) widget.onMove(drag.id, drag.chosen, true);
   }
 
-  Widget _input(FloatingEmbedOut embed, Widget child, {bool resize = false, MouseCursor cursor = SystemMouseCursors.grab}) =>
+  Widget _input(FloatingEmbedOut embed, Widget child, {_Pull pull = _Pull.move, MouseCursor cursor = SystemMouseCursors.grab}) =>
       Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) => _down(embed, event, resize: resize),
+        onPointerDown: (event) => _down(embed, event, pull),
         onPointerMove: _move,
         onPointerUp: _up,
         onPointerCancel: _cancel,
@@ -292,33 +327,47 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: MouseRegion(cursor: cursor, child: child),
       );
 
-  Widget _frame(FloatingEmbedOut embed, bool focused, BrandTokens t, Widget child) => DecoratedBox(
-    key: ValueKey('floating-picture-${embed.id}'),
-    position: DecorationPosition.foreground,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(6),
-      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: t.line),
-    ),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: Offset(0, 8))],
+  Widget _frame(Rect card, bool focused, BrandTokens t, Widget child) {
+    final corners = BorderRadius.all(embedCard(card).tlRadius);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(borderRadius: corners, border: focused ? Border.all(color: t.penTip, width: 2) : null),
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: corners, boxShadow: embedShadows),
+        child: ClipRRect(borderRadius: corners, child: child),
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: child),
-    ),
-  );
+    );
+  }
 
-  Widget _pdf(FloatingEmbedOut embed, bool focused, BrandTokens t) => Listener(
+  Widget _window(FloatingEmbedOut embed) => Listener(
     onPointerDown: (_) => widget.onFocus(embed.id),
     child: Semantics(
       container: true,
       explicitChildNodes: true,
-      label: 'PDF, ${embed.name}, floating, open',
-      child: _frame(embed, focused, t, widget.pdfWindow(embed.id)),
+      label: '${embed.kind.title}, ${embed.name}, floating, open',
+      child: KeyedSubtree(
+        key: ValueKey('floating-picture-${embed.id}'),
+        child: (embed.pdf ? widget.pdfWindow : widget.webWindow)(embed.id, widget.titleOf(embed.id, embed.name)),
+      ),
     ),
   );
 
-  Widget _image(FloatingEmbedOut embed, bool focused, BrandTokens t) => _input(embed, Semantics(
+  Widget _image(FloatingEmbedOut embed, Rect? strip) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (strip != null)
+      SizedBox(
+        height: strip.height,
+        child: Listener(
+          onPointerDown: (_) => widget.onFocus(embed.id),
+          child: scaledEmbedBar(strip, Material(child: EmbedBar(title: widget.titleOf(embed.id, embed.name)))),
+        ),
+      ),
+    Expanded(
+      key: ValueKey('floating-picture-${embed.id}'),
+      child: _picture(embed),
+    ),
+  ]);
+
+  Widget _picture(FloatingEmbedOut embed) => _input(embed, Semantics(
               image: true,
               enabled: true,
               onTap: () => _toggleActions(embed.id),
@@ -327,18 +376,19 @@ class FloatingLayerState extends State<FloatingLayer> {
                 message: '${embed.name} · drag to move, double-click for actions',
                 excludeFromSemantics: true,
                 waitDuration: const Duration(milliseconds: 800),
-                child: _frame(embed, focused, t, ColoredBox(
+                child: ColoredBox(
                   color: Colors.white,
                   child: CustomPaint(
                   size: Size.infinite,
                   painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
                       widget.composer, floatingSlot(embed.id)),
                 ),
-                )),
+                ),
               ),
             ));
 
-  Widget _picture(FloatingEmbedOut embed, Rect rect, BrandTokens t) {
+  Widget _card(FloatingEmbedOut embed, FloatingFit fit, BrandTokens t) {
+    final rect = fit.card;
     final focused = widget.focused == embed.id;
     final name = embed.name;
     return Positioned(
@@ -355,9 +405,11 @@ class FloatingLayerState extends State<FloatingLayer> {
             top: floatingGripHeight,
             right: 0,
             bottom: 0,
-            child: _keyboardTarget(embed.id, embed.pdf ? _pdf(embed, focused, t) : _image(embed, focused, t),
+            child: _keyboardTarget(embed.id, _frame(rect, focused, t, embed.kind == EmbedKind.image ? _image(embed, fit.strip) : _window(embed)),
                 node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
+          _corner(embed, _Pull.resize, rect.width),
+          _corner(embed, _Pull.scale, rect.width),
           Positioned(
             left: rect.width / 2 - 24,
             top: 0,
@@ -382,9 +434,9 @@ class FloatingLayerState extends State<FloatingLayer> {
                     decoration: BoxDecoration(
                       color: t.surface,
                       border: Border(
-                        top: BorderSide(color: focused ? t.penTip : t.line),
-                        left: BorderSide(color: focused ? t.penTip : t.line),
-                        right: BorderSide(color: focused ? t.penTip : t.line),
+                        top: BorderSide(color: focused ? t.penTip : t.graphite),
+                        left: BorderSide(color: focused ? t.penTip : t.graphite),
+                        right: BorderSide(color: focused ? t.penTip : t.graphite),
                       ),
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
                       boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 6, offset: Offset(0, -2))],
@@ -395,33 +447,34 @@ class FloatingLayerState extends State<FloatingLayer> {
               ),
             ))), 0.4),
           ),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            width: 48,
-            height: 48,
-            child: widget.controls(_input(embed, Semantics(
-              label: 'Resize $name',
-              onIncrease: () => step(embed.id, resize: 1),
-              onDecrease: () => step(embed.id, resize: -1),
-              child: const Tooltip(
-                message: 'Resize',
-                excludeFromSemantics: true,
-                waitDuration: Duration(milliseconds: 800),
-                child: CustomPaint(key: ValueKey('floating-resize'), painter: _ResizeMark()),
-              ),
-            ), resize: true, cursor: SystemMouseCursors.resizeUpLeftDownRight), 0.12),
-          ),
         ]),
       ),
     );
   }
 
-  Widget _bar(FloatingEmbedOut embed, ({Rect rect, FloatingBarPlace bar}) fit, BrandTokens t) {
-    final columns = widget.area.width >= 5 * _barHeight ? 5 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
+  Widget _corner(FloatingEmbedOut embed, _Pull pull, double room) {
+    final left = pull == _Pull.scale;
+    final corner = left ? EmbedCorner.lowerLeft : EmbedCorner.lowerRight;
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      bottom: 0,
+      width: (room / 3).clamp(math.min(24, room / 2), EmbedCornerMark.side).toDouble(),
+      height: EmbedCornerMark.side,
+      child: widget.controls(_input(embed, EmbedCornerMark(
+        corner,
+        key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
+        name: embed.name,
+        onStep: (by) => step(embed.id, resize: by),
+      ), pull: pull, cursor: EmbedCornerMark.cursorOf(corner)), 0.12),
+    );
+  }
+
+  Widget _bar(FloatingEmbedOut embed, FloatingFit fit, BrandTokens t) {
+    final columns = widget.area.width >= 6 * _barHeight ? 6 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
     final width = columns * _barHeight;
-    final height = (5 / columns).ceil() * _barHeight;
-    final rect = fit.rect;
+    final height = (6 / columns).ceil() * _barHeight;
+    final rect = fit.card;
     final above = rect.top - floatingGripHeight - _barGap - height;
     final below = rect.bottom + _barGap;
     final over = rect.top + _barGap;
@@ -476,9 +529,10 @@ class FloatingLayerState extends State<FloatingLayer> {
               child: FocusTraversalGroup(
                 policy: WidgetOrderTraversalPolicy(),
                 child: Wrap(children: [
-                  button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, rect), focus: _firstAction),
+                  button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, fit.rect), focus: _firstAction),
                   button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone ${embed.name}', () => widget.onClone(embed.id)),
                   button(Icons.layers, 'Layer: move up or down', 'Layer', () => widget.onLayer(embed.id, layerAt)),
+                  button(Icons.edit, 'Rename', 'Rename ${embed.name}', () => widget.onRename(embed.id)),
                   button(Icons.minimize, 'Minimize', 'Minimize ${embed.name}', () => widget.onMinimize(embed.id)),
                   button(Icons.close, 'Close (stays in Embeds)', 'Close ${embed.name}', () => widget.onClose(embed.id)),
                 ]),
@@ -499,8 +553,8 @@ class FloatingLayerState extends State<FloatingLayer> {
     Widget? bar;
     for (final embed in open) {
       final fit = _fit(drag != null && drag.id == embed.id && drag.moved ? drag.rect : floatingRectOf(embed),
-          pdf: embed.pdf);
-      pictures.add(_picture(embed, fit.rect, t));
+          window: embed.kind != EmbedKind.image);
+      pictures.add(_card(embed, fit, t));
       if (widget.actionsFor == embed.id) bar = _bar(embed, fit, t);
     }
     return Focus(
@@ -561,30 +615,4 @@ class _SixDots extends CustomPainter {
 
   @override
   bool shouldRepaint(_SixDots old) => old.color != color;
-}
-
-class _ResizeMark extends CustomPainter {
-  const _ResizeMark();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final corner = Offset(size.width - 8, size.height - 8);
-    final path = Path()
-      ..moveTo(corner.dx, corner.dy - 14)
-      ..lineTo(corner.dx, corner.dy - 5)
-      ..arcToPoint(corner.translate(-5, 0), radius: const Radius.circular(5))
-      ..lineTo(corner.dx - 14, corner.dy);
-    canvas.drawPath(path, Paint()
-      ..color = Colors.black.withValues(alpha: 0.7)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 7
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
-    canvas.drawPath(path, Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4);
-  }
-
-  @override
-  bool shouldRepaint(_ResizeMark old) => false;
 }

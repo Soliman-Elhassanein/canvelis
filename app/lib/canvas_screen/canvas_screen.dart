@@ -35,7 +35,7 @@ import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' show Tool;
+import '../src/rust/api.dart' show FrameOut, Tool;
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
 import 'bookmarks.dart';
@@ -342,6 +342,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.drain();
       _embeds.settlePdfs();
       _host.ink.clear();
+      await _embeds.leaveUsed();
+      if (!mounted) return;
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
         ask,
@@ -477,6 +479,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
+    if (_embeds.pressTaken(event, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
       _ => false,
@@ -563,6 +566,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _pointers.drain();
     _embeds.settlePdfs();
     try {
+      await _embeds.leaveUsed();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
       logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
@@ -607,10 +611,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     super.dispose();
   }
 
+  int _paperColor(FrameOut frame) => (frame.infinitePaper ??
+      frame.pages.where((page) => page.pageNumber == frame.activePageIndex + 1).firstOrNull?.paper)?.paperColor ?? 0xFFFFFFFF;
+
   @override
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, child: Scaffold(
+    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
@@ -640,7 +647,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           padding: MediaQuery.paddingOf(context),
           titleWidth: _view.titleWidth(context, widget.title, back: widget.onBack != null),
           toolPosition: toolPosition,
-          gaugePosition: _view.gaugePosition(toolPosition),
+          gaugePosition: _embeds.windowFillsPhone(frame, viewport)
+              ? ZoomGaugePosition.off
+              : _view.gaugePosition(toolPosition),
           rtl: Directionality.of(context) == TextDirection.rtl,
           minimapVisible: _settings.minimapVisible,
           minimapPosition: _settings.minimapCorner,
@@ -682,6 +691,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
+          _embeds.pinnedEmbeds(viewport, cornersOn: _selection.windowCornersOn,
+              onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(
@@ -697,7 +708,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ),
           ..._selection.handles(),
           if (!popoverOpen)
-            ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu),
+            ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu, onRename: _embeds.askName),
           _navigation.lockPill(layout),
           if (layout.gaugeVisible)
             _navigation.gauge(
@@ -722,7 +733,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onSignal: _pointers.zoomFromMinimap,
             ),
           _drawing.palette(layout),
-          ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onEmbeds: _embeds.openList),
+          ?_drawing.popover(layout, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
+              onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
           ?_drawing.menuHint(layout),
           if (_inspector case final section?)
             Positioned(

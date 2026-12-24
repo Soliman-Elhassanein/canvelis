@@ -1161,7 +1161,7 @@ impl Scene {
 
     fn pinned(&self) -> impl Iterator<Item = (&Embed, &CanvasPos, [f64; 2])> {
         self.embeds.iter().filter_map(|embed| match &embed.place {
-            EmbedPlace::Pinned { origin, size } => Some((embed, origin, *size)),
+            EmbedPlace::Pinned { origin, size, .. } => Some((embed, origin, *size)),
             EmbedPlace::Floating { .. } => None,
         })
     }

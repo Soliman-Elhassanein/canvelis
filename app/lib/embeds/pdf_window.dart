@@ -2,18 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
+import 'embed_bar.dart';
+import 'embed_title.dart';
 import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
-import 'pdf_segments.dart';
 import 'pdf_speaker.dart';
 import 'pdf_trouble_view.dart';
 
 class PdfWindow extends StatelessWidget {
   const PdfWindow({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind,
-      required this.speaker});
+      required this.speaker, required this.title, this.pinned});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
@@ -21,10 +22,11 @@ class PdfWindow extends StatelessWidget {
   final PdfPen Function() pen;
   final VoidCallback onFind;
   final PdfSpeaker? speaker;
+  final EmbedTitle title;
+  final PinnedUse? pinned;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
-  static const _narrow = 480.0;
 
   Map<ShortcutActivator, VoidCallback> get _keys {
     void page(int by) => reading.scrollBy(0, by * 0.9 * (reading.scroll?.height ?? 0));
@@ -57,14 +59,11 @@ class PdfWindow extends StatelessWidget {
         return ListenableBuilder(
           listenable: Listenable.merge([reading.pdf, reading.chrome, speaker]),
           builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(
-              height: 49,
-              decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
-              child: switch (reading.finder) {
-                final finder? => PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder),
-                null => _header(),
-              },
-            ),
+            if (pinned?.barShown ?? true)
+              EmbedBar(title: title, named: reading.finder == null, pinned: pinned, children: switch (reading.finder) {
+                final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
+                null => _header(short: narrow),
+              }),
             Expanded(child: _body(t, narrow)),
             if (speaker case final speaker? when speaker.speaksIn(reading)) PdfPlayer(speaker: speaker),
           ]),
@@ -73,27 +72,14 @@ class PdfWindow extends StatelessWidget {
     );
   }
 
-  Widget _header() {
+  List<Widget> _header({required bool short}) {
     final ready = reading.pdf.contents != null;
-    return Row(children: [
+    return [
       PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
           ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-      Expanded(
-        child: Align(alignment: AlignmentDirectional.centerStart, child: _PageButton(reading: reading)),
-      ),
+      _PageButton(reading: reading, short: short),
       PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-      Tooltip(
-        message: 'Where marks are saved',
-        child: PdfSegments(
-          compact: true,
-          values: const [false, true],
-          selected: reading.marking.stay,
-          name: (stay) => stay ? 'Canvelis' : 'PDF',
-          onChanged: (stay) => reading.marking.stay = stay,
-        ),
-      ),
-      const SizedBox(width: 8),
-    ]);
+    ];
   }
 
   Widget _body(BrandTokens t, bool narrow) {
@@ -132,10 +118,52 @@ class PdfWindow extends StatelessWidget {
   }
 }
 
+class PdfRestingBar extends StatelessWidget {
+  const PdfRestingBar({super.key, required this.title, required this.page, required this.pinned, required this.reading});
+
+  final EmbedTitle title;
+  final int page;
+  final PinnedUse pinned;
+  final PdfReading? Function() reading;
+
+  VoidCallback _inUse(void Function(PdfReading reading) act) => () async {
+    await pinned.start();
+    await WidgetsBinding.instance.endOfFrame;
+    final opened = reading();
+    await opened?.pdf.ready;
+    if (opened != null && opened == reading()) act(opened);
+  };
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => EmbedBar(title: title, pinned: pinned, children: [
+    PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
+    TextButton(
+      onPressed: pinned.start,
+      style: _pageStyle(BrandTokens.of(context)),
+      child: Text(_pageLabel(page, short: constraints.maxWidth < _narrow),
+          style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
+    ),
+    PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
+  ]));
+}
+
+const _narrow = 480.0;
+
+String _pageLabel(int page, {required bool short}) => short ? '${page + 1}' : 'Page ${page + 1}';
+
+TextStyle _pageText(BrandTokens t) => TextStyle(fontSize: 14, color: t.ink);
+
+ButtonStyle _pageStyle(BrandTokens t) => TextButton.styleFrom(
+  foregroundColor: t.ink,
+  minimumSize: const Size(48, 48),
+  padding: const EdgeInsets.symmetric(horizontal: 6),
+);
+
 class _PageButton extends StatefulWidget {
-  const _PageButton({required this.reading});
+  const _PageButton({required this.reading, required this.short});
 
   final PdfReading reading;
+  final bool short;
 
   @override
   State<_PageButton> createState() => _PageButtonState();
@@ -182,12 +210,12 @@ class _PageButtonState extends State<_PageButton> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final style = TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);
+    final style = _pageText(t);
     if (_typing) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('Page ', style: style),
+          if (!widget.short) Text('Page ', style: style),
           SizedBox(
             width: 56,
             child: DefaultTextEditingShortcuts(
@@ -220,13 +248,8 @@ class _PageButtonState extends State<_PageButton> {
         builder: (context, _) => TextButton(
           key: const ValueKey('pdf-page'),
           onPressed: _type,
-          style: TextButton.styleFrom(
-            foregroundColor: t.ink,
-            textStyle: style,
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-          ),
-          child: Text('Page ${widget.reading.page + 1}', maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: _pageStyle(t),
+          child: Text(_pageLabel(widget.reading.page, short: widget.short), style: style, maxLines: 1,
               semanticsLabel: 'Page ${widget.reading.page + 1}. Go to page'),
         ),
       ),

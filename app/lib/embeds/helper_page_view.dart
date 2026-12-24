@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../canvas/adapters/helper_page.dart';
+import '../canvas/adapters/web_keys.dart';
+
+class HelperPageView extends StatefulWidget {
+  const HelperPageView({super.key, required this.page, required this.focus, required this.accepts,
+      this.zoom, this.onEscape});
+
+  final HelperPage page;
+  final FocusNode focus;
+  final bool Function(PointerDownEvent event) accepts;
+  final double? zoom;
+  final VoidCallback? onEscape;
+
+  @override
+  State<HelperPageView> createState() => _HelperPageViewState();
+}
+
+class _HelperPageViewState extends State<HelperPageView> {
+  static const _doubleClick = Duration(milliseconds: 400);
+  static const _clickSlop = 6.0;
+
+  final _touches = <int>{};
+  final _pressed = <int, int>{};
+  ({Duration time, Offset at, int button, int count})? _lastClick;
+
+  static const _zoomRests = Duration(milliseconds: 150);
+  static const _mostPixels = 4096;
+  static const _leastScale = 0.25;
+
+  late double _sharpFor = widget.zoom ?? 1;
+  Timer? _sharpen;
+
+  HelperPage get _page => widget.page;
+
+  @override
+  void didUpdateWidget(HelperPageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.zoom == oldWidget.zoom) return;
+    _sharpen?.cancel();
+    _sharpen = Timer(_zoomRests, () => setState(() => _sharpFor = widget.zoom ?? 1));
+  }
+
+  @override
+  void dispose() {
+    _sharpen?.cancel();
+    super.dispose();
+  }
+
+  Map<String, Object?> _at(Offset at, int buttons) =>
+      {'x': at.dx.round(), 'y': at.dy.round(), 'held': heldKeys() | heldButtons(buttons)};
+
+  static int _buttonOf(int buttons) =>
+      buttons & kSecondaryButton != 0 ? 1 : buttons & kMiddleMouseButton != 0 ? 2 : 0;
+
+  void _down(PointerDownEvent event) {
+    widget.focus.requestFocus();
+    if (!widget.accepts(event)) return;
+    if (event.kind == PointerDeviceKind.touch) {
+      _touches.add(event.pointer);
+      _touch(event, 'down');
+      return;
+    }
+    final button = _buttonOf(event.buttons);
+    final last = _lastClick;
+    final again = last != null && last.button == button && event.timeStamp - last.time < _doubleClick &&
+        (event.localPosition - last.at).distance < _clickSlop;
+    final count = again ? last.count % 3 + 1 : 1;
+    _lastClick = (time: event.timeStamp, at: event.localPosition, button: button, count: count);
+    _pressed[event.pointer] = button;
+    _page.tell('move', _at(event.localPosition, 0));
+    _press(event, up: false);
+  }
+
+  void _press(PointerEvent event, {required bool up}) => _page.tell('press', {
+    ..._at(event.localPosition, event.buttons),
+    'button': _pressed[event.pointer],
+    'up': up,
+    'count': _lastClick?.count ?? 1,
+  });
+
+  void _touch(PointerEvent event, String phase) => _page.tell('touch', {
+    'finger': event.pointer,
+    'x': event.localPosition.dx,
+    'y': event.localPosition.dy,
+    'phase': phase,
+  });
+
+  void _move(PointerMoveEvent event) {
+    if (_touches.contains(event.pointer)) {
+      _touch(event, 'move');
+    } else if (_pressed.containsKey(event.pointer)) {
+      _page.tell('move', _at(event.localPosition, event.buttons));
+    }
+  }
+
+  void _lift(PointerEvent event, String phase) {
+    if (_touches.remove(event.pointer)) {
+      _touch(event, phase);
+    } else if (_pressed.containsKey(event.pointer)) {
+      _press(event, up: true);
+      _pressed.remove(event.pointer);
+    }
+  }
+
+  void _scroll(PointerEvent event, Offset by) => _page.tell('wheel', {
+    ..._at(event.localPosition, 0),
+    'dx': by.dx.round(),
+    'dy': by.dy.round(),
+  });
+
+  void _signal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) => _scroll(event, -event.scrollDelta));
+    }
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    final code = windowsKeyCode(event);
+    final down = event is! KeyUpEvent;
+    final held = heldKeys();
+    final control = HardwareKeyboard.instance.isControlPressed;
+    if (widget.onEscape case final leave? when event.logicalKey == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) leave();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.f6) {
+      if (event is KeyDownEvent) node.previousFocus();
+      return KeyEventResult.handled;
+    }
+    if (control && !HardwareKeyboard.instance.isAltPressed) {
+      final edit = switch (code) {
+        0x43 => () => _page.copy(),
+        0x58 => () => _page.copy(cut: true),
+        0x56 => _page.paste,
+        _ => null,
+      };
+      if (edit != null) {
+        if (event is KeyDownEvent) unawaited(edit());
+        return KeyEventResult.handled;
+      }
+    }
+    void send(String kind, int code, int character) =>
+        _page.tell('key', {'kind': kind, 'code': code, 'native': 0, 'character': character, 'held': held});
+    final typed = event.character;
+    final units = code == 0x0D ? const [0x0D] : (typed ?? '').codeUnits;
+    final types = down && !control && !HardwareKeyboard.instance.isAltPressed && units.isNotEmpty &&
+        (code == 0x0D || (units.first >= 0x20 && units.first != 0x7F));
+    send(down ? 'down' : 'up', code, units.length == 1 ? units.single : 0);
+    if (types && units.length == 1) {
+      send('char', units.single, units.single);
+    } else if (types) {
+      _page.tell('insert', {'text': typed});
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = constraints.biggest;
+      final scale = widget.zoom == null
+          ? pixelRatio
+          : (pixelRatio * _sharpFor).clamp(_leastScale, math.max(pixelRatio, _mostPixels / size.longestSide)).toDouble();
+      _page.resize(size.width.round(), size.height.round(), scale);
+      return Focus(
+        focusNode: widget.focus,
+        onKeyEvent: _key,
+        onFocusChange: (focused) => _page.tell('focus', {'on': focused}),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: (event) => _lift(event, 'up'),
+          onPointerCancel: (event) => _lift(event, 'cancel'),
+          onPointerHover: (event) => _page.tell('move', _at(event.localPosition, 0)),
+          onPointerSignal: _signal,
+          onPointerPanZoomStart: (_) {},
+          onPointerPanZoomUpdate: (event) => _scroll(event, event.localPanDelta),
+          child: ValueListenableBuilder(
+            valueListenable: _page.cursor,
+            builder: (context, cursor, child) => MouseRegion(cursor: cursor, child: child),
+            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: widget.zoom != null))),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _PagePainter extends CustomPainter {
+  _PagePainter(this.picture, this.scale, {required this.stretched}) : super(repaint: picture);
+
+  final ValueNotifier<ui.Image?> picture;
+  final double scale;
+  final bool stretched;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final image = picture.value;
+    if (image == null) return;
+    final other = stretched && (image.width - size.width * scale).abs() > 1;
+    canvas
+      ..clipRect(Offset.zero & size)
+      ..scale(other ? size.width / image.width : 1 / scale)
+      ..drawImage(image, Offset.zero, Paint()..filterQuality = FilterQuality.low);
+  }
+
+  @override
+  bool shouldRepaint(_PagePainter old) =>
+      old.picture != picture || old.scale != scale || old.stretched != stretched;
+}

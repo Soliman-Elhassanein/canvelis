@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'pdf_layout.dart';
 import 'pdf_marks.dart';
 import 'pdf_pages.dart';
@@ -58,19 +60,25 @@ abstract interface class CanvasEngine {
   bool floatEmbed(int id);
 
   bool pinEmbed(int id, List<double> shown);
+  bool pinWeb(int id, List<double> shown, Uint8List png);
   int? cloneEmbed(int id);
   int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
       required List<double> rect});
   bool setPdfView(int id, PdfPlace place);
+  int? addWeb(String name, String address, List<double> rect);
+  bool setWebAddress(int id, String address);
+  bool renewWeb(int id, String address, Uint8List png);
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add});
   bool relinkPdf(int id, {required String link, required bool original});
   bool keepPdfMarksInCanvas(int id, {required bool stay});
   int recordOutsideChange();
   List<({int step, bool redone})> takeOutsideSteps();
   bool deleteEmbed(int id);
+  bool renameEmbed(int id, String name);
   bool copyFloatingEmbed(int id, {required bool cut});
 
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit});
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit});
   bool reorderEmbed(int id, ImageLayerStep step);
 
   int addPage({required bool afterActive});

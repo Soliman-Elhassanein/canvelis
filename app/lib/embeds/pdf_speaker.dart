@@ -125,6 +125,7 @@ class PdfPlayer extends StatelessWidget {
     final t = BrandTokens.of(context);
     return Container(
       height: 49,
+      padding: const EdgeInsets.symmetric(horizontal: 48),
       decoration: BoxDecoration(color: t.surface, border: Border(top: BorderSide(color: t.line))),
       child: Row(children: [
         speaker.paused

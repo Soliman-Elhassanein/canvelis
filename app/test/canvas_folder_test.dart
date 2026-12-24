@@ -228,7 +228,7 @@ void main() {
     final corruptBytes = Uint8List.fromList([9, 8, 7, 6]);
     File('${srcDir.path}/Corrupt.cnvl').writeAsBytesSync(corruptBytes);
     final futureBytes = Uint8List.fromList(await validBytes());
-    futureBytes[4] = 9;
+    futureBytes[4] = 99;
     futureBytes[5] = 0;
     File('${srcDir.path}/Future.cnvl').writeAsBytesSync(futureBytes);
 

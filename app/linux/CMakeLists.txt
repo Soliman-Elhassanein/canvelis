@@ -70,6 +70,10 @@ set_target_properties(${BINARY_NAME}
 )
 
 
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  include(web/engine.cmake)
+endif()
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
@@ -109,6 +113,11 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endforeach(bundled_library)
+
+if(TARGET canvelis_web)
+  install(DIRECTORY "${CMAKE_BINARY_DIR}/web/" DESTINATION "${CMAKE_INSTALL_PREFIX}/web"
+    USE_SOURCE_PERMISSIONS COMPONENT Runtime)
+endif()
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")

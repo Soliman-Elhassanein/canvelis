@@ -241,6 +241,7 @@ void main() {
         VisibleTile(id: t2, transform: const Transform(scale: 1, translateX: 80, translateY: 0), bounds: Float32List.fromList([90, 10, 110, 30]), contentGeneration: BigInt.from(4)),
       ],
       selection: SelectionOut(
+        windowCorners: false,
         bounds: Float32List.fromList([50, 10, 70, 30]),
         outline: Float32List(0),
         pivot: Float32List.fromList([60, 20]),

@@ -7,7 +7,7 @@ use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
 use canvas_model::asset::ImageMime;
-pub use canvas_model::embed::FloatingState;
+pub use canvas_model::embed::{EmbedKind, FloatingState};
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
@@ -217,8 +217,10 @@ impl From<PageSummary> for PageSummaryOut {
 #[derive(Clone, Debug)]
 pub struct EmbedFrame {
     pub id: u32,
+    pub name: String,
     pub asset_id: u32,
     pub pdf: bool,
+    pub page_width: Option<f64>,
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
@@ -275,6 +277,7 @@ pub struct SelectionOut {
     pub moved: Vec<f32>,
     pub has_embed: bool,
     pub has_ink: bool,
+    pub window_corners: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -554,16 +557,25 @@ pub fn unused_pdfs(root: String, folder: String) -> Result<Vec<String>, String> 
 pub fn delete_embed(id: u32) -> bool { session().delete_embed(id) }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn rename_embed(id: u32, name: String) -> bool { session().rename_embed(id, &name) }
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn clone_embed(id: u32) -> Option<u32> { session().clone_embed(id) }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn gesture_active() -> bool { !session().idle() }
+pub fn gesture_active() -> bool {
+    let session = session();
+    !session.idle() || session.has_uncommitted_edit()
+}
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 
 #[flutter_rust_bridge::frb(mirror(FloatingState))]
 pub enum _FloatingState { Open, Minimized, Closed }
+
+#[flutter_rust_bridge::frb(mirror(EmbedKind))]
+pub enum _EmbedKind { Image, Pdf, Web }
 
 #[flutter_rust_bridge::frb(mirror(LayerStep))]
 pub enum _LayerStep { Up, Down, Top, Bottom }
@@ -572,7 +584,7 @@ pub enum _LayerStep { Up, Down, Top, Bottom }
 pub struct FloatingEmbedOut {
     pub id: u32,
     pub asset_id: u32,
-    pub pdf: bool,
+    pub kind: EmbedKind,
     pub name: String,
     pub rect: Vec<f64>,
     pub state: FloatingState,
@@ -587,11 +599,22 @@ pub struct _EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
-    pub pdf: bool,
+    pub kind: EmbedKind,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_web(name: String, address: String, rect: Vec<f64>) -> Option<u32> {
+    session().add_web(&name, &address, rect.try_into().ok()?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn web_address(id: u32) -> Option<String> { session().web_address(id).map(Into::into) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_web_address(id: u32, address: String) -> bool { session().set_web_address(id, &address) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn float_embed(id: u32) -> bool { session().float_embed(id) }
@@ -603,9 +626,32 @@ pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn pin_web(id: u32, shown: Vec<f64>, png: Vec<u8>) -> bool {
+    let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
+    let Some(picture) = web_picture(png) else { return false; };
+    session().pin_web(id, shown, &picture)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn renew_web(id: u32, address: String, png: Vec<u8>) -> bool {
+    web_picture(png).is_some_and(|picture| session().renew_web(id, &address, &picture))
+}
+
+fn web_picture(png: Vec<u8>) -> Option<images::IntakeItem> {
+    let budget = AddBudget { embeds_left: 1, ..session().add_budget() };
+    intake_bytes(png, budget, Some(Vec::new())).ok()?.item.map(|picture| picture.0)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
     session().move_floating_embed(id, rect, commit)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn resize_pinned_embed(id: u32, rect: Vec<f64>, width: f64, commit: bool) -> bool {
+    let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
+    session().resize_pinned_embed(id, rect, width, commit)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -4124,7 +4170,7 @@ mod pages_paper_tests {
         assert_eq!(page.pinned_embeds[0].id, id);
         assert!(!page.has_overflow);
         pages.embed_list_mut(Some(page.page_id))[0].place = EmbedPlace::Pinned {
-            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0],
+            origin: CanvasPos::default().shifted([-10.0, 40.0]), size: [64.0, 48.0], window: None,
         };
         pages.publish();
         let frame = pages.frame(1000.0, 1200.0, 0);
@@ -4170,7 +4216,7 @@ mod pages_paper_tests {
         core.pointer_move(1, 390.0, 300.0, None, 4000);
         core.pointer_up(1, 8000);
         assert_eq!(core.add_images(&ticket, &[clean_item()]).status, AddStatus::Added);
-        let EmbedPlace::Pinned { origin, size } = &core.infinite_scene().embeds[0].place else { panic!() };
+        let EmbedPlace::Pinned { origin, size, .. } = &core.infinite_scene().embeds[0].place else { panic!() };
         assert_eq!(camera.canvas_to_screen(origin, W, H), [68.0, 96.0]);
         assert_eq!(*size, [64.0, 48.0]);
         core.undo();
@@ -4338,7 +4384,7 @@ mod pages_paper_tests {
         lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
         add_centered(&mut core, &vec![clean_item(); 10]);
         for (i, e) in core.infinite_scene().embeds.iter().enumerate() {
-            let EmbedPlace::Pinned { origin, size } = &e.place else { panic!() };
+            let EmbedPlace::Pinned { origin, size, .. } = &e.place else { panic!() };
             assert_eq!(*size, [60.0, 45.0]);
             assert_eq!(core.view.camera.canvas_to_screen(origin, W, H)[0], 200.0 + 60.0 * i as f64);
         }
@@ -4464,6 +4510,26 @@ mod pages_paper_tests {
         assert_eq!(core.history.undo.len(), steps + 1);
         for bad in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, -1.0]] {
             assert!(!core.move_floating_embed(id, bad, true));
+        }
+    }
+
+    #[test]
+    fn a_website_pinned_resized_and_renewed_at_any_zoom_can_be_saved_and_opened() {
+        let picture = |shade: u8| sized_item(100 + usize::from(shade));
+        for zoom in [-40.0, -2.0, 0.0, 2.5, 40.0] {
+            let mut core = Canvas::default();
+            core.frame(W, H, 0);
+            core.document.infinite_zoom = true;
+            core.set_zoom_log10(zoom, false);
+            let id = core.add_web("a.example", "https://a.example/", [10.0, 20.0, 400.0, 300.0]).unwrap();
+            assert!(core.pin_web(id, [10.0, 20.0, 400.0, 300.0], &picture(1)), "{zoom}");
+            assert!(core.resize_pinned_embed(id, [10.0, 69.0, 700.0, 500.0], 700.0, true), "{zoom}");
+            assert!(core.renew_web(id, "https://a.example/b", &picture(2)), "{zoom}");
+            let bytes = core.save_document(&[7; 16]).unwrap();
+            let kept = core.infinite_scene().embeds.clone();
+            core.new_canvas();
+            core.open_document(&bytes).unwrap();
+            assert_eq!(core.infinite_scene().embeds, kept, "{zoom}");
         }
     }
 

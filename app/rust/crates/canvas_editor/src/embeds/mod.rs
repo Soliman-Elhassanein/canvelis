@@ -2,9 +2,10 @@ mod clips;
 pub mod images;
 mod pdf;
 mod placing;
+mod web;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState, MAX_EMBEDS};
+use canvas_model::embed::{embed_name, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -12,18 +13,19 @@ pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
 pub use placing::LayerStep;
+pub(crate) use web::{pins_as_picture, swap_picture};
 
 #[derive(Default)]
 pub struct EmbedState {
-    floating_drag: Option<(u32, EmbedPlace)>,
+    drag: Option<(u32, EmbedPlace)>,
 }
 
 impl EmbedState {
-    pub fn is_dragging(&self) -> bool { self.floating_drag.is_some() }
+    pub fn is_dragging(&self) -> bool { self.drag.is_some() }
 
-    pub(crate) fn undo_drag(&self, floating: &mut [Embed]) {
-        if let Some((id, start)) = &self.floating_drag {
-            if let Some(embed) = floating.iter_mut().find(|e| e.id == *id) {
+    pub(crate) fn undo_drag(&self, embeds: &mut [Embed]) {
+        if let Some((id, start)) = &self.drag {
+            if let Some(embed) = embeds.iter_mut().find(|e| e.id == *id) {
                 embed.place = start.clone();
             }
         }
@@ -38,7 +40,7 @@ pub struct EmbedListItem {
     pub page_index: Option<u32>,
     pub state: Option<FloatingState>,
     pub asset_id: u32,
-    pub pdf: bool,
+    pub kind: EmbedKind,
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
@@ -53,19 +55,19 @@ pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl I
         .chain(std::iter::once((None, floating)))
 }
 
-pub(crate) const PDF_HEADER_PX: f64 = 49.0;
+pub(crate) const WINDOW_HEADER_PX: f64 = 49.0;
 
 pub(crate) fn pinned_part(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     match embed.content {
-        EmbedContent::Pdf(_) if h > PDF_HEADER_PX => [x, y + PDF_HEADER_PX, w, h - PDF_HEADER_PX],
+        EmbedContent::Pdf(_) | EmbedContent::Web { .. } if h > WINDOW_HEADER_PX => [x, y + WINDOW_HEADER_PX, w, h - WINDOW_HEADER_PX],
         _ => [x, y, w, h],
     }
 }
 
 pub(crate) fn window_around(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
     match embed.content {
-        EmbedContent::Pdf(_) => [x, y - PDF_HEADER_PX, w, h + PDF_HEADER_PX],
-        EmbedContent::Image { .. } => [x, y, w, h],
+        EmbedContent::Pdf(_) | EmbedContent::Web { .. } => [x, y - WINDOW_HEADER_PX, w, h + WINDOW_HEADER_PX],
+        _ => [x, y, w, h],
     }
 }
 
@@ -103,7 +105,7 @@ impl Session {
                 items.push(EmbedListItem {
                     id: e.id, name: e.name.clone(), floating: state.is_some(),
                     page_index: page.filter(|_| matches!(self.document.space, Space::Pages { .. })),
-                    state, asset_id: e.content.asset_id().unwrap_or(0), pdf: e.content.asset_id().is_none(), damaged: e.damaged, layer_index, layer_count,
+                    state, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), damaged: e.damaged, layer_index, layer_count,
                 });
             }
         }
@@ -129,6 +131,16 @@ impl Session {
     pub(crate) fn can_add_embed_copies(&self, count: usize) -> bool {
         let current = embed_lists(&self.document.space, &self.document.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
         current + count <= MAX_EMBEDS && self.next_embed_id + count as u64 <= u64::from(u32::MAX) + 1
+    }
+
+    pub fn rename_embed(&mut self, id: u32, name: &str) -> bool {
+        if !self.embeds_idle() || name.trim().is_empty() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let after = embed_name("", name, id);
+        let before = std::mem::replace(&mut self.embed_list_mut(scene)[index].name, after.clone());
+        if before == after { return false; }
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Renamed { id, before, after }] });
+        true
     }
 
     pub fn delete_embed(&mut self, id: u32) -> bool {

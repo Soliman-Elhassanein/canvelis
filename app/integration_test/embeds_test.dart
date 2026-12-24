@@ -9,6 +9,7 @@ import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/app/ports.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/add_images.dart';
+import 'package:canvelis/embeds/embed_drop.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -376,7 +377,7 @@ void main() {
     final pictures = TilePictures()..deskColor = Colors.black;
     addTearDown(pictures.dispose);
     final left = page.rectScreen.first;
-    final crossing = core.EmbedFrame(id: 1, assetId: 1, pdf: false, damaged: true, selected: false,
+    final crossing = core.EmbedFrame(id: 1, assetId: 1, name: '', pdf: false, damaged: true, selected: false,
         rect: Float32List.fromList([left - 30, 200, 60, 220]));
     final sample = core.FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [], tiles: const [], activeMesh: frame.activeMesh,
@@ -441,7 +442,7 @@ void main() {
       await File(output).create(exclusive: true);
       await File(output).writeAsBytes(saved, flush: true);
     }
-    final newer = Uint8List.fromList(saved)..[4] = 8;
+    final newer = Uint8List.fromList(saved)..[4] = 255;
     final copy = Uint8List.fromList(newer);
     expect(await core.inspectCanvasBytes(bytes: newer), core.FileClass.newerVersion);
     await expectLater(core.openDocument(bytes: newer), throwsA(anything));
@@ -956,6 +957,31 @@ void _finalRegressionCases() {
       await checkPosition(reopenedPictures);
     });
   }
+
+  testWidgets('the drop area may appear while a floating window shows a tooltip', (tester) async {
+    final answer = Completer<bool>();
+    const clipboard = MethodChannel('canvelis/clipboard');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(clipboard, (call) async => call.method == 'isAvailable' ? answer.future : null);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(clipboard, null));
+    _start(core.SpaceKind.infinite);
+    final id = core.addImages(ticket: core.beginAddImages(), items: [await _fixture('opaque.png')]).added.single;
+    expect(core.floatEmbed(id: id), isTrue);
+    await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      inkLayer: false, settings: _floatSettings, onUpdateSettings: (next) async => next)));
+    await tester.pump();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.byKey(const ValueKey('floating-resize'))));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Resize'), findsOneWidget);
+    answer.complete(true);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(CanvasImageDropRegion), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('200 floating image gestures preserve ink and the view', (tester) async {
     const size = Size(800, 600);

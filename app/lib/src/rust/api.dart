@@ -11,7 +11,7 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
@@ -101,6 +101,9 @@ Future<List<String>> unusedPdfs({
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
 
+bool renameEmbed({required int id, required String name}) =>
+    RustLib.instance.api.crateApiRenameEmbed(id: id, name: name);
+
 int? cloneEmbed({required int id}) =>
     RustLib.instance.api.crateApiCloneEmbed(id: id);
 
@@ -109,11 +112,39 @@ bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
+int? addWeb({
+  required String name,
+  required String address,
+  required List<double> rect,
+}) => RustLib.instance.api.crateApiAddWeb(
+  name: name,
+  address: address,
+  rect: rect,
+);
+
+String? webAddress({required int id}) =>
+    RustLib.instance.api.crateApiWebAddress(id: id);
+
+bool setWebAddress({required int id, required String address}) =>
+    RustLib.instance.api.crateApiSetWebAddress(id: id, address: address);
+
 bool floatEmbed({required int id}) =>
     RustLib.instance.api.crateApiFloatEmbed(id: id);
 
 bool pinEmbed({required int id, required List<double> shown}) =>
     RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown);
+
+bool pinWeb({
+  required int id,
+  required List<double> shown,
+  required List<int> png,
+}) => RustLib.instance.api.crateApiPinWeb(id: id, shown: shown, png: png);
+
+bool renewWeb({
+  required int id,
+  required String address,
+  required List<int> png,
+}) => RustLib.instance.api.crateApiRenewWeb(id: id, address: address, png: png);
 
 bool moveFloatingEmbed({
   required int id,
@@ -122,6 +153,18 @@ bool moveFloatingEmbed({
 }) => RustLib.instance.api.crateApiMoveFloatingEmbed(
   id: id,
   rect: rect,
+  commit: commit,
+);
+
+bool resizePinnedEmbed({
+  required int id,
+  required List<double> rect,
+  required double width,
+  required bool commit,
+}) => RustLib.instance.api.crateApiResizePinnedEmbed(
+  id: id,
+  rect: rect,
+  width: width,
   commit: commit,
 );
 
@@ -1036,16 +1079,20 @@ class DecodeImage {
 
 class EmbedFrame {
   final int id;
+  final String name;
   final int assetId;
   final bool pdf;
+  final double? pageWidth;
   final Float32List rect;
   final bool damaged;
   final bool selected;
 
   const EmbedFrame({
     required this.id,
+    required this.name,
     required this.assetId,
     required this.pdf,
+    this.pageWidth,
     required this.rect,
     required this.damaged,
     required this.selected,
@@ -1054,8 +1101,10 @@ class EmbedFrame {
   @override
   int get hashCode =>
       id.hashCode ^
+      name.hashCode ^
       assetId.hashCode ^
       pdf.hashCode ^
+      pageWidth.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
       selected.hashCode;
@@ -1066,12 +1115,16 @@ class EmbedFrame {
       other is EmbedFrame &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          name == other.name &&
           assetId == other.assetId &&
           pdf == other.pdf &&
+          pageWidth == other.pageWidth &&
           rect == other.rect &&
           damaged == other.damaged &&
           selected == other.selected;
 }
+
+enum EmbedKind { image, pdf, web }
 
 class EmbedListItem {
   final int id;
@@ -1080,7 +1133,7 @@ class EmbedListItem {
   final int? pageIndex;
   final FloatingState? state;
   final int assetId;
-  final bool pdf;
+  final EmbedKind kind;
   final bool damaged;
   final int layerIndex;
   final int layerCount;
@@ -1092,7 +1145,7 @@ class EmbedListItem {
     this.pageIndex,
     this.state,
     required this.assetId,
-    required this.pdf,
+    required this.kind,
     required this.damaged,
     required this.layerIndex,
     required this.layerCount,
@@ -1106,7 +1159,7 @@ class EmbedListItem {
       pageIndex.hashCode ^
       state.hashCode ^
       assetId.hashCode ^
-      pdf.hashCode ^
+      kind.hashCode ^
       damaged.hashCode ^
       layerIndex.hashCode ^
       layerCount.hashCode;
@@ -1122,7 +1175,7 @@ class EmbedListItem {
           pageIndex == other.pageIndex &&
           state == other.state &&
           assetId == other.assetId &&
-          pdf == other.pdf &&
+          kind == other.kind &&
           damaged == other.damaged &&
           layerIndex == other.layerIndex &&
           layerCount == other.layerCount;
@@ -1133,7 +1186,7 @@ enum FileClass { readable, corrupt, newerVersion }
 class FloatingEmbedOut {
   final int id;
   final int assetId;
-  final bool pdf;
+  final EmbedKind kind;
   final String name;
   final Float64List rect;
   final FloatingState state;
@@ -1142,7 +1195,7 @@ class FloatingEmbedOut {
   const FloatingEmbedOut({
     required this.id,
     required this.assetId,
-    required this.pdf,
+    required this.kind,
     required this.name,
     required this.rect,
     required this.state,
@@ -1153,7 +1206,7 @@ class FloatingEmbedOut {
   int get hashCode =>
       id.hashCode ^
       assetId.hashCode ^
-      pdf.hashCode ^
+      kind.hashCode ^
       name.hashCode ^
       rect.hashCode ^
       state.hashCode ^
@@ -1166,7 +1219,7 @@ class FloatingEmbedOut {
           runtimeType == other.runtimeType &&
           id == other.id &&
           assetId == other.assetId &&
-          pdf == other.pdf &&
+          kind == other.kind &&
           name == other.name &&
           rect == other.rect &&
           state == other.state &&
@@ -2034,6 +2087,7 @@ class SelectionOut {
   final Float32List moved;
   final bool hasEmbed;
   final bool hasInk;
+  final bool windowCorners;
 
   const SelectionOut({
     required this.outline,
@@ -2047,6 +2101,7 @@ class SelectionOut {
     required this.moved,
     required this.hasEmbed,
     required this.hasInk,
+    required this.windowCorners,
   });
 
   @override
@@ -2061,7 +2116,8 @@ class SelectionOut {
       angle.hashCode ^
       moved.hashCode ^
       hasEmbed.hashCode ^
-      hasInk.hashCode;
+      hasInk.hashCode ^
+      windowCorners.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2078,7 +2134,8 @@ class SelectionOut {
           angle == other.angle &&
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
-          hasInk == other.hasInk;
+          hasInk == other.hasInk &&
+          windowCorners == other.windowCorners;
 }
 
 enum SkipReason {

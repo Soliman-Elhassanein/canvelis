@@ -209,6 +209,12 @@ impl Painter for GpuPainter<'_> {
         self.0.push_clip_layer(path);
     }
 
+    fn shadow(&mut self, color: AlphaColor<Srgb>, around: &BezPath, cast: &Rect, [radius, blur]: [f32; 2]) {
+        self.0.set_transform(Affine::IDENTITY);
+        self.0.set_paint(color);
+        self.0.fill_blurred_rounded_rect_in(around, cast, radius, blur, false);
+    }
+
     fn opacity(&mut self, alpha: f32) {
         self.0.push_opacity_layer(alpha);
     }

@@ -13,6 +13,7 @@ import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'render_contract_test.dart' show f32, square, styled;
@@ -94,7 +95,7 @@ VisibleTile _tile(BigInt id, Mesh? mesh, int color, {bool highlighter = false, d
         changedStyles: mesh == null ? null : [styled(mesh, color, highlighter: highlighter)], bounds: Float32List(4));
 
 EmbedFrame _embed(int id, int asset, List<double> ltwh, {bool damaged = false}) =>
-    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), pdf: false, damaged: damaged, selected: false);
+    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), pdf: false, damaged: damaged, selected: false);
 
 FrameOut _infinite(PaperSpecOut paper, List<VisibleTile> tiles, List<EmbedFrame> images,
         {InfinitePatternFrame? pattern}) =>
@@ -194,6 +195,7 @@ class _Rig {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  debugDisableShadows = false;
   late int photo, wide;
   setUpAll(() async {
     await RustLib.init();
@@ -255,6 +257,21 @@ void main() {
       expect(scene.images.keys, [7]);
     });
 
+    test('a rounded clip keeps its corners past the edge of the screen', () {
+      final scene = _record(ratio: 2, (c) {
+        c.save();
+        c.clipRRect(ui.RRect.fromLTRBR(1, 1, 3, 3, const ui.Radius.circular(0.5)));
+        c.restore();
+      });
+      expect(scene.words, [8, 6]);
+      expect(scene.values, [2, 2, 6, 6, 1]);
+      final canvas = VelloCanvas(const ui.Size(4, 4), 1, (_) => 1, completeFrame: true)
+        ..save()
+        ..clipRRect(ui.RRect.fromLTRBR(2, 2, 900, 900, const ui.Radius.circular(1)))
+        ..restore();
+      expect(canvas.finish()!.values, [2, 2, 5, 5, 1]);
+    });
+
     test('refuses what Vello cannot match', () async {
       final image = await _image(2, 2, (_) {});
       final paragraph = (ui.ParagraphBuilder(ui.ParagraphStyle())..addText('x')).build()
@@ -264,6 +281,7 @@ void main() {
         ('text', (c) => c.drawParagraph(paragraph, ui.Offset.zero)),
         ('rounded rectangle', (c) => c.drawRRect(ui.RRect.fromLTRBR(0, 0, 4, 4, const ui.Radius.circular(1)), ui.Paint())),
         ('translucent image', (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()..color = const ui.Color(0x80000000))),
+        ('uneven rounded clip', (c) => c.clipRRect(ui.RRect.fromLTRBAndCorners(0, 0, 4, 4, topLeft: const ui.Radius.circular(1)))),
         ('turned clip', (c) => c..rotate(0.3)..clipRect(const ui.Rect.fromLTWH(0, 0, 4, 4))),
         ('blend', (c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 4, 4), ui.Paint()..blendMode = ui.BlendMode.screen)),
         ('hairline', (c) => c.drawLine(ui.Offset.zero, const ui.Offset(4, 4), ui.Paint())),
@@ -592,6 +610,23 @@ void main() {
     });
   });
 
+  test('ink beside a card keeps its color, because the shadow lies under it', () async {
+    const size = ui.Size(160, 120);
+    final tiles = [_tile(BigInt.from(900), square(10, 82, 150, 100), 0xFF1565C0)];
+    final frame = _infinite(_paper(PaperPattern.blank), tiles, [_embed(1, photo, [30, 20, 100, 60])]);
+    final presenter = TilePictures();
+    addTearDown(presenter.dispose);
+    presenter
+      ..viewport = size
+      ..pixelRatio = 1
+      ..update(frame);
+    final image = await _image(160, 120, (canvas) => CanvasPainter(frame, presenter).paint(canvas, size));
+    final pixels = (await image.toByteData())!;
+    image.dispose();
+    expect(pixels.getUint32((90 * 160 + 80) * 4), 0x1565C0FF);
+    expect(pixels.getUint32((108 * 160 + 80) * 4), isNot(0xFFFFFFFF), reason: 'the paper there is in the shadow');
+  });
+
   for (final gpu in [false, true]) {
     group(gpu ? 'Vello GPU view' : 'Vello CPU view', () {
       late _Rig rig;
@@ -694,6 +729,7 @@ void main() {
       test('a damaged image is left to Flutter, and an image not decoded yet shows paper', () async {
         const size = ui.Size(40, 40);
         final frame = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30])]);
+        final covered = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [-20, -20, 80, 80])]);
         final damaged = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30], damaged: true)]);
         rig.presenter
           ..viewport = size
@@ -712,9 +748,9 @@ void main() {
         never.presenter
           ..viewport = size
           ..pixelRatio = 1
-          ..update(frame);
-        final early = await never.composed(frame, size, 1);
-        final vectors = await never.paint(frame, size, 1);
+          ..update(covered);
+        final early = await never.composed(covered, size, 1);
+        final vectors = await never.paint(covered, size, 1);
         expect((await early.toByteData())!.getUint32((20 * 40 + 20) * 4), 0xFFFFFFFF,
             reason: 'paper where the image is not decoded');
         expect((await _compare(early, vectors)).worst, 0, reason: 'the vectors show the paper too');

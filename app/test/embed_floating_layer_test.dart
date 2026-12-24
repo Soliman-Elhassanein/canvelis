@@ -1,6 +1,10 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/minimized_button.dart';
 import 'package:canvelis/main.dart';
@@ -12,6 +16,7 @@ import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/floating_palette.dart';
 import 'package:canvelis/screens/minimap.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -35,13 +40,14 @@ Future<void> onLinux(Future<void> Function() body) async {
   }
 }
 
-Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSettings deviceSettings = settings}) async {
+Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSettings deviceSettings = settings, double uiScale = 1}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(const SizedBox.shrink());
   core.loadScene(seed: BigInt.zero, strokes: 0);
   await tester.pumpWidget(MaterialApp(
+    builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(inkLayer: false, settings: deviceSettings, onUpdateSettings: (next) async => next),
   ));
   await tester.pump();
@@ -105,16 +111,18 @@ void main() {
         Rect.fromLTWH(1400, 880, 200, 150),
         Rect.fromLTWH(600, 10, 200, 150),
       ]) {
-        final rect = fitFloating(chosen, area, phone: false).rect;
+        final fit = fitFloating(chosen, area, phone: false);
+        final rect = fit.rect;
+        final top = area.top + floatingGripHeight + fit.strip!.height;
         expect(rect.size, chosen.size);
         expect(rect.left, greaterThanOrEqualTo(area.left));
         expect(rect.right, lessThanOrEqualTo(area.right));
-        expect(rect.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
+        expect(fit.card.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
         expect(rect.bottom, lessThanOrEqualTo(area.bottom));
         final dx = (chosen.left - rect.left).abs(), dy = (chosen.top - rect.top).abs();
         final need = Offset(
           math.max(0, math.max(area.left - chosen.left, chosen.right - area.right)),
-          math.max(0, math.max(area.top + floatingGripHeight - chosen.top, chosen.bottom - area.bottom)),
+          math.max(0, math.max(top - chosen.top, chosen.bottom - area.bottom)),
         );
         expect((dx, dy), (need.dx, need.dy));
       }
@@ -130,22 +138,23 @@ void main() {
     test('at most half the area on a phone and 80% on a tablet or desktop, shrunk the least', () {
       const phoneArea = Rect.fromLTRB(16, 70, 367, 668);
       for (final (space, phone, cap) in [(phoneArea, true, 0.5), (area, false, 0.8)]) {
-        final rect = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone).rect;
+        final fit = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone);
+        final rect = fit.rect;
         final share = rect.width * rect.height / (space.width * space.height);
         expect(share, lessThanOrEqualTo(cap + 1e-9));
         expect(rect.width / rect.height, closeTo(4 / 3, 1e-9));
-        final roomy = rect.width >= space.width - 1e-6 || rect.height >= space.height - floatingGripHeight - 1e-6;
+        final roomy = rect.width >= space.width - 1e-6 || fit.card.height >= space.height - floatingGripHeight - 1e-6;
         expect(share > cap - 1e-6 || roomy, isTrue, reason: 'shrunk no more than the cap or the room needs');
       }
     });
 
     test('a PDF window keeps its own width and height inside the screen', () {
       const chosen = Rect.fromLTWH(300, 200, 900, 300);
-      expect(fitFloating(chosen, area, phone: false, pdf: true).rect, chosen);
-      expect(fitFloating(chosen, area, phone: true, pdf: true).rect, chosen);
-      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, pdf: true).rect;
+      expect(fitFloating(chosen, area, phone: false, window: true).rect, chosen);
+      expect(fitFloating(chosen, area, phone: true, window: true).rect, chosen);
+      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, window: true).rect;
       expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
-      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, pdf: true).rect.size, pdfWindowMin);
+      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, window: true).rect.size, embedWindowMin);
     });
 
     test('the chosen rectangle returns when it fits again', () {
@@ -161,6 +170,56 @@ void main() {
       expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false).bar, FloatingBarPlace.over);
     });
   });
+
+  testWidgets('a pinned picture hides the shadow of the picture under it', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    await addImage(tester, zoom: 1, at: const Offset(600, 400));
+    await addImage(tester, at: const Offset(610, 410));
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+    final [under, over] = [
+      for (final embed in painter.frame.pinnedEmbeds)
+        Rect.fromLTWH(embed.rect[0], embed.rect[1], embed.rect[2], embed.rect[3]),
+    ];
+    expect(over.contains(under.bottomRight), isTrue);
+    expect(over.contains(under.topLeft), isFalse);
+    Future<ByteData> drawn({required bool shadows}) async {
+      (painter.presenter as TilePictures).roundEmbeds = shadows;
+      final recorder = ui.PictureRecorder();
+      debugDisableShadows = false;
+      CanvasPainter(painter.frame, painter.presenter).paint(Canvas(recorder), desktop);
+      debugDisableShadows = true;
+      return (await tester.runAsync(() async {
+        final image = await recorder.endRecording().toImage(desktop.width.toInt(), desktop.height.toInt());
+        return image.toByteData();
+      }))!;
+    }
+    while ((painter.presenter as TilePictures).embeds.lookup(painter.frame.pinnedEmbeds.last.assetId, 64, 1) == null) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+    }
+    final plain = await drawn(shadows: false), shaded = await drawn(shadows: true);
+    int shadeNear(Offset at) => [
+      for (var x = at.dx.round() - 2; x <= at.dx.round() + 2; x++)
+        for (var c = 0; c < 3; c++)
+          (shaded.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + c) -
+              plain.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + c)).abs(),
+    ].reduce(math.max);
+    expect(shadeNear(Offset(under.right, (over.top + under.bottom) / 2)), 0);
+    expect(shadeNear(Offset(under.left, under.center.dy)), greaterThan(0));
+    expect(shadeNear(Offset(over.right, over.center.dy)), greaterThan(0));
+  }));
+
+  testWidgets('the selection bar sits just above a pinned picture', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await addImage(tester);
+    await tester.tap(find.byTooltip('Select'));
+    core.selectEmbeds(ids: [id]);
+    await tester.pump();
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+    final top = painter.frame.pinnedEmbeds.single.bar(desktop)!.top;
+    expect(top - tester.getRect(find.byType(SelectionActionBar)).bottom, closeTo(24, 1));
+  }));
 
   testWidgets('fitting a picture to a smaller window writes nothing back', (tester) => onLinux(() async {
     await openCanvas(tester);
@@ -228,6 +287,38 @@ void main() {
     expect(box[2], greaterThan(r.right + 100), reason: 'the stroke was not cut where it met the picture');
   }));
 
+  testWidgets('a floating picture and the palette keep to the pointer at every UI scale', (tester) => onLinux(() async {
+    for (final scale in const [0.75, 1.0, 1.25]) {
+      await openCanvas(tester, uiScale: scale);
+      final id = await floatImage(tester);
+      final corner = find.byKey(const ValueKey('floating-resize'));
+      final paletteGrip = find.byKey(const ValueKey('floating-palette-grip'));
+      for (final (handle, by) in [
+        (find.byKey(ValueKey('floating-grip-$id')), const Offset(60, 40)),
+        (paletteGrip, const Offset(30, 20)),
+      ]) {
+        final from = tester.getCenter(handle);
+        final drag = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+        await drag.moveBy(by / 2);
+        await tester.pump();
+        await drag.moveBy(by / 2);
+        await tester.pump();
+        expect(tester.getCenter(handle), within(distance: 0.1, from: from + by), reason: '$handle at $scale');
+        await tester.pump(const Duration(seconds: 1));
+        await drag.up();
+        await tester.pump();
+      }
+      final before = tester.getRect(corner);
+      final picture = pictureRect(tester, id);
+      final drag = await tester.startGesture(before.center, kind: PointerDeviceKind.mouse);
+      await drag.moveBy(Offset(30, 30 * picture.height / picture.width));
+      await tester.pump();
+      expect(tester.getRect(corner).right - before.right, closeTo(30, 0.1), reason: 'corner at $scale');
+      await drag.up();
+      await tester.pump();
+    }
+  }));
+
   testWidgets('writing fades the grip and resize mark while the image stays visible', (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
@@ -293,7 +384,9 @@ void main() {
       (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
-    expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+    double top() => tester.getRect(find.byType(EmbedBar)).top;
+    expect(tester.getRect(find.byType(EmbedBar)).bottom, closeTo(pictureRect(tester, id).top, 0.01));
+    expect(gripRect(tester, id).bottom, top());
     expect(gripRect(tester, id).center.dx, pictureRect(tester, id).center.dx);
     final grip = tester.getRect(find.bySemanticsLabel(RegExp('^Show actions for ')));
     expect(grip.size, const Size(48, 48));
@@ -309,7 +402,7 @@ void main() {
         await tester.tapAt(target(), kind: kind);
         await tester.pump();
         expect(find.byTooltip('Pin to canvas'), findsOneWidget, reason: '$kind');
-        expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+        expect(gripRect(tester, id).bottom, top());
         final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
         expect(bar.bottom, lessThanOrEqualTo(gripRect(tester, id).top));
         await tester.tapAt(const Offset(1200, 820), kind: kind);
@@ -330,18 +423,61 @@ void main() {
     }
   }));
 
+  testWidgets('the lower left corner scales a picture and keeps its shape and its right edge', (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    core.moveFloatingEmbed(id: id, rect: [500, 300, 240, 160], commit: true);
+    await tester.pump();
+    final before = pictureRect(tester, id);
+    Future<Rect> pull(Offset by) async {
+      await tester.dragFrom(pictureRect(tester, id).bottomLeft + const Offset(10, -10), by, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final after = pictureRect(tester, id);
+      expect(after.width / after.height, closeTo(1.5, 1e-3));
+      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
+      return after;
+    }
+
+    expect((await pull(const Offset(-60, 40))).width, closeTo(300, 0.01));
+    expect((await pull(const Offset(900, -900))).width, closeTo(floatingMinSide, 0.01));
+  }));
+
+  testWidgets('the smallest pictures still move from their middle and grip, and grow from both corners',
+      (tester) => onLinux(() async {
+    await openCanvas(tester);
+    final id = await floatImage(tester);
+    for (final size in const [Size(96, 96), Size(96, 64), Size(96, 54), Size(96, 30), Size(54, 96), Size(44, 96)]) {
+      final start = const Offset(600, 400) & size;
+      Future<Rect> drag(Offset from, Offset by) async {
+        core.moveFloatingEmbed(id: id, rect: [start.left, start.top, start.width, start.height], commit: true);
+        await tester.pump(const Duration(seconds: 1));
+        expect(pictureRect(tester, id), rectMoreOrLessEquals(start, epsilon: 0.01));
+        await tester.dragFrom(from, by, kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        return pictureRect(tester, id);
+      }
+
+      const by = Offset(30, 20);
+      for (final from in [start.center.translate(0, -2), start.topCenter.translate(0, -12)]) {
+        expect(await drag(from, by), rectMoreOrLessEquals(start.shift(by), epsilon: 0.01), reason: '$size from $from');
+      }
+      expect((await drag(start.bottomRight.translate(-6, -6), by)).width, greaterThan(start.width), reason: '$size');
+      expect((await drag(start.bottomLeft.translate(6, -6), const Offset(-30, 20))).width, greaterThan(start.width), reason: '$size');
+    }
+  }));
+
   testWidgets('actions of a lower picture show above the one over it, and touching never reorders',
       (tester) => onLinux(() async {
     await openCanvas(tester);
     final lower = await floatImage(tester);
     core.moveFloatingEmbed(id: lower, rect: [500, 300, 240, 180], commit: true);
     final upper = await floatImage(tester, zoom: 1, at: const Offset(800, 500));
-    core.moveFloatingEmbed(id: upper, rect: [540, 150, 240, 200], commit: true);
+    core.moveFloatingEmbed(id: upper, rect: [480, 150, 240, 200], commit: true);
     await tester.pump();
     final order = floatingOrder();
     expect(order, [lower, upper]);
 
-    final visible = Offset(520, pictureRect(tester, lower).center.dy + 60);
+    final visible = Offset(520, pictureRect(tester, lower).center.dy + 20);
     await tester.dragFrom(visible, const Offset(10, 0));
     await tester.pump();
     expect(floatingOrder(), order);
@@ -376,9 +512,9 @@ void main() {
 
     final second = await floatImage(tester, zoom: 1, at: const Offset(300, 300));
     expect(floatingOrder(), [first, second]);
-    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tapAt(pictureRect(tester, first).bottomLeft.translate(4, -4));
+    await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump();
     await tester.tap(find.byTooltip('Layer: move up or down'));
     await tester.pump();

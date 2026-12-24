@@ -363,7 +363,9 @@ void main() {
       reason: 'the hex field has focus');
     expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    for (final key in const [LogicalKeyboardKey.keyE, LogicalKeyboardKey.keyP, LogicalKeyboardKey.keyS, LogicalKeyboardKey.bracketLeft]) {
+      expect(await tester.sendKeyEvent(key), isFalse, reason: '${key.keyLabel} must reach the text field');
+    }
     await tester.pump();
     expect(activeTool(tester), core.Tool.draw, reason: 'E types into the field instead of picking the eraser');
     expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);

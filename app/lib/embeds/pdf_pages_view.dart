@@ -88,9 +88,10 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     }
     _held[event.pointer] = event.localPosition;
     if (event.kind == PointerDeviceKind.touch && _held.length == 1) _hold = Timer(_holdTime, () => _pickWord(event.pointer));
-    _speed = _held.length == 1 ? (VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.position)) : null;
+    _speed = _held.length == 1 ? (VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.localPosition)) : null;
   }
 
+  static const _mostPixels = 4096.0;
   static const _holdTime = Duration(milliseconds: 500);
   static const _slop = 8.0;
   static const _pickSlop = 3.0;
@@ -171,7 +172,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _held[event.pointer] = to;
     final other = _held.entries.where((held) => held.key != event.pointer).firstOrNull?.value;
     if (other == null) {
-      _speed?.addPosition(event.timeStamp, event.position);
+      _speed?.addPosition(event.timeStamp, event.localPosition);
       _reading.scrollBy(from.dx - to.dx, from.dy - to.dy);
       return;
     }
@@ -241,7 +242,9 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
-    _reading.show(constraints.biggest, MediaQuery.devicePixelRatioOf(context));
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final most = _mostPixels / constraints.biggest.longestSide;
+    _reading.show(constraints.biggest, math.min(ratio, most), enlarged: ratio > most);
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
@@ -329,11 +332,11 @@ class PdfPagesPainter extends CustomPainter {
     }
   }
 
-  static void _drawImage(Canvas canvas, ui.Image image, Rect rect, bool exact) => canvas.drawImageRect(
+  void _drawImage(Canvas canvas, ui.Image image, Rect rect, bool exact) => canvas.drawImageRect(
     image,
     Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
     rect,
-    Paint()..filterQuality = exact ? FilterQuality.none : FilterQuality.medium,
+    Paint()..filterQuality = exact && !reading.enlarged ? FilterQuality.none : FilterQuality.medium,
   );
 
   @override

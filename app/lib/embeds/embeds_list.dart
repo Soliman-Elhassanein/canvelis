@@ -1,17 +1,23 @@
 import 'package:flutter/material.dart';
 
 import '../screens/canvas_controls.dart';
-import '../src/rust/api.dart' show EmbedListItem, FloatingState;
+import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 
-String embedCount(Iterable<bool> pdfs) {
-  final pdfCount = pdfs.where((pdf) => pdf).length;
-  final pictures = pdfs.length - pdfCount;
-  return [
-    if (pictures > 0) pictures == 1 ? '1 picture' : '$pictures pictures',
-    if (pdfCount > 0) pdfCount == 1 ? '1 PDF' : '$pdfCount PDFs',
-  ].join(' and ');
+String embedCount(Iterable<EmbedKind> kinds) {
+  String? count(EmbedKind kind, String noun) => switch (kinds.where((each) => each == kind).length) {
+    0 => null,
+    1 => '1 $noun',
+    final many => '$many ${noun}s',
+  };
+  final counts = [
+    ?count(EmbedKind.image, 'picture'),
+    ?count(EmbedKind.pdf, 'PDF'),
+    ?count(EmbedKind.web, 'website'),
+  ];
+  if (counts.length < 3) return counts.join(' and ');
+  return '${counts[0]}, ${counts[1]} and ${counts[2]}';
 }
 
 class EmbedThumbnail extends StatelessWidget {
@@ -30,7 +36,7 @@ class EmbedThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final unavailable = damaged || images.failed(id);
-    final image = unavailable
+    final image = unavailable || id == 0
         ? null
         : images.lookup(id, 40, MediaQuery.devicePixelRatioOf(context));
     return ClipRRect(
@@ -44,7 +50,7 @@ class EmbedThumbnail extends StatelessWidget {
               ? Icon(
                   unavailable
                       ? Icons.broken_image_outlined
-                      : id < 0 ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+                      : id < 0 ? Icons.picture_as_pdf_outlined : id == 0 ? Icons.language : Icons.image_outlined,
                   size: 18,
                   color: t.graphite,
                 )
@@ -106,7 +112,7 @@ class EmbedsList extends StatelessWidget {
             child: Semantics(
               button: true,
               enabled: true,
-              label: '${item.pdf ? 'PDF' : 'Image'}, ${item.name}, ${mode.toLowerCase()}, $place',
+              label: '${item.kind.title}, ${item.name}, ${mode.toLowerCase()}, $place',
               hint: 'Go to ${item.name}',
               onTap: () => onGoTo(item),
               child: Tooltip(
@@ -199,7 +205,7 @@ class EmbedsList extends StatelessWidget {
           child: Text(
             items.isEmpty
                 ? 'No pictures yet. Add one with More options → Add image.'
-                : '${embedCount(items.map((item) => item.pdf))}, front to back. Tap one to go to it.',
+                : '${embedCount(items.map((item) => item.kind))}, front to back. Tap one to go to it.',
           ),
         ),
         for (final item in items) _row(context, item),

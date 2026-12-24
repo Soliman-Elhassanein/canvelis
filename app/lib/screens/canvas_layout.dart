@@ -149,7 +149,7 @@ class CanvasChromeLayout {
     final minY = clearTop;
     final bottom = image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
     final maxY = bottom - bar.height;
-    final above = box.top - selectionRotateHandle - 16 - 8 - bar.height;
+    final above = box.top - (image ? 0 : selectionRotateHandle) - 16 - 8 - bar.height;
     final y = above >= minY ? above : box.bottom + 16;
     return (
       at: Offset((box.center.dx - bar.width / 2).clamp(minX, math.max(minX, maxX)), y.clamp(minY, math.max(minY, maxY))),

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/values.dart';
@@ -41,6 +42,14 @@ class CanvasKeyActions {
   final void Function(ImageLayerStep step) layer;
   final void Function(Offset step) nudge;
   final void Function(double step) resize;
+}
+
+KeyEventResult leaveTypingAlone(FocusNode node, KeyEvent event) {
+  final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+  final first = event.character?.codeUnits.firstOrNull;
+  final keyboard = HardwareKeyboard.instance;
+  final types = first != null && first >= 0x20 && first != 0x7F && !keyboard.isControlPressed && !keyboard.isMetaPressed;
+  return typing && types ? KeyEventResult.skipRemainingHandlers : KeyEventResult.ignored;
 }
 
 Map<ShortcutActivator, VoidCallback> canvasShortcuts(

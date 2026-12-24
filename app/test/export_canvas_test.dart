@@ -5,9 +5,11 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/embeds/add_images.dart';
+import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
@@ -297,6 +299,46 @@ void main() {
     expect(selection, 0, reason: 'no selection box or handles');
     expect(stray, 0, reason: 'no dock, top bar, minimap, gauge or inspector; only paper away from the ink');
     expect(File(canvasPath).readAsBytesSync(), original, reason: 'the open canvas file is untouched');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a pinned website and a pinned image are exported as their pictures alone, without title or shadow', (tester) async {
+    await open(tester);
+    final png = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const Color(0xFF3366CC), BlendMode.src);
+      final image = await recorder.endRecording().toImage(400, 300);
+      return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    }))!;
+    const at = [400.0, 200.0, 400.0, 349.0];
+    final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: at)!;
+    expect(core.pinWeb(id: id, shown: at, png: png), isTrue);
+    final ticket = core.beginAddImages(at: (1000, 400));
+    final intake = await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket)));
+    expect(core.addImages(ticket: ticket, items: [intake!.item!]).added, hasLength(1));
+    await pumpUntil(tester, () => find.byType(EmbedTitle).evaluate().length == 2, waitingFor: 'both titles');
+    expect(find.text('Use'), findsOneWidget);
+    expect(find.byType(EmbedTitle), findsNWidgets(2));
+    await openSheet(tester);
+    await exportTo(tester, 'Notes.png');
+    final image = await decode(tester, '${root.path}/Notes.png');
+    final paper = pixelAt(image, 4, 4);
+    final pictures = [
+      for (final embed in core.frame(width: _size.width, height: _size.height, frameIntervalUs: BigInt.zero).pinnedEmbeds)
+        embed.pictureRect,
+    ];
+    var outside = 0, inside = 0;
+    for (var y = 0; y < image.$2; y += 3) {
+      for (var x = 0; x < image.$1; x += 3) {
+        final point = Offset(x / 2, y / 2);
+        if (pictures.any((picture) => picture.deflate(1).contains(point))) {
+          if (pixelAt(image, x, y) != 0x3366CC) inside++;
+        } else if (!pictures.any((picture) => picture.inflate(1).contains(point)) && pixelAt(image, x, y) != paper) {
+          outside++;
+        }
+      }
+    }
+    expect((outside, inside), (0, 0));
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 

@@ -1,0 +1,150 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+import '../canvas/adapters/web_page.dart';
+import '../canvas/app/web_address.dart';
+
+abstract interface class MicrophoneSites {
+  bool allows(String origin);
+  void set(String origin, {required bool allowed});
+}
+
+class WebTab extends ChangeNotifier {
+  WebTab({required this._address, required this.start, required this.sites, required this.onSettled});
+
+  final WebPage Function(String address) start;
+  final MicrophoneSites sites;
+  final ValueChanged<String> onSettled;
+  final focus = FocusNode(debugLabel: 'website');
+  final viewKey = GlobalKey();
+
+  static const _pictureSide = 4096;
+
+  String _address;
+  WebPage? _page;
+  bool _settled = false;
+  bool _resting = false;
+
+  WebPage? get page => _page;
+
+  bool get resting => _resting;
+
+  bool get settled => _settled;
+
+  String get savedAddress => _address;
+
+  String get address => _resting ? _address : _page?.address ?? _address;
+
+  bool get microphoneAllowed => _page != null && sites.allows(webOrigin(address));
+
+  void open([String? address]) {
+    if (_page == null) {
+      go(address ?? this.address);
+    } else {
+      wake();
+    }
+  }
+
+  void go(String address) {
+    if (_page case final page?) {
+      page.go(address);
+      return;
+    }
+    _page = start(address)..addListener(_follow);
+    notifyListeners();
+  }
+
+  void rest() {
+    final page = _page;
+    if (page == null || _resting) return;
+    page.answer(allow: false);
+    if (page.trouble != null || page.mayListen(allowed: microphoneAllowed)) {
+      close();
+      return;
+    }
+    _resting = true;
+    page.rest();
+    notifyListeners();
+  }
+
+  void wake() {
+    if (!_resting) return;
+    _resting = false;
+    _page!.wake();
+    notifyListeners();
+  }
+
+  void close() {
+    final page = _page;
+    if (page == null) return;
+    _page = null;
+    _settled = false;
+    _resting = false;
+    page.removeListener(_follow);
+    notifyListeners();
+    WidgetsBinding.instance.addPostFrameCallback((_) => page.dispose());
+  }
+
+  void returnTo(String address) {
+    if (address == _address) return;
+    _address = address;
+    close();
+    notifyListeners();
+  }
+
+  Future<Uint8List?> picture({double zoom = 1}) async {
+    final page = _page;
+    final view = viewKey.currentContext;
+    if (page == null || page.trouble != null || view == null) return null;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(view) * math.max(1, zoom);
+    if (await page.systemPicture() case final png?) return png;
+    final shown = viewKey.currentContext?.findRenderObject();
+    if (shown is! RenderRepaintBoundary || shown.size.isEmpty) return null;
+    final image = await shown.toImage(pixelRatio: math.min(pixelRatio, _pictureSide / shown.size.longestSide));
+    try {
+      return (await image.toByteData(format: ui.ImageByteFormat.png))?.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  void _follow() {
+    final page = _page!;
+    if (_resting) {
+      if (page.trouble != null) close();
+      return;
+    }
+    if (page.asking && sites.allows(webOrigin(page.address))) {
+      page.answer(allow: true);
+      return;
+    }
+    if (!page.loading && page.trouble == null) {
+      _settled = true;
+      _address = page.address;
+      onSettled(_address);
+    }
+    notifyListeners();
+  }
+
+  void answerMicrophone({required bool allow}) {
+    if (allow) sites.set(webOrigin(address), allowed: true);
+    _page?.answer(allow: allow);
+  }
+
+  void takeBackMicrophone() {
+    sites.set(webOrigin(address), allowed: false);
+    _page?.reload();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _page?.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+}

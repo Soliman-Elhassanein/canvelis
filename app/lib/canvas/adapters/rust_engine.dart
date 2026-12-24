@@ -156,6 +156,9 @@ class RustEngine implements CanvasEngine {
   bool pinEmbed(int id, List<double> shown) => core.pinEmbed(id: id, shown: shown);
 
   @override
+  bool pinWeb(int id, List<double> shown, Uint8List png) => core.pinWeb(id: id, shown: shown, png: png);
+
+  @override
   int? cloneEmbed(int id) => core.cloneEmbed(id: id);
 
   @override
@@ -163,6 +166,15 @@ class RustEngine implements CanvasEngine {
       required List<double> rect}) =>
       core.addPdf(name: name, original: original, link: link,
           pages: [for (final part in pages) (part.first, part.count)], rect: rect);
+
+  @override
+  int? addWeb(String name, String address, List<double> rect) => core.addWeb(name: name, address: address, rect: rect);
+
+  @override
+  bool renewWeb(int id, String address, Uint8List png) => core.renewWeb(id: id, address: address, png: png);
+
+  @override
+  bool setWebAddress(int id, String address) => core.setWebAddress(id: id, address: address);
 
   @override
   bool setPdfView(int id, PdfPlace place) =>
@@ -187,6 +199,9 @@ class RustEngine implements CanvasEngine {
       [for (final step in core.takeOutsideSteps()) (step: step.step.toInt(), redone: step.redone)];
 
   @override
+  bool renameEmbed(int id, String name) => core.renameEmbed(id: id, name: name);
+
+  @override
   bool deleteEmbed(int id) => core.deleteEmbed(id: id);
 
   @override
@@ -195,6 +210,10 @@ class RustEngine implements CanvasEngine {
   @override
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
       core.moveFloatingEmbed(id: id, rect: rect, commit: commit);
+
+  @override
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
+      core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
   bool reorderEmbed(int id, ImageLayerStep step) => core.reorderEmbed(id: id, step: step.bridge);
@@ -245,6 +264,8 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+  String? webAddress(int id) => core.webAddress(id: id);
+  bool gestureActive() => core.gestureActive();
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

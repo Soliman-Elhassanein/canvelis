@@ -150,6 +150,7 @@ SelectionOut _dragSelection(
   List<double>? bounds,
 }) =>
     SelectionOut(
+      windowCorners: false,
       bounds: Float32List.fromList(bounds ?? [30, 30, 50, 50]),
       outline: Float32List(0),
       pivot: Float32List.fromList([px, py]),
@@ -326,6 +327,7 @@ void main() {
         ),
       ],
       selection: SelectionOut(
+        windowCorners: false,
         bounds: Float32List.fromList([55, 50, 75, 70]),
         outline: Float32List(0),
         pivot: Float32List.fromList([65, 60]),

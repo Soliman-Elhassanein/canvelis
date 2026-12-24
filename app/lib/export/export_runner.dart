@@ -108,6 +108,7 @@ Future<Uint8List> screenPng(
   try {
     isolated.viewport = viewport;
     isolated.pixelRatio = 2;
+    isolated.roundEmbeds = false;
     if (overlap != null) isolated.overlap = overlap;
     if (deskColor != null) isolated.deskColor = deskColor;
     isolated.update(frame);

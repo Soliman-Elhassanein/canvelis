@@ -3,20 +3,39 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/painting.dart';
 
-import '../../src/rust/api.dart' show EmbedFrame, EmbedListItem, FloatingEmbedOut;
+import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut;
 import '../../theme/brand.dart';
 
 extension PinnedPicture on EmbedFrame {
   int get picture => pdf ? ~id : assetId;
 }
 
+extension EmbedKindName on EmbedKind {
+  String get noun => switch (this) {
+    EmbedKind.image => 'image',
+    EmbedKind.pdf => 'PDF',
+    EmbedKind.web => 'website',
+  };
+
+  IconData get icon => switch (this) {
+    EmbedKind.image => Icons.image_outlined,
+    EmbedKind.pdf => Icons.picture_as_pdf_outlined,
+    EmbedKind.web => Icons.language,
+  };
+
+  String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
+}
+
 extension ListedPicture on EmbedListItem {
+  bool get pdf => kind == EmbedKind.pdf;
   int get picture => pdf ? ~id : assetId;
 }
 
 extension FloatingPicture on FloatingEmbedOut {
+  bool get pdf => kind == EmbedKind.pdf;
   int get picture => pdf ? ~id : assetId;
 }
 
@@ -43,6 +62,8 @@ class EmbedImages {
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   bool failed(int id) => _failed.contains(id);
+
+  bool has(int id) => _images.keys.any((key) => key.$1 == id);
 
   void forgetPdf(int id) {
     final picture = ~id;

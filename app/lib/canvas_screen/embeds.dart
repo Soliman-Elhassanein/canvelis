@@ -5,12 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/pinned_card.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
+import '../embeds/embed_title.dart';
 import '../embeds/embeds_list.dart';
 import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
@@ -21,12 +24,16 @@ import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
+import '../embeds/pinned_embeds.dart';
+import '../embeds/pinned_in_use.dart';
+import '../embeds/web_tab.dart';
+import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
-import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
 import 'canvas_host.dart';
 
 class CanvasEmbeds {
@@ -37,7 +44,9 @@ class CanvasEmbeds {
     required this.clearPopovers,
     required this.openList,
     required this.closeInspector,
-  });
+  }) {
+    _windows;
+  }
 
   final CanvasHost _host;
   final VoidCallback activateSelect;
@@ -81,6 +90,8 @@ class CanvasEmbeds {
     closeStyle: _host.closePopovers,
     keyText: _host.keyText,
     viewport: () => _host.feed.viewport,
+    openWebsite: (id) => _websites.open(id),
+    websitePicture: (id) => _websites.picture(id),
   )..addListener(_host.refresh);
 
   bool get external => _intake.external;
@@ -148,7 +159,10 @@ class CanvasEmbeds {
     cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
   );
 
-  void followHistory() => _windows.followHistory();
+  void followHistory() {
+    _windows.followHistory();
+    _websites.followHistory();
+  }
 
   Future<void> savePdfs() => _windows.save();
 
@@ -224,6 +238,91 @@ class CanvasEmbeds {
     null => null,
   };
 
+  late final _websites = WebWindows(
+    engine: _host.engine,
+    controller: _host.controller,
+    start: openWebPage,
+    sites: _DeviceMicrophoneSites(_host),
+    accepts: _accepts,
+    images: _host.images,
+    refresh: () {
+      if (_host.mounted()) _host.refresh();
+    },
+  );
+
+  static const _doublePressTime = Duration(milliseconds: 400);
+  static const _doublePressSlop = 24.0;
+
+  List<EmbedFrame> _pinned = const [];
+  PointerDownEvent? _lastPress;
+
+  late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows);
+
+  Future<void> leaveUsed() => _inUse.leave();
+
+  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+    if (_inUse.id != null) {
+      unawaited(leaveUsed());
+      return true;
+    }
+    final last = _lastPress;
+    _lastPress = null;
+    final tool = _host.controller;
+    if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < _doublePressTime &&
+        (event.position - last.position).distance < _doublePressSlop;
+    if (!again) {
+      _lastPress = event;
+      return false;
+    }
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    if (embed == null || embed.pageWidth == null) return false;
+    unawaited(_inUse.use(embed));
+    return true;
+  }
+
+  EmbedTitle _title(int id, String name) =>
+      EmbedTitle(key: ValueKey('embed-title-$id'), name: name, onRename: (next) => actions.rename(id, next));
+
+  Future<void> askName(int id) async {
+    final name = await askEmbedName(_host.context(), actions.item(id)!.name);
+    if (name != null && _host.mounted()) actions.rename(id, name);
+  }
+
+  void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+    if (width != embed.pageWidth && _inUse.id != embed.id) unawaited(_inUse.use(embed));
+    _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
+    if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
+    _host.refresh();
+  }
+
+  Widget pinnedEmbeds(
+    Size viewport, {
+    required int? cornersOn,
+    required void Function(PointerSignalEvent event) onSignal,
+    required void Function(PointerEvent event) onTouchpad,
+  }) => Positioned.fill(
+    key: const ValueKey('pinned-layer'),
+    child: PinnedEmbeds(
+      embeds: _pinned,
+      inUse: _inUse,
+      cornersOn: cornersOn,
+      viewport: viewport,
+      pixelRatio: _host.feed.pixelRatio,
+      accepts: _accepts,
+      controls: (child) => _host.quiet(child, opacity: 0.12),
+      onResize: _resizePinned,
+      titleOf: _title,
+      onSignal: onSignal,
+      onTouchpad: onTouchpad,
+    ),
+  );
+
+  void addWebsite() {
+    clearPopovers();
+    unawaited(_websites.add(_host.context(), toast: _host.toasts.show, area: () => actions.area, phone: () => actions.phone));
+  }
+
   String? get selectedName => switch (actions.selected) {
     final id? => actions.item(id)?.name,
     null => null,
@@ -245,7 +344,9 @@ class CanvasEmbeds {
 
   bool dismissMenus() {
     if (_windows.unpick()) return true;
-    if (actions.layerMenu != null) {
+    if (_inUse.id != null) {
+      unawaited(leaveUsed());
+    } else if (actions.layerMenu != null) {
       actions.dismissLayerMenu();
     } else if (actions.actionsFor case final id?) {
       actions.hideActions(id);
@@ -275,11 +376,19 @@ class CanvasEmbeds {
     });
   }
 
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_inUse.id != null ||
+      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
+
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
     _windows.follow(frame.floatingEmbeds);
+    _pinned = [
+      for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
+        if (embed.pageWidth == null || (embed.pdf ? _host.engine.pdfEmbed(embed.id) : _host.engine.webAddress(embed.id)) != null) embed,
+    ];
+    _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
   }
@@ -303,6 +412,7 @@ class CanvasEmbeds {
   );
 
   Widget floatingLayer({required Rect? Function() paletteBounds}) => Positioned.fill(
+    key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
       embeds: actions.floating,
@@ -314,13 +424,19 @@ class CanvasEmbeds {
       focused: actions.focused,
       accepts: _accepts,
       pdfWindow: _windows.window,
+      webWindow: _websites.window,
       onMove: actions.move,
       onActions: actions.showActions,
-      onFocus: actions.focus,
+      onFocus: (id) {
+        unawaited(leaveUsed());
+        actions.focus(id);
+      },
       onPin: actions.pin,
       onClone: actions.clone,
       onMinimize: (id) => actions.setFloating(id, FloatingImageState.minimized),
       onClose: (id) => actions.setFloating(id, FloatingImageState.closed),
+      onRename: askName,
+      titleOf: _title,
       controls: (child, opacity) => _host.quiet(child, opacity: opacity),
       paletteBounds: actions.actionsFor == null ? null : paletteBounds(),
       onLayer: actions.toggleLayerMenu,
@@ -368,6 +484,24 @@ class CanvasEmbeds {
 
   void dispose() {
     _windows.dispose();
+    _websites.dispose();
     actions.dispose();
+  }
+}
+
+class _DeviceMicrophoneSites implements MicrophoneSites {
+  _DeviceMicrophoneSites(this._host);
+
+  final CanvasHost _host;
+
+  @override
+  bool allows(String origin) => _host.settings.microphoneSites.contains(origin);
+
+  @override
+  void set(String origin, {required bool allowed}) {
+    final sites = _host.settings.microphoneSites;
+    unawaited(_host.keep(_host.settings.copyWith(
+      microphoneSites: allowed ? {...sites, origin} : ({...sites}..remove(origin)),
+    )));
   }
 }

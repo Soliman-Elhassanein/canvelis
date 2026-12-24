@@ -112,7 +112,12 @@ void main() {
         final imported = (await texture.platformStats())['imported']! as int;
         await tester.pumpWidget(app(Size(size.width - 50, size.height - 30)));
         await covers('the texture follows a resize');
-        expect((await texture.platformStats())['imported'], greaterThan(imported), reason: 'resized frames use new images');
+        var importedNow = imported;
+        for (var i = 0; i < 100 && importedNow == imported; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          importedNow = (await texture.platformStats())['imported']! as int;
+        }
+        expect(importedNow, greaterThan(imported), reason: 'resized frames use new images');
         await tester.pumpWidget(app(size));
         await covers('the texture follows the size back');
         core.pan(dx: -42, dy: 18);
@@ -953,7 +958,11 @@ void main() {
         final width = (size.width * ratio).round();
         final shown = await _screen(tester, size);
         final recorder = ui.PictureRecorder();
-        pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame);
+        final canvas = ui.Canvas(recorder)..scale(ratio);
+        pictures.paint(canvas, painter().frame);
+        final blank = ui.PictureRecorder();
+        ui.Canvas(blank);
+        CanvasPainter(painter().frame, pictures, recording: blank.endRecording()).paint(canvas, size);
         final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
         final drawn = (await image.toByteData())!;
         image.dispose();

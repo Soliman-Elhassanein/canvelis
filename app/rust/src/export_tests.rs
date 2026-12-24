@@ -93,6 +93,7 @@ fn pinned_image(id: u32, at: [f64; 2], size: [f64; 2]) -> Embed {
         place: canvas_model::embed::EmbedPlace::Pinned {
             origin: CanvasPos::default().shifted(at),
             size,
+            window: None,
         },
         damaged: false,
     }

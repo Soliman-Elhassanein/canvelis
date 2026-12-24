@@ -261,8 +261,8 @@ class CanvasDrawing {
     ]),
   );
 
-  Widget? popover(CanvasChromeLayout layout, {required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onEmbeds}) {
+  Widget? popover(CanvasChromeLayout layout, {required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
+      required VoidCallback onAddWebsite, required VoidCallback onEmbeds}) {
     if (_tools.moreOpen) {
       return DockMoreSlot(
         layout: layout,
@@ -271,6 +271,7 @@ class CanvasDrawing {
         child: _styleRegion(DockMoreOptionsPopover(
           onAddImage: onAddImage,
           onAddPdf: onAddPdf,
+          onAddWebsite: onAddWebsite,
           onEmbeds: onEmbeds,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,
@@ -278,7 +279,7 @@ class CanvasDrawing {
       );
     }
     if (!popoverOpen) return null;
-    return ToolControlsSlot(layout: layout, child: _styleRegion(ToolControlsPopover(controls: _tools, tool: tool)));
+    return ToolControlsSlot(layout: layout, child: _styleRegion(ToolControlsPopover(controls: _tools, tool: tool, paperColor: paperColor)));
   }
 
   Widget? menuHint(CanvasChromeLayout layout) {

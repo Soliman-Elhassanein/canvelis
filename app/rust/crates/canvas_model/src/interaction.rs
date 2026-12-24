@@ -47,6 +47,7 @@ pub struct InteractionSnapshot {
     pub selected_embeds: Vec<u32>,
     pub selection_page: u64,
     pub selection_box: Option<[f64; 4]>,
+    pub window_corners: bool,
     pub drag: Option<DragState>,
     pub rested: Option<DragState>,
     pub hidden: Arc<[(usize, usize)]>,

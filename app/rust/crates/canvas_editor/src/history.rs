@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 
 use canvas_model::document::{DocumentBookmark, Page, Space};
-use canvas_model::embed::{Embed, EmbedPlace};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
 use crate::embeds::MarkChange;
-use crate::session::{move_slot, SceneEvent, Session};
+use crate::session::{move_slot, History, SceneEvent, Session};
 
 pub enum EmbedChange {
     Marked(MarkChange),
+    Shown { id: u32, before: EmbedContent, after: EmbedContent },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
     Placed {
@@ -18,6 +19,7 @@ pub enum EmbedChange {
         before_index: usize, after_index: usize,
     },
     Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+    Renamed { id: u32, before: String, after: String },
 }
 
 pub enum UndoAction {
@@ -43,6 +45,25 @@ pub enum UndoAction {
     },
 }
 
+
+impl History {
+    pub(crate) fn take_resizes(&mut self, id: u32) -> Vec<EmbedChange> {
+        let window = |place: &EmbedPlace| match place { EmbedPlace::Pinned { window, .. } => *window, _ => None };
+        let steps = self.undo.iter().rev().map_while(|step| match step {
+            UndoAction::Edit { strokes, embeds } if strokes.is_empty() => match embeds.as_slice() {
+                [EmbedChange::Placed { id: placed, before, after, before_scene: Some(_), after_scene: Some(_), .. }] if *placed == id =>
+                    Some(window(before) != window(after)),
+                _ => None,
+            },
+            _ => None,
+        });
+        let count = steps.enumerate().filter(|(_, resized)| *resized).last().map_or(0, |(index, _)| index + 1);
+        self.undo.split_off(self.undo.len() - count).into_iter().flat_map(|step| match step {
+            UndoAction::Edit { embeds, .. } => embeds,
+            _ => vec![],
+        }).collect()
+    }
+}
 
 impl Session {
     pub fn can_undo(&self) -> bool { self.embeds_idle() && !self.history.undo.is_empty() }

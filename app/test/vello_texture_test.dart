@@ -809,8 +809,8 @@ void main() {
     ];
 
     FrameOut drag({List<VisibleTile>? lifted, Mesh? mesh, double angle = 0, double dx = 20, double scale = 1,
-            List<VisibleTile>? tiles, int? view}) =>
-        infinite(tiles ?? [tile(1)], view: view, selection: selected(lifted: lifted, mesh: mesh, bounds: [40, 10, 50, 20],
+            List<VisibleTile>? tiles, int? view, List<double> bounds = const [40, 10, 50, 20]}) =>
+        infinite(tiles ?? [tile(1)], view: view, selection: selected(lifted: lifted, mesh: mesh, bounds: bounds,
             pivot: [45, 15], dx: dx, angle: angle, scale: scale));
 
     setUp(() async {
@@ -937,13 +937,46 @@ void main() {
       expect(texture.floatingExact, isTrue, reason: 'back inside, the drag renders again');
     });
 
+    test('ink grabbed partly past the edge of the screen still gets an image of all of it', () async {
+      for (final (dx, scale, angle, drawnAt) in [
+        (57.0, 1.0, 0.0, 88.0),
+        (-45.0, 1.0, 0.0, 2.0),
+        (55.0, 2.0, 0.0, 78.0),
+        (57.0, 1.0, math.pi / 2, 98.0),
+      ]) {
+        presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10)], view: 1));
+        await pumpEventQueue();
+        presenter.update(infinite([tile(1), tile(2, x: 40, y: 10)], view: 1));
+        for (final lifted in [[tile(2, x: 40, y: 10)], null, null]) {
+          presenter.update(drag(lifted: lifted, dx: dx, scale: scale, angle: angle, view: 1));
+          expect(texture.coversFloating, isTrue, reason: 'the last image or the new one holds the ink at $dx');
+          await pumpEventQueue();
+        }
+        presenter.update(drag(dx: dx, scale: scale, angle: angle, view: 1));
+        expect(texture.showsFloating, isTrue, reason: 'at $dx');
+        final render = placed(core.of(1).last).single;
+        expect(render.$4, closeTo(drawnAt, 1e-9), reason: 'drawn whole, two pixels inside the screen');
+        final shown = shownAt(texture.floatingLayer!, ui.Offset(render.$4, render.$5));
+        final corner = angle == 0 ? ui.Offset(45 + dx - 5 * scale, 15 - 5 * scale) : ui.Offset(50 + dx, 10);
+        expect((shown - corner).distance, lessThan(1e-9), reason: 'and shown where the drag holds it');
+        final renders = core.of(1).length;
+        presenter.update(drag(dx: dx + 1, scale: scale, angle: angle, view: 1));
+        await pumpEventQueue();
+        expect(texture.showsFloating, isTrue);
+        expect(core.of(1), hasLength(renders), reason: 'the image only moves while the ink reaches past the edge');
+        presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10)], view: 2));
+        await pumpEventQueue();
+      }
+    });
+
     test('a frame never shows a floating image of other ink, nor one the ink did not fit in', () async {
-      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)], dx: 50));
+      const taller = [40.0, 0.0, 50.0, 60.0];
+      presenter.update(drag(lifted: [tile(2, x: 40, y: 10)], dx: 50, bounds: taller));
       await pumpEventQueue();
-      presenter.update(drag(dx: 50));
+      presenter.update(drag(dx: 50, bounds: taller));
       await pumpEventQueue();
       expect(placed(core.of(1).single).single.$4, 90);
-      final cutOff = drag(dx: 51);
+      final cutOff = drag(dx: 51, bounds: taller);
       presenter.update(cutOff);
       expect(texture.coversFloating, isFalse, reason: 'an image drawn with the ink cut off is never shown');
       await colors((c) => presenter.paint(c, cutOff, pixelRatio: 1, selectionChrome: false), const []);
@@ -1018,7 +1051,7 @@ void main() {
       expect(core.of(1).last.changed, isEmpty);
       expect(placed(core.of(1).last).single.$3, 0.25);
 
-      final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: Float32List(0),
+      final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: Float32List(0),
           bounds: Float32List.fromList([40, 10, 50, 20]), mesh: mesh,
           styles: [StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: 0,
               outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([-5, -5, 5, 5]))],
@@ -1040,7 +1073,7 @@ void main() {
         final spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: color, basePattern: PaperPattern.blank,
             spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: color, imageCoverFit: true);
         final from = drag(mesh: square(-5, -5, 5, 5)).selection!;
-        final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
+        final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
             styles: _ink(9, color: 0xfff5c518, highlighter: true).changedStyles, pivot: from.pivot, scale: 1, angle: 0,
             moved: from.moved);
         presenter.update(infinite([tile(1)], paper: spec, selection: glow));
@@ -1103,7 +1136,7 @@ void main() {
 
     FrameOut embedDrag({Mesh? mesh, double dx = 20, double angle = 0, double scale = 1}) {
       final at = drag(dx: dx, angle: angle, scale: scale).selection!;
-      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false,
+      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false, windowCorners: false,
           outline: at.outline, bounds: at.bounds, mesh: mesh, styles: mesh == null ? null : const [], pivot: at.pivot,
           scale: at.scale, angle: at.angle, moved: at.moved));
     }

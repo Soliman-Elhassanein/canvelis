@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import webview_flutter_wkwebview
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -22,6 +23,27 @@ import UIKit
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Speech") {
       speech = Speech(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebPicture") {
+      FlutterMethodChannel(name: "canvelis/web_page", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard let id = (call.arguments as? NSNumber)?.int64Value,
+                let page = FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistrar: registrar) else {
+            result(nil)
+            return
+          }
+          guard call.method == "take" else {
+            if #available(iOS 15.0, *) {
+              page.setAllMediaPlaybackSuspended(call.method == "rest") { result(nil) }
+            } else {
+              result(nil)
+            }
+            return
+          }
+          page.takeSnapshot(with: nil) { image, _ in
+            result(image?.pngData().map { FlutterStandardTypedData(bytes: $0) })
+          }
+        }
     }
   }
 }

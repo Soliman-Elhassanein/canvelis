@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'autosave.dart';
 import 'pdf_layout.dart';
@@ -231,8 +232,12 @@ class CanvasController {
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
 
-  bool pinImage(int id, List<double> shown) {
-    if (!_engine.pinEmbed(id, shown)) return false;
+  bool pinImage(int id, List<double> shown) => _pinned(id, _engine.pinEmbed(id, shown));
+
+  bool pinWeb(int id, List<double> shown, Uint8List png) => _pinned(id, _engine.pinWeb(id, shown, png));
+
+  bool _pinned(int id, bool pinned) {
+    if (!pinned) return false;
     if (_tool == CanvasTool.select) _engine.selectEmbeds([id]);
     edited();
     return true;
@@ -251,6 +256,16 @@ class CanvasController {
     return id;
   }
 
+  int? addWeb(String name, String address, List<double> rect) {
+    final id = _engine.addWeb(name, address, rect);
+    if (id != null) edited();
+    return id;
+  }
+
+  bool renewWeb(int id, String address, Uint8List png) => _editedIf(_engine.renewWeb(id, address, png));
+
+  bool setWebAddress(int id, String address) => _editedIf(_engine.setWebAddress(id, address));
+
   bool setPdfView(int id, PdfPlace place) => _editedIf(_engine.setPdfView(id, place));
 
   bool changePdfMarks(int id, {required List<int> remove, required List<AddPdfMark> add}) =>
@@ -265,6 +280,8 @@ class CanvasController {
 
   List<({int step, bool redone})> takeOutsideSteps() => _engine.takeOutsideSteps();
 
+  bool renameImage(int id, String name) => _editedIf(_engine.renameEmbed(id, name));
+
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 
   bool copyImage(int id, {required bool cut}) {
@@ -276,6 +293,10 @@ class CanvasController {
   void moveImage(int id, List<double> rect, {required bool commit}) {
     _engine.moveFloatingEmbed(id, rect, commit: commit);
     if (commit) edited();
+  }
+
+  void resizePinned(int id, List<double> rect, {required double width, required bool commit}) {
+    if (_engine.resizePinnedEmbed(id, rect, width: width, commit: commit) && commit) edited();
   }
 
   bool reorderImage(int id, ImageLayerStep step) => _editedIf(_engine.reorderEmbed(id, step));

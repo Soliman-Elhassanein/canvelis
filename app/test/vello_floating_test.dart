@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -30,7 +31,7 @@ Future<Uint8List> _png(int width, int height, void Function(ui.Canvas) draw) asy
 FloatingEmbedOut _window(int id, int asset, Rect rect,
         {FloatingState state = FloatingState.open, bool damaged = false}) =>
     FloatingEmbedOut(id: id, assetId: asset, name: 'Image $id',
-        rect: Float64List.fromList([rect.left, rect.top, rect.width, rect.height]), state: state, pdf: false, damaged: damaged);
+        rect: Float64List.fromList([rect.left, rect.top, rect.width, rect.height]), state: state, kind: EmbedKind.image, damaged: damaged);
 
 ({int inside, double edges}) _compare(Uint8List vello, Uint8List flutter, int width) {
   final height = flutter.length ~/ 4 ~/ width;
@@ -117,8 +118,11 @@ void main() {
                   onLayer: (_, _) {},
                   onMinimize: (_) {},
                   onClose: (_) {},
+                  onRename: (_) {},
+                  titleOf: (_, name) => EmbedTitle(name: name, onRename: (_) {}),
                   controls: (child, _) => child,
-                  pdfWindow: (_) => const SizedBox(),
+                  webWindow: (_, _) => const SizedBox(),
+                  pdfWindow: (_, _) => const SizedBox(),
                   composer: vello ? composer : null,
                 ),
               ),

@@ -4,7 +4,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../canvas/render/flutter_presenter.dart' show paintHighlighter;
+import '../canvas/render/highlighter.dart' show inkPaint;
+import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
 import '../src/rust/api.dart' show LayerStep, SelectMode;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
@@ -159,9 +160,11 @@ class DrawingStylePopover extends StatefulWidget {
     this.onClose,
     this.adding = false,
     this.onAdding,
+    this.paperColor = 0xFFFFFFFF,
   });
 
   final BrushPresets presets;
+  final int paperColor;
 
   final ValueChanged<int>? onAddColor;
 
@@ -824,7 +827,9 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(7),
                                     child: CustomPaint(
-                                      painter: _SampleStroke(pickedColor ?? presets.defaultColor, width, presets.isHighlighter, widget.overlap)),
+                                      painter: presets.isHighlighter
+                                          ? _HighlighterSample(pickedColor ?? presets.defaultColor, width, widget.overlap, widget.paperColor)
+                                          : _SampleStroke(pickedColor ?? presets.defaultColor, width)),
                                   ),
                                 ),
                               ),
@@ -1056,36 +1061,53 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
 }
 
 class _SampleStroke extends CustomPainter {
-  _SampleStroke(this.color, this.width, this.isHighlighter, this.overlap);
+  _SampleStroke(this.color, this.width);
 
   final int color;
   final double width;
-  final bool isHighlighter;
-  final HighlighterOverlap overlap;
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path()..moveTo(14, size.height * 0.62);
     path.cubicTo(size.width * 0.35, size.height * 0.1, size.width * 0.6, size.height * 0.95,
       size.width - 14, size.height * 0.38);
-    Paint stroke(Color color, double width) => Paint()
-      ..color = color
+    canvas.drawPath(path, Paint()
+      ..color = Color(color)
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
-      ..strokeCap = StrokeCap.round;
-    if (!isHighlighter) {
-      canvas.drawPath(path, stroke(Color(color), width));
-      return;
-    }
-    canvas.drawLine(Offset(14, size.height / 2), Offset(size.width - 14, size.height / 2),
-      stroke(const Color(DrawingPresets.darkInk), 2));
-    paintHighlighter(canvas, null, color, overlap,
-      (paint) => canvas.drawPath(path, stroke(paint.color, width)..blendMode = paint.blendMode));
+      ..strokeCap = StrokeCap.round);
   }
 
   @override
-  bool shouldRepaint(_SampleStroke old) =>
-      old.color != color || old.width != width || old.isHighlighter != isHighlighter || old.overlap != overlap;
+  bool shouldRepaint(_SampleStroke old) => old.color != color || old.width != width;
+}
+
+class _HighlighterSample extends CustomPainter {
+  _HighlighterSample(this.color, this.width, this.overlap, this.paperColor);
+
+  static const _scale = 0.4;
+
+  final int color;
+  final double width;
+  final HighlighterOverlap overlap;
+  final int paperColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Color(paperColor));
+    final (ink, blend) = inkPaint(color, highlighter: true, darkPaper: isDarkPaper(paperColor), overlap: overlap);
+    final paint = Paint()
+      ..color = Color(ink)
+      ..blendMode = blend
+      ..strokeWidth = width * _scale
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(14, size.height / 2), Offset(size.width - 14, size.height / 2), paint);
+    canvas.drawLine(Offset(size.width * 0.4, size.height * 1.4), Offset(size.width * 0.6, size.height * -0.4), paint);
+  }
+
+  @override
+  bool shouldRepaint(_HighlighterSample old) =>
+      old.color != color || old.width != width || old.overlap != overlap || old.paperColor != paperColor;
 }
 
 class ViewLockPill extends StatelessWidget {
@@ -1468,6 +1490,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
     super.key,
     this.onAddImage,
     this.onAddPdf,
+    this.onAddWebsite,
     this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
@@ -1475,6 +1498,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
 
   final VoidCallback? onAddImage;
   final VoidCallback? onAddPdf;
+  final VoidCallback? onAddWebsite;
   final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
@@ -1510,16 +1534,6 @@ class DockMoreOptionsPopover extends StatelessWidget {
                           Icon(Icons.add_photo_alternate, size: 24, color: t.ink),
                           const SizedBox(width: 12),
                           Text('Add image', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                          const Spacer(),
-                          ExcludeSemantics(child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: t.penTip),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text('NEW', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3, color: t.penTip)),
-                          )),
                         ]),
                       ),
                     ),
@@ -1545,7 +1559,26 @@ class DockMoreOptionsPopover extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (onAddImage != null || onAddPdf != null) Divider(height: 9, thickness: 1, color: t.line),
+              if (onAddWebsite case final addWebsite?)
+                Semantics(
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('dock-add-website'),
+                    onTap: addWebsite,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(children: [
+                          Icon(Icons.language, size: 24, color: t.ink),
+                          const SizedBox(width: 12),
+                          Text('Add website', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
                   minTileHeight: 48,
@@ -1638,13 +1671,14 @@ class SelectionActionBar extends StatelessWidget {
     required this.onDelete,
     this.onFloat,
     this.onLayer,
+    this.onRename,
   });
 
   static Size sizeFor({required bool image, bool twoRows = false}) => !image
       ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
       : twoRows
-          ? const Size(3 * 48 + 8, 2 * 48 + 8)
-          : const Size(6 * 48 + 18 + 8, 56);
+          ? const Size(4 * 48 + 8, 2 * 48 + 8)
+          : const Size(7 * 48 + 18 + 8, 56);
 
   static const layerButton = Rect.fromLTWH(4 + 48, 4, 48, 48);
 
@@ -1659,6 +1693,7 @@ class SelectionActionBar extends StatelessWidget {
 
   final VoidCallback? onFloat;
   final VoidCallback? onLayer;
+  final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
     style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
@@ -1670,9 +1705,10 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
-    final image = onFloat != null && onLayer != null;
+    final image = onFloat != null && onLayer != null && onRename != null;
     final float = image ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!) : null;
     final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
+    final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
     final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
@@ -1691,11 +1727,11 @@ class SelectionActionBar extends StatelessWidget {
         padding: const EdgeInsets.all(4),
         child: twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, clone] : [clone, cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, rename!, clone] : [clone, cut]),
                 Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
               ])
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                if (image) ...[float!, layer!, divider],
+                if (image) ...[float!, layer!, rename!, divider],
                 clone,
                 cut,
                 copy,

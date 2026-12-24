@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::f64::consts::SQRT_2;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -27,7 +28,8 @@ pub enum Op {
     Stroke { argb: u32, paths: u32, width: f64 },
     Fill { argb: u32, contours: u32, transform: [f64; 6] },
     Image { image: u64, source: [f64; 4], transform: [f64; 6] },
-    Clip { rect: [f64; 4] },
+    Clip { rect: [f64; 4], radius: f64 },
+    Shadow { argb: u32, card: [f64; 4], radius: f64, offset: [f64; 2], spread: f64, blur: f64 },
     Opacity { alpha: f32 },
     Blend { mode: Blend },
     Pop,
@@ -95,6 +97,7 @@ pub(crate) enum Step {
     Fill(AlphaColor<Srgb>, BezPath, Affine),
     Image(usize, Rect, Affine),
     Clip(BezPath),
+    Shadow(AlphaColor<Srgb>, BezPath, Rect, [f32; 2]),
     Opacity(f32),
     Blend(BlendMode),
     Pop,
@@ -224,9 +227,32 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                 });
                 Step::Image(slot, source, affine(transform)?)
             }
-            Op::Clip { rect: r } => {
+            Op::Clip { rect: r, radius } => {
                 depth += 1;
-                Step::Clip(rect(r)?.to_path(0.1))
+                if !(0. ..MAX_COORD).contains(radius) {
+                    return None;
+                }
+                Step::Clip(if *radius == 0. { rect(r)?.to_path(0.1) } else { rect(r)?.to_rounded_rect(*radius).to_path(0.1) })
+            }
+            Op::Shadow { argb, card, radius, offset, spread, blur } => {
+                if [radius, spread, blur].iter().any(|v| !(0. ..MAX_COORD).contains(*v)) {
+                    return None;
+                }
+                let card = rect(card)?;
+                let cast = card.inflate(*spread, *spread) + affine(&[1., 0., 0., 1., offset[0], offset[1]])?.translation();
+                let hole = card.to_rounded_rect(*radius).to_path(0.1).reverse_subpaths();
+                let [a, r, g, b] = argb.to_be_bytes();
+                let color = AlphaColor::from_rgba8(r, g, b, a);
+                let radius = radius + spread;
+                if *blur == 0. {
+                    let mut around = cast.to_rounded_rect(radius).to_path(0.1);
+                    around.extend(hole);
+                    Step::Fill(color, around, Affine::IDENTITY)
+                } else {
+                    let mut around = cast.inflate(3. * blur, 3. * blur).union(card).to_path(0.1);
+                    around.extend(hole);
+                    Step::Shadow(color, around, cast, [radius as f32, (blur * SQRT_2) as f32])
+                }
             }
             Op::Opacity { alpha } => {
                 depth += 1;
@@ -262,6 +288,7 @@ pub(crate) trait Painter {
     fn fill(&mut self, color: AlphaColor<Srgb>, path: &BezPath, transform: Affine);
     fn image(&mut self, slot: usize, image: &Used, source: Rect, transform: Affine);
     fn clip(&mut self, path: &BezPath);
+    fn shadow(&mut self, color: AlphaColor<Srgb>, around: &BezPath, cast: &Rect, shape: [f32; 2]);
     fn opacity(&mut self, alpha: f32);
     fn blend(&mut self, mode: BlendMode);
     fn pop(&mut self);
@@ -277,6 +304,7 @@ pub(crate) fn paint(prepared: &Prepared, painter: &mut impl Painter) {
             Step::Fill(color, path, transform) => painter.fill(*color, path, *transform),
             Step::Image(slot, source, transform) => painter.image(*slot, &prepared.images[*slot], *source, *transform),
             Step::Clip(path) => painter.clip(path),
+            Step::Shadow(color, around, cast, shape) => painter.shadow(*color, around, cast, *shape),
             Step::Opacity(alpha) => painter.opacity(*alpha),
             Step::Blend(mode) => painter.blend(*mode),
             Step::Pop => painter.pop(),
@@ -300,6 +328,12 @@ impl Painter for RenderContext {
     fn clip(&mut self, path: &BezPath) {
         self.set_transform(Affine::IDENTITY);
         self.push_clip_layer(path);
+    }
+
+    fn shadow(&mut self, color: AlphaColor<Srgb>, around: &BezPath, cast: &Rect, [radius, blur]: [f32; 2]) {
+        self.set_transform(Affine::IDENTITY);
+        self.set_paint(color);
+        self.fill_blurred_rounded_rect_in(around, cast, radius, blur, false);
     }
 
     fn opacity(&mut self, alpha: f32) {
@@ -377,7 +411,7 @@ mod tests {
         let points = [rect_points(0., 0., 16., 16.), rect_points(2., 2., 14., 14.), rect_points(4., 4., 12., 12.)].concat();
         let ops = [
             Op::Fill { argb: 0xffeef0f3, contours: 1, transform: ID },
-            Op::Clip { rect: [0., 0., 8., 16.] },
+            Op::Clip { rect: [0., 0., 8., 16.], radius: 0. },
             Op::Opacity { alpha: 0.5 },
             Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
             Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
@@ -392,6 +426,51 @@ mod tests {
             assert_eq!(at(r, 3, 3), at(r, 6, 8), "the group is one layer, so overlaps do not darken");
             assert_eq!(at(r, 10, 8), [0xee, 0xf0, 0xf3, 255], "the clip cuts the group");
         });
+    }
+
+    #[test]
+    fn a_card_shadow_falls_off_around_the_card_and_never_inside_it() {
+        let ops = [Op::Shadow { argb: 0x80000000, card: [30., 30., 70., 70.], radius: 6., offset: [0., 4.], spread: 0., blur: 6. }];
+        both(&Composition { width: 100, height: 100, ops: &ops, points: &[], counts: &[] }, |r| {
+            assert_eq!(at(r, 50, 50), [0; 4], "the card may be see-through");
+            let below = [72, 78, 84].map(|y| at(r, 50, y)[3]);
+            assert!(below[0] > 50 && below[0] > below[1] && below[1] > below[2], "{below:?}");
+            assert!(at(r, 50, 72)[3] > at(r, 50, 27)[3], "the light comes from above");
+            assert_eq!(at(r, 50, 99), [0; 4]);
+        });
+        let soft = [Op::Shadow { argb: 0xff000000, card: [40., 40., 160., 160.], radius: 10., offset: [0., 0.], spread: 0., blur: 10. }];
+        both(&Composition { width: 200, height: 200, ops: &soft, points: &[], counts: &[] }, |r| {
+            for (y, gaussian) in [(164, 83), (170, 37), (180, 5)] {
+                assert!(at(r, 100, y)[3].abs_diff(gaussian) < 4, "{} at {y}, a Gaussian has {gaussian}", at(r, 100, y)[3]);
+            }
+        });
+        let edge = [Op::Shadow { argb: 0xffffffff, card: [30., 30., 70., 70.], radius: 6., offset: [0., 0.], spread: 1., blur: 0. }];
+        both(&Composition { width: 100, height: 100, ops: &edge, points: &[], counts: &[] }, |r| {
+            assert_eq!([28, 29, 30].map(|x| at(r, x, 50)[3]), [0, 255, 0], "a line of one pixel just outside the card");
+        });
+        let bad = [Op::Shadow { argb: 0x80000000, card: [30., 30., 70., 70.], radius: 6., offset: [f64::NAN, 4.], spread: 0., blur: 6. }];
+        assert!(compose(&Composition { width: 100, height: 100, ops: &bad, points: &[], counts: &[] }, false).is_none());
+    }
+
+    #[test]
+    fn a_rounded_clip_cuts_only_the_corners() {
+        let points = rect_points(0., 0., 16., 16.);
+        let ops = [
+            Op::Clip { rect: [0., 0., 16., 16.], radius: 6. },
+            Op::Fill { argb: 0xff000000, contours: 1, transform: ID },
+            Op::Pop,
+        ];
+        let c = Composition { width: 16, height: 16, ops: &ops, points: &points, counts: &[4] };
+        both(&c, |r| {
+            for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+                assert_eq!(at(r, x, y), [0; 4]);
+            }
+            for (x, y) in [(8, 0), (0, 8), (15, 8), (8, 15), (8, 8)] {
+                assert_eq!(at(r, x, y), [0, 0, 0, 255]);
+            }
+        });
+        let bad = [Op::Clip { rect: [0., 0., 16., 16.], radius: f64::NAN }, Op::Pop];
+        assert!(compose(&Composition { width: 16, height: 16, ops: &bad, points: &[], counts: &[] }, false).is_none());
     }
 
     #[test]

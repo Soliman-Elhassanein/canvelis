@@ -49,6 +49,11 @@ class PdfReading extends ChangeNotifier {
 
   double get pixelRatio => _pixelRatio;
 
+  bool _enlarged = false;
+  bool get enlarged => _enlarged;
+
+  double get width => _size.width;
+
   int get page => _scroll?.currentPage ?? _place.page;
 
   final chrome = PdfChrome();
@@ -174,7 +179,8 @@ class PdfReading extends ChangeNotifier {
 
   double get _scale => (_scroll?.zoom ?? 1) * _size.width * _pixelRatio;
 
-  void show(Size size, double pixelRatio) {
+  void show(Size size, double pixelRatio, {bool enlarged = false}) {
+    _enlarged = enlarged;
     if (size == _size && pixelRatio == _pixelRatio || size.isEmpty) return;
     _size = size;
     _pixelRatio = pixelRatio;

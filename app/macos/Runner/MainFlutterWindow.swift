@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import webview_flutter_wkwebview
 
 class MainFlutterWindow: NSWindow {
   private var cursorChannel: FlutterMethodChannel?
@@ -38,6 +39,31 @@ class MainFlutterWindow: NSWindow {
     self.cursorChannel = channel
     self.velloTextureChannel = VelloTextureChannel(engine: flutterViewController.engine)
     self.speech = Speech(messenger: flutterViewController.engine.binaryMessenger)
+    FlutterMethodChannel(
+      name: "canvelis/web_page",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    ).setMethodCallHandler { [weak flutterViewController] call, result in
+      guard let id = (call.arguments as? NSNumber)?.int64Value,
+            let registry = flutterViewController,
+            let page = FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: registry) else {
+        result(nil)
+        return
+      }
+      guard call.method == "take" else {
+        if #available(macOS 12.0, *) {
+          page.setAllMediaPlaybackSuspended(call.method == "rest") { result(nil) }
+        } else {
+          result(nil)
+        }
+        return
+      }
+      page.takeSnapshot(with: nil) { image, _ in
+        let png = image?.tiffRepresentation
+          .flatMap { NSBitmapImageRep(data: $0) }?
+          .representation(using: .png, properties: [:])
+        result(png.map { FlutterStandardTypedData(bytes: $0) })
+      }
+    }
 
     super.awakeFromNib()
   }

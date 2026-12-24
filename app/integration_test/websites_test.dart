@@ -1,0 +1,248 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:canvelis/canvas/adapters/local_store_io.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/web_window.dart';
+import 'package:canvelis/main.dart' show CanvasScreen;
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+const _page = '''
+<!doctype html><meta name="viewport" content="width=device-width"><title>Notes</title>
+<body style="margin:0;font:20px sans-serif;height:4000px">
+<input id="words" style="position:absolute;left:20px;top:20px;width:280px;height:48px;font-size:20px">
+<button id="voice" style="position:absolute;left:20px;top:90px;width:140px;height:48px">Voice</button>
+<a id="next" href="/next" target="_blank" style="position:absolute;left:180px;top:90px;width:120px;height:48px">Next</a>
+<button id="copy" style="position:absolute;left:20px;top:160px;width:140px;height:48px">Copy</button>
+<script>
+const say = (what) => fetch('/said?' + encodeURIComponent(what));
+words.oninput = () => say('typed ' + words.value);
+voice.onclick = () => navigator.mediaDevices.getUserMedia({audio: true}).then(() => say('heard'), (error) => say('refused ' + error.name));
+copy.onclick = () => navigator.clipboard.writeText('from the page');
+onscroll = () => { if (scrollY > 40) { onscroll = null; say('scrolled'); } };
+addEventListener('pagehide', () => navigator.sendBeacon('/said?gone'));
+say('ready');
+</script>''';
+
+const _next = '''
+<!doctype html><meta name="viewport" content="width=device-width">
+<body style="margin:0;font:20px sans-serif;height:4000px"><h1>Next page</h1>
+<input id="words" style="position:absolute;left:20px;top:90px;width:200px;height:40px">
+<button id="count" style="position:absolute;left:20px;top:220px;width:140px;height:48px">Count</button>
+<script>
+const say = (what) => fetch('/said?' + encodeURIComponent(what));
+words.oninput = () => say('typed ' + words.value);
+let presses = 0;
+onresize = () => say('wide ' + innerWidth);
+count.onclick = () => say('press ' + ++presses + ' at ' + Math.round(scrollY));
+say('next');
+</script>''';
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  late HttpServer server;
+  late Directory data;
+  final said = <String>[];
+
+  setUpAll(() async {
+    await RustLib.init();
+    data = await Directory.systemTemp.createTemp('canvelis-websites');
+    useAppDirectories(data: data.path, cache: data.path);
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final response = request.response;
+      if (request.uri.path == '/said') {
+        said.add(Uri.decodeComponent(request.uri.query));
+      } else {
+        response.headers.contentType = ContentType.html;
+        response.write(request.uri.path == '/next' ? _next : _page);
+      }
+      await response.close();
+    });
+  });
+
+  tearDownAll(() async {
+    await server.close(force: true);
+    await data.delete(recursive: true);
+  });
+
+  Future<void> until(WidgetTester tester, String what, bool Function() met) async {
+    final end = DateTime.now().add(const Duration(seconds: 10));
+    while (!met()) {
+      if (DateTime.now().isAfter(end)) fail('$what never came; the page said $said');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  var clipboard = '';
+  setUp(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    switch (call.method) {
+      case 'Clipboard.setData':
+        clipboard = (call.arguments as Map)['text'] as String;
+      case 'Clipboard.getData':
+        return {'text': clipboard};
+    }
+    return null;
+  }));
+
+  testWidgets('a website is added, used and closed without touching the canvas', (tester) async {
+    core.loadScene(seed: BigInt.one, strokes: 20);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: const CanvasScreen(inkLayer: false, settings: DeviceSettings()),
+    ));
+    await tester.pump(const Duration(milliseconds: 500));
+    final size = tester.view.physicalSize / tester.view.devicePixelRatio;
+    String view() => [
+      core.zoomReadout(),
+      for (final tile in core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero).tiles)
+        (tile.id, tile.transform.scale, tile.transform.translateX, tile.transform.translateY),
+    ].toString();
+    final before = view();
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('dock-add-website')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byKey(const ValueKey('web-address-field')), '127.0.0.1:${server.port}');
+    await tester.tap(find.text('Add'));
+    await until(tester, 'the page', () => said.contains('ready'));
+    final window = find.byType(WebWindow);
+    final top = tester.getTopLeft(window) + const Offset(0, 49);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final desktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+    final kind = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+    Future<void> press(Offset at) async {
+      await tester.tapAt(top + at, kind: kind);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    if (Platform.isLinux) {
+      await press(const Offset(100, 44));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await until(tester, 'a typed letter', () => said.contains('typed a'));
+      clipboard = 'مرحبا';
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await until(tester, 'pasted text', () => said.contains('typed aمرحبا'));
+      await press(const Offset(90, 184));
+      await until(tester, 'copied text', () => clipboard == 'from the page');
+    }
+
+    await press(const Offset(90, 114));
+    await until(tester, 'the microphone question', () => find.text('Block').evaluate().isNotEmpty);
+    await tester.tap(find.text('Block'));
+    await until(tester, 'the refusal', () => said.contains('refused NotAllowedError'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    if (desktop) {
+      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(top + const Offset(200, 300));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 200)));
+    } else {
+      await tester.dragFrom(top + const Offset(200, 300), const Offset(0, -200));
+    }
+    await until(tester, 'scrolling', () => said.contains('scrolled'));
+    if (desktop) {
+      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(top + const Offset(200, 300));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -400)));
+    } else {
+      await tester.dragFrom(top + const Offset(200, 150), const Offset(0, 300));
+    }
+    await tester.pump(const Duration(seconds: 1));
+    await press(const Offset(210, 104));
+    await until(tester, 'a link that opens in the same window', () => said.contains('next'));
+    final id = core.listEmbeds().single.id;
+    await until(tester, 'the saved address', () => core.webAddress(id: id) == 'http://127.0.0.1:${server.port}/next');
+
+    expect(view(), before);
+
+    final grip = find.byKey(ValueKey('floating-grip-$id'));
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await until(tester, 'the pinned picture', () => !core.listEmbeds().single.floating);
+    final codec = await ui.instantiateImageCodec(core.imageAssetBytes(assetId: core.listEmbeds().single.assetId)!);
+    final picture = (await codec.getNextFrame()).image;
+    final pixels = (await picture.toByteData())!.buffer.asUint32List();
+    expect(pixels.toSet().length, greaterThan(2), reason: 'the heading of the page is in the picture');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    core.EmbedFrame card() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
+    Future<void> pressOnPage(double x, double y) async {
+      final core.EmbedFrame(:pictureRect, :pageZoom) = card();
+      await tester.tapAt(pictureRect.topLeft + Offset(x, y) * pageZoom, kind: kind);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    final still = card();
+    final asset = still.assetId;
+    await tester.tap(find.text('Use'));
+    await until(tester, 'the page in use', () => find.text('Done').evaluate().isNotEmpty);
+    await pressOnPage(90, 244);
+    await until(tester, 'a press on the page in place', () => said.contains('press 1 at 0'));
+    if (Platform.isLinux) {
+      await pressOnPage(100, 110);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await until(tester, 'a letter typed in place', () => said.contains('typed a'));
+    }
+    final center = Offset(still.pictureRect.center.dx, still.pictureRect.center.dy);
+    final presses = [2, 3, 4];
+    for (final (index, zoom) in [.5, 2.0, 1.0].indexed) {
+      core.zoomAt(x: center.dx, y: center.dy, factor: zoom / card().pageZoom);
+      await tester.pump(const Duration(milliseconds: 500));
+      await pressOnPage(90, 244);
+      await until(tester, 'a press at zoom $zoom', () => said.contains('press ${presses[index]} at 0'));
+    }
+    final wide = card().pageWidth!.round();
+    said.clear();
+    await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-40, 0), kind: kind);
+    await until(tester, 'the page laid out narrower', () => said.contains('wide ${wide - 40}'));
+    core.undo();
+    await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
+    expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
+    await tester.tap(find.text('Done'));
+    await until(tester, 'the page at rest', () => find.text('Use').evaluate().isNotEmpty);
+    expect(card().assetId, isNot(asset), reason: 'a fresh picture');
+    expect((card().pictureRect.topLeft - still.pictureRect.topLeft).distance, lessThan(1));
+    expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 500));
+    core.selectEmbeds(ids: [id]);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Float on screen'));
+    await until(tester, 'the floating page', () => find.byKey(const ValueKey('web-address')).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    final floating = tester.getTopLeft(window) + const Offset(0, 49);
+    if (Platform.isLinux) {
+      await tester.tapAt(floating + const Offset(100, 110), kind: kind);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await until(tester, 'the words typed before', () => said.any((what) => what.startsWith('typed') && what.length == 8));
+    }
+    await tester.tapAt(floating + const Offset(90, 244), kind: kind);
+    await until(tester, 'the presses counted before', () => said.contains('press 5 at 0'));
+    expect(said, isNot(contains('next')), reason: 'the page never loaded again');
+
+    await tester.tap(find.byKey(const ValueKey('web-address')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'http://127.0.0.1:9/');
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await until(tester, 'the unreachable message', () => find.textContaining("can't reach").evaluate().isNotEmpty);
+    expect(core.webAddress(id: id), 'http://127.0.0.1:${server.port}/next');
+
+    core.setFloatingEmbedState(id: id, state: core.FloatingState.closed);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+}

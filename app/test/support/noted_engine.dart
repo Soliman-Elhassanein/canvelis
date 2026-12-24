@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:canvelis/canvas/app/pdf_layout.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
@@ -158,6 +160,10 @@ abstract class NotedEngine implements CanvasEngine {
   bool pinEmbed(int id, List<double> shown) => answer('pinEmbed($id, $shown)', (e) => e.pinEmbed(id, shown));
 
   @override
+  bool pinWeb(int id, List<double> shown, Uint8List png) =>
+      answer('pinWeb($id, $shown)', (e) => e.pinWeb(id, shown, png));
+
+  @override
   int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));
 
   @override
@@ -165,6 +171,18 @@ abstract class NotedEngine implements CanvasEngine {
       required List<double> rect}) =>
       answer('addPdf($name, $link, $original, $pages, $rect)',
           (e) => e.addPdf(name, link: link, original: original, pages: pages, rect: rect));
+
+  @override
+  int? addWeb(String name, String address, List<double> rect) =>
+      answer('addWeb($name, $address, $rect)', (e) => e.addWeb(name, address, rect));
+
+  @override
+  bool renewWeb(int id, String address, Uint8List png) =>
+      answer('renewWeb($id, $address)', (e) => e.renewWeb(id, address, png));
+
+  @override
+  bool setWebAddress(int id, String address) =>
+      answer('setWebAddress($id, $address)', (e) => e.setWebAddress(id, address));
 
   @override
   bool setPdfView(int id, PdfPlace place) => answer('setPdfView($id, $place)', (e) => e.setPdfView(id, place));
@@ -188,6 +206,9 @@ abstract class NotedEngine implements CanvasEngine {
   List<({int step, bool redone})> takeOutsideSteps() => answer('takeOutsideSteps()', (e) => e.takeOutsideSteps());
 
   @override
+  bool renameEmbed(int id, String name) => answer('renameEmbed($id, $name)', (e) => e.renameEmbed(id, name));
+
+  @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));
 
   @override
@@ -197,6 +218,10 @@ abstract class NotedEngine implements CanvasEngine {
   @override
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
       answer('moveFloatingEmbed($id, $rect, $commit)', (e) => e.moveFloatingEmbed(id, rect, commit: commit));
+
+  @override
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
+      answer('resizePinnedEmbed($id, $rect, $width, $commit)', (e) => e.resizePinnedEmbed(id, rect, width: width, commit: commit));
 
   @override
   bool reorderEmbed(int id, ImageLayerStep step) => answer('reorderEmbed($id, ${step.name})', (e) => e.reorderEmbed(id, step));

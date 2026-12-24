@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/painting.dart' show BoxShadow;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 
 import '../../src/rust/api.dart' show velloCompose, velloImageDrop, velloImagePut, velloTrim;
@@ -36,7 +37,7 @@ class VelloScene {
   }
 }
 
-const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6;
+const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6, _roundClip = 8, _shadow = 9;
 
 class VelloCanvas implements ui.Canvas {
   VelloCanvas(ui.Size size, double pixelRatio, this._idOf, {this.completeFrame = false})
@@ -143,6 +144,17 @@ class VelloCanvas implements ui.Canvas {
       if (group != null) _words.add(_pop);
     }
     _points.addAll(ink.points);
+  }
+
+  void drawCardShadow(ui.RRect card, BoxShadow shadow) {
+    if (!_axisAligned) return _refuse('turned shadow');
+    final unit = _unit;
+    _words.addAll([_shadow, shadow.color.toARGB32()]);
+    final shape = ui.Rect.fromPoints(_map(card.outerRect.topLeft), _map(card.outerRect.bottomRight));
+    _values.addAll([
+      shape.left, shape.top, shape.right, shape.bottom, card.tlRadiusX * unit,
+      shadow.offset.dx * unit, shadow.offset.dy * unit, shadow.spreadRadius * unit, shadow.blurSigma * unit,
+    ]);
   }
 
   @override
@@ -316,7 +328,21 @@ class VelloCanvas implements ui.Canvas {
       paint);
 
   @override
-  void clipRRect(ui.RRect rrect, {bool doAntiAlias = true}) => _refuse('clipRRect');
+  void clipRRect(ui.RRect rrect, {bool doAntiAlias = true}) {
+    final corners = {rrect.tlRadius, rrect.trRadius, rrect.brRadius, rrect.blRadius};
+    if (corners.length != 1 || rrect.tlRadiusX != rrect.tlRadiusY || !_axisAligned || !doAntiAlias) {
+      return _refuse('clipRRect');
+    }
+    final radius = rrect.tlRadiusX * _unit;
+    var device = ui.Rect.fromPoints(_map(rrect.outerRect.topLeft), _map(rrect.outerRect.bottomRight));
+    if (completeFrame) {
+      device = device.intersect(ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()).inflate(radius));
+      if (device.isEmpty) device = ui.Rect.zero;
+    }
+    _words.add(_roundClip);
+    _values.addAll([device.left, device.top, device.right, device.bottom, radius]);
+    _pushed++;
+  }
 
   @override
   void clipRSuperellipse(ui.RSuperellipse rsuperellipse, {bool doAntiAlias = true}) => _refuse('clipRSuperellipse');

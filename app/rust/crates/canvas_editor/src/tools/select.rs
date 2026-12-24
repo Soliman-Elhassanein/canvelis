@@ -14,6 +14,7 @@ use crate::session::{page_rects_for, Session};
 
 pub const SELECTION_MIN_PX: f64 = 96.0;
 const HANDLE_REACH_PX: f64 = 48.0 / 2.0;
+const WINDOW_CORNERS_MIN_PX: f64 = 96.0;
 pub const ROTATE_HANDLE_PX: f64 = 40.0;
 const TAP_PX: f64 = 8.0;
 
@@ -168,6 +169,15 @@ impl Session {
             .map(|(e, r)| (e.id, r)).collect()
     }
 
+    pub(crate) fn selects_window(&self) -> bool {
+        let select = &self.interaction.select;
+        let ([id], true) = (select.embeds.as_slice(), select.strokes.is_empty()) else { return false; };
+        let Some((scene, cam)) = self.active_selection_context() else { return false; };
+        scene.embed_rects(&cam, self.view.viewport).any(|(e, [_, _, w, h])| {
+            e.id == *id && e.content.has_window() && w.min(h) >= WINDOW_CORNERS_MIN_PX
+        })
+    }
+
     pub fn selection_box(&self) -> Option<([f64; 4], [f64; 2])> {
         if self.interaction.select.strokes.is_empty() && self.interaction.select.embeds.is_empty() {
             return None;
@@ -199,7 +209,7 @@ impl Session {
             let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
             let grab = if self.interaction.select.embeds.is_empty() && near([c[0], b[1] - ROTATE_HANDLE_PX]) {
                 Some((Drag::Rotate, c))
-            } else if let Some(i) = (0..4).find(|&i| near(corners[i])) {
+            } else if let Some(i) = (0..4).find(|&i| near(corners[i]) && !self.selects_window()) {
                 Some((Drag::Resize, corners[(i + 2) % 4]))
             } else if near(c) || (at[0] >= b[0] && at[0] <= b[2] && at[1] >= b[1] && at[1] <= b[3]) {
                 Some((Drag::Move, c))
@@ -384,7 +394,7 @@ impl Session {
             .unzip();
         clips.extend(scene.embed_rects(&cam, self.view.viewport)
             .filter(|(e, [_, _, w, h])| self.interaction.select.embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
-            .map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
+            .filter_map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
         (clips, copied, at)
     }
 

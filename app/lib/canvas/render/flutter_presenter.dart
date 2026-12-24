@@ -9,12 +9,12 @@ import 'package:flutter/rendering.dart';
 
 import 'embed_images.dart';
 import 'frame_presenter.dart';
-import 'highlighter.dart';
 import 'paper_painter.dart';
 import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
+import 'pinned_card.dart';
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
@@ -115,6 +115,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   int get debugPicturesCount => _pictures.length;
 
   List<core.VisibleTile>? _pieces;
+
+  bool roundEmbeds = true;
 
   TilePictures createExportPresenter({EmbedImages? decoded}) {
     final copy = TilePictures(embeds: decoded)
@@ -682,8 +684,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           [
             for (final embed in frame.floatingEmbeds)
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.rect.join(',')),
-            for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds])
-              (embed.id, embed.selected),
+            for (final embed in frame.pinned) (embed.id, embed.picture, embed.selected),
           ],
         ),
       );
@@ -1228,7 +1229,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (!page.hasOverflow && page.activeTransform == null) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       canvas.saveLayer(viewportRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
-      _paintEmbeds(canvas, page.pinnedEmbeds);
+      _paintEmbeds(canvas, page.pinnedEmbeds, shadows: false);
       paintInk(page, dark);
       canvas.restore();
     }
@@ -1242,6 +1243,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
       canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07));
       canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
+      if (roundEmbeds) {
+        for (final embed in page.pinnedEmbeds) {
+          paintCardShadow(canvas, embed.card(viewport), viewport);
+        }
+      }
 
       canvas.save();
       canvas.clipRect(rect);
@@ -1368,23 +1374,29 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ..strokeWidth = 1.5,
       );
     }
-    for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
-      _handle(canvas, corner, 7, null);
+    if (!selection.windowCorners) {
+      for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
+        _handle(canvas, corner, 7, null);
+      }
     }
     _handle(canvas, box.center, 16, Icons.open_with);
     if (!selection.hasEmbed) _handle(canvas, top, 16, Icons.rotate_right);
     canvas.restore();
   }
 
-  void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames) {
+  void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames, {bool shadows = true}) {
     for (final frame in frames) {
-      final r = frame.rect;
-      final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]);
+      final rect = frame.pictureRect;
+      final card = frame.card(viewport);
+      if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
+      canvas.save();
+      if (roundEmbeds) canvas.clipRRect(card);
       if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
         _paintSceneDamaged(canvas, rect, frame.picture);
       } else {
         embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
       }
+      canvas.restore();
     }
   }
 
@@ -1579,31 +1591,6 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   }
 }
 
-void paintHighlighter(
-  ui.Canvas canvas,
-  ui.Rect? bounds,
-  int color,
-  HighlighterOverlap overlap,
-  void Function(ui.Paint paint) draw, {
-  bool darkPaper = false,
-}) {
-  if (darkPaper) {
-    final alpha = darkPaperHighlighterAlpha(overlap);
-    canvas.saveLayer(bounds, ui.Paint()..color = ui.Color.fromARGB(alpha, 255, 255, 255));
-    draw(ui.Paint()..color = ui.Color(color));
-    canvas.restore();
-    return;
-  }
-  final paint = ui.Paint()..color = highlighterInk(color);
-  if (overlap == HighlighterOverlap.blend) {
-    draw(paint..blendMode = ui.BlendMode.darken);
-    return;
-  }
-  canvas.saveLayer(bounds, ui.Paint()..blendMode = ui.BlendMode.multiply);
-  draw(paint);
-  canvas.restore();
-}
-
 class RecordingPainter extends CustomPainter {
   RecordingPainter(this.picture);
 
@@ -1636,22 +1623,22 @@ class CanvasPainter extends CustomPainter {
   final void Function(EmbedListItem)? onGoToEmbed;
   final ui.TextDirection? textDirection;
 
+  List<EmbedFrame> get _pinned => (presentedFrame ?? frame).pinned;
+
   @override
   SemanticsBuilderCallback? get semanticsBuilder {
     final onGoTo = onGoToEmbed;
     final direction = textDirection;
     if (onGoTo == null || direction == null) return null;
     return (size) {
-      final shown = presentedFrame ?? frame;
-      final frames = [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds];
+      final frames = _pinned;
       if (frames.isEmpty) return [];
       final items = {for (final item in listEmbeds()) item.id: item};
       final result = <CustomPainterSemantics>[];
       for (final embed in frames) {
         final item = items[embed.id];
         if (item == null) continue;
-        final r = embed.rect;
-        final rect = ui.Rect.fromLTWH(r[0], r[1], r[2], r[3]).intersect(ui.Offset.zero & size);
+        final rect = embed.pictureRect.intersect(ui.Offset.zero & size);
         if (rect.isEmpty) continue;
         final place = item.pageIndex == null ? 'on the canvas' : 'page ${item.pageIndex! + 1}';
         result.add(
@@ -1659,7 +1646,7 @@ class CanvasPainter extends CustomPainter {
             rect: rect,
             properties: SemanticsProperties(
               image: true,
-              label: 'Image, ${item.name}, pinned, $place',
+              label: '${item.kind.title}, ${item.name}, pinned, $place',
               textDirection: direction,
               selected: embed.selected,
               onTap: () => onGoTo(item),

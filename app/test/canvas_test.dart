@@ -265,6 +265,7 @@ void main() {
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
+        windowCorners: false,
         outline: Float32List.fromList([4, 4, 60, 4, 60, 60, 4, 60]),
         bounds: Float32List.fromList([4, 4, 60, 60]),
         mesh: ink,
@@ -307,6 +308,7 @@ void main() {
         tiles: [],
         activeMesh: triangles([]),
         selection: SelectionOut(
+          windowCorners: false,
           outline: Float32List(0),
           bounds: Float32List.fromList([12, 52, 52, 62]),
           styles: const [],
@@ -345,6 +347,7 @@ void main() {
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
+        windowCorners: false,
         outline: Float32List.fromList([
           4, 4, 60, 4, 60, 60, 4, 60, 4, 18,
           46, 18, 46, 46, 18, 46, 18, 18, 4, 18,
@@ -390,6 +393,7 @@ void main() {
       outline: Float32List.fromList(outline),
       bounds: Float32List.fromList(bounds),
       pivot: Float32List.fromList(pivot),
+      windowCorners: false,
       scale: scale,
       angle: angle,
       moved: Float32List(2),

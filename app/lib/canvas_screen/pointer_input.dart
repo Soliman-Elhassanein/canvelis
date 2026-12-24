@@ -78,10 +78,17 @@ class CanvasPointerInput {
 
   double _pinched = 1;
 
-  void _touchpad(PointerPanZoomUpdateEvent event) {
-    final pinched = event.scale > 0 ? event.scale : _pinched;
-    _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
-    _pinched = pinched;
+  void touchpad(PointerEvent event) {
+    switch (event) {
+      case PointerPanZoomStartEvent():
+        _pinched = 1;
+      case PointerPanZoomUpdateEvent():
+        final pinched = event.scale > 0 ? event.scale : _pinched;
+        _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+        _pinched = pinched;
+      case PointerPanZoomEndEvent():
+        _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs());
+    }
   }
 
   void _down(PointerDownEvent event) {
@@ -133,6 +140,16 @@ class CanvasPointerInput {
     _hold.start(at);
   }
 
+  bool get held => _pointers.anyHeld;
+
+  void signal(PointerSignalEvent event) {
+    final arrival = _host.records.nowUs();
+    if (event is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(
+        event, (event) => _enqueue(event, InputKind.wheel, arrival));
+    }
+  }
+
   void zoomFromMinimap(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     final arrival = _host.records.nowUs();
@@ -162,16 +179,10 @@ class CanvasPointerInput {
     onDown: _down,
     onMove: _move,
     onRelease: _release,
-    onSignal: (event) {
-      final arrival = _host.records.nowUs();
-      if (event is PointerScrollEvent) {
-        GestureBinding.instance.pointerSignalResolver.register(
-          event, (event) => _enqueue(event, InputKind.wheel, arrival));
-      }
-    },
-    onTouchpadStart: (_) => _pinched = 1,
-    onTouchpad: _touchpad,
-    onTouchpadEnd: (event) => _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs()),
+    onSignal: signal,
+    onTouchpadStart: touchpad,
+    onTouchpad: touchpad,
+    onTouchpadEnd: touchpad,
     child: child,
   ));
 
