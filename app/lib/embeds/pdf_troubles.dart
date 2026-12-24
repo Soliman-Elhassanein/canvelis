@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:developer' show log;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
@@ -125,7 +125,7 @@ class PdfTroubles {
     try {
       await _find(id, missing);
     } catch (error, stack) {
-      log('Finding a PDF failed', error: error, stackTrace: stack);
+      logFailure('Finding a PDF failed', error, stack);
       if (alive()) toast("Canvelis couldn't open that PDF. It may be damaged.");
     } finally {
       _finding = false;

@@ -51,6 +51,7 @@ class CanvasDock extends StatelessWidget {
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
+  static const length = 5 * 52.0 + 10 + 3 * 48 + 2 * 8;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
