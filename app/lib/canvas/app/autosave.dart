@@ -9,7 +9,7 @@ class Autosave {
 
   final CanvasStore _store;
   final bool _supported;
-  final void Function(Object error)? onFailure;
+  final void Function(Object error, StackTrace stack)? onFailure;
   Timer? _timer;
   bool _dirty = false;
   Future<void>? _saving;
@@ -47,9 +47,9 @@ class Autosave {
       _dirty = false;
       try {
         await _store.save();
-      } catch (error) {
+      } catch (error, stack) {
         _dirty = true;
-        onFailure?.call(error);
+        onFailure?.call(error, stack);
         return;
       }
     }

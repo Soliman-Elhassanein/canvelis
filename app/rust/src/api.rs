@@ -703,6 +703,15 @@ pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
 }
 
+#[flutter_rust_bridge::frb(sync)]
+pub fn log_panics(path: String, about: String) {
+    crate::failure_log::log_panics(path.into(), about);
+}
+
+pub fn write_failure(path: String, head: String, body: String) {
+    crate::failure_log::write(Path::new(&path), &head, &body);
+}
+
 fn session() -> MutexGuard<'static, Session> {
     static SESSION: OnceLock<Mutex<Session>> = OnceLock::new();
     SESSION.get_or_init(|| Mutex::new(Session::default())).lock().unwrap()

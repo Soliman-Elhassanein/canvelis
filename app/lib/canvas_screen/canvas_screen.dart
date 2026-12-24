@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
@@ -312,10 +313,10 @@ class _CanvasScreenState extends State<CanvasScreen>
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
         ask,
-        failed: (error, stack, {required retry}) => developer.log(
+        failed: (error, stack, {required retry}) => logFailure(
             retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
-            error: error,
-            stackTrace: stack),
+            error,
+            stack),
       );
       if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
       _prefs.saveWaitingBrushes();
@@ -528,8 +529,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     try {
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
-      developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
+      logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
+    await failuresWritten();
   }
 
   @override
