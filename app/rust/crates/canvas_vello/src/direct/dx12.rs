@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SA
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows_core::PCWSTR;
 
-use super::ink::Tiles;
+use super::ink::{draw_scenes, Tiles};
 use super::ring::Ring;
 use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
 
@@ -185,11 +185,11 @@ impl Target {
             gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
         }
         gpu.tiles.keep(frame.keep);
-        let scene = gpu.tiles.fill_scene(frame.width, frame.height, frame.placements)?;
+        let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.placements)?;
         let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
             Ok(pair) => pair,
             Err(refusal) => {
-                gpu.tiles.recycle_scene(scene);
+                gpu.tiles.recycle_scenes(scenes);
                 return Err(refusal);
             }
         };
@@ -210,13 +210,13 @@ impl Target {
             )
         };
         if let Err(refusal) = reserved {
-            gpu.tiles.recycle_scene(scene);
+            gpu.tiles.recycle_scenes(scenes);
             self.shares.lock().map_err(|_| Refusal::Lost)?.ring.finish(slot, frame.generation, Err(owed));
             return Err(refusal);
         }
         self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
-        let done = self.draw(&mut gpu, slot, size, &scene);
-        gpu.tiles.recycle_scene(scene);
+        let done = self.draw(&mut gpu, slot, size, &scenes);
+        gpu.tiles.recycle_scenes(scenes);
         {
             let (live_slots, live_depth) = gpu.live_bytes();
             if let Ok(mut global) = residency().lock() {
@@ -240,7 +240,7 @@ impl Target {
         }
     }
 
-    fn draw(&self, gpu: &mut Gpu, slot: usize, size: (u32, u32), scene: &vello_gpu::Scene) -> Result<(), Refusal> {
+    fn draw(&self, gpu: &mut Gpu, slot: usize, size: (u32, u32), scenes: &[vello_gpu::Scene]) -> Result<(), Refusal> {
         let old = gpu.images[slot].take_if(|img| (img.width, img.height) != size);
         if gpu.images[slot].is_none() {
             let serial = gpu.next_serial;
@@ -262,15 +262,8 @@ impl Target {
         let image = gpu.images[slot].as_ref().expect("made above");
         let draw = gpu.draw.as_mut().expect("made above");
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        draw.renderer
-            .render(
-                scene,
-                &mut draw.resources,
-                &mut encoder,
-                vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) },
-                &vello_gpu::TextureBindings::new(),
-                Default::default(),
-            )
+        let onto = vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) };
+        draw_scenes(&mut draw.renderer, &mut draw.resources, &mut encoder, onto, scenes)
             .map_err(|_| Refusal::Lost)?;
         encoder.transition_resources(
             std::iter::empty(),
