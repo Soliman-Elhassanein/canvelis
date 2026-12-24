@@ -77,8 +77,8 @@ fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, m
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
         EmbedFrame {
-            id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), pdf: embed.content.asset_id().is_none(), damaged: embed.damaged, selected,
-            page_width: match embed.place { EmbedPlace::Pinned { window, .. } => window, _ => None },
+            id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), kind: embed.content.kind(), damaged: embed.damaged, selected,
+            page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
         }
     }).collect()

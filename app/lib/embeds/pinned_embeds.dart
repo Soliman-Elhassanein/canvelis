@@ -4,8 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../canvas/render/embed_images.dart';
 import '../canvas/render/pinned_card.dart';
-import '../src/rust/api.dart' show EmbedFrame;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import '../theme/brand.dart' show selectionColor;
 import 'embed_bar.dart';
 import 'embed_corner.dart';
@@ -20,7 +21,7 @@ const _ringGap = 2.0;
 const _pullSlop = 2.0;
 const _leastImageSide = 4.0;
 
-typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double? width, required bool commit});
+typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
 
 class PinnedEmbeds extends StatefulWidget {
   const PinnedEmbeds({
@@ -75,24 +76,20 @@ class _Pull {
   void to(Offset next, {required bool commit}) {
     by = next;
     final from = embed.pictureRect;
-    final pageWidth = embed.pageWidth;
     if (corner == EmbedCorner.lowerLeft) {
-      resize(embed, scaledFromLeft(from, next, least: _leastScale(embed)), width: pageWidth, commit: commit);
-      return;
-    }
-    if (pageWidth == null) {
-      final size = Size(math.max(math.min(from.width, _leastImageSide), from.width + next.dx),
-          math.max(math.min(from.height, _leastImageSide), from.height + next.dy));
-      resize(embed, from.topLeft & size, width: null, commit: commit);
+      resize(embed, scaledFromLeft(from, next, least: _leastScale(embed)), width: embed.pageWidth, commit: commit);
       return;
     }
     final zoom = embed.pageZoom;
-    final rect = resizedWindow(from, next, zoom: zoom, least: Size(embedWindowMin.width, embedWindowMin.height - embedBarHeight));
+    final rect = embed.kind == EmbedKind.image
+        ? Rect.fromLTWH(from.left, from.top, math.max(math.min(from.width, _leastImageSide), from.width + next.dx),
+            math.max(math.min(from.height, _leastImageSide), from.height + next.dy))
+        : resizedWindow(from, next, zoom: zoom, least: Size(embedWindowMin.width, embedWindowMin.height - embedBarHeight));
     resize(embed, rect, width: rect.width / zoom, commit: commit);
   }
 }
 
-double _leastScale(EmbedFrame embed) => math.min(1, embed.pageWidth == null
+double _leastScale(EmbedFrame embed) => math.min(1, embed.kind == EmbedKind.image
     ? _leastImageSide / embed.pictureRect.longestSide
     : floatingMinSide / embed.pictureRect.shortestSide);
 
@@ -138,7 +135,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       groupId: pinnedEmbedGroup,
       child: widget.controls(EmbedCornerMark(
         corner,
-        name: embed.pageWidth == null ? 'image' : embed.pdf ? 'PDF' : 'website',
+        name: embed.kind.noun,
         onDown: (event) => _pullDown(embed, corner, event),
         onMove: _pullMove,
         onEnd: _pullEnd,
@@ -160,7 +157,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   Widget _barOf(EmbedFrame embed) {
     final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
-    if (embed.pageWidth == null) return EmbedBar(title: EmbedTitle(key: key, name: name, onRename: onRename));
+    if (embed.kind == EmbedKind.image) return EmbedBar(title: EmbedTitle(key: key, name: name, onRename: onRename));
     final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
     return embed.pdf
         ? _inUse.pdfs.bar(embed.id, title, PinnedUse(

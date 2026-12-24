@@ -7,9 +7,6 @@ import 'vello_compose.dart' show VelloCanvas;
 
 const embedBarHeight = 49.0;
 const _smallestBar = 24.0;
-const _imageWithFullBar = 340.0;
-
-double imageBarZoom(double width) => math.min(1, width / _imageWithFullBar);
 
 Rect? embedBar(Rect picture, double zoom, Size screen) {
   final height = embedBarHeight * zoom;
@@ -61,10 +58,7 @@ extension PinnedInFrame on FrameOut {
 extension PinnedCard on EmbedFrame {
   Rect get pictureRect => Rect.fromLTWH(rect[0], rect[1], rect[2], rect[3]);
 
-  double get pageZoom => switch (pageWidth) {
-    final width? => pageZoomOf(rect[2], width),
-    null => imageBarZoom(rect[2]),
-  };
+  double get pageZoom => pageZoomOf(rect[2], pageWidth);
 
   Rect? bar(Size viewport) => embedBar(pictureRect, pageZoom, viewport);
 

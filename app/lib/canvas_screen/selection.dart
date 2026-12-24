@@ -32,13 +32,7 @@ class CanvasSelection {
   bool get hasInk => _hasInk && count > 0;
   bool get hasEmbed => _hasEmbed && count > 0;
 
-  ({int id, Rect rect})? get onePicture => switch (_onePicture) {
-    final picture? => (
-        id: picture.id,
-        rect: picture.pictureRect,
-      ),
-    null => null,
-  };
+  EmbedFrame? get onePicture => _onePicture;
 
   int? get embedAlone => _onePicture?.id;
 

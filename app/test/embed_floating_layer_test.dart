@@ -102,7 +102,7 @@ void main() {
 
     test('a rectangle that fits is shown as chosen', () {
       const chosen = Rect.fromLTWH(300, 300, 200, 150);
-      expect(fitFloating(chosen, area, phone: false).rect, chosen);
+      expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect, chosen);
     });
 
     test('it stays inside the area with room for the grip, by the smallest move', () {
@@ -111,7 +111,7 @@ void main() {
         Rect.fromLTWH(1400, 880, 200, 150),
         Rect.fromLTWH(600, 10, 200, 150),
       ]) {
-        final fit = fitFloating(chosen, area, phone: false);
+        final fit = fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340);
         final rect = fit.rect;
         final top = area.top + floatingGripHeight + fit.strip!.height;
         expect(rect.size, chosen.size);
@@ -129,7 +129,7 @@ void main() {
     });
 
     test('at least 96 px on its longer side, shape kept', () {
-      final rect = fitFloating(const Rect.fromLTWH(400, 400, 64, 48), area, phone: false).rect;
+      final rect = fitFloating(const Rect.fromLTWH(400, 400, 64, 48), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect;
       expect(rect.longestSide, floatingMinSide);
       expect(rect.width / rect.height, closeTo(64 / 48, 1e-9));
       expect(rect.center, const Offset(432, 424));
@@ -138,7 +138,7 @@ void main() {
     test('at most half the area on a phone and 80% on a tablet or desktop, shrunk the least', () {
       const phoneArea = Rect.fromLTRB(16, 70, 367, 668);
       for (final (space, phone, cap) in [(phoneArea, true, 0.5), (area, false, 0.8)]) {
-        final fit = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone);
+        final fit = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone, kind: core.EmbedKind.image, pageWidth: 340);
         final rect = fit.rect;
         final share = rect.width * rect.height / (space.width * space.height);
         expect(share, lessThanOrEqualTo(cap + 1e-9));
@@ -150,29 +150,29 @@ void main() {
 
     test('a PDF window keeps its own width and height inside the screen', () {
       const chosen = Rect.fromLTWH(300, 200, 900, 300);
-      expect(fitFloating(chosen, area, phone: false, pageWidth: chosen.width).rect, chosen);
-      expect(fitFloating(chosen, area, phone: true, pageWidth: chosen.width).rect, chosen);
-      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, pageWidth: 5000).rect;
+      expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.web, pageWidth: chosen.width).rect, chosen);
+      expect(fitFloating(chosen, area, phone: true, kind: core.EmbedKind.web, pageWidth: chosen.width).rect, chosen);
+      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, kind: core.EmbedKind.web, pageWidth: 5000).rect;
       expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
-      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, pageWidth: 10).rect.size, embedWindowMin);
+      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, kind: core.EmbedKind.web, pageWidth: 10).rect.size, embedWindowMin);
     });
 
     test('a scaled window keeps its scale on a smaller screen until its least page no longer fits, and never goes off screen', () {
       const full = Rect.fromLTWH(200, 150, 560, 620);
       for (final zoom in const [.2, .3, .6, .95, 1.5, 2.5]) {
         final chosen = full.topLeft & full.size * zoom;
-        final wide = fitFloating(chosen, const Rect.fromLTWH(0, 0, 4000, 4000), phone: false, pageWidth: 560);
+        final wide = fitFloating(chosen, const Rect.fromLTWH(0, 0, 4000, 4000), phone: false, kind: core.EmbedKind.web, pageWidth: 560);
         expect((wide.rect, wide.width), (chosen, 560));
         for (final space in const [Rect.fromLTWH(8, 60, 359, 600), Rect.fromLTWH(8, 60, 284, 480), Rect.fromLTWH(8, 60, 650, 260)]) {
-          final fit = fitFloating(chosen, space, phone: true, pageWidth: 560);
+          final fit = fitFloating(chosen, space, phone: true, kind: core.EmbedKind.web, pageWidth: 560);
           final room = Rect.fromLTRB(space.left, space.top + floatingGripHeight, space.right, space.bottom).inflate(1e-6);
           expect(room.contains(fit.rect.topLeft) && room.contains(fit.rect.bottomRight), isTrue, reason: '$zoom in $space');
           final most = math.min(space.width / embedWindowMin.width, (space.height - floatingGripHeight) / embedWindowMin.height);
           expect(fit.zoom, closeTo(math.min(zoom, most), 1e-9), reason: '$zoom in $space');
           expect(fit.rect.height / fit.zoom, greaterThanOrEqualTo(embedWindowMin.height - 1e-6));
-          final again = fitFloating(fit.rect, space, phone: true, pageWidth: fit.width);
+          final again = fitFloating(fit.rect, space, phone: true, kind: core.EmbedKind.web, pageWidth: fit.width);
           expect(again.rect, rectMoreOrLessEquals(fit.rect, epsilon: 1e-9));
-          expect(again.width, closeTo(fit.width!, 1e-9));
+          expect(again.width, closeTo(fit.width, 1e-9));
         }
       }
     });
@@ -180,13 +180,13 @@ void main() {
     test('a window at its own size stays unscaled wherever it is moved', () {
       for (var step = 0; step < 200; step++) {
         final width = 350 + step * .37;
-        final fit = fitFloating(Rect.fromLTWH(100 + step * 1.1, 90.7, width, 420.3), area, phone: false, pageWidth: width);
+        final fit = fitFloating(Rect.fromLTWH(100 + step * 1.1, 90.7, width, 420.3), area, phone: false, kind: core.EmbedKind.web, pageWidth: width);
         expect(fit.zoom, 1.0);
       }
     });
 
     test('a window floated from a tiny card is scaled up until it can be held', () {
-      final fit = fitFloating(const Rect.fromLTWH(300, 300, 28, 31), area, phone: false, pageWidth: 560);
+      final fit = fitFloating(const Rect.fromLTWH(300, 300, 28, 31), area, phone: false, kind: core.EmbedKind.web, pageWidth: 560);
       expect(fit.rect.shortestSide, closeTo(floatingMinSide, 1e-9));
       expect(fit.width, 560);
       expect(fit.rect.size.aspectRatio, closeTo(28 / 31, 1e-9));
@@ -195,14 +195,14 @@ void main() {
     test('the chosen rectangle returns when it fits again', () {
       const chosen = Rect.fromLTWH(900, 600, 300, 200);
       const small = Rect.fromLTRB(16, 70, 600, 500);
-      expect(fitFloating(chosen, small, phone: false).rect, isNot(chosen));
-      expect(fitFloating(chosen, area, phone: false).rect, chosen);
+      expect(fitFloating(chosen, small, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect, isNot(chosen));
+      expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect, chosen);
     });
 
     test('the actions go above the grip, else below, else over the picture', () {
-      expect(fitFloating(const Rect.fromLTWH(300, 400, 200, 150), area, phone: false).bar, FloatingBarPlace.above);
-      expect(fitFloating(const Rect.fromLTWH(300, 100, 200, 150), area, phone: false).bar, FloatingBarPlace.below);
-      expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false).bar, FloatingBarPlace.over);
+      expect(fitFloating(const Rect.fromLTWH(300, 400, 200, 150), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.above);
+      expect(fitFloating(const Rect.fromLTWH(300, 100, 200, 150), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.below);
+      expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.over);
     });
   });
 
@@ -458,22 +458,24 @@ void main() {
     }
   }));
 
-  testWidgets('the lower left corner scales a picture and keeps its shape and its right edge', (tester) => onLinux(() async {
+  testWidgets('the lower left corner scales a picture with its bar and keeps its shape and its upper right corner', (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
     core.moveFloatingEmbed(id: id, rect: [500, 300, 240, 160], commit: true);
     await tester.pump();
-    final before = pictureRect(tester, id);
+    Rect card() => pictureRect(tester, id).expandToInclude(tester.getRect(find.byType(EmbedBar)));
+    final before = card();
     Future<Rect> pull(Offset by) async {
       await tester.dragFrom(pictureRect(tester, id).bottomLeft + const Offset(10, -10), by, kind: PointerDeviceKind.mouse);
       await tester.pump();
       final after = pictureRect(tester, id);
       expect(after.width / after.height, closeTo(1.5, 1e-3));
-      expect(after.topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
+      if (after.width > floatingMinSide) expect(card().topRight, offsetMoreOrLessEquals(before.topRight, epsilon: 0.01));
+      expect(after.right, closeTo(before.right, 0.01));
       return after;
     }
 
-    expect((await pull(const Offset(-60, 40))).width, closeTo(300, 0.01));
+    expect((await pull(Offset(-60, 60 * before.height / before.width))).width, closeTo(300, 0.01));
     expect((await pull(const Offset(900, -900))).width, closeTo(floatingMinSide, 0.01));
   }));
 

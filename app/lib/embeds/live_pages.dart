@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/web_address.dart';
+import '../canvas/render/embed_images.dart' show PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../src/rust/api.dart' show EmbedFrame;
@@ -31,7 +32,7 @@ class LivePages extends StatelessWidget {
         child: MetaData(behavior: HitTestBehavior.opaque, child: scaledWindow(
           context,
           shown: rect.size,
-          width: embed.pageWidth!,
+          width: embed.pageWidth,
           pixelRatio: pixelRatio,
           pdf: embed.pdf,
           child: embed.pdf ? inUse.pdfs.page(embed.id) : _website(embed),

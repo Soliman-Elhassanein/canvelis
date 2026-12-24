@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../src/rust/api.dart' show EmbedFrame;
+import '../canvas/render/embed_images.dart' show PinnedPicture;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'pdf_windows.dart';
 import 'web_windows.dart';
 
@@ -15,7 +16,11 @@ class PinnedInUse {
 
   int? get id => websites.used ?? pdfs.focused;
 
-  bool takesPresses(EmbedFrame embed) => embed.pageWidth != null && (!embed.pdf || pdfs.inUse(embed.id));
+  bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
+    EmbedKind.image => false,
+    EmbedKind.pdf => pdfs.inUse(embed.id),
+    EmbedKind.web => true,
+  };
 
   bool scrolls(EmbedFrame embed) => embed.pageWidth != null && (embed.pdf ? pdfs.scrolls(embed.id) : websites.scrolls(embed.id));
 
