@@ -51,6 +51,16 @@ class FakePage extends HelperPage {
 
   void loaded() => helper.hear({'event': 'state', 'loading': false, 'back': false, 'forward': false});
 
+  void moveTo(String address) => helper.hear({'event': 'address', 'url': address});
+
+  var pictures = 0;
+
+  @override
+  Future<Uint8List?> systemPicture() {
+    pictures++;
+    return super.systemPicture();
+  }
+
   Future<void> draw(WidgetTester tester, Color color) async {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawColor(color, BlendMode.src);
@@ -81,7 +91,8 @@ class WebCanvas {
 
   Size get viewport => size / uiScale;
 
-  Future<void> show({Autosave? autosave, DeviceSettings settings = const DeviceSettings(), ThemeData? theme, bool paged = false}) async {
+  Future<void> show({Autosave? autosave, DeviceSettings settings = const DeviceSettings(), ThemeData? theme, bool paged = false,
+      VoidCallback? onBack}) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
     tester.view
@@ -97,7 +108,7 @@ class WebCanvas {
     await tester.pumpWidget(MaterialApp(
       theme: theme ?? CanvelisTheme.light(),
       builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
-      home: CanvasScreen(inkLayer: false, settings: settings, autosave: autosave, startPage: (address) {
+      home: CanvasScreen(inkLayer: false, settings: settings, autosave: autosave, onBack: onBack, startPage: (address) {
         final page = FakePage.at(address);
         pages.add(page);
         return page;
@@ -115,6 +126,8 @@ class WebCanvas {
     await tester.pump();
     return id;
   }
+
+  int asset(int id) => core.listEmbeds().firstWhere((embed) => embed.id == id).assetId;
 
   var _tool = 'Pen';
 

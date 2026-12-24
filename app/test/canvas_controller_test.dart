@@ -151,6 +151,66 @@ void main() {
       expect(controller.unsaved, isFalse);
     }));
 
+    test('an edit while a save runs is saved once, one delay later', () => fakeAsync((time) {
+      for (final held in [const Duration(milliseconds: 100), const Duration(milliseconds: 1500)]) {
+        open();
+        final gate = store.gate = Completer<void>();
+        draw();
+        time.elapse(const Duration(seconds: 1));
+        draw();
+        time.elapse(held);
+        gate.complete();
+        time.elapse(const Duration(milliseconds: 400));
+        expect((log.length, controller.unsaved), (1, true), reason: 'the edit waits after a save of $held');
+        time.elapse(const Duration(seconds: 5));
+        expect((log.length, store.saved, controller.unsaved), (2, 2, false));
+      }
+    }));
+
+    test('a pen that keeps moving while a save runs starts no row of saves', () => fakeAsync((time) {
+      open();
+      final gate = store.gate = Completer<void>();
+      draw();
+      time.elapse(const Duration(seconds: 1));
+      for (var i = 0; i < 250; i++) {
+        if (i == 50) gate.complete();
+        draw();
+        time.elapse(const Duration(milliseconds: 8));
+      }
+      expect(log, hasLength(1));
+      time.elapse(const Duration(seconds: 5));
+      expect((log.length, controller.unsaved), (2, false));
+    }));
+
+    test('a flush during the wait or during a save ends with everything saved, for every caller', () => fakeAsync((time) {
+      open();
+      var gate = store.gate = Completer<void>();
+      draw();
+      time.elapse(const Duration(seconds: 1));
+      draw();
+      gate.complete();
+      time.flushMicrotasks();
+      expect((log.length, controller.unsaved), (1, true));
+      _settle(time, controller.flush());
+      expect((log.length, controller.unsaved), (2, false), reason: 'a flush in the wait saves at once');
+      time.elapse(const Duration(seconds: 5));
+      expect(log, hasLength(2));
+
+      gate = store.gate = Completer<void>();
+      draw();
+      final done = <String>[];
+      unawaited(controller.flush().then((_) => done.add('first')));
+      unawaited(controller.flush().then((_) => done.add('second')));
+      time.flushMicrotasks();
+      draw();
+      expect((log.length, done.length), (3, 0), reason: 'both wait for the save that runs');
+      gate.complete();
+      time.flushMicrotasks();
+      expect((log.length, controller.unsaved, done.length), (4, false, 2));
+      time.elapse(const Duration(seconds: 5));
+      expect(log, hasLength(4));
+    }));
+
     test('leaving asks while edits stay unsaved: retry, then leave or stay', () => fakeAsync((time) {
       open();
       store.failure = StateError('read-only');

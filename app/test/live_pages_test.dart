@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_title.dart';
@@ -484,7 +487,7 @@ Future<void> main() async {
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('leaving a page and saving renew its picture, without an undo step and without a loop of saves', (tester) async {
+  testWidgets('leaving a page and saving take no picture of it, and its present address is saved without an undo step', (tester) async {
     final store = MemoryStore();
     final autosave = Autosave(store);
     final canvas = WebCanvas(tester);
@@ -493,28 +496,111 @@ Future<void> main() async {
     await canvas.press(_onPage);
     final page = canvas.pages.single..loaded();
     await page.draw(tester, const Color(0xFFCC3333));
-    int asset() => core.listEmbeds().firstWhere((embed) => embed.id == id).assetId;
-    final first = asset();
+    await tester.pump(const Duration(seconds: 2));
+    final asset = canvas.asset(id);
     final undo = core.debugSessionStats().undoLen;
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await pumpUntil(tester, () => asset() != first, waitingFor: 'the picture after the page was left');
-    expect(core.debugSessionStats().undoLen, undo);
-    await pumpUntil(tester, () => store.saved > 0 && !autosave.dirty, waitingFor: 'the save');
     final saves = store.saved;
-    final left = asset();
+
+    page.moveTo('https://a.example/second');
+    expect((core.webAddress(id: id), autosave.dirty), ('https://a.example/second', false));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(seconds: 1));
+    await pumpUntil(tester, () => !autosave.dirty, waitingFor: 'the save after the page was left');
+    expect((store.saved, canvas.asset(id)), (saves + 1, asset));
+
+    page.moveTo('https://a.example/third');
     await page.draw(tester, const Color(0xFF33CC33));
     await tester.pump(const Duration(seconds: 3));
-    expect((store.saved, autosave.dirty), (saves, false), reason: 'a page that moves does not change the canvas');
-    int? saved;
-    store.onSave = () => saved ??= asset();
+    expect((store.saved, autosave.dirty), (saves + 1, false), reason: 'a page that moves on by itself does not change the canvas');
+
     await canvas.stroke([_outside, _outside + const Offset(60, 0)]);
-    await pumpUntil(tester, () => saved != null, waitingFor: 'the save after a stroke');
-    expect(saved, isNot(left), reason: 'the saved canvas holds the page as it looks now');
-    expect(page.playing, isTrue);
+    expect(core.debugSessionStats().undoLen, undo + BigInt.one, reason: 'only the stroke can be undone');
+    await tester.pump(const Duration(seconds: 1));
+    await pumpUntil(tester, () => !autosave.dirty, waitingFor: 'the save after a stroke');
     await tester.pump(const Duration(seconds: 3));
-    expect(autosave.dirty, isFalse);
+    expect((store.saved, canvas.asset(id), page.playing), (saves + 2, asset, true));
+    expect(page.pictures, 0, reason: 'taking a picture stops the frames of every page');
+    final file = (await tester.runAsync(() => core.saveDocument(canvasId: LocalStore.newCanvasId())))!;
+    await canvas.close();
+    await tester.runAsync(() => core.openDocument(bytes: file));
+    expect(core.webAddress(id: core.listEmbeds().single.id), 'https://a.example/third');
+  }, variant: onLinux);
+
+  testWidgets('undo leaves a live page and its saved address alone, and a copy opens where the page is', (tester) async {
+    final canvas = WebCanvas(tester);
+    await canvas.show();
+    final id = await canvas.pin('a.example', _place);
+    await canvas.press(_onPage);
+    final page = canvas.pages.single..loaded();
+    expect(core.renameEmbed(id: id, name: 'Lecture'), isTrue);
+    core.resizePinnedEmbed(id: id, rect: [_place.left, _place.top, 500, 300], width: 500, commit: true);
+    page.moveTo('https://a.example/second');
+    await canvas.press(_outside);
+    for (final step in [LogicalKeyboardKey.keyZ, LogicalKeyboardKey.keyZ, LogicalKeyboardKey.keyY]) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(step);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect((core.webAddress(id: id), page.disposed), ('https://a.example/second', false));
+    }
+    core.selectEmbeds(ids: [id]);
+    expect(core.copySelection(), isTrue);
+    core.paste(x: 600, y: 600);
+    final copy = core.listEmbeds().firstWhere((embed) => embed.id != id).id;
+    expect(core.webAddress(id: copy), 'https://a.example/second');
     await canvas.close();
   }, variant: onLinux);
+
+  for (final way in ['Back', 'quitting', 'exporting', 'resting']) {
+    testWidgets('$way renews the picture of a page', (tester) async {
+      final store = MemoryStore();
+      final autosave = Autosave(store);
+      final canvas = WebCanvas(tester);
+      var left = false;
+      await canvas.show(autosave: autosave, onBack: () => left = true);
+      final id = await canvas.pin('a.example', const Rect.fromLTWH(150, 100, 300, 200));
+      await canvas.press(const Offset(300, 200));
+      final page = canvas.pages.single..loaded();
+      await page.draw(tester, const Color(0xFFCC3333));
+      await canvas.press(_outside);
+      await tester.pump(const Duration(seconds: 2));
+      await pumpUntil(tester, () => !autosave.dirty, waitingFor: 'the save after pinning');
+      final asset = canvas.asset(id);
+      int? saved;
+      store.onSave = () => saved = canvas.asset(id);
+      switch (way) {
+        case 'Back':
+          await tester.tap(find.byTooltip('Back'));
+          await pumpUntil(tester, () => left, waitingFor: 'the canvas to close');
+        case 'quitting':
+          var quit = false;
+          unawaited(tester.binding.handleRequestAppExit().then((_) => quit = true));
+          await pumpUntil(tester, () => quit, waitingFor: 'the canvas to be saved');
+        case 'exporting':
+          await tester.tap(find.byTooltip('More'));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(find.byKey(const ValueKey('inspector-section-view')));
+          await tester.pump();
+          final export = find.widgetWithText(OutlinedButton, 'Export');
+          await tester.ensureVisible(export);
+          await tester.pump();
+          await tester.tap(export);
+          await pumpUntil(tester, () => find.byKey(const ValueKey('export-button')).evaluate().isNotEmpty, waitingFor: 'the export sheet');
+          expect(canvas.asset(id), isNot(asset), reason: 'the export starts with the new picture');
+        case 'resting':
+          for (final (x, y) in [(500.0, 100.0), (850.0, 100.0), (500.0, 400.0)]) {
+            final place = Rect.fromLTWH(x, y, 300, 200);
+            await canvas.pin('$x-$y.example', place);
+            await canvas.press(place.center);
+            canvas.pages.last.loaded();
+          }
+          await pumpUntil(tester, () => !page.playing, waitingFor: 'the page to rest');
+      }
+      expect(canvas.asset(id), isNot(asset));
+      if (way == 'Back' || way == 'quitting') expect(saved, canvas.asset(id), reason: 'the last save holds the new picture');
+      await canvas.close();
+    }, variant: onLinux);
+  }
 
   testWidgets('a page that listens is closed when the keyboard leaves it, and none starts to listen unseen', (tester) async {
     final canvas = WebCanvas(tester);

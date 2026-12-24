@@ -295,12 +295,6 @@ class CanvasEmbeds {
     return _websites.renewPictures();
   }
 
-  Future<void> beforeSave() async {
-    unawaited(savePdfs());
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) await _websites.renewPictures(saving: true);
-  }
-
   bool pressTaken(PointerDownEvent event, {required bool alone}) {
     final last = _lastPress;
     _lastPress = null;

@@ -282,7 +282,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       frameOf: _rust.frame,
       onStrokeStart: _view.strokeStarted,
     );
-    widget.autosave?.beforeSave = _embeds.beforeSave;
+    widget.autosave?.beforeSave = _embeds.savePdfs;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
     SchedulerBinding.instance.addTimingsCallback(records.timings);
@@ -599,7 +599,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
-    if (widget.autosave case final autosave? when autosave.beforeSave == _embeds.beforeSave) autosave.beforeSave = null;
+    if (widget.autosave case final autosave? when autosave.beforeSave == _embeds.savePdfs) autosave.beforeSave = null;
     _pointers.cancelHold();
     _embeds.cancelIntake();
     _pointers.dispose();

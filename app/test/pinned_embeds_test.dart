@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
@@ -255,7 +256,7 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('one website has the keyboard, and leaving it keeps its place, new address and new picture', (tester) async {
+  testWidgets('one website has the keyboard, and leaving it keeps its place, new address and old picture, which closing renews', (tester) async {
     await show(tester);
     final left = await pinned(tester, 'a.example', at: const [0, 100, 350, 300]);
     final right = await pinned(tester, 'b.example', at: const [400, 100, 350, 300]);
@@ -266,6 +267,8 @@ void main() {
     await tester.pump();
     await pressPage(tester, right);
     expect(windows.used, right);
+    expect((core.webAddress(id: left), _card(left).assetId), ('https://a.example/next', before.assetId));
+    unawaited(windows.renewPictures());
     await until(tester, () => _card(left).assetId != before.assetId, 'the new picture');
     expect(started.first.asked, isEmpty, reason: 'it stays live');
     expect(core.webAddress(id: left), 'https://a.example/next');
@@ -321,6 +324,7 @@ void main() {
     core.addWeb(name: 'later', address: 'https://later.example/', rect: [0, 0, 340, 200]);
     await pressPage(tester, id);
     inUse.release();
+    unawaited(windows.renewPictures());
     core.undo();
     windows.followHistory();
     await until(tester, () => _card(id).assetId != before, 'the new picture');
@@ -410,6 +414,7 @@ void main() {
     expect(last.pageZoom, greaterThan(1.1));
     expect(windows.used, id);
     inUse.release();
+    unawaited(windows.renewPictures());
     await until(tester, () => _card(id).assetId != before.assetId, 'the new picture');
     core.undo();
     expect(_card(id).pictureRect, rectMoreOrLessEquals(before.pictureRect, epsilon: .01));
@@ -433,7 +438,7 @@ void main() {
     }
   });
 
-  testWidgets('leaving during a corner drag waits for its end and pictures the last size', (tester) async {
+  testWidgets('closing during a corner drag waits for its end and pictures the last size', (tester) async {
     await show(tester);
     final id = await pinned(tester, 'a.example', at: const [200, 50, 400, 300]);
     await pressPage(tester, id);
@@ -442,6 +447,7 @@ void main() {
     await tester.pump();
     final before = _card(id).assetId;
     inUse.release();
+    unawaited(windows.renewPictures());
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump();
     expect(_card(id).assetId, before);

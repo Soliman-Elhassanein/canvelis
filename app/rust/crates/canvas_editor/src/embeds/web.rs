@@ -84,10 +84,11 @@ impl Session {
     }
 
     fn address_mut(&mut self, id: u32) -> Option<&mut Arc<str>> {
-        self.document.floating_embeds.iter_mut().find(|e| e.id == id).and_then(|e| match &mut e.content {
+        let (scene, index) = self.find_embed(id)?;
+        match &mut self.embed_list_mut(scene)[index].content {
             EmbedContent::Web { address, .. } => Some(address),
             _ => None,
-        })
+        }
     }
 
     pub fn web_address(&self, id: u32) -> Option<&str> {
@@ -246,6 +247,23 @@ mod tests {
         assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
         assert_eq!(session.infinite_scene().embeds[0].place, place);
         assert_eq!(session.history.undo.len(), steps);
+    }
+
+    #[test]
+    fn a_pinned_website_that_moves_on_keeps_its_picture_and_adds_no_undo_step() {
+        let (mut session, id) = pinned("https://a.example/");
+        let steps = session.history.undo.len();
+        assert!(session.set_web_address(id, "https://a.example/b"));
+        assert!(!session.set_web_address(id, "https://a.example/b"), "nothing changed, so there is nothing to save");
+        let saved = session.snapshot();
+        let EmbedContent::Web { address, picture } = &saved.scene.embeds[0].content else { panic!("a website") };
+        assert_eq!((&**address, picture.is_some(), saved.assets[0].bytes[8]), ("https://a.example/b", true, 1));
+        assert_eq!((session.history.undo.len(), session.can_redo()), (steps, false));
+        session.select_embeds(&[id]);
+        assert!(session.copy_selection());
+        session.paste(500.0, 400.0);
+        let copy = session.list_embeds().iter().find(|e| e.id != id).unwrap().id;
+        assert_eq!(session.web_address(copy), Some("https://a.example/b"));
     }
 
     #[test]

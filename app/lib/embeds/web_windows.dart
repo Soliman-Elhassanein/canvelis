@@ -41,6 +41,7 @@ class WebWindows {
   final _pinned = <int>{};
   final _leaving = <int>{};
   final _renewing = <int, Future<void>>{};
+  bool _moved = false;
   int? _used;
   int? _awake;
   Timer? _sleeps;
@@ -59,7 +60,13 @@ class WebWindows {
     address: engine.webAddress(id)!,
     start: start,
     sites: sites,
-    onSettled: (address) => controller.setWebAddress(id, address),
+    onSettled: (address) {
+      if (_pinned.contains(id)) {
+        if (engine.setWebAddress(id, address)) _moved = true;
+      } else {
+        controller.setWebAddress(id, address);
+      }
+    },
   );
 
   void open(int id) => tab(id).open();
@@ -195,8 +202,15 @@ class WebWindows {
       ..attended = false;
     tab.page?.answer(allow: false);
     if (tab.focus.hasFocus) tab.focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
-    unawaited(tab.mayListen ? _renewing[id] = _silence(id, tab) : _renew(id));
+    if (tab.mayListen) unawaited(_renewing[id] = _silence(id, tab));
+    _saveMoves();
     refresh();
+  }
+
+  void _saveMoves() {
+    if (!_moved) return;
+    _moved = false;
+    controller.edited();
   }
 
   Future<void> _silence(int id, WebTab tab) async {
@@ -205,38 +219,39 @@ class WebWindows {
     _leaving.remove(id);
     if (!_disposed && id != _used) tab.close();
     await _still();
-    _keep(id, tab, picture, controller.renewWeb);
+    _keep(id, tab, picture);
     unawaited(_renewing.remove(id));
   }
 
-  Future<void> renewPictures({bool saving = false}) => Future.wait([
-    for (final MapEntry(key: id, value: tab) in _windows.entries)
-      if (_pinned.contains(id) && (tab.live || _renewing.containsKey(id))) _renew(id, saving: saving),
-  ]);
+  Future<void> renewPictures() {
+    _saveMoves();
+    return Future.wait([
+      for (final MapEntry(key: id, value: tab) in _windows.entries)
+        if (_pinned.contains(id) && (tab.live || _renewing.containsKey(id))) _renew(id),
+    ]);
+  }
 
-  Future<void> _renew(int id, {bool saving = false}) =>
-      _renewing[id] ??= _takePicture(id, saving: saving).whenComplete(() {
+  Future<void> _renew(int id) =>
+      _renewing[id] ??= _takePicture(id).whenComplete(() {
         _renewing.remove(id);
       });
 
-  Future<void> _takePicture(int id, {required bool saving}) async {
+  Future<void> _takePicture(int id) async {
     final tab = _windows[id]!;
     Uint8List? picture;
     Size? size;
     do {
-      if (saving && engine.gestureActive()) return;
       await _still();
       if (_disposed || !tab.live || !tab.settled) return;
       size = tab.shownSize;
       picture = await _pictureOf(tab, _pictureWait);
-      if (!saving) await _still();
-    } while (!_disposed && !saving && tab.shownSize != size);
-    if (saving && engine.gestureActive()) return;
-    _keep(id, tab, picture, saving ? engine.renewWeb : controller.renewWeb);
+      await _still();
+    } while (!_disposed && tab.shownSize != size);
+    _keep(id, tab, picture);
   }
 
-  void _keep(int id, WebTab tab, Uint8List? picture, bool Function(int id, String address, Uint8List png) renew) {
-    if (!_disposed && picture != null && _windows[id] == tab) renew(id, tab.savedAddress, picture);
+  void _keep(int id, WebTab tab, Uint8List? picture) {
+    if (!_disposed && picture != null && _windows[id] == tab) controller.renewWeb(id, tab.savedAddress, picture);
   }
 
   Future<void> _still() async {
@@ -256,8 +271,11 @@ class WebWindows {
 
   void followHistory() {
     for (final MapEntry(key: id, value: tab) in _windows.entries) {
-      if (tab.live) continue;
-      if (engine.webAddress(id) case final address?) tab.returnTo(address);
+      if (tab.live) {
+        engine.setWebAddress(id, tab.savedAddress);
+      } else if (engine.webAddress(id) case final address?) {
+        tab.returnTo(address);
+      }
     }
   }
 
