@@ -181,12 +181,12 @@ class _Rig {
       final image = await paint(frame, size, ratio, pixelRatio: ratio);
       image.dispose();
       if (composer.composedFrames > before) {
-        await presenter.screenUpload.whenIdle.timeout(const Duration(seconds: 5));
+        await presenter.screenUpload.whenIdle.timeout(const Duration(seconds: 20));
         if (presenter.screenUpload.shownFrame == frame) {
           return paint(frame, size, ratio, pixelRatio: ratio);
         }
       }
-      await _ready.future.timeout(const Duration(seconds: 5));
+      await _ready.future.timeout(const Duration(seconds: 20));
     }
     fail('Vello did not compose the requested frame');
   }

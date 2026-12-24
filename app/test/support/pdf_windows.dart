@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
+import 'package:canvelis/canvas/adapters/pdf_worker.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
@@ -39,10 +40,17 @@ void setUpPdfWindows() {
   tearDown(() => folder.deleteSync(recursive: true));
 }
 
+Object? _nothing() => null;
+
 Future<void> wait(WidgetTester tester, [int turns = 20]) async {
   for (var i = 0; i < turns; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    await tester.pump(const Duration(milliseconds: 20));
+    var pdfJobsDone = false;
+    unawaited(PdfWorker.shared.run(_nothing).then((_) => pdfJobsDone = true));
+    for (var tries = 0; tries < 2000 && !pdfJobsDone; tries++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(pdfJobsDone, isTrue, reason: 'waited 20 s for the PDF jobs');
   }
 }
 

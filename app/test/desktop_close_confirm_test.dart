@@ -8,7 +8,6 @@ import 'package:canvelis/previews.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
-import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/trash_store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -16,13 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
-}
+import 'support/pump.dart';
 
 Future<void> _withPlatform(TargetPlatform platform, Future<void> Function() body) async {
   debugDefaultTargetPlatformOverride = platform;
@@ -77,7 +70,7 @@ void main() {
       trashStore: TrashStore(),
       inkLayer: false,
     ));
-    await _pumpUntilFound(tester, find.text('Notes'));
+    await pumpUntilFound(tester, find.text('Notes'));
   }
 
   for (final platform in [TargetPlatform.linux, TargetPlatform.windows, TargetPlatform.macOS]) {
@@ -131,7 +124,7 @@ void main() {
       await pumpDeskApp(tester, root: root, folder: folder);
 
       await tester.tap(find.text('Notes').first);
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
 
       final gesture = await tester.startGesture(const Offset(300, 320), kind: PointerDeviceKind.mouse);
       await tester.pump(const Duration(milliseconds: 16));
@@ -160,10 +153,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('exit-confirm-button')));
       ui.AppExitResponse? confirmed;
       unawaited(confirmExit.then((value) => confirmed = value));
-      for (var i = 0; i < 100 && confirmed == null; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await pumpUntil(tester, () => confirmed != null);
       expect(confirmed, ui.AppExitResponse.exit);
       await tester.runAsync(() async {
         final savedBytes = await File(canvasPath).readAsBytes();
