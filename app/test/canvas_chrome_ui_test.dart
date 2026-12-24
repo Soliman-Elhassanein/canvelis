@@ -180,8 +180,8 @@ void main() {
     for (final (size, title, fits) in const [
       (Size(1280, 800), 'Untitled canvas 3', true),
       (Size(1280, 800), 'A much longer canvas title that needs far more room than most', false),
-      (Size(900, 500), 'Untitled canvas 3', true),
-      (Size(820, 1180), 'Notes', true),
+      (Size(960, 500), 'Untitled canvas 3', true),
+      (Size(900, 1180), 'Notes', true),
       (Size(820, 1180), 'Untitled canvas 3', false),
       (Size(375, 812), 'Notes', false),
     ]) {

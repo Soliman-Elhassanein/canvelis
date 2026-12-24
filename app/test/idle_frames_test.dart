@@ -311,7 +311,7 @@ void main() {
     await open(tester);
     final pen = await tester.startGesture(_paper, kind: PointerDeviceKind.stylus);
     Future<void> move(int i) async {
-      await pen.moveBy(const Offset(4, 0), timeStamp: Duration(milliseconds: 8 * i));
+      await pen.moveBy(Offset(4, i.isEven ? 12 : -12), timeStamp: Duration(milliseconds: 8 * i));
       await tester.pump(const Duration(milliseconds: 8));
     }
     for (var i = 1; i <= 12; i++) {
