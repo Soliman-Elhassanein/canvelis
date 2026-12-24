@@ -9,6 +9,7 @@ import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -57,14 +58,15 @@ Future<void> wait(WidgetTester tester, [int turns = 20]) async {
 int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) => core.addPdf(
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
-Future<void> open(WidgetTester tester, {Size size = desktop}) async {
+Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     theme: CanvelisTheme.light(),
-    home: CanvasScreen(inkLayer: false, settings: DeviceSettings(canvasFolder: folder.path)),
+    builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
+    home: CanvasScreen(inkLayer: false, onBack: onBack, settings: DeviceSettings(canvasFolder: folder.path)),
   ));
   await wait(tester);
 }

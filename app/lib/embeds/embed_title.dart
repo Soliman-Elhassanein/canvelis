@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 
 class EmbedTitle extends StatefulWidget {
-  const EmbedTitle({super.key, required this.name, required this.onRename});
+  const EmbedTitle({super.key, required this.name, required this.onRename, this.onPress});
 
   final String name;
   final ValueChanged<String> onRename;
+  final ValueChanged<PointerDownEvent>? onPress;
 
   @override
   State<EmbedTitle> createState() => _EmbedTitleState();
@@ -68,15 +69,18 @@ class _EmbedTitleState extends State<EmbedTitle> {
       child: Semantics(
         onTapHint: 'rename',
         onTap: _type,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onDoubleTap: _type,
-          child: Container(
-            height: double.infinity,
-            alignment: AlignmentDirectional.centerStart,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+        child: Listener(
+          onPointerDown: widget.onPress,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onDoubleTap: _type,
+            child: Container(
+              height: double.infinity,
+              alignment: AlignmentDirectional.centerStart,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+            ),
           ),
         ),
       ),

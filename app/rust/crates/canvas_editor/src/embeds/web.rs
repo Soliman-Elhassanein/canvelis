@@ -6,7 +6,7 @@ use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedCon
 use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
 use crate::history::{EmbedChange, UndoAction};
-use crate::session::Session;
+use crate::session::{paper_asset_ids, Session};
 
 pub(crate) fn pins_as_picture(embed: &Embed) -> bool { matches!(embed.content, EmbedContent::Web { .. }) }
 
@@ -46,10 +46,22 @@ impl Session {
         embed.damaged = false;
         let before = std::mem::replace(&mut embed.content, after.clone());
         let mut embeds = self.history.take_resizes(id);
-        if before != after { embeds.push(EmbedChange::Shown { id, before, after }); }
-        if embeds.is_empty() { return false; }
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds });
+        if embeds.is_empty() && before == after { return false; }
+        if embeds.is_empty() {
+            self.forget_picture(before.asset_id());
+        } else {
+            if before != after { embeds.push(EmbedChange::Shown { id, before, after }); }
+            self.history.undo.push(UndoAction::Edit { strokes: vec![], embeds });
+        }
+        self.publish();
         true
+    }
+
+    fn forget_picture(&mut self, picture: Option<u32>) {
+        let Some(picture) = picture else { return; };
+        let used = self.embed_image_ids().contains(&picture) || paper_asset_ids(&self.document.space).contains(&picture)
+            || self.history.holds(picture);
+        if !used { self.document.assets.retain(|a| a.id != picture); }
     }
 
     pub fn add_web(&mut self, name: &str, address: &str, rect: [f64; 4]) -> Option<u32> {
@@ -119,7 +131,7 @@ mod tests {
         assert!(session.pin_web(id, RECT, None, &picture(1)));
         assert!(session.renew_web(id, "https://example.com/last", &picture(2)));
         assert_eq!(name(&session), "Lecture");
-        for _ in 0..2 { session.undo(); }
+        session.undo();
         assert_eq!(name(&session), "Lecture");
         session.undo();
         assert_eq!((name(&session), session.list_embeds().len()), ("example.com".into(), 1));
@@ -214,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn a_used_website_gets_its_new_picture_and_address_in_one_step_and_keeps_its_place() {
+    fn a_used_website_gets_its_new_picture_and_address_without_an_undo_step_and_keeps_its_place() {
         let mut session = Session::default();
         session.view.viewport = [1000.0, 800.0];
         session.view.camera.zoom = 2.0;
@@ -227,15 +239,35 @@ mod tests {
             let asset = session.list_embeds()[0].asset_id;
             (session.web_address(id).unwrap().to_owned(), session.snapshot().assets.iter().find(|a| a.id == asset).unwrap().bytes[8])
         };
-        assert!(!session.renew_web(id, "https://a.example/", &picture(1)), "nothing changed, so there is nothing to undo");
+        let steps = session.history.undo.len();
+        assert!(!session.renew_web(id, "https://a.example/", &picture(1)), "nothing changed, so there is nothing to save");
         assert!(!session.renew_web(id, "file:///etc/passwd", &picture(2)));
         assert!(session.renew_web(id, "https://a.example/b", &picture(2)));
         assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
         assert_eq!(session.infinite_scene().embeds[0].place, place);
+        assert_eq!(session.history.undo.len(), steps);
+    }
+
+    #[test]
+    fn a_new_picture_keeps_the_redo_steps_and_only_the_pictures_undo_needs() {
+        let (mut session, id) = pinned("https://a.example/");
+        assert!(session.rename_embed(id, "Lecture"));
         session.undo();
-        assert_eq!(shown(&session), ("https://a.example/".into(), 1));
+        for shade in 2..9 {
+            assert!(session.renew_web(id, "https://a.example/b", &picture(shade)));
+        }
+        let kept: Vec<_> = session.document.assets.iter().map(|a| a.bytes[8]).collect();
+        assert_eq!(kept, [1, 8], "the picture it was pinned with, for undo, and the one shown now");
         session.redo();
-        assert_eq!(shown(&session), ("https://a.example/b".into(), 2));
+        assert_eq!(session.list_embeds()[0].name, "Lecture");
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, true));
+        assert!(session.renew_web(id, "https://a.example/b", &picture(9)));
+        for _ in 0..3 { session.undo(); }
+        assert!(session.list_embeds()[0].floating);
+        for _ in 0..3 { session.redo(); }
+        assert_eq!(session.list_embeds()[0].name, "Lecture");
+        let item = &session.list_embeds()[0];
+        assert_eq!(session.document.assets.iter().find(|a| a.id == item.asset_id).unwrap().bytes[8], 9);
     }
 
     fn pinned(address: &str) -> (Session, u32) {

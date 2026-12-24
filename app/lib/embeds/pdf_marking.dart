@@ -8,11 +8,12 @@ import 'pdf_reading.dart';
 typedef PdfPen = ({int color, double width, bool highlighter});
 
 class PdfNote {
-  const PdfNote({required this.at, required this.inCanvas, this.existing});
+  PdfNote({required this.at, required this.inCanvas, this.existing});
 
   final PdfAt at;
   final bool inCanvas;
   final PdfNoteMark? existing;
+  late String typed = existing?.text ?? '';
 
   bool get readOnly => existing != null && !inCanvas && !existing!.ours;
 }
@@ -22,7 +23,6 @@ abstract interface class PdfMarkStore {
   bool changeCanvasMarks(List<PdfChange> changes);
   void recordPdfChanges(List<PdfChange> changes);
   bool get marksStay;
-  set marksStay(bool stay);
 }
 
 class PdfMarking {
@@ -40,10 +40,6 @@ class PdfMarking {
   PdfNote? get note => _note;
 
   bool get stay => _store.marksStay;
-  set stay(bool stay) {
-    _store.marksStay = stay;
-    _reading.chrome.changed();
-  }
 
   Map<int, List<PdfMark>> _byPage() {
     final pages = <int, List<PdfMark>>{};
@@ -223,6 +219,10 @@ class PdfMarking {
     }
     picker.clear();
     _openNote(PdfNote(at: (index: index, x: x, y: y), inCanvas: stay));
+  }
+
+  void keepNote() {
+    if (_note case final note?) closeNote(note.typed);
   }
 
   void closeNote(String typed) {

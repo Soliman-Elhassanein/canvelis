@@ -4,7 +4,6 @@ import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
-import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/web_tab.dart';
@@ -130,12 +129,11 @@ void main() {
       await show(tester);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (330.0, false, false)]) {
+      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (300.0, false, false)]) {
         tester.view.physicalSize = Size(width, 600);
         await tester.pump();
         await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Column(children: [
-          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar'),
-              pinned: width == 330 ? PinnedUse(on: false, start: ([_]) async {}, leave: () {}) : null),
+          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar')),
         ]))));
         expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(100), reason: '$width');
         expect(tester.getSize(find.byKey(const ValueKey('web-address'))).width, address ? greaterThan(100) : 48, reason: '$width');
@@ -268,7 +266,7 @@ void main() {
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
-        sites: _Sites(), accepts: (_) => true, images: EmbedImages((_) => null), refresh: () {});
+        sites: _Sites(), accepts: (_) => true, refresh: () {});
     (windows.window(id, _title('a.example'), 1) as WebWindow).tab.open();
     List<core.FloatingEmbedOut> embeds() =>
         core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds;

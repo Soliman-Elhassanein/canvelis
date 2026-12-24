@@ -36,7 +36,7 @@ class _HelperPageViewState extends State<HelperPageView> {
   static const _leastScale = 0.25;
 
   late double _sharpFor = widget.zoom;
-  late bool _scaled = widget.zoom != 1;
+  late bool _scaled = widget.zoom != 1 || widget.onEscape != null;
   Timer? _sharpen;
 
   HelperPage get _page => widget.page;

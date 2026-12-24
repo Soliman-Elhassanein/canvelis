@@ -22,6 +22,9 @@ double pageZoomOf(double shown, double pageWidth) {
   return (zoom - 1).abs() < 1e-9 ? 1 : zoom;
 }
 
+Rect pinnedOnPixels(Rect rect, double ratio) =>
+    Offset((rect.left * ratio).roundToDouble() / ratio, (rect.top * ratio).roundToDouble() / ratio) & rect.size;
+
 RRect embedCard(Rect whole) => RRect.fromRectAndRadius(whole, Radius.circular(math.min(embedRadius, whole.shortestSide / 8)));
 
 void paintCardShadow(Canvas canvas, RRect card, Size viewport) {
