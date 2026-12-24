@@ -13,6 +13,7 @@ import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
+import '../embeds/embed_title.dart';
 import '../embeds/embeds_list.dart';
 import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
@@ -279,6 +280,14 @@ class CanvasEmbeds {
     return true;
   }
 
+  EmbedTitle _title(int id, String name) =>
+      EmbedTitle(key: ValueKey('embed-title-$id'), name: name, onRename: (next) => actions.rename(id, next));
+
+  Future<void> askName(int id) async {
+    final name = await askEmbedName(_host.context(), actions.item(id)!.name);
+    if (name != null && _host.mounted()) actions.rename(id, name);
+  }
+
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
     if (width != embed.pageWidth && _inUse.id != embed.id) unawaited(_inUse.use(embed));
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
@@ -302,6 +311,7 @@ class CanvasEmbeds {
       accepts: _accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      titleOf: _title,
       onSignal: onSignal,
       onTouchpad: onTouchpad,
     ),
@@ -424,6 +434,8 @@ class CanvasEmbeds {
       onClone: actions.clone,
       onMinimize: (id) => actions.setFloating(id, FloatingImageState.minimized),
       onClose: (id) => actions.setFloating(id, FloatingImageState.closed),
+      onRename: askName,
+      titleOf: _title,
       controls: (child, opacity) => _host.quiet(child, opacity: opacity),
       paletteBounds: actions.actionsFor == null ? null : paletteBounds(),
       onLayer: actions.toggleLayerMenu,

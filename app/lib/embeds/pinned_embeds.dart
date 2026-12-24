@@ -8,6 +8,7 @@ import '../src/rust/api.dart' show EmbedFrame;
 import '../theme/brand.dart' show selectionColor;
 import 'embed_bar.dart';
 import 'embed_corner.dart';
+import 'embed_title.dart';
 import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
 import 'pinned_in_use.dart';
 import 'web_window.dart';
@@ -30,6 +31,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.accepts,
     required this.controls,
     required this.onResize,
+    required this.titleOf,
     required this.onSignal,
     required this.onTouchpad,
   });
@@ -42,6 +44,7 @@ class PinnedEmbeds extends StatefulWidget {
   final bool Function(PointerDownEvent event) accepts;
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
+  final EmbedTitle Function(int id, String name) titleOf;
   final void Function(PointerSignalEvent event) onSignal;
   final void Function(PointerEvent event) onTouchpad;
 
@@ -152,20 +155,21 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   PinnedUse _use(EmbedFrame embed, {required bool on, double zoom = 1, bool barShown = true}) =>
       PinnedUse(on: on, start: ([address]) => _inUse.use(embed, address), leave: _inUse.leave, zoom: zoom, barShown: barShown);
 
-  Widget _scaled(Size page, Widget child) => FittedBox(fit: BoxFit.fill, child: SizedBox.fromSize(size: page, child: child));
+  EmbedTitle _title(EmbedFrame embed) => widget.titleOf(embed.id, embed.name);
 
   Widget _restingBar(EmbedFrame embed, Rect bar, Iterable<RRect> covering) => Positioned.fromRect(
     key: ValueKey('pinned-bar-${embed.id}'),
     rect: bar,
     child: ClipPath(
       clipper: _Uncovered(embed.card(widget.viewport), [for (final card in covering) card], bar.topLeft),
-      child: _scaled(Size(embed.pageWidth!, embedBarHeight),
-          Listener(
-            onPointerDown: (_) => _inUse.leave(),
-            child: Material(child: embed.pdf
-                ? _inUse.pdfs.restingBar(embed.id, _use(embed, on: false))
-                : WebBar(tab: _inUse.websites.tab(embed.id), pinned: _use(embed, on: false))),
-          )),
+      child: scaledEmbedBar(bar, Listener(
+        onPointerDown: (_) => _inUse.leave(),
+        child: Material(child: embed.pageWidth == null
+            ? EmbedBar(title: _title(embed))
+            : embed.pdf
+                ? _inUse.pdfs.restingBar(embed.id, _title(embed), _use(embed, on: false))
+                : WebBar(tab: _inUse.websites.tab(embed.id), title: _title(embed), pinned: _use(embed, on: false))),
+      )),
     ),
   );
 
@@ -195,12 +199,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
             onPointerSignal: (event) => GestureBinding.instance.pointerSignalResolver.register(event, (_) {}),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(shape.tlRadiusX),
-              child: _scaled(Size(width, height), embed.pdf
+              child: FittedBox(fit: BoxFit.fill, child: SizedBox(width: width, height: height, child: embed.pdf
                   ? MediaQuery(
                       data: MediaQuery.of(context).copyWith(devicePixelRatio: widget.pixelRatio * embed.pageZoom),
-                      child: _inUse.pdfs.windowInUse(embed.id, use),
+                      child: _inUse.pdfs.windowInUse(embed.id, _title(embed), use),
                     )
-                  : WebWindow(tab: _inUse.websites.tab(embed.id), accepts: _inUse.websites.accepts, pinned: use)),
+                  : WebWindow(tab: _inUse.websites.tab(embed.id), accepts: _inUse.websites.accepts, title: _title(embed), pinned: use))),
             ),
           ),
         ),

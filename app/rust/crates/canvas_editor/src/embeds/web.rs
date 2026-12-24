@@ -105,6 +105,31 @@ mod tests {
     const RECT: [f64; 4] = [10.0, 20.0, 400.0, 300.0];
 
     #[test]
+    fn a_name_the_user_gave_is_one_undo_step_and_outlives_the_page() {
+        let mut session = Session::default();
+        let id = session.add_web("example.com", "https://example.com/", RECT).unwrap();
+        let name = |session: &Session| session.list_embeds()[0].name.clone();
+        for kept in ["", "  \t", "example.com", " example.com "] {
+            assert!(!session.rename_embed(id, kept), "{kept:?}");
+        }
+        assert!(!session.rename_embed(id + 1, "nobody"));
+        assert!(session.rename_embed(id, "  Lecture  "));
+        assert_eq!((name(&session), session.snapshot().floating_embeds[0].name.clone()), ("Lecture".into(), "Lecture".into()));
+        assert!(session.set_web_address(id, "https://example.com/next"));
+        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.renew_web(id, "https://example.com/last", &picture(2)));
+        assert_eq!(name(&session), "Lecture");
+        for _ in 0..2 { session.undo(); }
+        assert_eq!(name(&session), "Lecture");
+        session.undo();
+        assert_eq!((name(&session), session.list_embeds().len()), ("example.com".into(), 1));
+        session.redo();
+        assert_eq!(name(&session), "Lecture");
+        assert!(session.rename_embed(id, &"é".repeat(200)));
+        assert_eq!(name(&session), "é".repeat(127));
+    }
+
+    #[test]
     fn a_website_floats_follows_its_page_and_never_reaches_the_canvas_or_clipboard() {
         let mut session = Session::default();
         assert_eq!(session.add_web("x", "file:///etc/passwd", RECT), None);

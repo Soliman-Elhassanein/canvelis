@@ -199,6 +199,9 @@ class RustEngine implements CanvasEngine {
       [for (final step in core.takeOutsideSteps()) (step: step.step.toInt(), redone: step.redone)];
 
   @override
+  bool renameEmbed(int id, String name) => core.renameEmbed(id: id, name: name);
+
+  @override
   bool deleteEmbed(int id) => core.deleteEmbed(id: id);
 
   @override

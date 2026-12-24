@@ -5,7 +5,7 @@ mod placing;
 mod web;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
+use canvas_model::embed::{embed_name, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -131,6 +131,16 @@ impl Session {
     pub(crate) fn can_add_embed_copies(&self, count: usize) -> bool {
         let current = embed_lists(&self.document.space, &self.document.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
         current + count <= MAX_EMBEDS && self.next_embed_id + count as u64 <= u64::from(u32::MAX) + 1
+    }
+
+    pub fn rename_embed(&mut self, id: u32, name: &str) -> bool {
+        if !self.embeds_idle() || name.trim().is_empty() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let after = embed_name("", name, id);
+        let before = std::mem::replace(&mut self.embed_list_mut(scene)[index].name, after.clone());
+        if before == after { return false; }
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Renamed { id, before, after }] });
+        true
     }
 
     pub fn delete_embed(&mut self, id: u32) -> bool {

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -117,9 +118,11 @@ void main() {
                   onLayer: (_, _) {},
                   onMinimize: (_) {},
                   onClose: (_) {},
+                  onRename: (_) {},
+                  titleOf: (_, name) => EmbedTitle(name: name, onRename: (_) {}),
                   controls: (child, _) => child,
-                  webWindow: (_) => const SizedBox(),
-                  pdfWindow: (_) => const SizedBox(),
+                  webWindow: (_, _) => const SizedBox(),
+                  pdfWindow: (_, _) => const SizedBox(),
                   composer: vello ? composer : null,
                 ),
               ),

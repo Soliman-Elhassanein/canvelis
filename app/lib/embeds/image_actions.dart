@@ -297,6 +297,12 @@ class CanvasImageActions extends ChangeNotifier {
     if (image != null) announce('Cloned ${image.name}. The copy is floating.');
   }
 
+  void rename(int id, String name) {
+    if (!controller.renameImage(id, name)) return;
+    _changed();
+    announce('Renamed to ${item(id)!.name}.');
+  }
+
   void delete(int id) {
     final image = item(id);
     if (image == null || !controller.deleteImage(id)) return;

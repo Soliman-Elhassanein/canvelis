@@ -3,6 +3,8 @@ import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
+import 'package:canvelis/embeds/embed_bar.dart';
+import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/web_tab.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/embeds/web_windows.dart';
@@ -65,6 +67,8 @@ class _Sites implements MicrophoneSites {
       allowed ? this.allowed.add(origin) : this.allowed.remove(origin);
 }
 
+EmbedTitle _title(String name) => EmbedTitle(name: name, onRename: (_) {});
+
 void main() {
   setUpAll(RustLib.init);
   setUp(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -97,8 +101,32 @@ void main() {
       saved = [];
       tab = WebTab(address: 'https://a.example/', start: (address) => page = _Page(address), sites: sites, onSettled: saved.add);
       addTearDown(tab.dispose);
-      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: WebWindow(tab: tab, accepts: (_) => true)));
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))));
     }
+
+    testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
+      await show(tester);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (330.0, false, false)]) {
+        tester.view.physicalSize = Size(width, 600);
+        await tester.pump();
+        await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Column(children: [
+          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar'),
+              pinned: width == 330 ? PinnedUse(on: false, start: ([_]) async {}, leave: () {}) : null),
+        ]))));
+        expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(100), reason: '$width');
+        expect(tester.getSize(find.byKey(const ValueKey('web-address'))).width, address ? greaterThan(100) : 48, reason: '$width');
+        expect(find.byTooltip('Back'), steps ? findsOneWidget : findsNothing, reason: '$width');
+      }
+      await tester.tap(find.byKey(const ValueKey('web-address')));
+      await tester.pump();
+      expect(find.byType(EmbedTitle), findsNothing, reason: 'the address needs the room while it is typed');
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byType(EmbedTitle), findsOneWidget);
+    });
 
     testWidgets('waits to be opened, then saves only addresses that loaded', (tester) async {
       await show(tester);
@@ -175,7 +203,7 @@ void main() {
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
         sites: _Sites(), accepts: (_) => true, images: EmbedImages((_) => null), refresh: () {});
-    (windows.window(id) as WebWindow).tab.open();
+    (windows.window(id, _title('a.example')) as WebWindow).tab.open();
     List<core.FloatingEmbedOut> embeds() =>
         core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds;
     core.setFloatingEmbedState(id: id, state: core.FloatingState.minimized);

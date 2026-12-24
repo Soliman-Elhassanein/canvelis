@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/minimized_button.dart';
 import 'package:canvelis/main.dart';
@@ -107,16 +109,18 @@ void main() {
         Rect.fromLTWH(1400, 880, 200, 150),
         Rect.fromLTWH(600, 10, 200, 150),
       ]) {
-        final rect = fitFloating(chosen, area, phone: false).rect;
+        final fit = fitFloating(chosen, area, phone: false);
+        final rect = fit.rect;
+        final top = area.top + floatingGripHeight + fit.strip!.height;
         expect(rect.size, chosen.size);
         expect(rect.left, greaterThanOrEqualTo(area.left));
         expect(rect.right, lessThanOrEqualTo(area.right));
-        expect(rect.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
+        expect(fit.card.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
         expect(rect.bottom, lessThanOrEqualTo(area.bottom));
         final dx = (chosen.left - rect.left).abs(), dy = (chosen.top - rect.top).abs();
         final need = Offset(
           math.max(0, math.max(area.left - chosen.left, chosen.right - area.right)),
-          math.max(0, math.max(area.top + floatingGripHeight - chosen.top, chosen.bottom - area.bottom)),
+          math.max(0, math.max(top - chosen.top, chosen.bottom - area.bottom)),
         );
         expect((dx, dy), (need.dx, need.dy));
       }
@@ -132,11 +136,12 @@ void main() {
     test('at most half the area on a phone and 80% on a tablet or desktop, shrunk the least', () {
       const phoneArea = Rect.fromLTRB(16, 70, 367, 668);
       for (final (space, phone, cap) in [(phoneArea, true, 0.5), (area, false, 0.8)]) {
-        final rect = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone).rect;
+        final fit = fitFloating(Rect.fromLTWH(space.left, space.top + 30, 4000, 3000), space, phone: phone);
+        final rect = fit.rect;
         final share = rect.width * rect.height / (space.width * space.height);
         expect(share, lessThanOrEqualTo(cap + 1e-9));
         expect(rect.width / rect.height, closeTo(4 / 3, 1e-9));
-        final roomy = rect.width >= space.width - 1e-6 || rect.height >= space.height - floatingGripHeight - 1e-6;
+        final roomy = rect.width >= space.width - 1e-6 || fit.card.height >= space.height - floatingGripHeight - 1e-6;
         expect(share > cap - 1e-6 || roomy, isTrue, reason: 'shrunk no more than the cap or the room needs');
       }
     });
@@ -176,21 +181,30 @@ void main() {
     ];
     expect(over.contains(under.bottomRight), isTrue);
     expect(over.contains(under.topLeft), isFalse);
-    final blank = ui.PictureRecorder();
-    Canvas(blank);
-    final drawn = ui.PictureRecorder();
-    CanvasPainter(painter.frame, painter.presenter, recording: blank.endRecording()).paint(Canvas(drawn), desktop);
-    final pixels = (await tester.runAsync(() async {
-      final image = await drawn.endRecording().toImage(desktop.width.toInt(), desktop.height.toInt());
-      return image.toByteData();
-    }))!;
-    int alphaNear(Offset at) => [
+    Future<ByteData> drawn({required bool shadows}) async {
+      (painter.presenter as TilePictures).roundEmbeds = shadows;
+      final recorder = ui.PictureRecorder();
+      debugDisableShadows = false;
+      CanvasPainter(painter.frame, painter.presenter).paint(Canvas(recorder), desktop);
+      debugDisableShadows = true;
+      return (await tester.runAsync(() async {
+        final image = await recorder.endRecording().toImage(desktop.width.toInt(), desktop.height.toInt());
+        return image.toByteData();
+      }))!;
+    }
+    while ((painter.presenter as TilePictures).embeds.lookup(painter.frame.pinnedEmbeds.last.assetId, 64, 1) == null) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+    }
+    final plain = await drawn(shadows: false), shaded = await drawn(shadows: true);
+    int shadeNear(Offset at) => [
       for (var x = at.dx.round() - 2; x <= at.dx.round() + 2; x++)
-        pixels.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + 3),
+        for (var c = 0; c < 3; c++)
+          (shaded.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + c) -
+              plain.getUint8((at.dy.round() * desktop.width.toInt() + x) * 4 + c)).abs(),
     ].reduce(math.max);
-    expect(alphaNear(Offset(under.right, (over.top + under.bottom) / 2)), 0);
-    expect(alphaNear(Offset(under.left, under.center.dy)), greaterThan(0));
-    expect(alphaNear(Offset(over.right, over.center.dy)), greaterThan(0));
+    expect(shadeNear(Offset(under.right, (over.top + under.bottom) / 2)), 0);
+    expect(shadeNear(Offset(under.left, under.center.dy)), greaterThan(0));
+    expect(shadeNear(Offset(over.right, over.center.dy)), greaterThan(0));
   }));
 
   testWidgets('the selection bar sits just above a pinned picture', (tester) => onLinux(() async {
@@ -201,7 +215,7 @@ void main() {
     await tester.pump();
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((widget) => widget.painter).whereType<CanvasPainter>().single;
-    final top = painter.frame.pinnedEmbeds.single.rect[1];
+    final top = painter.frame.pinnedEmbeds.single.bar(desktop)!.top;
     expect(top - tester.getRect(find.byType(SelectionActionBar)).bottom, closeTo(24, 1));
   }));
 
@@ -336,7 +350,9 @@ void main() {
       (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
-    expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+    double top() => tester.getRect(find.byType(EmbedBar)).top;
+    expect(tester.getRect(find.byType(EmbedBar)).bottom, closeTo(pictureRect(tester, id).top, 0.01));
+    expect(gripRect(tester, id).bottom, top());
     expect(gripRect(tester, id).center.dx, pictureRect(tester, id).center.dx);
     final grip = tester.getRect(find.bySemanticsLabel(RegExp('^Show actions for ')));
     expect(grip.size, const Size(48, 48));
@@ -352,7 +368,7 @@ void main() {
         await tester.tapAt(target(), kind: kind);
         await tester.pump();
         expect(find.byTooltip('Pin to canvas'), findsOneWidget, reason: '$kind');
-        expect(gripRect(tester, id).bottom, pictureRect(tester, id).top);
+        expect(gripRect(tester, id).bottom, top());
         final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
         expect(bar.bottom, lessThanOrEqualTo(gripRect(tester, id).top));
         await tester.tapAt(const Offset(1200, 820), kind: kind);
@@ -422,7 +438,7 @@ void main() {
     final lower = await floatImage(tester);
     core.moveFloatingEmbed(id: lower, rect: [500, 300, 240, 180], commit: true);
     final upper = await floatImage(tester, zoom: 1, at: const Offset(800, 500));
-    core.moveFloatingEmbed(id: upper, rect: [540, 150, 240, 200], commit: true);
+    core.moveFloatingEmbed(id: upper, rect: [480, 150, 240, 200], commit: true);
     await tester.pump();
     final order = floatingOrder();
     expect(order, [lower, upper]);

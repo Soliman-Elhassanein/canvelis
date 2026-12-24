@@ -206,6 +206,9 @@ abstract class NotedEngine implements CanvasEngine {
   List<({int step, bool redone})> takeOutsideSteps() => answer('takeOutsideSteps()', (e) => e.takeOutsideSteps());
 
   @override
+  bool renameEmbed(int id, String name) => answer('renameEmbed($id, $name)', (e) => e.renameEmbed(id, name));
+
+  @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));
 
   @override

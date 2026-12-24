@@ -14,6 +14,7 @@ import '../canvas/render/pinned_card.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, SkipReason;
 import 'embed_messages.dart';
+import 'embed_title.dart';
 import 'web_sheet.dart';
 import 'web_tab.dart';
 import 'web_window.dart';
@@ -34,7 +35,8 @@ class WebWindows {
   static const restingLimit = 3;
   static const _pictureWait = Duration(seconds: 3);
 
-  final _windows = <int, ({WebTab tab, Widget window})>{};
+  final _windows = <int, WebTab>{};
+  final _built = <int, WebWindow>{};
   int? _used;
   Future<void>? _leaving;
   double _zoom = 1;
@@ -45,25 +47,23 @@ class WebWindows {
 
   bool get leaving => _leaving != null;
 
-  Widget window(int id) => _of(id).window;
-
-  WebTab tab(int id) => _of(id).tab;
-
-  void open(int id) => _of(id).tab.open();
-
-  Future<Uint8List?> picture(int id) async => _windows[id]?.tab.picture();
-
-  ({WebTab tab, Widget window}) _of(int id) => _windows[id] ??= _make(id);
-
-  ({WebTab tab, Widget window}) _make(int id) {
-    final tab = WebTab(
-      address: engine.webAddress(id)!,
-      start: start,
-      sites: sites,
-      onSettled: (address) => controller.setWebAddress(id, address),
-    );
-    return (tab: tab, window: WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts));
+  Widget window(int id, EmbedTitle title) {
+    final tab = this.tab(id);
+    final built = _built[id];
+    if (built != null && built.tab == tab && built.title.name == title.name) return built;
+    return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title);
   }
+
+  WebTab tab(int id) => _windows[id] ??= WebTab(
+    address: engine.webAddress(id)!,
+    start: start,
+    sites: sites,
+    onSettled: (address) => controller.setWebAddress(id, address),
+  );
+
+  void open(int id) => tab(id).open();
+
+  Future<Uint8List?> picture(int id) async => _windows[id]?.picture();
 
   Future<void> add(BuildContext context, {required ShowCanvasToast toast, required Rect Function() area, required bool Function() phone}) async {
     if (engine.embedsLeft() == 0) {
@@ -78,7 +78,7 @@ class WebWindows {
       toast("Canvelis couldn't add that website.");
       return;
     }
-    _of(id).tab.open();
+    tab(id).open();
   }
 
   void follow(List<FloatingEmbedOut> embeds, {List<EmbedFrame> pinned = const []}) {
@@ -87,7 +87,7 @@ class WebWindows {
     final states = {for (final e in embeds) if (e.kind == EmbedKind.web) e.id: e.state};
     if (states.containsKey(_used)) _used = null;
     final gone = <WebTab>[];
-    for (final MapEntry(key: id, value: (:tab, window: _)) in _windows.entries.toList()) {
+    for (final MapEntry(key: id, value: tab) in _windows.entries.toList()) {
       final state = states[id];
       if (state == null && engine.webAddress(id) != null) {
         if (id != _used) _rest(id, tab);
@@ -100,6 +100,7 @@ class WebWindows {
         tab.page?.show(state == FloatingState.open);
       }
     }
+    _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (gone.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => gone.forEach(_finish));
   }
 
@@ -107,7 +108,7 @@ class WebWindows {
     if (tab.page == null || tab.resting) return;
     _windows[id] = _windows.remove(id)!;
     tab.rest();
-    final resting = [for (final (:tab, window: _) in _windows.values) if (tab.resting) tab];
+    final resting = [for (final tab in _windows.values) if (tab.resting) tab];
     for (final oldest in resting.take(math.max(0, resting.length - restingLimit))) {
       oldest.close();
     }
@@ -119,7 +120,7 @@ class WebWindows {
     if (_disposed || engine.webAddress(id) == null) return;
     _used = id;
     controller.clearSelection();
-    final tab = _of(id).tab..open(address);
+    final tab = this.tab(id)..open(address);
     refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_used == id) tab.focus.requestFocus();
@@ -131,7 +132,7 @@ class WebWindows {
   Future<void> _leave() async {
     final id = _used;
     if (id == null) return;
-    final tab = _of(id).tab;
+    final tab = this.tab(id);
     final steps = _historySteps;
     tab.page?.answer(allow: false);
     Uint8List? picture;
@@ -169,7 +170,7 @@ class WebWindows {
 
   void followHistory() {
     _historySteps++;
-    for (final MapEntry(key: id, value: (:tab, window: _)) in _windows.entries) {
+    for (final MapEntry(key: id, value: tab) in _windows.entries) {
       if (id == _used) continue;
       if (engine.webAddress(id) case final address?) tab.returnTo(address);
     }
@@ -179,7 +180,7 @@ class WebWindows {
 
   void dispose() {
     _disposed = true;
-    for (final (:tab, window: _) in _windows.values) {
+    for (final tab in _windows.values) {
       tab.dispose();
     }
     _windows.clear();

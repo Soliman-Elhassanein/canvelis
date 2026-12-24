@@ -74,6 +74,7 @@ abstract interface class CanvasEngine {
   int recordOutsideChange();
   List<({int step, bool redone})> takeOutsideSteps();
   bool deleteEmbed(int id);
+  bool renameEmbed(int id, String name);
   bool copyFloatingEmbed(int id, {required bool cut});
 
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit});

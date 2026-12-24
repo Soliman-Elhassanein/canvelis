@@ -13,6 +13,7 @@ import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'render_contract_test.dart' show f32, square, styled;
@@ -94,7 +95,7 @@ VisibleTile _tile(BigInt id, Mesh? mesh, int color, {bool highlighter = false, d
         changedStyles: mesh == null ? null : [styled(mesh, color, highlighter: highlighter)], bounds: Float32List(4));
 
 EmbedFrame _embed(int id, int asset, List<double> ltwh, {bool damaged = false}) =>
-    EmbedFrame(id: id, assetId: asset, rect: f32(ltwh), pdf: false, damaged: damaged, selected: false);
+    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), pdf: false, damaged: damaged, selected: false);
 
 FrameOut _infinite(PaperSpecOut paper, List<VisibleTile> tiles, List<EmbedFrame> images,
         {InfinitePatternFrame? pattern}) =>
@@ -194,6 +195,7 @@ class _Rig {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  debugDisableShadows = false;
   late int photo, wide;
   setUpAll(() async {
     await RustLib.init();
@@ -588,6 +590,23 @@ void main() {
     });
   });
 
+  test('ink beside a card keeps its color, because the shadow lies under it', () async {
+    const size = ui.Size(160, 120);
+    final tiles = [_tile(BigInt.from(900), square(10, 82, 150, 100), 0xFF1565C0)];
+    final frame = _infinite(_paper(PaperPattern.blank), tiles, [_embed(1, photo, [30, 20, 100, 60])]);
+    final presenter = TilePictures();
+    addTearDown(presenter.dispose);
+    presenter
+      ..viewport = size
+      ..pixelRatio = 1
+      ..update(frame);
+    final image = await _image(160, 120, (canvas) => CanvasPainter(frame, presenter).paint(canvas, size));
+    final pixels = (await image.toByteData())!;
+    image.dispose();
+    expect(pixels.getUint32((90 * 160 + 80) * 4), 0x1565C0FF);
+    expect(pixels.getUint32((108 * 160 + 80) * 4), isNot(0xFFFFFFFF), reason: 'the paper there is in the shadow');
+  });
+
   for (final gpu in [false, true]) {
     group(gpu ? 'Vello GPU view' : 'Vello CPU view', () {
       late _Rig rig;
@@ -690,6 +709,7 @@ void main() {
       test('a damaged image is left to Flutter, and an image not decoded yet shows paper', () async {
         const size = ui.Size(40, 40);
         final frame = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30])]);
+        final covered = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [-20, -20, 80, 80])]);
         final damaged = _infinite(_paper(PaperPattern.blank), const [], [_embed(1, photo, [4, 4, 30, 30], damaged: true)]);
         rig.presenter
           ..viewport = size
@@ -708,9 +728,9 @@ void main() {
         never.presenter
           ..viewport = size
           ..pixelRatio = 1
-          ..update(frame);
-        final early = await never.composed(frame, size, 1);
-        final vectors = await never.paint(frame, size, 1);
+          ..update(covered);
+        final early = await never.composed(covered, size, 1);
+        final vectors = await never.paint(covered, size, 1);
         expect((await early.toByteData())!.getUint32((20 * 40 + 20) * 4), 0xFFFFFFFF,
             reason: 'paper where the image is not decoded');
         expect((await _compare(early, vectors)).worst, 0, reason: 'the vectors show the paper too');

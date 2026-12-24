@@ -12,16 +12,18 @@ import '../canvas/adapters/windows_web_page.dart';
 import '../canvas/app/web_address.dart';
 import '../theme/brand.dart';
 import 'embed_bar.dart';
+import 'embed_title.dart';
 import 'helper_page_view.dart';
 import 'pdf_search_bar.dart' show PdfHeaderButton;
 import 'web_address_field.dart';
 import 'web_tab.dart';
 
 class WebWindow extends StatelessWidget {
-  const WebWindow({super.key, required this.tab, required this.accepts, this.pinned});
+  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.pinned});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
+  final EmbedTitle title;
   final PinnedUse? pinned;
 
   @override
@@ -35,7 +37,7 @@ class WebWindow extends StatelessWidget {
           final page = tab.page;
           final asking = page != null && page.asking;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (pinned?.barShown ?? true) WebBar(tab: tab, pinned: pinned),
+            if (pinned?.barShown ?? true) WebBar(tab: tab, title: title, pinned: pinned),
             if (asking && pinned == null) _question(t, page),
             Expanded(child: Stack(fit: StackFit.expand, children: [
               RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
@@ -107,47 +109,80 @@ class WebWindow extends StatelessWidget {
   };
 }
 
-class WebBar extends StatelessWidget {
-  const WebBar({super.key, required this.tab, this.pinned});
+class WebBar extends StatefulWidget {
+  const WebBar({super.key, required this.tab, required this.title, this.pinned});
 
   final WebTab tab;
+  final EmbedTitle title;
   final PinnedUse? pinned;
 
+  @override
+  State<WebBar> createState() => _WebBarState();
+}
+
+class _WebBarState extends State<WebBar> {
+  static const _button = 48.0;
+  static const _useButton = 76.0;
+  static const _roomForBoth = 240.0;
+  static const _roomForName = 120.0;
+
+  bool _typing = false;
+
+  WebTab get _tab => widget.tab;
+
   VoidCallback _inUse(void Function(WebPage page) act) => () async {
-    await pinned?.start();
-    if (tab.page case final page?) act(page);
+    await widget.pinned?.start();
+    if (_tab.page case final page?) act(page);
   };
 
   Future<void> _go(String address) async {
-    if (pinned case final pinned? when tab.page == null) return pinned.start(address);
-    await pinned?.start();
-    tab.go(address);
+    _close();
+    if (widget.pinned case final pinned? when _tab.page == null) return pinned.start(address);
+    await widget.pinned?.start();
+    _tab.go(address);
+  }
+
+  void _type() => setState(() => _typing = true);
+
+  void _close() {
+    if (mounted && _typing) setState(() => _typing = false);
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: tab,
-      builder: (context, _) {
-        final page = tab.page;
-        final on = pinned?.on ?? true;
-        return EmbedBar(
-          name: webSite(tab.address),
-          pinned: pinned,
-          children: [
-            PdfHeaderButton(Icons.arrow_back, 'Back', page != null && page.canGoBack ? _inUse((page) => page.back()) : null),
-            PdfHeaderButton(Icons.arrow_forward, 'Forward', page != null && page.canGoForward ? _inUse((page) => page.forward()) : null),
-            if (page != null && page.loading && on)
-              PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
-            else
-              PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : pinned?.start),
-            Expanded(child: _AddressButton(tab: tab, go: _go)),
-            if (tab.microphoneAllowed && on) _MicrophoneButton(tab: tab),
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => ListenableBuilder(
+    listenable: _tab,
+    builder: (context, _) {
+      final page = _tab.page;
+      final pinned = widget.pinned;
+      final on = pinned?.on ?? true;
+      final microphone = _tab.microphoneAllowed && on;
+      final room = constraints.maxWidth - 3 * _button - (pinned == null ? 0 : _useButton) - (microphone ? _button : 0);
+      final wide = room >= _roomForBoth;
+      final tight = room < _roomForName + _button;
+      final back = page != null && page.canGoBack;
+      final forward = page != null && page.canGoForward;
+      return EmbedBar(
+        title: widget.title,
+        named: wide || !_typing,
+        pinned: pinned,
+        children: [
+          if (back || !tight) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
+          if (forward || !tight) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
+          if (page != null && page.loading && on)
+            PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
+          else
+            PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : pinned?.start),
+          if (_typing)
+            Expanded(child: _AddressField(address: _tab.address, go: _go, onLeave: _close))
+          else if (wide)
+            Expanded(child: _AddressButton(address: _tab.address, onPressed: _type))
+          else
+            PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
+          if (microphone) _MicrophoneButton(tab: _tab),
+        ],
+      );
+    },
+  ));
 }
 
 class _Notice extends StatelessWidget {
@@ -209,70 +244,63 @@ class _MicrophoneButton extends StatelessWidget {
   );
 }
 
-class _AddressButton extends StatefulWidget {
-  const _AddressButton({required this.tab, required this.go});
+TextStyle _addressStyle(BrandTokens t) => TextStyle(fontSize: 14, color: t.ink);
 
-  final WebTab tab;
+class _AddressField extends StatelessWidget {
+  const _AddressField({required this.address, required this.go, required this.onLeave});
+
+  final String address;
   final ValueChanged<String> go;
+  final VoidCallback onLeave;
 
   @override
-  State<_AddressButton> createState() => _AddressButtonState();
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onLeave},
+      child: WebAddressField(
+        address: address,
+        style: _addressStyle(BrandTokens.of(context)),
+        decoration: const InputDecoration(
+          isDense: true,
+          filled: false,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          errorStyle: TextStyle(fontSize: 11, height: 1),
+          contentPadding: EdgeInsets.zero,
+        ),
+        onLeave: onLeave,
+        onAddress: go,
+      ),
+    ),
+  );
 }
 
-class _AddressButtonState extends State<_AddressButton> {
-  bool _typing = false;
+class _AddressButton extends StatelessWidget {
+  const _AddressButton({required this.address, required this.onPressed});
 
-  void _close() {
-    if (mounted && _typing) setState(() => _typing = false);
-  }
+  final String address;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final style = TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);
-    final address = widget.tab.address;
-    if (_typing) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: CallbackShortcuts(
-          bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
-          child: WebAddressField(
-            address: address,
-            style: style,
-            decoration: const InputDecoration(
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              errorBorder: InputBorder.none,
-              focusedErrorBorder: InputBorder.none,
-              errorStyle: TextStyle(fontSize: 11, height: 1),
-              contentPadding: EdgeInsets.zero,
-            ),
-            onLeave: _close,
-            onAddress: (address) {
-              _close();
-              widget.go(address);
-            },
-          ),
-        ),
-      );
-    }
     return Tooltip(
       message: 'Change the address',
       excludeFromSemantics: true,
       child: TextButton(
         key: const ValueKey('web-address'),
-        onPressed: () => setState(() => _typing = true),
+        onPressed: onPressed,
         style: TextButton.styleFrom(
           foregroundColor: t.ink,
-          textStyle: style,
           alignment: AlignmentDirectional.centerStart,
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        child: Text(webSite(address), maxLines: 1, overflow: TextOverflow.ellipsis,
+        child: Text(webSite(address), style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
             semanticsLabel: '${webSite(address)}. Change the address'),
       ),
     );

@@ -280,6 +280,8 @@ class CanvasController {
 
   List<({int step, bool redone})> takeOutsideSteps() => _engine.takeOutsideSteps();
 
+  bool renameImage(int id, String name) => _editedIf(_engine.renameEmbed(id, name));
+
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 
   bool copyImage(int id, {required bool cut}) {

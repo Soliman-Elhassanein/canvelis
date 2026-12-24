@@ -15,6 +15,7 @@ import '../canvas/render/embed_images.dart';
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
 import '../theme/brand.dart';
 import 'embed_bar.dart';
+import 'embed_title.dart';
 import 'open_pdf.dart';
 import 'pdf_mark_painter.dart';
 import 'pdf_marking.dart';
@@ -46,9 +47,10 @@ class PdfWindows {
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
   late final _shelf = PdfShelf(saveFailed: saveFailed, opened: _opened);
-  final _windows = <int, ({PdfReading reading, Widget window})>{};
+  final _windows = <int, PdfReading>{};
+  final _built = <int, PdfWindow>{};
 
-  PdfReading? readingOf(int id) => _windows[id]?.reading;
+  PdfReading? readingOf(int id) => _windows[id];
 
   String _pathOf(PdfEmbedOut pdf) => switch (folder()) {
     _ when pdf.original => pdf.link,
@@ -60,12 +62,17 @@ class PdfWindows {
 
   static PdfPlace _placeOf(PdfEmbedOut pdf) => (page: pdf.page, down: pdf.down, across: pdf.across, zoom: pdf.zoom);
 
-  Widget window(int id) => (_windows[id] ??= _start(id)).window;
+  Widget window(int id, EmbedTitle title) {
+    final reading = _windows[id] ??= _start(id);
+    final built = _built[id];
+    if (built != null && built.reading == reading && built.title.name == title.name) return built;
+    return _built[id] = _windowOf(id, reading, title);
+  }
 
-  ({PdfReading reading, Widget window}) _start(int id) {
+  PdfReading _start(int id) {
     final embed = engine.pdfEmbed(id)!;
     late final PdfReading reading;
-    reading = PdfReading(
+    return reading = PdfReading(
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
       place: _placeOf(embed),
@@ -75,18 +82,15 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     );
-    return (reading: reading, window: _windowOf(id, reading));
   }
 
-  PdfWindow _windowOf(int id, PdfReading reading, {PinnedUse? pinned}) => PdfWindow(key: ObjectKey(reading), reading: reading, press: press,
-      cursor: cursor, pen: pen, speaker: speaker, onFind: () => find(id, _pathOf(engine.pdfEmbed(id)!)), name: _nameOf(id), pinned: pinned);
+  PdfWindow _windowOf(int id, PdfReading reading, EmbedTitle title, {PinnedUse? pinned}) => PdfWindow(key: ObjectKey(reading), reading: reading, press: press,
+      cursor: cursor, pen: pen, speaker: speaker, onFind: () => find(id, _pathOf(engine.pdfEmbed(id)!)), title: title, pinned: pinned);
 
-  String _nameOf(int id) => engine.pdfEmbed(id)!.link.split(RegExp(r'[/\\]')).last;
+  Widget windowInUse(int id, EmbedTitle title, PinnedUse pinned) => _windowOf(id, _windows[id] ??= _start(id), title, pinned: pinned);
 
-  Widget windowInUse(int id, PinnedUse pinned) => _windowOf(id, (_windows[id] ??= _start(id)).reading, pinned: pinned);
-
-  Widget restingBar(int id, PinnedUse pinned) =>
-      PdfRestingBar(name: _nameOf(id), page: _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned, reading: () => readingOf(id));
+  Widget restingBar(int id, EmbedTitle title, PinnedUse pinned) =>
+      PdfRestingBar(title: title, page: _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned, reading: () => readingOf(id));
 
   final _pictured = <int, int>{};
 
@@ -111,7 +115,7 @@ class PdfWindows {
     if (_disposed || engine.pdfEmbed(id) == null) return;
     _used = id;
     controller.clearSelection();
-    final reading = (_windows[id] ??= _start(id)).reading;
+    final reading = _windows[id] ??= _start(id);
     refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_used == id) reading.focus.requestFocus();
@@ -199,7 +203,7 @@ class PdfWindows {
   void restart(String path, {List<PdfChange> keep = const []}) {
     final readings = [
       for (final id in _windows.keys.toList())
-        if (_windows[id]!.reading.pdf.path == path) _windows.remove(id)!.reading,
+        if (_windows[id]!.pdf.path == path) _windows.remove(id)!,
     ];
     WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
     _shelf.forget(path);
@@ -249,7 +253,7 @@ class PdfWindows {
         unawaited(_replay(path, redone ? changes : undoneChanges(changes)));
       }
     }
-    for (final MapEntry(key: id, value: (:reading, window: _)) in _windows.entries) {
+    for (final MapEntry(key: id, value: reading) in _windows.entries) {
       if (engine.pdfEmbed(id) != null) reading.marking.reread();
     }
     for (final item in engine.listEmbeds()) {
@@ -274,11 +278,12 @@ class PdfWindows {
 
   void follow(List<FloatingEmbedOut> embeds) {
     if (_used case final id? when embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
+    _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (_windows.isEmpty) return;
     final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ?_used};
     final gone = [for (final id in _windows.keys) if (!open.contains(id)) id];
     if (gone.isEmpty) return;
-    final readings = [for (final id in gone) _windows.remove(id)!.reading];
+    final readings = [for (final id in gone) _windows.remove(id)!];
     if (readings.contains(_picked)) _picked = null;
     WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
   }
@@ -299,7 +304,7 @@ class PdfWindows {
   void remember(String path, String? password) => _shelf.remember(path, password);
 
   void settle() {
-    for (final (:reading, window: _) in _windows.values) {
+    for (final reading in _windows.values) {
       reading.settleNow();
     }
   }
@@ -368,7 +373,7 @@ class PdfWindows {
   void dispose() {
     _disposed = true;
     images.drawPdf = null;
-    for (final (:reading, window: _) in _windows.values) {
+    for (final reading in _windows.values) {
       _finish(reading);
     }
     _windows.clear();

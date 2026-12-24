@@ -108,12 +108,13 @@ class CanvasSelection {
     CanvasChromeLayout layout, {
     required void Function(int id) onFloat,
     required void Function(int id, Rect anchor) onLayer,
+    required ValueChanged<int> onRename,
   }) {
     final box = _box;
     if (box == null || _dragging) return null;
     final picture = _onePicture;
-    final websiteBar = picture?.bar(layout.viewport);
-    final bar = layout.selectionBar(websiteBar?.expandToInclude(box) ?? box, image: _hasEmbed, oneImage: picture != null);
+    final title = picture?.bar(layout.viewport);
+    final bar = layout.selectionBar(title?.expandToInclude(box) ?? box, image: _hasEmbed, oneImage: picture != null);
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,
@@ -127,6 +128,7 @@ class CanvasSelection {
         hasEmbed: _hasEmbed,
         onFloat: picture == null ? null : () => onFloat(picture.id),
         onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton.shift(bar.at)),
+        onRename: picture == null ? null : () => onRename(picture.id),
       ),
     );
   }

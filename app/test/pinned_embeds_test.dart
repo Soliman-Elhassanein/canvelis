@@ -6,6 +6,7 @@ import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart' show PdfPress;
 import 'package:canvelis/embeds/pdf_windows.dart';
 import 'package:canvelis/embeds/pinned_embeds.dart';
@@ -94,14 +95,18 @@ class _CanvasState extends State<_Canvas> {
           widget.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
           setState(() {});
         },
+        titleOf: _title,
         onSignal: (event) => wheel = event.localPosition,
         onTouchpad: touchpad.add,
       )),
       for (final embed in frame.floatingEmbeds)
-        Positioned(width: 400, height: 300, child: websites.window(embed.id)),
+        Positioned(width: 400, height: 300, child: websites.window(embed.id, _title(embed.id, embed.name))),
     ]);
   }
 }
+
+EmbedTitle _title(int id, String name) =>
+    EmbedTitle(name: name, onRename: (next) => core.renameEmbed(id: id, name: next));
 
 core.FrameOut _frame() => core.frame(width: _view.width, height: _view.height, frameIntervalUs: BigInt.zero);
 

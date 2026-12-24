@@ -217,6 +217,7 @@ impl From<PageSummary> for PageSummaryOut {
 #[derive(Clone, Debug)]
 pub struct EmbedFrame {
     pub id: u32,
+    pub name: String,
     pub asset_id: u32,
     pub pdf: bool,
     pub page_width: Option<f64>,
@@ -554,6 +555,9 @@ pub fn unused_pdfs(root: String, folder: String) -> Result<Vec<String>, String> 
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn delete_embed(id: u32) -> bool { session().delete_embed(id) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn rename_embed(id: u32, name: String) -> bool { session().rename_embed(id, &name) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn clone_embed(id: u32) -> Option<u32> { session().clone_embed(id) }

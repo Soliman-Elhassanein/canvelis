@@ -101,6 +101,9 @@ Future<List<String>> unusedPdfs({
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
 
+bool renameEmbed({required int id, required String name}) =>
+    RustLib.instance.api.crateApiRenameEmbed(id: id, name: name);
+
 int? cloneEmbed({required int id}) =>
     RustLib.instance.api.crateApiCloneEmbed(id: id);
 
@@ -1063,6 +1066,7 @@ class DecodeImage {
 
 class EmbedFrame {
   final int id;
+  final String name;
   final int assetId;
   final bool pdf;
   final double? pageWidth;
@@ -1072,6 +1076,7 @@ class EmbedFrame {
 
   const EmbedFrame({
     required this.id,
+    required this.name,
     required this.assetId,
     required this.pdf,
     this.pageWidth,
@@ -1083,6 +1088,7 @@ class EmbedFrame {
   @override
   int get hashCode =>
       id.hashCode ^
+      name.hashCode ^
       assetId.hashCode ^
       pdf.hashCode ^
       pageWidth.hashCode ^
@@ -1096,6 +1102,7 @@ class EmbedFrame {
       other is EmbedFrame &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          name == other.name &&
           assetId == other.assetId &&
           pdf == other.pdf &&
           pageWidth == other.pageWidth &&

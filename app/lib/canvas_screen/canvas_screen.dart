@@ -667,7 +667,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           ),
           ..._selection.handles(),
           if (!popoverOpen)
-            ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu),
+            ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu, onRename: _embeds.askName),
           _navigation.lockPill(layout),
           if (layout.gaugeVisible)
             _navigation.gauge(

@@ -19,6 +19,7 @@ pub enum EmbedChange {
         before_index: usize, after_index: usize,
     },
     Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+    Renamed { id: u32, before: String, after: String },
 }
 
 pub enum UndoAction {

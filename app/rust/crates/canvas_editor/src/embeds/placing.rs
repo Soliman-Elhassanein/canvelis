@@ -37,6 +37,10 @@ impl Session {
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
+            EmbedChange::Renamed { id, before, after } => {
+                let Some((scene, index)) = self.find_embed(*id) else { return; };
+                self.embed_list_mut(scene)[index].name = if forward { after } else { before }.clone();
+            }
             EmbedChange::Shown { id, before, after } => self.show_content(*id, if forward { after } else { before }),
             EmbedChange::Added(scene, index, e) | EmbedChange::Removed(scene, index, e) => {
                 let list = self.embed_list_mut(*scene);

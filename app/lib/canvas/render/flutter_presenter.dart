@@ -1268,7 +1268,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (!page.hasOverflow && page.activeTransform == null) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       canvas.saveLayer(viewportRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
-      _paintEmbeds(canvas, page.pinnedEmbeds);
+      _paintEmbeds(canvas, page.pinnedEmbeds, shadows: false);
       paintInk(page, dark);
       canvas.restore();
     }
@@ -1282,6 +1282,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
       canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07));
       canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
+      if (roundEmbeds) {
+        for (final embed in page.pinnedEmbeds) {
+          paintCardShadow(canvas, embed.card(viewport), viewport);
+        }
+      }
 
       canvas.save();
       canvas.clipRect(rect);
@@ -1408,11 +1413,13 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     canvas.restore();
   }
 
-  void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames) {
+  void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames, {bool shadows = true}) {
     for (final frame in frames) {
       final rect = frame.pictureRect;
+      final card = frame.card(viewport);
+      if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
       canvas.save();
-      if (roundEmbeds) canvas.clipRRect(frame.card(viewport));
+      if (roundEmbeds) canvas.clipRRect(card);
       if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
         _paintSceneDamaged(canvas, rect, frame.picture);
       } else {
@@ -1550,7 +1557,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 }
 
 const selectionRotateHandle = 40.0;
-const _shadowReach = 32.0;
 
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   final darkened = <ui.Color, int>{};
@@ -1658,26 +1664,6 @@ class CanvasPainter extends CustomPainter {
     } else {
       presenter.viewport = size;
       presenter.paint(canvas, frame);
-    }
-    final cards = [for (final embed in _pinned) embed.card(size)];
-    final edge = ui.Paint()
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = embedEdgeColor;
-    for (final (index, card) in cards.indexed) {
-      if (!card.outerRect.inflate(_shadowReach).overlaps(Offset.zero & size)) continue;
-      canvas.save();
-      for (final covering in cards.skip(index)) {
-        canvas.clipPath(ui.Path()
-          ..fillType = ui.PathFillType.evenOdd
-          ..addRect((Offset.zero & size).expandToInclude(covering.outerRect))
-          ..addRRect(covering));
-      }
-      for (final shadow in embedShadows) {
-        canvas.drawRRect(card.shift(shadow.offset), shadow.toPaint());
-      }
-      canvas.drawRRect(card, edge);
-      canvas.restore();
     }
   }
 

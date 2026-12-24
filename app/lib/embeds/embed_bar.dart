@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/render/pinned_card.dart' show embedBarHeight;
 import '../theme/brand.dart';
+import 'embed_title.dart';
 
 const pinnedEmbedGroup = #pinnedEmbed;
 
@@ -15,10 +16,16 @@ class PinnedUse {
   final bool barShown;
 }
 
-class EmbedBar extends StatelessWidget {
-  const EmbedBar({super.key, required this.name, required this.pinned, required this.children});
+Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(
+  fit: BoxFit.fill,
+  child: SizedBox(width: bar.width * embedBarHeight / bar.height, height: embedBarHeight, child: child),
+);
 
-  final String name;
+class EmbedBar extends StatelessWidget {
+  const EmbedBar({super.key, required this.title, this.named = true, this.pinned, this.children = const []});
+
+  final EmbedTitle title;
+  final bool named;
   final PinnedUse? pinned;
   final List<Widget> children;
 
@@ -27,8 +34,8 @@ class EmbedBar extends StatelessWidget {
     final t = BrandTokens.of(context);
     return Container(
       height: embedBarHeight,
-      decoration: BoxDecoration(color: t.surface, border: Border(bottom: BorderSide(color: t.line))),
-      child: Row(children: [...children, if (pinned case final pinned?) _useButton(t, pinned)]),
+      color: t.surface,
+      child: Row(children: [if (named) Expanded(child: title), ...children, if (pinned case final pinned?) _useButton(t, pinned)]),
     );
   }
 
@@ -46,7 +53,7 @@ class EmbedBar extends StatelessWidget {
         visualDensity: VisualDensity.standard,
       ),
       onPressed: pinned.on ? pinned.leave : pinned.start,
-      child: Text(pinned.on ? 'Done' : 'Use', semanticsLabel: pinned.on ? 'Done using $name' : 'Use $name'),
+      child: Text(pinned.on ? 'Done' : 'Use', semanticsLabel: pinned.on ? 'Done using ${title.name}' : 'Use ${title.name}'),
     ),
   );
 }

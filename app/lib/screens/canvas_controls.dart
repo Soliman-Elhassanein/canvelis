@@ -1659,13 +1659,14 @@ class SelectionActionBar extends StatelessWidget {
     required this.onDelete,
     this.onFloat,
     this.onLayer,
+    this.onRename,
   });
 
   static Size sizeFor({required bool image, bool twoRows = false}) => !image
       ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
       : twoRows
-          ? const Size(3 * 48 + 8, 2 * 48 + 8)
-          : const Size(6 * 48 + 18 + 8, 56);
+          ? const Size(4 * 48 + 8, 2 * 48 + 8)
+          : const Size(7 * 48 + 18 + 8, 56);
 
   static const layerButton = Rect.fromLTWH(4 + 48, 4, 48, 48);
 
@@ -1680,6 +1681,7 @@ class SelectionActionBar extends StatelessWidget {
 
   final VoidCallback? onFloat;
   final VoidCallback? onLayer;
+  final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
     style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
@@ -1691,9 +1693,10 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
-    final image = onFloat != null && onLayer != null;
+    final image = onFloat != null && onLayer != null && onRename != null;
     final float = image ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!) : null;
     final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
+    final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
     final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
@@ -1712,11 +1715,11 @@ class SelectionActionBar extends StatelessWidget {
         padding: const EdgeInsets.all(4),
         child: twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, clone] : [clone, cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, rename!, clone] : [clone, cut]),
                 Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
               ])
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                if (image) ...[float!, layer!, divider],
+                if (image) ...[float!, layer!, rename!, divider],
                 clone,
                 cut,
                 copy,

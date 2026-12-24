@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
+import '../canvas/render/pinned_card.dart';
 import '../canvas/render/vello_compose.dart';
+import 'embed_bar.dart';
 import 'embed_corner.dart';
+import 'embed_title.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
@@ -50,16 +53,29 @@ Rect _fitPicture(Rect chosen, Rect area, Rect room, {required bool phone}) {
   return rect;
 }
 
-({Rect rect, FloatingBarPlace bar}) fitFloating(Rect chosen, Rect area, {required bool phone, bool window = false}) {
-  final room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
-  final rect = _inside(window ? _fitWindow(chosen, room) : _fitPicture(chosen, area, room, phone: phone), room);
+typedef FloatingFit = ({Rect rect, Rect? strip, FloatingBarPlace bar});
+
+extension FloatingCard on FloatingFit {
+  Rect get card => strip?.expandToInclude(rect) ?? rect;
+}
+
+FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, bool window = false}) {
+  Rect? stripOver(Rect rect) => window ? null : embedBar(rect, imageBarZoom(rect.width), area.size);
+  var room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
+  var rect = window ? _fitWindow(chosen, room) : _fitPicture(chosen, area, room, phone: phone);
+  if (stripOver(rect) case final strip?) {
+    room = Rect.fromLTRB(room.left, room.top + strip.height, room.right, room.bottom);
+    rect = _fitPicture(chosen, area, room, phone: phone);
+  }
+  rect = _inside(rect, room);
+  final strip = stripOver(rect);
   final need = floatingGripHeight + _barGap + _barHeight;
-  final bar = rect.top - need >= area.top
+  final bar = (strip ?? rect).top - need >= area.top
       ? FloatingBarPlace.above
       : rect.bottom + _barGap + _barHeight <= room.bottom
           ? FloatingBarPlace.below
           : FloatingBarPlace.over;
-  return (rect: rect, bar: bar);
+  return (rect: rect, strip: strip, bar: bar);
 }
 
 Rect floatingRectOf(FloatingEmbedOut embed) =>
@@ -84,6 +100,8 @@ class FloatingLayer extends StatefulWidget {
     required this.onLayer,
     required this.onMinimize,
     required this.onClose,
+    required this.onRename,
+    required this.titleOf,
     required this.controls,
     required this.pdfWindow,
     required this.webWindow,
@@ -111,9 +129,11 @@ class FloatingLayer extends StatefulWidget {
 
   final ValueChanged<int> onMinimize;
   final ValueChanged<int> onClose;
+  final ValueChanged<int> onRename;
+  final EmbedTitle Function(int id, String name) titleOf;
   final Widget Function(Widget child, double quietOpacity) controls;
-  final Widget Function(int id) pdfWindow;
-  final Widget Function(int id) webWindow;
+  final Widget Function(int id, EmbedTitle title) pdfWindow;
+  final Widget Function(int id, EmbedTitle title) webWindow;
   final Rect? paletteBounds;
 
   final VelloComposer? composer;
@@ -211,7 +231,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   static const _doubleTapSlop = 24.0;
   static const _moveSlop = 2.0;
 
-  ({Rect rect, FloatingBarPlace bar}) _fit(Rect chosen, {required bool window}) =>
+  FloatingFit _fit(Rect chosen, {required bool window}) =>
       fitFloating(chosen, widget.area, phone: widget.phone, window: window);
 
   @override
@@ -307,33 +327,47 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: MouseRegion(cursor: cursor, child: child),
       );
 
-  Widget _frame(FloatingEmbedOut embed, bool focused, BrandTokens t, Widget child) => DecoratedBox(
-    key: ValueKey('floating-picture-${embed.id}'),
-    position: DecorationPosition.foreground,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(embedRadius),
-      border: focused ? Border.all(color: t.penTip, width: 2) : Border.all(color: embedEdgeColor),
-    ),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(embedRadius),
-        boxShadow: embedShadows,
+  Widget _frame(Rect card, bool focused, BrandTokens t, Widget child) {
+    final corners = BorderRadius.all(embedCard(card).tlRadius);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(borderRadius: corners, border: focused ? Border.all(color: t.penTip, width: 2) : null),
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: corners, boxShadow: embedShadows),
+        child: ClipRRect(borderRadius: corners, child: child),
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(embedRadius), child: child),
-    ),
-  );
+    );
+  }
 
-  Widget _window(FloatingEmbedOut embed, bool focused, BrandTokens t) => Listener(
+  Widget _window(FloatingEmbedOut embed) => Listener(
     onPointerDown: (_) => widget.onFocus(embed.id),
     child: Semantics(
       container: true,
       explicitChildNodes: true,
       label: '${embed.kind.title}, ${embed.name}, floating, open',
-      child: _frame(embed, focused, t, (embed.pdf ? widget.pdfWindow : widget.webWindow)(embed.id)),
+      child: KeyedSubtree(
+        key: ValueKey('floating-picture-${embed.id}'),
+        child: (embed.pdf ? widget.pdfWindow : widget.webWindow)(embed.id, widget.titleOf(embed.id, embed.name)),
+      ),
     ),
   );
 
-  Widget _image(FloatingEmbedOut embed, bool focused, BrandTokens t) => _input(embed, Semantics(
+  Widget _image(FloatingEmbedOut embed, Rect? strip) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (strip != null)
+      SizedBox(
+        height: strip.height,
+        child: Listener(
+          onPointerDown: (_) => widget.onFocus(embed.id),
+          child: scaledEmbedBar(strip, Material(child: EmbedBar(title: widget.titleOf(embed.id, embed.name)))),
+        ),
+      ),
+    Expanded(
+      key: ValueKey('floating-picture-${embed.id}'),
+      child: _picture(embed),
+    ),
+  ]);
+
+  Widget _picture(FloatingEmbedOut embed) => _input(embed, Semantics(
               image: true,
               enabled: true,
               onTap: () => _toggleActions(embed.id),
@@ -342,18 +376,19 @@ class FloatingLayerState extends State<FloatingLayer> {
                 message: '${embed.name} · drag to move, double-click for actions',
                 excludeFromSemantics: true,
                 waitDuration: const Duration(milliseconds: 800),
-                child: _frame(embed, focused, t, ColoredBox(
+                child: ColoredBox(
                   color: Colors.white,
                   child: CustomPaint(
                   size: Size.infinite,
                   painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
                       widget.composer, floatingSlot(embed.id)),
                 ),
-                )),
+                ),
               ),
             ));
 
-  Widget _picture(FloatingEmbedOut embed, Rect rect, BrandTokens t) {
+  Widget _card(FloatingEmbedOut embed, FloatingFit fit, BrandTokens t) {
+    final rect = fit.card;
     final focused = widget.focused == embed.id;
     final name = embed.name;
     return Positioned(
@@ -370,7 +405,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             top: floatingGripHeight,
             right: 0,
             bottom: 0,
-            child: _keyboardTarget(embed.id, embed.kind == EmbedKind.image ? _image(embed, focused, t) : _window(embed, focused, t),
+            child: _keyboardTarget(embed.id, _frame(rect, focused, t, embed.kind == EmbedKind.image ? _image(embed, fit.strip) : _window(embed)),
                 node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
           _corner(embed, _Pull.resize, rect.width),
@@ -435,11 +470,11 @@ class FloatingLayerState extends State<FloatingLayer> {
     );
   }
 
-  Widget _bar(FloatingEmbedOut embed, ({Rect rect, FloatingBarPlace bar}) fit, BrandTokens t) {
-    final columns = widget.area.width >= 5 * _barHeight ? 5 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
+  Widget _bar(FloatingEmbedOut embed, FloatingFit fit, BrandTokens t) {
+    final columns = widget.area.width >= 6 * _barHeight ? 6 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
     final width = columns * _barHeight;
-    final height = (5 / columns).ceil() * _barHeight;
-    final rect = fit.rect;
+    final height = (6 / columns).ceil() * _barHeight;
+    final rect = fit.card;
     final above = rect.top - floatingGripHeight - _barGap - height;
     final below = rect.bottom + _barGap;
     final over = rect.top + _barGap;
@@ -494,9 +529,10 @@ class FloatingLayerState extends State<FloatingLayer> {
               child: FocusTraversalGroup(
                 policy: WidgetOrderTraversalPolicy(),
                 child: Wrap(children: [
-                  button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, rect), focus: _firstAction),
+                  button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, fit.rect), focus: _firstAction),
                   button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone ${embed.name}', () => widget.onClone(embed.id)),
                   button(Icons.layers, 'Layer: move up or down', 'Layer', () => widget.onLayer(embed.id, layerAt)),
+                  button(Icons.edit, 'Rename', 'Rename ${embed.name}', () => widget.onRename(embed.id)),
                   button(Icons.minimize, 'Minimize', 'Minimize ${embed.name}', () => widget.onMinimize(embed.id)),
                   button(Icons.close, 'Close (stays in Embeds)', 'Close ${embed.name}', () => widget.onClose(embed.id)),
                 ]),
@@ -518,7 +554,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     for (final embed in open) {
       final fit = _fit(drag != null && drag.id == embed.id && drag.moved ? drag.rect : floatingRectOf(embed),
           window: embed.kind != EmbedKind.image);
-      pictures.add(_picture(embed, fit.rect, t));
+      pictures.add(_card(embed, fit, t));
       if (widget.actionsFor == embed.id) bar = _bar(embed, fit, t);
     }
     return Focus(
