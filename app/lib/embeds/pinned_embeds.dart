@@ -20,6 +20,7 @@ const _ringWidth = 3.0;
 const _ringGap = 2.0;
 const _pullSlop = 2.0;
 const _leastImageSide = 4.0;
+const _leastTextWidth = 40.0;
 
 typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
 
@@ -81,7 +82,9 @@ class _Pull {
       return;
     }
     final zoom = embed.pageZoom;
-    final rect = embed.kind == EmbedKind.image
+    final rect = embed.text
+        ? resizedWindow(from, next, zoom: zoom, least: const Size(_leastTextWidth, 0))
+        : embed.kind == EmbedKind.image
         ? Rect.fromLTWH(from.left, from.top, math.max(math.min(from.width, _leastImageSide), from.width + next.dx),
             math.max(math.min(from.height, _leastImageSide), from.height + next.dy))
         : resizedWindow(from, next, zoom: zoom, least: Size(embedWindowMin.width, embedWindowMin.height - embedBarHeight));
@@ -89,9 +92,9 @@ class _Pull {
   }
 }
 
-double _leastScale(EmbedFrame embed) => math.min(1, embed.kind == EmbedKind.image
-    ? _leastImageSide / embed.pictureRect.longestSide
-    : floatingMinSide / embed.pictureRect.shortestSide);
+double _leastScale(EmbedFrame embed) => math.min(1, embed.kind.windowed
+    ? floatingMinSide / embed.pictureRect.shortestSide
+    : _leastImageSide / embed.pictureRect.longestSide);
 
 class _PinnedEmbedsState extends State<PinnedEmbeds> {
   EmbedFrame? _used;
@@ -217,7 +220,6 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   Widget build(BuildContext context) {
     final used = _inUse.id;
     _used = widget.embeds.where((embed) => embed.id == used).firstOrNull;
-    final cards = [for (final embed in widget.embeds) embed.card(widget.viewport)];
     final pullable = widget.embeds.where((embed) => embed.id == (used ?? widget.cornersOn)).firstOrNull;
     return Listener(
       onPointerDown: _moveHeld,
@@ -230,7 +232,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       onPointerPanZoomEnd: _touchpad,
       child: Stack(children: [
         for (final (index, embed) in widget.embeds.indexed)
-          if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, cards.skip(index + 1)),
+          if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, widget.embeds.skip(index + 1).map((above) => above.card(widget.viewport))),
         ...widget.chrome,
         if (_used case final embed?) _ring(embed),
         if (pullable case final embed?)

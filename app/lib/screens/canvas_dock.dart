@@ -53,7 +53,7 @@ class CanvasDock extends StatelessWidget {
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
-  static const length = 6 * 52.0 + 10 + 3 * 48 + 2 * 8;
+  static const length = 7 * 52.0 + 10 + 3 * 48 + 2 * 8;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
@@ -69,8 +69,7 @@ class CanvasDock extends StatelessWidget {
     final t = BrandTokens.of(context);
     final neutral = t.dockChip;
     final padding = MediaQuery.paddingOf(context);
-    final compact = !_vertical && MediaQuery.sizeOf(context).width - padding.horizontal < 398;
-    final tipSize = compact ? 48.0 : 52.0;
+    final room = MediaQuery.sizeOf(context).width - padding.horizontal;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
@@ -92,7 +91,11 @@ class CanvasDock extends StatelessWidget {
         'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, erasing),
       (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
         'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == Tool.select),
+      (Tool.text, DockToolKind.text, 'Text', 'Text', neutral, selectedTool == Tool.text),
     ];
+    final compact = !_vertical && room < (tools.length + 1) * 52 + 3 * 48 + 42;
+    final tipSize = compact ? 48.0 : 52.0;
+    final tipWidth = compact ? ((room - 34) / (tools.length + 3)).clamp(42.0, 48.0) : tipSize;
     final items = <Widget>[
       for (final (tool, kind, tooltip, label, chip, active) in tools)
         _DockTip(
@@ -100,8 +103,8 @@ class CanvasDock extends StatelessWidget {
           kind: kind,
           chip: chip,
           active: active && !handSelected,
-          size: tipSize,
-          turns: tool == Tool.shape ? 0 : _turns,
+          size: Size(tipWidth, tipSize),
+          turns: kind.upright || tool == Tool.shape ? 0 : _turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'
@@ -116,7 +119,7 @@ class CanvasDock extends StatelessWidget {
         kind: DockToolKind.hand,
         chip: neutral,
         active: handSelected,
-        size: tipSize,
+        size: Size(tipWidth, tipSize),
         turns: 0,
         tooltip: 'Hand',
         semanticLabel: 'Hand',
@@ -125,8 +128,8 @@ class CanvasDock extends StatelessWidget {
       _vertical
           ? SizedBox(width: 30, child: Divider(height: 10, color: t.line))
           : SizedBox(height: 30, child: VerticalDivider(width: 10, color: t.line)),
-      _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, onPressed: onUndo),
-      _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, onPressed: onRedo),
+      _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, width: tipWidth, onPressed: onUndo),
+      _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, width: tipWidth, onPressed: onRedo),
       if (onMoreOptions != null)
         KeyedSubtree(
           key: moreOptionsAnchorKey,
@@ -135,6 +138,7 @@ class CanvasDock extends StatelessWidget {
             icon: _vertical ? Icons.more_vert : Icons.more_horiz,
             tooltip: 'More options',
             enabled: true,
+            width: tipWidth,
             selected: moreOptionsOpen,
             onPressed: onMoreOptions,
           ),
@@ -163,7 +167,11 @@ class CanvasDock extends StatelessWidget {
   }
 }
 
-enum DockToolKind { pen, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, hand }
+enum DockToolKind {
+  pen, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
+
+  bool get upright => this == text || this == hand;
+}
 
 class _DockTip extends StatelessWidget {
   const _DockTip({
@@ -182,7 +190,7 @@ class _DockTip extends StatelessWidget {
   final DockToolKind kind;
   final Color chip;
   final bool active;
-  final double size;
+  final Size size;
   final int turns;
   final String tooltip;
   final String semanticLabel;
@@ -191,21 +199,20 @@ class _DockTip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tip = SizedBox(
-      width: size,
-      height: size,
+    final tip = SizedBox.fromSize(
+      size: size,
       child: Stack(alignment: Alignment.center, children: [
         AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
-          width: 46,
-          height: 46,
+          width: math.min(46, size.width),
+          height: math.min(46, size.width),
           decoration: BoxDecoration(color: active ? chip : chip.withValues(alpha: 0), shape: BoxShape.circle),
         ),
         RotatedBox(
           quarterTurns: turns,
           child: CustomPaint(
-            size: kind == DockToolKind.hand ? const Size.square(28) : const Size(22, 40),
+            size: kind.upright ? const Size.square(28) : const Size(22, 40),
             painter: DockToolPainter(kind: kind, tokens: BrandTokens.of(context)),
           ),
         ),
@@ -244,6 +251,7 @@ class _DockButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.enabled,
+    required this.width,
     this.selected = false,
     this.onPressed,
   });
@@ -251,6 +259,7 @@ class _DockButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final bool enabled;
+  final double width;
   final bool selected;
   final VoidCallback? onPressed;
 
@@ -260,7 +269,10 @@ class _DockButton extends StatelessWidget {
     return IconButton(
       style: IconButton.styleFrom(
         visualDensity: VisualDensity.standard,
-        minimumSize: const Size(48, 48),
+        minimumSize: Size(math.min(width, 48), 48),
+        fixedSize: width < 48 ? Size(width, 48) : null,
+        padding: EdgeInsets.zero,
+        tapTargetSize: width < 48 ? MaterialTapTargetSize.shrinkWrap : null,
         backgroundColor: selected ? t.desk : null,
         side: selected ? BorderSide(color: t.ink) : null,
       ),
@@ -279,7 +291,7 @@ class DockToolPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final artwork = kind == DockToolKind.hand ? const Size.square(24) : const Size(30, 64);
+    final artwork = kind.upright ? const Size.square(24) : const Size(30, 64);
     final scale = math.min(size.width / artwork.width, size.height / artwork.height);
     canvas.translate((size.width - artwork.width * scale) / 2, (size.height - artwork.height * scale) / 2);
     canvas.scale(scale);
@@ -364,6 +376,13 @@ class DockToolPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round;
         canvas.drawPath(outline, edge);
         canvas.drawPath(outline, edge..color = tokens.dockTool..strokeWidth = 4);
+      case DockToolKind.text:
+        shape(Path()
+          ..addPolygon(const [
+            Offset(4, 3.5), Offset(20, 3.5), Offset(20, 8.5), Offset(17.5, 8.5), Offset(17.5, 6.5), Offset(13.5, 6.5),
+            Offset(13.5, 18), Offset(15.5, 18), Offset(15.5, 20.5), Offset(8.5, 20.5), Offset(8.5, 18), Offset(10.5, 18),
+            Offset(10.5, 6.5), Offset(6.5, 6.5), Offset(6.5, 8.5), Offset(4, 8.5),
+          ], true));
       case DockToolKind.hand:
         const fingertip = Radius.circular(1.4);
         edge

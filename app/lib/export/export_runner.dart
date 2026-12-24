@@ -16,6 +16,8 @@ import '../canvas/render/frame_presenter.dart';
 import '../canvas/adapters/local_store.dart';
 import '../screens/image_import.dart';
 import '../canvas/render/paper_painter.dart';
+import '../canvas/render/pinned_card.dart';
+import '../canvas/render/text_box.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
 import '../src/rust/export.dart' as geo;
@@ -24,6 +26,7 @@ import 'export_choice.dart';
 import 'pdf_writer.dart';
 import 'save_target.dart';
 import 'svg_writer.dart';
+import 'text_export.dart';
 
 sealed class ExportResult {
   const ExportResult();
@@ -124,7 +127,7 @@ Future<Uint8List> screenPng(
     isolated.assets = styleAssets;
     final sizes = <int, double>{};
     for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
-      if (embed.damaged) continue;
+      if (embed.damaged || embed.text) continue;
       final side = math.max(embed.rect[2], embed.rect[3]);
       sizes[embed.assetId] = math.max(sizes[embed.assetId] ?? 0, side);
     }
@@ -277,15 +280,17 @@ class CanvasExport {
 
   Future<Uint8List> _pdf(ExportChoice choice) async {
     final geometry = await _geometry(choice, geo.ExportUnit.pt);
-    final images = await pdfImages(geometry.images);
+    final texts = await exportTexts(geometry, outlines: false);
+    final images = await pdfImages([...geometry.images, ...texts.pictures]);
     final overlap = this.overlap;
-    return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images));
+    return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images, texts: texts));
   }
 
   Future<Uint8List> _svg(ExportChoice choice) async {
     final geometry = await _geometry(choice, geo.ExportUnit.px);
+    final texts = await exportTexts(geometry, outlines: true);
     final overlap = this.overlap;
-    return Isolate.run(() => writeSvg(geometry, overlap: overlap));
+    return Isolate.run(() => writeSvg(geometry, overlap: overlap, texts: texts));
   }
 
   static geo.ExportRange _range(ExportRange range) => switch (range) {
@@ -422,6 +427,10 @@ void paintExportPage(
     for (final embed in page.embeds) {
       if (embed.sheet != sheet || (overflow && !embed.overflow)) continue;
       final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+      if (embed.text case final text?) {
+        paintTextEmbed(canvas, text, rect, embed.pageWidth);
+        continue;
+      }
       final image = embed.damaged ? null : images[embed.assetId];
       if (image == null) {
         canvas.drawRect(rect, paint..color = Colors.grey.shade400);

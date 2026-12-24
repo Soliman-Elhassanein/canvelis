@@ -10,18 +10,20 @@ import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
+import 'text_export.dart';
 
 Uint8List writeSvg(
   ExportGeometry geometry, {
   required HighlighterOverlap overlap,
+  ExportTexts texts = const ExportTexts(),
 }) {
   if (geometry.pages.isEmpty) {
     return Uint8List.fromList(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" viewBox="0 0 0 0"/>\n'));
   }
   final totalWidth = geometry.stackWidth > 0 ? geometry.stackWidth : geometry.pages.first.width;
   final totalHeight = geometry.stackHeight > 0 ? geometry.stackHeight : geometry.pages.first.height;
-  final images = {for (final image in geometry.images) image.assetId: image};
-  final writer = _SvgWriter(geometry.unitPerPx, overlap, images);
+  final images = {for (final image in [...geometry.images, ...texts.pictures]) image.assetId: image};
+  final writer = _SvgWriter(geometry.unitPerPx, overlap, images, texts);
 
   if (geometry.pages.length > 1) {
     writer.body.writeln('<rect x="0" y="0" width="${_n(totalWidth)}" height="${_n(totalHeight)}" fill="#ffffff"/>');
@@ -48,12 +50,21 @@ Uint8List writeSvg(
   return Uint8List.fromList(utf8.encode(out.toString()));
 }
 
+const _outlineEm = 1000;
+
 class _SvgWriter {
-  _SvgWriter(this.unitPerPx, this.overlap, this.images);
+  _SvgWriter(this.unitPerPx, this.overlap, this.images, this.texts) {
+    for (final FontPart(:font, :outlines) in texts.fonts) {
+      for (final (glyph, path) in outlines) {
+        if (path.isNotEmpty) defs.writeln('<path id="g$font-$glyph" d="$path"/>');
+      }
+    }
+  }
 
   final double unitPerPx;
   final HighlighterOverlap overlap;
   final Map<int, ExportImage> images;
+  final ExportTexts texts;
   final defs = StringBuffer();
   final _embedImages = <int>{};
   final body = StringBuffer();
@@ -209,6 +220,10 @@ class _SvgWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
+    if (embed.text != null) {
+      if (texts.of(embed) case final box?) _writeText(box, rect.topLeft, rect.width / embed.pageWidth);
+      return;
+    }
     final image = images[embed.assetId];
     if (embed.damaged || image == null || image.bytes.isEmpty) {
       body.writeln('<rect x="${_n(clip.left)}" y="${_n(clip.top)}" '
@@ -223,6 +238,36 @@ class _SvgWriter {
       body.writeln('<g clip-path="url(#$clipId)"><use href="#$id" '
           'transform="matrix(${_n(rect.width)} 0 0 ${_n(rect.height)} ${_n(rect.left)} ${_n(rect.top)})"/></g>');
     }
+  }
+
+  void _writeText(TextBoxOut box, ui.Offset at, double scale) {
+    ui.Offset place(ui.Offset point) => at + point * scale;
+    body.writeln('<g role="img" aria-label="${const HtmlEscape().convert(box.plain).replaceAll('\n', '&#10;')}">');
+    for (final shape in box.shapes) {
+      final color = shape.color.toARGB32();
+      final steps = [
+        for (final (step, to) in pathOf(shape)) [step, for (final point in to.map(place)) '${fine(point.dx)} ${fine(point.dy)}'].join(' '),
+      ].join(' ');
+      body.writeln('<path${shape.stroke > 0 ? '${_strokeAttrs(color, shape.stroke * scale, cap: ui.StrokeCap.round)} '
+          'stroke-linejoin="round"' : _fillAttrs(color)} d="$steps"/>');
+    }
+    for (final word in box.words) {
+      if (word.picture case (:final id, place: final area)) {
+        final whole = place(area.topLeft) & area.size * scale;
+        _drawImage(images[id]!, whole, whole);
+        continue;
+      }
+      if (word.shaped.glyphs.isEmpty || word.text == ' ') continue;
+      final size = word.size * scale / _outlineEm;
+      body.write('<g${_fillAttrs(word.color.toARGB32())}>');
+      for (final glyph in word.shaped.glyphs) {
+        final to = place(ui.Offset(word.place.left + glyph.x * word.stretch, word.baseline - glyph.y * word.size));
+        body.write('<use href="#g${glyph.font}-${glyph.glyph}" transform="matrix(${fine(word.stretch * scale / _outlineEm)} 0 '
+            '${fine(word.slant * size)} ${fine(-size)} ${fine(to.dx)} ${fine(to.dy)})"/>');
+      }
+      body.writeln('</g>');
+    }
+    body.writeln('</g>');
   }
 
   void _drawImage(ExportImage image, ui.Rect whole, ui.Rect clipped) {

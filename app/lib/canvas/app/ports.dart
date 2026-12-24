@@ -77,6 +77,10 @@ abstract interface class CanvasEngine {
   bool keepPdfMarksInCanvas(int id, {required bool stay});
   int recordOutsideChange();
   List<({int step, bool redone})> takeOutsideSteps();
+  bool startText(double x, double y);
+  int? addText(TextContent content, {required double width, required double height});
+  bool? changeText(int id, TextContent content, {required double width, required double height});
+  void keepTyped(int? id, TextContent content, {required double width, required double height});
   bool deleteEmbed(int id);
   bool renameEmbed(int id, String name);
   bool copyFloatingEmbed(int id, {required bool cut});

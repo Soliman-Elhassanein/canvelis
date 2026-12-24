@@ -127,6 +127,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddBudget dco_decode_box_autoadd_add_budget(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
 
   @protected
@@ -174,6 +177,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) dco_decode_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  (double, double, double) dco_decode_box_autoadd_record_f_64_f_64_f_64(
+    dynamic raw,
+  );
+
+  @protected
   RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
 
   @protected
@@ -183,10 +191,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SelectionOut dco_decode_box_autoadd_selection_out(dynamic raw);
 
   @protected
+  ShapedText dco_decode_box_autoadd_shaped_text(dynamic raw);
+
+  @protected
   Stretch dco_decode_box_autoadd_stretch(dynamic raw);
 
   @protected
   StyleRun dco_decode_box_autoadd_style_run(dynamic raw);
+
+  @protected
+  TextEmbed dco_decode_box_autoadd_text_embed(dynamic raw);
 
   @protected
   Transform dco_decode_box_autoadd_transform(dynamic raw);
@@ -294,6 +308,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FloatingState dco_decode_floating_state(dynamic raw);
 
   @protected
+  FontPart dco_decode_font_part(dynamic raw);
+
+  @protected
   FrameOut dco_decode_frame_out(dynamic raw);
 
   @protected
@@ -352,6 +369,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FloatingEmbedOut> dco_decode_list_floating_embed_out(dynamic raw);
+
+  @protected
+  List<FontPart> dco_decode_list_font_part(dynamic raw);
 
   @protected
   List<ImageAssetIn> dco_decode_list_image_asset_in(dynamic raw);
@@ -417,13 +437,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(SkipReason, int)> dco_decode_list_record_skip_reason_u_32(dynamic raw);
 
   @protected
+  List<(int, String)> dco_decode_list_record_u_32_string(dynamic raw);
+
+  @protected
   List<(int, int)> dco_decode_list_record_u_32_u_32(dynamic raw);
 
   @protected
   List<RetainedTileAck> dco_decode_list_retained_tile_ack(dynamic raw);
 
   @protected
+  List<ShapedWord> dco_decode_list_shaped_word(dynamic raw);
+
+  @protected
   List<StyleRun> dco_decode_list_style_run(dynamic raw);
+
+  @protected
+  List<TextWord> dco_decode_list_text_word(dynamic raw);
 
   @protected
   List<VelloInkRun> dco_decode_list_vello_ink_run(dynamic raw);
@@ -436,6 +465,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VisibleTile> dco_decode_list_visible_tile(dynamic raw);
+
+  @protected
+  List<WordGlyph> dco_decode_list_word_glyph(dynamic raw);
 
   @protected
   Mesh dco_decode_mesh(dynamic raw);
@@ -478,6 +510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
     dynamic raw,
   );
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
@@ -523,6 +558,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64(dynamic raw);
 
   @protected
+  (double, double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64_f_64(
+    dynamic raw,
+  );
+
+  @protected
   RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
 
   @protected
@@ -532,10 +572,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SelectionOut? dco_decode_opt_box_autoadd_selection_out(dynamic raw);
 
   @protected
+  ShapedText? dco_decode_opt_box_autoadd_shaped_text(dynamic raw);
+
+  @protected
   Stretch? dco_decode_opt_box_autoadd_stretch(dynamic raw);
 
   @protected
   StyleRun? dco_decode_opt_box_autoadd_style_run(dynamic raw);
+
+  @protected
+  TextEmbed? dco_decode_opt_box_autoadd_text_embed(dynamic raw);
 
   @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
@@ -610,7 +656,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) dco_decode_record_f_64_f_64(dynamic raw);
 
   @protected
+  (double, double, double) dco_decode_record_f_64_f_64_f_64(dynamic raw);
+
+  @protected
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
+
+  @protected
+  (int, String) dco_decode_record_u_32_string(dynamic raw);
 
   @protected
   (int, int) dco_decode_record_u_32_u_32(dynamic raw);
@@ -646,6 +698,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ShapeKind dco_decode_shape_kind(dynamic raw);
 
   @protected
+  ShapedText dco_decode_shaped_text(dynamic raw);
+
+  @protected
+  ShapedWord dco_decode_shaped_word(dynamic raw);
+
+  @protected
   SkipReason dco_decode_skip_reason(dynamic raw);
 
   @protected
@@ -656,6 +714,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyleRun dco_decode_style_run(dynamic raw);
+
+  @protected
+  TextEmbed dco_decode_text_embed(dynamic raw);
+
+  @protected
+  TextWord dco_decode_text_word(dynamic raw);
 
   @protected
   Tool dco_decode_tool(dynamic raw);
@@ -707,6 +771,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VisibleTile dco_decode_visible_tile(dynamic raw);
+
+  @protected
+  WordGlyph dco_decode_word_glyph(dynamic raw);
 
   @protected
   ZoomGaugeOut dco_decode_zoom_gauge_out(dynamic raw);
@@ -799,6 +866,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddBudget sse_decode_box_autoadd_add_budget(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   CanvasHandle sse_decode_box_autoadd_canvas_handle(
     SseDeserializer deserializer,
   );
@@ -866,6 +936,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (double, double, double) sse_decode_box_autoadd_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RestedInk sse_decode_box_autoadd_rested_ink(SseDeserializer deserializer);
 
   @protected
@@ -877,10 +952,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ShapedText sse_decode_box_autoadd_shaped_text(SseDeserializer deserializer);
+
+  @protected
   Stretch sse_decode_box_autoadd_stretch(SseDeserializer deserializer);
 
   @protected
   StyleRun sse_decode_box_autoadd_style_run(SseDeserializer deserializer);
+
+  @protected
+  TextEmbed sse_decode_box_autoadd_text_embed(SseDeserializer deserializer);
 
   @protected
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
@@ -992,6 +1073,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FloatingState sse_decode_floating_state(SseDeserializer deserializer);
 
   @protected
+  FontPart sse_decode_font_part(SseDeserializer deserializer);
+
+  @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer);
 
   @protected
@@ -1058,6 +1142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FloatingEmbedOut> sse_decode_list_floating_embed_out(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<FontPart> sse_decode_list_font_part(SseDeserializer deserializer);
 
   @protected
   List<ImageAssetIn> sse_decode_list_image_asset_in(
@@ -1141,6 +1228,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<(int, String)> sse_decode_list_record_u_32_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<(int, int)> sse_decode_list_record_u_32_u_32(
     SseDeserializer deserializer,
   );
@@ -1151,7 +1243,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ShapedWord> sse_decode_list_shaped_word(SseDeserializer deserializer);
+
+  @protected
   List<StyleRun> sse_decode_list_style_run(SseDeserializer deserializer);
+
+  @protected
+  List<TextWord> sse_decode_list_text_word(SseDeserializer deserializer);
 
   @protected
   List<VelloInkRun> sse_decode_list_vello_ink_run(SseDeserializer deserializer);
@@ -1168,6 +1266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VisibleTile> sse_decode_list_visible_tile(SseDeserializer deserializer);
+
+  @protected
+  List<WordGlyph> sse_decode_list_word_glyph(SseDeserializer deserializer);
 
   @protected
   Mesh sse_decode_mesh(SseDeserializer deserializer);
@@ -1210,6 +1311,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem(
     SseDeserializer deserializer,
   );
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
@@ -1271,6 +1375,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (double, double, double)? sse_decode_opt_box_autoadd_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RestedInk? sse_decode_opt_box_autoadd_rested_ink(
     SseDeserializer deserializer,
   );
@@ -1286,10 +1395,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ShapedText? sse_decode_opt_box_autoadd_shaped_text(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Stretch? sse_decode_opt_box_autoadd_stretch(SseDeserializer deserializer);
 
   @protected
   StyleRun? sse_decode_opt_box_autoadd_style_run(SseDeserializer deserializer);
+
+  @protected
+  TextEmbed? sse_decode_opt_box_autoadd_text_embed(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
@@ -1372,9 +1491,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double) sse_decode_record_f_64_f_64(SseDeserializer deserializer);
 
   @protected
+  (double, double, double) sse_decode_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (SkipReason, int) sse_decode_record_skip_reason_u_32(
     SseDeserializer deserializer,
   );
+
+  @protected
+  (int, String) sse_decode_record_u_32_string(SseDeserializer deserializer);
 
   @protected
   (int, int) sse_decode_record_u_32_u_32(SseDeserializer deserializer);
@@ -1410,6 +1537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ShapeKind sse_decode_shape_kind(SseDeserializer deserializer);
 
   @protected
+  ShapedText sse_decode_shaped_text(SseDeserializer deserializer);
+
+  @protected
+  ShapedWord sse_decode_shaped_word(SseDeserializer deserializer);
+
+  @protected
   SkipReason sse_decode_skip_reason(SseDeserializer deserializer);
 
   @protected
@@ -1420,6 +1553,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyleRun sse_decode_style_run(SseDeserializer deserializer);
+
+  @protected
+  TextEmbed sse_decode_text_embed(SseDeserializer deserializer);
+
+  @protected
+  TextWord sse_decode_text_word(SseDeserializer deserializer);
 
   @protected
   Tool sse_decode_tool(SseDeserializer deserializer);
@@ -1475,6 +1614,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VisibleTile sse_decode_visible_tile(SseDeserializer deserializer);
+
+  @protected
+  WordGlyph sse_decode_word_glyph(SseDeserializer deserializer);
 
   @protected
   ZoomGaugeOut sse_decode_zoom_gauge_out(SseDeserializer deserializer);
@@ -1581,6 +1723,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_canvas_handle(
     CanvasHandle self,
     SseSerializer serializer,
@@ -1662,6 +1807,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_record_f_64_f_64_f_64(
+    (double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_rested_ink(
     RestedInk self,
     SseSerializer serializer,
@@ -1680,11 +1831,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_shaped_text(
+    ShapedText self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_stretch(Stretch self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_style_run(
     StyleRun self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_text_embed(
+    TextEmbed self,
     SseSerializer serializer,
   );
 
@@ -1818,6 +1981,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_floating_state(FloatingState self, SseSerializer serializer);
 
   @protected
+  void sse_encode_font_part(FontPart self, SseSerializer serializer);
+
+  @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer);
 
   @protected
@@ -1910,6 +2076,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<FloatingEmbedOut> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_font_part(List<FontPart> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_image_asset_in(
@@ -2035,6 +2204,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_u_32_string(
+    List<(int, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_record_u_32_u_32(
     List<(int, int)> self,
     SseSerializer serializer,
@@ -2047,7 +2222,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_shaped_word(
+    List<ShapedWord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_style_run(List<StyleRun> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_text_word(List<TextWord> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_vello_ink_run(
@@ -2070,6 +2254,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_visible_tile(
     List<VisibleTile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_word_glyph(
+    List<WordGlyph> self,
     SseSerializer serializer,
   );
 
@@ -2127,6 +2317,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     IntakeItem? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_canvas_handle(
@@ -2198,6 +2391,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_record_f_64_f_64_f_64(
+    (double, double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_rested_ink(
     RestedInk? self,
     SseSerializer serializer,
@@ -2216,6 +2415,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_shaped_text(
+    ShapedText? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_stretch(
     Stretch? self,
     SseSerializer serializer,
@@ -2224,6 +2429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_style_run(
     StyleRun? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_text_embed(
+    TextEmbed? self,
     SseSerializer serializer,
   );
 
@@ -2330,8 +2541,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_f_64_f_64_f_64(
+    (double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_record_skip_reason_u_32(
     (SkipReason, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_32_string(
+    (int, String) self,
     SseSerializer serializer,
   );
 
@@ -2372,6 +2595,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_shape_kind(ShapeKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_shaped_text(ShapedText self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shaped_word(ShapedWord self, SseSerializer serializer);
+
+  @protected
   void sse_encode_skip_reason(SkipReason self, SseSerializer serializer);
 
   @protected
@@ -2382,6 +2611,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_style_run(StyleRun self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_embed(TextEmbed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_word(TextWord self, SseSerializer serializer);
 
   @protected
   void sse_encode_tool(Tool self, SseSerializer serializer);
@@ -2445,6 +2680,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_visible_tile(VisibleTile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_word_glyph(WordGlyph self, SseSerializer serializer);
 
   @protected
   void sse_encode_zoom_gauge_out(ZoomGaugeOut self, SseSerializer serializer);

@@ -1692,13 +1692,13 @@ class SelectionActionBar extends StatelessWidget {
     this.onRename,
   });
 
-  static Size sizeFor({required bool image, bool twoRows = false}) => !image
+  static Size sizeFor({required bool image, bool floats = true, bool twoRows = false}) => !image
       ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
       : twoRows
-          ? const Size(4 * 48 + 8, 2 * 48 + 8)
-          : const Size(7 * 48 + 18 + 8, 56);
+          ? Size((floats ? 4 : 3) * 48 + 8, 2 * 48 + 8)
+          : Size((floats ? 7 : 6) * 48 + 18 + 8, 56);
 
-  static const layerButton = Rect.fromLTWH(4 + 48, 4, 48, 48);
+  static Rect layerButton({required bool floats}) => Rect.fromLTWH(floats ? 4 + 48 : 4, 4, 48, 48);
 
   final int count;
 
@@ -1723,8 +1723,10 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
-    final image = onFloat != null && onLayer != null && onRename != null;
-    final float = image ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!) : null;
+    final image = onLayer != null && onRename != null;
+    final float = image && onFloat != null
+        ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
+        : null;
     final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
@@ -1745,11 +1747,11 @@ class SelectionActionBar extends StatelessWidget {
         padding: const EdgeInsets.all(4),
         child: twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [float!, layer!, rename!, clone] : [clone, cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: image ? [?float, layer!, rename!, clone] : [clone, cut]),
                 Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
               ])
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                if (image) ...[float!, layer!, rename!, divider],
+                if (image) ...[?float, layer!, rename!, divider],
                 clone,
                 cut,
                 copy,

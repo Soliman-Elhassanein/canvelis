@@ -9,7 +9,7 @@ const TABLE: &[(&str, &[&str], &[&str])] = &[
     ("canvas_editor", &["canvas_model"], &[]),
     ("canvas_render", &["canvas_model"], &[]),
     ("canvas_mesh", &["canvas_model", "canvas_render"], &[]),
-    ("canvas_export", &["canvas_model", "canvas_format"], &["jpeg-encoder"]),
+    ("canvas_export", &["canvas_model", "canvas_format"], &["harfrust", "jpeg-encoder", "skrifa"]),
     ("canvas_vello", &[], &[
         "vello_cpu", "vello_gpu", "wgpu", "pollster", "ash",
         "objc2", "objc2-core-foundation", "objc2-io-surface", "objc2-metal",

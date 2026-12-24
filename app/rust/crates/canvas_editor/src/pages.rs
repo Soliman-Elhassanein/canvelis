@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use canvas_model::asset::{validate_image_params, ImageMime, MAX_IMAGE_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos};
 use canvas_model::document::{DocumentBookmark, Page, Space};
-use canvas_model::embed::MAX_EMBEDS;
 use canvas_model::paper::{
     validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_BUILT_IN_COVER_DESIGN, MAX_CUSTOM_MARGIN_MM,
     MAX_CUSTOM_SPACING_MM, MAX_PAGES, MAX_PAGE_MM, MIN_CUSTOM_MARGIN_MM, MIN_CUSTOM_SPACING_MM, MIN_PAGE_MM,
@@ -498,17 +497,12 @@ impl Session {
             return false;
         }
         self.clear_selection();
-        let Space::Pages { pages, next_page_id, .. } = &mut self.document.space else { return false; };
         let idx = index as usize;
-        if idx >= pages.len() || pages.len() >= MAX_PAGES {
+        let Space::Pages { pages, .. } = &self.document.space else { return false; };
+        if idx >= pages.len() || pages.len() >= MAX_PAGES || !self.can_add_embeds(pages[idx].scene.embeds.iter().map(|e| e.content.kind())) {
             return false;
         }
-        let count = pages[idx].scene.embeds.len();
-        if self.document.floating_embeds.len() + pages.iter().map(|p| p.scene.embeds.len()).sum::<usize>() + count > MAX_EMBEDS
-            || self.next_embed_id + count as u64 > u64::from(u32::MAX) + 1
-        {
-            return false;
-        }
+        let Space::Pages { pages, next_page_id, .. } = &mut self.document.space else { return false; };
         let mut cloned_scene = pages[idx].scene.reloaded();
         for e in &mut cloned_scene.embeds {
             e.id = self.next_embed_id as u32;

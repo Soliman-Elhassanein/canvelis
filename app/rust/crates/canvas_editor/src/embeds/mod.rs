@@ -2,10 +2,11 @@ mod clips;
 pub mod images;
 mod pdf;
 mod placing;
+mod text;
 mod web;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{embed_name, Embed, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
+use canvas_model::embed::{embed_name, Embed, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -18,10 +19,16 @@ pub(crate) use web::{pins_as_picture, swap_picture};
 #[derive(Default)]
 pub struct EmbedState {
     drag: Option<(u32, EmbedPlace)>,
+    text_at: Option<(u64, EmbedPlace)>,
+    typed: Option<(Option<u32>, TextEmbed, [f64; 2])>,
 }
 
 impl EmbedState {
     pub fn is_dragging(&self) -> bool { self.drag.is_some() }
+
+    fn take_drag(&mut self, id: u32) -> Option<EmbedPlace> {
+        self.drag.take().filter(|(drag, _)| *drag == id).map(|(_, start)| start)
+    }
 
     pub(crate) fn undo_drag(&self, embeds: &mut [Embed]) {
         if let Some((id, start)) = &self.drag {
@@ -113,7 +120,7 @@ impl Session {
     }
 
     pub fn clone_embed(&mut self, id: u32) -> Option<u32> {
-        if !self.embeds_idle() || !self.can_add_embed_copies(1) { return None; }
+        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Web]) { return None; }
         let (None, index) = self.find_embed(id)? else { return None; };
         let mut copy = self.document.floating_embeds[index].clone();
         let EmbedPlace::Floating { rect, .. } = &mut copy.place else { return None; };
@@ -128,9 +135,18 @@ impl Session {
         Some(id)
     }
 
-    pub(crate) fn can_add_embed_copies(&self, count: usize) -> bool {
-        let current = embed_lists(&self.document.space, &self.document.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
-        current + count <= MAX_EMBEDS && self.next_embed_id + count as u64 <= u64::from(u32::MAX) + 1
+    pub(crate) fn embed_count(&self) -> EmbedCount {
+        EmbedCount::of(embed_lists(&self.document.space, &self.document.floating_embeds).flat_map(|(_, list)| list))
+    }
+
+    pub(crate) fn can_add_embeds(&self, kinds: impl IntoIterator<Item = EmbedKind>) -> bool {
+        let mut count = self.embed_count();
+        let mut last_id = self.next_embed_id;
+        for kind in kinds {
+            count.add(kind);
+            last_id += 1;
+        }
+        count.fits() && last_id <= u64::from(u32::MAX) + 1
     }
 
     pub fn rename_embed(&mut self, id: u32, name: &str) -> bool {
@@ -148,6 +164,7 @@ impl Session {
         let found = embed_lists(&self.document.space, &self.document.floating_embeds)
             .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)));
         let Some((scene, index)) = found else { return false; };
+        self.interaction.embeds.typed = None;
         self.deselect_embed(id);
         let embed = self.embed_list_mut(scene).remove(index);
         self.record_action(UndoAction::Edit {

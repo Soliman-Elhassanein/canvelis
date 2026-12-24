@@ -20,6 +20,7 @@ pub enum Tool {
     EraseStroke,
     Select,
     Shape,
+    Text,
 }
 
 pub struct Tools {
@@ -71,6 +72,7 @@ impl Session {
             Tool::ErasePart => return self.start_erase(id, x, y, EraseMode::Part),
             Tool::EraseStroke => return self.start_erase(id, x, y, EraseMode::Stroke),
             Tool::Select => return self.start_select(id, [x, y]),
+            Tool::Text => return,
         };
         self.start_draw(id, [x, y], pressure, t_us, StrokeStyle { kind, color }, width_px);
     }

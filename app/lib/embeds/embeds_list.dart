@@ -9,15 +9,16 @@ String embedCount(Iterable<EmbedKind> kinds) {
   String? count(EmbedKind kind, String noun) => switch (kinds.where((each) => each == kind).length) {
     0 => null,
     1 => '1 $noun',
-    final many => '$many ${noun}s',
+    final many => '$many $noun${noun.endsWith('x') ? 'es' : 's'}',
   };
   final counts = [
     ?count(EmbedKind.image, 'picture'),
     ?count(EmbedKind.pdf, 'PDF'),
     ?count(EmbedKind.web, 'website'),
+    ?count(EmbedKind.text, 'text box'),
   ];
-  if (counts.length < 3) return counts.join(' and ');
-  return '${counts[0]}, ${counts[1]} and ${counts[2]}';
+  if (counts.length < 2) return counts.join();
+  return '${counts.take(counts.length - 1).join(', ')} and ${counts.last}';
 }
 
 class EmbedThumbnail extends StatelessWidget {
@@ -26,11 +27,13 @@ class EmbedThumbnail extends StatelessWidget {
     required this.images,
     required this.id,
     required this.damaged,
+    this.icon,
   });
 
   final EmbedImages images;
   final int id;
   final bool damaged;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +53,7 @@ class EmbedThumbnail extends StatelessWidget {
               ? Icon(
                   unavailable
                       ? Icons.broken_image_outlined
-                      : id < 0 ? Icons.picture_as_pdf_outlined : id == 0 ? Icons.language : Icons.image_outlined,
+                      : icon ?? (id < 0 ? Icons.picture_as_pdf_outlined : id == 0 ? Icons.language : Icons.image_outlined),
                   size: 18,
                   color: t.graphite,
                 )
@@ -130,6 +133,7 @@ class EmbedsList extends StatelessWidget {
                             images: images,
                             id: item.picture,
                             damaged: item.damaged,
+                            icon: item.kind == EmbedKind.text ? item.kind.icon : null,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -171,7 +175,7 @@ class EmbedsList extends StatelessWidget {
                 closed ? FloatingState.open : FloatingState.closed,
               ),
             ),
-          action(
+          if (item.kind != EmbedKind.text) action(
             item.floating ? Icons.push_pin : Icons.open_in_new,
             item.floating ? 'Pin to canvas' : 'Float on screen',
             () => onSwitch(item),

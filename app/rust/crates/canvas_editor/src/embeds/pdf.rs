@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfView, MAX_PDF_MARKS};
 
 use crate::embeds::{embed_lists, pinned_part};
@@ -96,7 +96,7 @@ impl Session {
     pub fn add_pdf(&mut self, name: &str, link: PdfLink, pages: Vec<PageRange>, rect: [f64; 4]) -> Option<u32> {
         let page = pages.first()?.first;
         let pdf = PdfEmbed { link, pages, view: PdfView { page, down: 0.0, across: 0.0, zoom: 1.0 }, marks: Arc::default(), marks_stay: false };
-        if !self.embeds_idle() || !self.can_add_embed_copies(1) || !pdf.is_valid()
+        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Pdf]) || !pdf.is_valid()
             || !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]])
         {
             return None;

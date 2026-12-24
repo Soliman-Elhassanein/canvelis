@@ -59,6 +59,7 @@ Map<ShortcutActivator, VoidCallback> canvasShortcuts(
 }) {
   Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) => AppShortcuts.effective(shortcut, overrides).keys;
   return {
+    for (final key in keysOf(AppShortcuts.text)) key: () => on.tool(Tool.text),
     for (final key in keysOf(AppShortcuts.delete)) key: on.delete,
     for (final key in keysOf(AppShortcuts.closeOrClear)) key: on.closeOrClear,
     for (final key in keysOf(AppShortcuts.previousView)) key: on.previousView,

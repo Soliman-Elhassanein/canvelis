@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../canvas/render/embed_images.dart' show PinnedPicture;
+import '../canvas/render/pinned_card.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'pdf_windows.dart';
 import 'web_windows.dart';
@@ -17,13 +18,13 @@ class PinnedInUse {
   int? get id => websites.used ?? pdfs.focused;
 
   bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image => false,
+    EmbedKind.image || EmbedKind.text => false,
     EmbedKind.pdf => pdfs.inUse(embed.id),
     EmbedKind.web => true,
   };
 
   bool scrolls(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image => false,
+    EmbedKind.image || EmbedKind.text => false,
     EmbedKind.pdf => pdfs.scrolls(embed.id),
     EmbedKind.web => websites.scrolls(embed.id),
   };
@@ -55,7 +56,7 @@ class PinnedInUse {
 
   void follow(List<EmbedFrame> shown) {
     _cards
-      ..addAll({for (final embed in shown) embed.id: embed})
+      ..addAll({for (final embed in shown) if (!embed.text && live(embed.id)) embed.id: embed})
       ..removeWhere((id, _) => !live(id));
   }
 

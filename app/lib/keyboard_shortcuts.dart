@@ -93,6 +93,7 @@ abstract final class AppShortcuts {
   static const shapes = KeyboardShortcut('shapes', 'Shapes', [SingleActivator(LogicalKeyboardKey.keyU)]);
   static const eraser = KeyboardShortcut('eraser', 'Eraser', [SingleActivator(LogicalKeyboardKey.keyE)]);
   static const select = KeyboardShortcut('select', 'Select', [SingleActivator(LogicalKeyboardKey.keyS)]);
+  static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
   static const copy = KeyboardShortcut('copy', 'Copy', [SingleActivator(LogicalKeyboardKey.keyC, control: true)]);
   static const cut = KeyboardShortcut('cut', 'Cut', [SingleActivator(LogicalKeyboardKey.keyX, control: true)]);
   static const paste = KeyboardShortcut('paste', 'Paste', [SingleActivator(LogicalKeyboardKey.keyV, control: true)]);
@@ -151,7 +152,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select]),
+    ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 

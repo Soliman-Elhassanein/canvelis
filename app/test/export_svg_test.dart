@@ -97,7 +97,7 @@ void main() {
     final svg = utf8.decode(writeSvg(ExportGeometry(
       pages: [
         _page(width: 100, height: 100, sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
-          embeds: const [ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35,
+          embeds: const [ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20,
             sheet: 0, overflow: true, damaged: false)]),
       ],
       droppedDeepInk: 0,

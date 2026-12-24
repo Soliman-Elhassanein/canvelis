@@ -71,14 +71,13 @@ pub(crate) fn embed_asset_ids<'a>(embeds: impl IntoIterator<Item = &'a Embed>) -
 impl Session {
     pub fn add_budget(&self) -> AddBudget {
         let images = self.embed_image_ids();
-        let count = embed_lists(&self.document.space, &self.document.floating_embeds).map(|(_, list)| list.len()).sum::<usize>();
         let mut bytes_left = MAX_EMBED_BYTES;
         let mut hashes = Vec::new();
         for a in self.document.assets.iter().filter(|a| images.contains(&a.id)) {
             bytes_left -= a.bytes.len();
             hashes.push(a.sha256.to_vec());
         }
-        AddBudget { embeds_left: (MAX_EMBEDS - count) as u32, bytes_left: bytes_left as u32, hashes }
+        AddBudget { embeds_left: (MAX_EMBEDS - self.embed_count().others) as u32, bytes_left: bytes_left as u32, hashes }
     }
 
     pub(crate) fn embed_image_ids(&self) -> HashSet<u32> {

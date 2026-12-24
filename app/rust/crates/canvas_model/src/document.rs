@@ -58,6 +58,10 @@ impl DocumentSnapshot {
     pub fn all_embeds(&self) -> impl Iterator<Item = &Embed> {
         self.scene.embeds.iter().chain(self.pages.iter().flat_map(|p| &p.scene.embeds)).chain(&self.floating_embeds)
     }
+
+    pub fn pinned_mut(&mut self) -> impl Iterator<Item = (u64, &mut Vec<Embed>)> {
+        std::iter::once((0, &mut self.scene.embeds)).chain(self.pages.iter_mut().map(|p| (p.id, &mut p.scene.embeds)))
+    }
 }
 
 pub enum Space {

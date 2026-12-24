@@ -112,6 +112,67 @@ bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
+TextEmbed? textEmbed({required int id}) =>
+    RustLib.instance.api.crateApiTextEmbed(id: id);
+
+bool startText({required double x, required double y}) =>
+    RustLib.instance.api.crateApiStartText(x: x, y: y);
+
+(double, double, double)? textPlace({int? id}) =>
+    RustLib.instance.api.crateApiTextPlace(id: id);
+
+int? addText({
+  required String text,
+  required int color,
+  required double size,
+  required double wrap,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiAddText(
+  text: text,
+  color: color,
+  size: size,
+  wrap: wrap,
+  width: width,
+  height: height,
+);
+
+bool? changeText({
+  required int id,
+  required String text,
+  required int color,
+  required double size,
+  required double wrap,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiChangeText(
+  id: id,
+  text: text,
+  color: color,
+  size: size,
+  wrap: wrap,
+  width: width,
+  height: height,
+);
+
+void keepTyped({
+  int? id,
+  required String text,
+  required int color,
+  required double size,
+  required double wrap,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiKeepTyped(
+  id: id,
+  text: text,
+  color: color,
+  size: size,
+  wrap: wrap,
+  width: width,
+  height: height,
+);
+
 int? addWeb({
   required String name,
   required String address,
@@ -555,6 +616,16 @@ Future<ExportGeometry> exportGeometry({
   pageFrom: pageFrom,
   pageTo: pageTo,
   unit: unit,
+);
+
+Future<ShapedText?> shapeText({
+  required List<Uint8List> fonts,
+  required List<TextWord> words,
+  required bool outlines,
+}) => RustLib.instance.api.crateApiShapeText(
+  fonts: fonts,
+  words: words,
+  outlines: outlines,
 );
 
 Future<Uint8List> openDocument({required List<int> bytes}) =>
@@ -1107,6 +1178,7 @@ class EmbedFrame {
   final int id;
   final String name;
   final int assetId;
+  final int textStamp;
   final EmbedKind kind;
   final double pageWidth;
   final Float32List rect;
@@ -1117,6 +1189,7 @@ class EmbedFrame {
     required this.id,
     required this.name,
     required this.assetId,
+    required this.textStamp,
     required this.kind,
     required this.pageWidth,
     required this.rect,
@@ -1129,6 +1202,7 @@ class EmbedFrame {
       id.hashCode ^
       name.hashCode ^
       assetId.hashCode ^
+      textStamp.hashCode ^
       kind.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
@@ -1143,6 +1217,7 @@ class EmbedFrame {
           id == other.id &&
           name == other.name &&
           assetId == other.assetId &&
+          textStamp == other.textStamp &&
           kind == other.kind &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
@@ -1150,7 +1225,7 @@ class EmbedFrame {
           selected == other.selected;
 }
 
-enum EmbedKind { image, pdf, web }
+enum EmbedKind { image, pdf, web, text }
 
 class EmbedListItem {
   final int id;
@@ -2214,7 +2289,42 @@ class Stretch {
           y == other.y;
 }
 
-enum Tool { draw, highlight, erasePart, eraseStroke, select, shape }
+class TextEmbed {
+  final String text;
+  final int color;
+  final double size;
+  final double wrap;
+  final int stamp;
+
+  const TextEmbed({
+    required this.text,
+    required this.color,
+    required this.size,
+    required this.wrap,
+    required this.stamp,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^
+      color.hashCode ^
+      size.hashCode ^
+      wrap.hashCode ^
+      stamp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextEmbed &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          color == other.color &&
+          size == other.size &&
+          wrap == other.wrap &&
+          stamp == other.stamp;
+}
+
+enum Tool { draw, highlight, erasePart, eraseStroke, select, shape, text }
 
 class VelloDirectFrame {
   final VelloDirectStatus status;

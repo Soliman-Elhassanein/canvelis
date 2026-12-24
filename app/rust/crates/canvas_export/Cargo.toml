@@ -6,4 +6,6 @@ edition = "2021"
 [dependencies]
 canvas_format = { path = "../canvas_format" }
 canvas_model = { path = "../canvas_model" }
+harfrust = "=0.16.2"
 jpeg-encoder = { version = "=0.6.1", default-features = false }
+skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }

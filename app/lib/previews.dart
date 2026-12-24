@@ -11,6 +11,7 @@ import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapt
 import 'screens/cover_painter.dart';
 import 'screens/image_import.dart';
 import 'canvas/render/paper_painter.dart';
+import 'canvas/render/text_box.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' show PaperPattern, SpaceKind;
 import 'src/rust/preview.dart' show PreviewOut;
@@ -228,6 +229,10 @@ class PreviewCache {
             embed.left * widthPx, embed.top * heightPx,
             embed.right * widthPx, embed.bottom * heightPx,
           );
+          if (embed.text case final text?) {
+            paintTextEmbed(canvas, text, rect, embed.pageWidth);
+            continue;
+          }
           final index = embed.image;
           final image = index == null ? null : await decodeUiImage(preview.embedImages[index], targetWidth: 256);
           if (image == null) {

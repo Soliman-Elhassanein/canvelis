@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
@@ -6,6 +7,10 @@ use crate::exact::ExactView;
 use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
+pub const MAX_TEXTS: usize = 10_000;
+pub const MAX_TEXT_BYTES: usize = 200_000;
+pub const MAX_TEXT_SIZE: f64 = 1000.0;
+const MAX_TEXT_HEIGHT: f64 = 1e8;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_NAME_BYTES: usize = 255;
 pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024;
@@ -31,6 +36,29 @@ pub enum EmbedContent {
     Image { asset_id: u32 },
     Pdf(Arc<PdfEmbed>),
     Web { address: Arc<str>, picture: Option<u32> },
+    Text(Arc<TextEmbed>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextEmbed {
+    pub text: String,
+    pub color: u32,
+    pub size: f64,
+    pub wrap: f64,
+    pub stamp: u32,
+}
+
+impl TextEmbed {
+    pub fn new(text: String, color: u32, size: f64, wrap: f64) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (&text, color, size.to_bits(), wrap.to_bits()).hash(&mut hasher);
+        Self { text, color: color | 0xFF00_0000, size, wrap, stamp: hasher.finish() as u32 }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        !self.text.trim().is_empty() && self.text.len() <= MAX_TEXT_BYTES && (1.0..=MAX_TEXT_SIZE).contains(&self.size)
+            && (self.wrap == 0.0 || (1.0..=MAX_WINDOW_SIDE).contains(&self.wrap))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +66,7 @@ pub enum EmbedKind {
     Image,
     Pdf,
     Web,
+    Text,
 }
 
 impl EmbedContent {
@@ -46,10 +75,11 @@ impl EmbedContent {
             Self::Image { .. } => EmbedKind::Image,
             Self::Pdf(_) => EmbedKind::Pdf,
             Self::Web { .. } => EmbedKind::Web,
+            Self::Text(_) => EmbedKind::Text,
         }
     }
 
-    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. }) }
+    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_)) }
 
     pub fn fits(&self, place: &EmbedPlace) -> bool {
         let (size, window) = match *place {
@@ -58,15 +88,24 @@ impl EmbedContent {
         };
         valid_size(size) && match (self, place) {
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
+            (Self::Text(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
+            (Self::Text(_), EmbedPlace::Floating { .. }) => false,
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
             (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
+        }
+    }
+
+    pub fn text(&self) -> Option<&TextEmbed> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
         }
     }
 
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
-            Self::Pdf(_) => None,
+            Self::Pdf(_) | Self::Text(_) => None,
             Self::Web { picture, .. } => *picture,
         }
     }
@@ -95,9 +134,32 @@ pub fn pinned_rects<'a>(
         let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { return None; };
         let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
         let [w, h] = size.map(|side| side * scale);
-        let [x, y] = ExactView::new(&camera, origin, width, height).screen_origin();
+        let [x, y] = match embed.content {
+            EmbedContent::Text(_) => camera.canvas_to_screen(origin, width, height),
+            _ => ExactView::new(&camera, origin, width, height).screen_origin(),
+        };
         [x, y, w, h].iter().all(|v| v.is_finite()).then_some((embed, [x, y, w, h]))
     })
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmbedCount {
+    pub texts: usize,
+    pub others: usize,
+}
+
+impl EmbedCount {
+    pub fn of<'a>(embeds: impl IntoIterator<Item = &'a Embed>) -> Self {
+        let mut count = Self::default();
+        for embed in embeds { count.add(embed.content.kind()); }
+        count
+    }
+
+    pub fn add(&mut self, kind: EmbedKind) {
+        *if kind == EmbedKind::Text { &mut self.texts } else { &mut self.others } += 1;
+    }
+
+    pub fn fits(self) -> bool { self.texts <= MAX_TEXTS && self.others <= MAX_EMBEDS }
 }
 
 pub fn embed_name(kind: &str, name: &str, number: u32) -> String {

@@ -13,6 +13,8 @@ class PreviewEmbed {
   final double right;
   final double bottom;
   final int? image;
+  final TextEmbed? text;
+  final double pageWidth;
 
   const PreviewEmbed({
     required this.left,
@@ -20,6 +22,8 @@ class PreviewEmbed {
     required this.right,
     required this.bottom,
     this.image,
+    this.text,
+    required this.pageWidth,
   });
 
   @override
@@ -28,7 +32,9 @@ class PreviewEmbed {
       top.hashCode ^
       right.hashCode ^
       bottom.hashCode ^
-      image.hashCode;
+      image.hashCode ^
+      text.hashCode ^
+      pageWidth.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -39,7 +45,9 @@ class PreviewEmbed {
           top == other.top &&
           right == other.right &&
           bottom == other.bottom &&
-          image == other.image;
+          image == other.image &&
+          text == other.text &&
+          pageWidth == other.pageWidth;
 }
 
 class PreviewOut {

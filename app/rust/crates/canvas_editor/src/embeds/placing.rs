@@ -101,7 +101,9 @@ impl Session {
             return false;
         };
         if !valid_size([rect[2], rect[3]]) { return false; }
-        self.move_embed(id, found, None, EmbedPlace::Floating { rect, window, state: FloatingState::Open }, None);
+        let place = EmbedPlace::Floating { rect, window, state: FloatingState::Open };
+        if !self.embed_list_mut(found.0)[found.1].content.fits(&place) { return false; }
+        self.move_embed(id, found, None, place, None);
         true
     }
 
@@ -190,10 +192,7 @@ impl Session {
 
     fn drag_place(&mut self, id: u32, (scene, index): (Option<u64>, usize), after: EmbedPlace, commit: bool) {
         let shown = std::mem::replace(&mut self.embed_list_mut(scene)[index].place, after.clone());
-        let before = match self.interaction.embeds.drag.take() {
-            Some((drag, start)) if drag == id => start,
-            _ => shown,
-        };
+        let before = self.interaction.embeds.take_drag(id).unwrap_or(shown);
         if !commit {
             self.interaction.embeds.drag = Some((id, before));
         } else if before != after {

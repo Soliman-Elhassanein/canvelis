@@ -153,11 +153,9 @@ void main() {
     semantics.dispose();
   }));
 
-  testWidgets('U takes the Shapes tool and T is left free', (tester) => on(TargetPlatform.linux, () async {
+  testWidgets('U takes the Shapes tool', (tester) => on(TargetPlatform.linux, () async {
     await open(tester);
     core.Tool chosen() => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
-    await tester.pump();
     expect(chosen(), core.Tool.draw);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
     await tester.pump();

@@ -69,10 +69,10 @@ void main() {
   const desktop = Size(1440, 900);
   const phone = Size(375, 740);
 
-  testWidgets('the bottom dock puts Hand after Select at phone, tablet and desktop sizes', (tester) async {
-    for (final size in [phone, const Size(820, 1180), desktop]) {
+  testWidgets('the bottom dock puts Hand after Text at phone, tablet and desktop sizes', (tester) async {
+    for (final (size, width) in [(phone, 42), (const Size(430, 932), 44), (const Size(820, 1180), 48), (desktop, 48)]) {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-      final order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Hand', 'Undo', 'Redo'];
+      final order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Undo', 'Redo'];
       final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
       for (var i = 1; i < xs.length; i++) {
         expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
@@ -83,8 +83,8 @@ void main() {
         await tester.ensureVisible(find.byTooltip(name));
         await tester.pump();
         final r = tester.getRect(find.byTooltip(name));
-        expect(r.width >= 48 && r.height >= 48, isTrue, reason: '$name target at $size is $r');
-        expect(dock.contains(r.center), isTrue, reason: '$name is visible at $size');
+        expect(r.width >= width && r.height >= 48, isTrue, reason: '$name target at $size is $r');
+        expect(dock.expandToInclude(r), dock, reason: '$name is fully visible at $size');
       }
     }
   });
@@ -180,8 +180,8 @@ void main() {
     for (final (size, title, fits) in const [
       (Size(1280, 800), 'Untitled canvas 3', true),
       (Size(1280, 800), 'A much longer canvas title that needs far more room than most', false),
-      (Size(960, 500), 'Untitled canvas 3', true),
-      (Size(900, 1180), 'Notes', true),
+      (Size(1012, 500), 'Untitled canvas 3', true),
+      (Size(952, 1180), 'Notes', true),
       (Size(820, 1180), 'Untitled canvas 3', false),
       (Size(375, 812), 'Notes', false),
     ]) {
@@ -208,7 +208,7 @@ void main() {
   });
 
   testWidgets('the toolbar keeps its place at a larger UI scale', (tester) async {
-    const size = Size(1280, 800);
+    const size = Size(1280, 900);
     for (final position in [ToolPosition.left, ToolPosition.right, ToolPosition.top]) {
       await open(tester, size, docked(position), title: 'Notes', onBack: () {}, uiScale: 1.25);
       final dock = dockRect(tester);

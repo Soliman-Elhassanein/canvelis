@@ -15,6 +15,8 @@ abstract class ExportSnapshotHandle implements RustOpaqueInterface {}
 class ExportEmbed {
   final int assetId;
   final int? pdf;
+  final TextEmbed? text;
+  final double pageWidth;
   final double left;
   final double top;
   final double right;
@@ -26,6 +28,8 @@ class ExportEmbed {
   const ExportEmbed({
     required this.assetId,
     this.pdf,
+    this.text,
+    required this.pageWidth,
     required this.left,
     required this.top,
     required this.right,
@@ -39,6 +43,8 @@ class ExportEmbed {
   int get hashCode =>
       assetId.hashCode ^
       pdf.hashCode ^
+      text.hashCode ^
+      pageWidth.hashCode ^
       left.hashCode ^
       top.hashCode ^
       right.hashCode ^
@@ -54,6 +60,8 @@ class ExportEmbed {
           runtimeType == other.runtimeType &&
           assetId == other.assetId &&
           pdf == other.pdf &&
+          text == other.text &&
+          pageWidth == other.pageWidth &&
           left == other.left &&
           top == other.top &&
           right == other.right &&
@@ -360,3 +368,145 @@ class ExportSurvey {
 }
 
 enum ExportUnit { pt, px }
+
+class FontPart {
+  final int font;
+  final int blank;
+  final Uint8List file;
+  final double ascent;
+  final double descent;
+  final Float64List bounds;
+  final List<(int, String)> outlines;
+
+  const FontPart({
+    required this.font,
+    required this.blank,
+    required this.file,
+    required this.ascent,
+    required this.descent,
+    required this.bounds,
+    required this.outlines,
+  });
+
+  @override
+  int get hashCode =>
+      font.hashCode ^
+      blank.hashCode ^
+      file.hashCode ^
+      ascent.hashCode ^
+      descent.hashCode ^
+      bounds.hashCode ^
+      outlines.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FontPart &&
+          runtimeType == other.runtimeType &&
+          font == other.font &&
+          blank == other.blank &&
+          file == other.file &&
+          ascent == other.ascent &&
+          descent == other.descent &&
+          bounds == other.bounds &&
+          outlines == other.outlines;
+}
+
+class ShapedText {
+  final List<ShapedWord> words;
+  final List<FontPart> fonts;
+
+  const ShapedText({required this.words, required this.fonts});
+
+  @override
+  int get hashCode => words.hashCode ^ fonts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShapedText &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          fonts == other.fonts;
+}
+
+class ShapedWord {
+  final List<WordGlyph> glyphs;
+  final double width;
+
+  const ShapedWord({required this.glyphs, required this.width});
+
+  @override
+  int get hashCode => glyphs.hashCode ^ width.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShapedWord &&
+          runtimeType == other.runtimeType &&
+          glyphs == other.glyphs &&
+          width == other.width;
+}
+
+class TextWord {
+  final String text;
+  final Uint32List fonts;
+  final bool rightToLeft;
+
+  const TextWord({
+    required this.text,
+    required this.fonts,
+    required this.rightToLeft,
+  });
+
+  @override
+  int get hashCode => text.hashCode ^ fonts.hashCode ^ rightToLeft.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextWord &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          fonts == other.fonts &&
+          rightToLeft == other.rightToLeft;
+}
+
+class WordGlyph {
+  final int font;
+  final int glyph;
+  final int letter;
+  final double x;
+  final double y;
+  final double advance;
+
+  const WordGlyph({
+    required this.font,
+    required this.glyph,
+    required this.letter,
+    required this.x,
+    required this.y,
+    required this.advance,
+  });
+
+  @override
+  int get hashCode =>
+      font.hashCode ^
+      glyph.hashCode ^
+      letter.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      advance.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WordGlyph &&
+          runtimeType == other.runtimeType &&
+          font == other.font &&
+          glyph == other.glyph &&
+          letter == other.letter &&
+          x == other.x &&
+          y == other.y &&
+          advance == other.advance;
+}

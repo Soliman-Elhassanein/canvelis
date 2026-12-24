@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+pub use canvas_export::glyphs::{FontPart, ShapedText, ShapedWord, TextWord, WordGlyph};
 pub use canvas_export::{ExportEmbed, ExportFormat, ExportRange, ExportStroke, ExportSurvey, ExportUnit};
+use canvas_model::embed::TextEmbed;
 use canvas_model::shape::Mesh;
 
 use crate::api::PaperSpecOut;
@@ -77,6 +79,46 @@ impl From<canvas_export::ExportSheet> for ExportSheet {
     }
 }
 
+#[flutter_rust_bridge::frb(mirror(TextWord))]
+pub struct _TextWord {
+    pub text: String,
+    pub fonts: Vec<u32>,
+    pub right_to_left: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(WordGlyph))]
+pub struct _WordGlyph {
+    pub font: u32,
+    pub glyph: u32,
+    pub letter: u32,
+    pub x: f64,
+    pub y: f64,
+    pub advance: f64,
+}
+
+#[flutter_rust_bridge::frb(mirror(ShapedWord))]
+pub struct _ShapedWord {
+    pub glyphs: Vec<WordGlyph>,
+    pub width: f64,
+}
+
+#[flutter_rust_bridge::frb(mirror(FontPart))]
+pub struct _FontPart {
+    pub font: u32,
+    pub blank: u32,
+    pub file: Vec<u8>,
+    pub ascent: f64,
+    pub descent: f64,
+    pub bounds: Vec<f64>,
+    pub outlines: Vec<(u32, String)>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ShapedText))]
+pub struct _ShapedText {
+    pub words: Vec<ShapedWord>,
+    pub fonts: Vec<FontPart>,
+}
+
 #[flutter_rust_bridge::frb(mirror(ExportStroke))]
 pub struct _ExportStroke {
     pub color: u32,
@@ -127,6 +169,8 @@ impl From<canvas_export::ExportPage> for ExportPage {
 pub struct _ExportEmbed {
     pub asset_id: u32,
     pub pdf: Option<u32>,
+    pub text: Option<TextEmbed>,
+    pub page_width: f64,
     pub left: f64,
     pub top: f64,
     pub right: f64,
