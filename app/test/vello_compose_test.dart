@@ -363,6 +363,26 @@ void main() {
       composer.dispose();
     });
 
+    test('a failed screen upload asks for a frame to try again in, up to its last attempt', () async {
+      final fake = _FakeCompositor();
+      var frames = 0;
+      final upload = ScreenUpload(fake, () => frames++);
+      final frame = _infinite(_paper(PaperPattern.blank), const [], const []);
+      ScreenUploadRequest request() => ScreenUploadRequest(
+          _record((c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint())), frame, 1, 0, const []);
+      for (var i = 0; i < 4; i++) {
+        expect(upload.submit(request()), isFalse);
+        await pumpEventQueue();
+        await fake.finish(i, fail: true);
+        await pumpEventQueue();
+        expect(frames, i < 3 ? i + 1 : 3);
+      }
+      upload.submit(request());
+      await pumpEventQueue();
+      expect(fake.jobs, hasLength(4));
+      upload.dispose();
+    });
+
     test('sends each image once, forgets unused ones and all on dispose', () async {
       final fake = _FakeCompositor();
       final composer = VelloComposer(() {}, compositor: fake, keepFor: 2);

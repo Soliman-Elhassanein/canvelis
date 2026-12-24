@@ -1,21 +1,39 @@
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => RustLib.init());
+  setUpAll(() async {
+    await RustLib.init();
+    final font = FontLoader('InstrumentSans');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      font.addFont(rootBundle.load('assets/fonts/InstrumentSans-$weight.ttf'));
+    }
+    await font.load();
+  });
 
   late DeviceSettings saved;
 
-  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings) async {
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings, {
+    String title = 'Canvas',
+    VoidCallback? onBack,
+    TextDirection direction = TextDirection.ltr,
+    EdgeInsets padding = EdgeInsets.zero,
+    double textScale = 1,
+    bool boldText = false,
+    double uiScale = 1,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -24,8 +42,18 @@ void main() {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+            padding: padding, textScaler: TextScaler.linear(textScale), boldText: boldText),
+        child: AppScaleWrapper(
+          scale: uiScale,
+          child: Directionality(textDirection: direction, child: child!),
+        ),
+      ),
       home: CanvasScreen(
         inkLayer: false,
+        title: title,
+        onBack: onBack,
         settings: settings,
         onUpdateSettings: (next) async => saved = next,
       ),
@@ -74,7 +102,7 @@ void main() {
     }
   });
 
-  testWidgets('top dock sits one gutter below the canvas controls', (tester) async {
+  testWidgets('top dock keeps its gap to the canvas controls and follows the chosen position', (tester) async {
     for (final size in [phone, const Size(820, 1180), desktop]) {
       await open(tester, size, const DeviceSettings(
         penPopupShown: true,
@@ -84,7 +112,7 @@ void main() {
 
       final header = tester.getRect(find.byType(CanvasTopBar));
       final dock = tester.getRect(find.byType(CanvasDock));
-      expect(dock.top - header.bottom, 8, reason: '$size');
+      expect(dock.top, size == phone ? header.bottom + 8 : header.top, reason: '$size');
       expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: '$size');
 
       await tester.tap(find.byTooltip('More'));
@@ -107,6 +135,152 @@ void main() {
       expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.bottom);
       await choosePosition('Default');
       expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).position, ToolPosition.top);
+    }
+  });
+
+  const placeSizes = [Size(375, 812), Size(820, 1180), Size(1280, 800), Size(900, 500)];
+  DeviceSettings docked(ToolPosition position, {ZoomGaugePosition? gauge, MinimapPosition? minimap}) => DeviceSettings(
+    penPopupShown: true, defaultToolPosition: position, zoomGaugePosition: gauge,
+    minimapCorner: minimap ?? MinimapPosition.bottomRight, seenHints: quietHints);
+  Rect dockRect(WidgetTester tester) => tester.getRect(find.byType(CanvasDock));
+  ({Rect title, Rect options}) header(WidgetTester tester) {
+    final chips = find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material));
+    return (
+      title: tester.getRect(chips.first),
+      options: tester.getRect(find.ancestor(
+          of: find.byKey(const ValueKey('inspector-button')), matching: find.byType(Material)).first),
+    );
+  }
+
+  testWidgets('a side toolbar is centred in the safe height and stays under the title row', (tester) async {
+    for (final size in placeSizes) {
+      for (final position in [ToolPosition.left, ToolPosition.right]) {
+        for (final padding in [EdgeInsets.zero, const EdgeInsets.only(top: 40, bottom: 20)]) {
+          final why = '$size $position $padding';
+          await open(tester, size, docked(position), title: 'Lecture notes', onBack: () {}, padding: padding);
+          final dock = dockRect(tester);
+          final row = header(tester);
+          expect(dock.top, greaterThanOrEqualTo(row.options.bottom + 14), reason: why);
+          expect(dock.bottom, lessThanOrEqualTo(size.height - padding.bottom - 8), reason: why);
+          final middle = (padding.top + size.height - padding.bottom) / 2;
+          if (middle - CanvasDock.length / 2 >= row.options.bottom + 14) {
+            expect(dock.height, CanvasDock.length, reason: why);
+            expect(dock.center.dy, middle, reason: why);
+          } else {
+            expect(dock.top, row.options.bottom + 14, reason: why);
+          }
+        }
+      }
+    }
+  });
+
+  testWidgets('a top toolbar shares the title row when title, toolbar and options fit side by side', (tester) async {
+    for (final (size, title, fits) in const [
+      (Size(1280, 800), 'Untitled canvas 3', true),
+      (Size(1280, 800), 'A much longer canvas title that needs far more room than most', false),
+      (Size(900, 500), 'Untitled canvas 3', true),
+      (Size(820, 1180), 'Notes', true),
+      (Size(820, 1180), 'Untitled canvas 3', false),
+      (Size(375, 812), 'Notes', false),
+    ]) {
+      for (final direction in TextDirection.values) {
+        for (final padding in [EdgeInsets.zero, const EdgeInsets.only(top: 40, bottom: 20)]) {
+          final why = '$size $title $direction $padding';
+          await open(tester, size, docked(ToolPosition.top), title: title, onBack: () {},
+              direction: direction, padding: padding);
+          final dock = dockRect(tester);
+          final row = header(tester);
+          expect(dock.center.dx, size.width / 2, reason: why);
+          if (fits) {
+            expect(dock.width, CanvasDock.length, reason: why);
+            expect(dock.top, row.title.top, reason: why);
+            expect(dock.top, padding.top + 8, reason: why);
+          } else {
+            expect(dock.top, row.title.bottom + 8, reason: why);
+          }
+          expect(dock.inflate(7.9).overlaps(row.title), isFalse, reason: why);
+          expect(dock.inflate(7.9).overlaps(row.options), isFalse, reason: why);
+        }
+      }
+    }
+  });
+
+  testWidgets('the toolbar keeps its place at a larger UI scale', (tester) async {
+    const size = Size(1280, 800);
+    for (final position in [ToolPosition.left, ToolPosition.right, ToolPosition.top]) {
+      await open(tester, size, docked(position), title: 'Notes', onBack: () {}, uiScale: 1.25);
+      final dock = dockRect(tester);
+      expect(dock.longestSide, CanvasDock.length * 1.25, reason: '$position');
+      if (position == ToolPosition.top) {
+        expect(dock.topCenter, Offset(size.width / 2, header(tester).title.top));
+      } else {
+        expect(dock.center.dy, size.height / 2, reason: '$position');
+      }
+    }
+  });
+
+  testWidgets('the top toolbar leaves the title row exactly when the drawn title comes too close', (tester) async {
+    for (final (textScale, boldText, back) in [(1.0, false, true), (1.5, false, true), (1.0, true, false)]) {
+      final seen = <bool>{};
+      for (var length = 1; length <= 48; length++) {
+        final why = '$length letters, text $textScale, bold $boldText, back $back';
+        await open(tester, const Size(1100, 700), docked(ToolPosition.top), title: 'n' * length,
+            onBack: back ? () {} : null, textScale: textScale, boldText: boldText);
+        final dock = dockRect(tester);
+        final title = header(tester).title;
+        final free = (1100 - CanvasDock.length) / 2 - title.right;
+        expect(dock.top == title.top, free >= 12, reason: '$why leaves $free');
+        seen.add(dock.top == title.top);
+      }
+      expect(seen, {true, false});
+    }
+  });
+
+  testWidgets('the chrome keeps clear of the toolbar on every side and uses the room a shared title row frees',
+      (tester) async {
+    for (final size in placeSizes) {
+      for (final position in ToolPosition.values) {
+        for (final corner in [MinimapPosition.topLeft, MinimapPosition.bottomRight]) {
+          final why = '$size $position $corner';
+          await open(tester, size, docked(position, minimap: corner), title: 'Notes', onBack: () {});
+          final dock = dockRect(tester);
+          final row = header(tester);
+          final map = tester.getRect(find.byKey(const ValueKey('minimap-card')));
+          expect(map.overlaps(dock), isFalse, reason: why);
+          expect(map.overlaps(row.title) || map.overlaps(row.options), isFalse, reason: why);
+          final gauge = find.byKey(const ValueKey('depth-gauge'));
+          if (gauge.evaluate().isNotEmpty) {
+            expect(tester.getRect(gauge).overlaps(dock), isFalse, reason: why);
+          }
+          if (position == ToolPosition.top && corner == MinimapPosition.topLeft) {
+            expect(map.top, dock.top + 70, reason: why);
+          }
+        }
+      }
+    }
+  });
+
+  testWidgets('the popover of a side toolbar opens beside it and inside the window', (tester) async {
+    for (final size in placeSizes) {
+      for (final position in [ToolPosition.left, ToolPosition.right]) {
+        for (final tool in ['Pen', 'Highlighter']) {
+          final why = '$size $position $tool';
+          await open(tester, size, docked(position), title: 'Notes', onBack: () {});
+          if (tool != 'Pen') {
+            await tester.tap(find.byTooltip(tool));
+            await tester.pump();
+          }
+          await tester.tap(find.byTooltip(tool));
+          await tester.pump();
+          final dock = dockRect(tester);
+          final popover = tester.getRect(find.byType(ToolControlsPopover));
+          expect(popover.top, dock.top, reason: why);
+          expect(popover.bottom, lessThanOrEqualTo(size.height - 8), reason: why);
+          expect(position == ToolPosition.left ? popover.left - dock.right : dock.left - popover.right,
+              inInclusiveRange(0, 8), reason: why);
+          expect(popover.left >= 8 && popover.right <= size.width - 8, isTrue, reason: why);
+        }
+      }
     }
   });
 

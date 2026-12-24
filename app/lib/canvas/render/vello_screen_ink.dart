@@ -31,10 +31,11 @@ class ScreenInk {
   int _runs = 0;
   bool rendered = false;
 
-  void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement) {
+  void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement, {bool blended = true}) {
     final (a: a, b: b, c: c, d: d, x: tx, y: ty) = placement;
     for (final layer in ink.layers) {
       final blend = layer.blend;
+      if (!blended && blend != ui.BlendMode.srcOver) continue;
       if (blend != ui.BlendMode.srcOver) flush(canvas);
       final offsets = ink.contourOffsets;
       double xAt(int i) => (a * ink.points[i] + c * ink.points[i + 1] + tx) * ratio;
@@ -105,6 +106,7 @@ class ScreenInk {
         if (_counts.length != startCount) {
           _words.addAll([0, ink.colors[f], _counts.length - startCount]);
         }
+        if (blend == ui.BlendMode.srcOver && _counts.length > 1 << 18) flush(canvas);
       }
       if (blend != ui.BlendMode.srcOver) flush(canvas, blend: blend);
     }
@@ -157,6 +159,11 @@ class ScreenInk {
     _right = _bottom = double.negativeInfinity;
   }
 
+  static const _batch = 4096;
+  static final _quads = Uint16List.fromList([
+    for (var v = 0; v < _batch * 4; v += 4) ...[v, v + 1, v + 2, v, v + 2, v + 3],
+  ]);
+
   static void drawRuns(ui.Canvas canvas, Uint32List runs, int x, int y, ui.BlendMode blend, double ratio) {
     if (runs.isEmpty) return;
     final paint = ui.Paint()
@@ -165,20 +172,21 @@ class ScreenInk {
     canvas.save();
     canvas.scale(1 / ratio);
     canvas.translate(x.toDouble(), y.toDouble());
-    const batch = 4096;
-    for (var first = 0; first < runs.length; first += batch * 4) {
-      final n = math.min(batch, (runs.length - first) ~/ 4);
+    for (var first = 0; first < runs.length; first += _batch * 4) {
+      final n = math.min(_batch, (runs.length - first) ~/ 4);
       final positions = Float32List(n * 8);
       final colors = Int32List(n * 4);
-      final indices = Uint16List(n * 6);
       for (var i = 0; i < n; i++) {
         final at = first + i * 4;
         final left = runs[at].toDouble(), right = runs[at + 1].toDouble(), top = runs[at + 2].toDouble();
-        final p = i * 8, v = i * 4, k = i * 6;
-        positions.setAll(p, [left, top, right, top, right, top + 1, left, top + 1]);
-        colors.fillRange(v, v + 4, runs[at + 3].toSigned(32));
-        indices.setAll(k, [v, v + 1, v + 2, v, v + 2, v + 3]);
+        final p = i * 8, v = i * 4, color = runs[at + 3];
+        positions[p] = positions[p + 6] = left;
+        positions[p + 2] = positions[p + 4] = right;
+        positions[p + 1] = positions[p + 3] = top;
+        positions[p + 5] = positions[p + 7] = top + 1;
+        colors[v] = colors[v + 1] = colors[v + 2] = colors[v + 3] = color;
       }
+      final indices = Uint16List.sublistView(_quads, 0, n * 6);
       final vertices = ui.Vertices.raw(ui.VertexMode.triangles, positions, colors: colors, indices: indices);
       canvas.drawVertices(vertices, ui.BlendMode.dst, paint);
       vertices.dispose();
