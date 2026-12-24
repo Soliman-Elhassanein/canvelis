@@ -1,25 +1,49 @@
+import 'package:flutter/foundation.dart';
+
 import '../src/rust/api.dart' show EmbedFrame;
 import 'pdf_windows.dart';
 import 'web_windows.dart';
 
 class PinnedInUse {
-  PinnedInUse({required this.websites, required this.pdfs});
+  PinnedInUse({required this.websites, required this.pdfs, required this.focusCanvas});
 
   final WebWindows websites;
   final PdfWindows pdfs;
-  int _asked = 0;
+  final VoidCallback focusCanvas;
 
-  int? get id => websites.used ?? pdfs.used;
+  final _cards = <int, EmbedFrame>{};
 
-  Future<void> use(EmbedFrame embed, [String? address]) async {
-    final asked = ++_asked;
-    await (embed.pdf ? websites.leave() : pdfs.leave());
-    if (asked != _asked) return;
-    await (embed.pdf ? pdfs.use(embed.id) : websites.use(embed.id, address));
+  int? get id => websites.used ?? pdfs.focused;
+
+  bool takesPresses(EmbedFrame embed) => embed.pageWidth != null && (!embed.pdf || pdfs.inUse(embed.id));
+
+  bool live(int id) => websites.live(id) || pdfs.inUse(id);
+
+  bool shown(int id) => websites.loaded(id) || pdfs.inUse(id);
+
+  void use(EmbedFrame embed, [String? address]) {
+    if (embed.pdf) {
+      websites.release();
+      pdfs.use(embed.id);
+    } else {
+      pdfs.release();
+      websites.use(embed.id, address);
+    }
   }
 
-  Future<void> leave() async {
-    _asked++;
-    await Future.wait([websites.leave(), pdfs.leave()]);
+  void release() {
+    if (id == null) return;
+    websites.release();
+    pdfs.release();
+    focusCanvas();
   }
+
+  void follow(List<EmbedFrame> shown) {
+    _cards
+      ..addAll({for (final embed in shown) embed.id: embed})
+      ..removeWhere((id, _) => !live(id));
+  }
+
+  Iterable<EmbedFrame> outOfView(List<EmbedFrame> shown) =>
+      _cards.values.where((card) => !shown.any((embed) => embed.id == card.id));
 }

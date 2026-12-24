@@ -28,10 +28,14 @@ class WebTab extends ChangeNotifier {
   WebPage? _page;
   bool _settled = false;
   bool _resting = false;
+  bool attended = true;
+  double zoom = 1;
 
   WebPage? get page => _page;
 
   bool get resting => _resting;
+
+  bool get live => _page != null && !_resting;
 
   bool get settled => _settled;
 
@@ -40,6 +44,8 @@ class WebTab extends ChangeNotifier {
   String get address => _resting ? _address : _page?.address ?? _address;
 
   bool get microphoneAllowed => _page != null && sites.allows(webOrigin(address));
+
+  bool get mayListen => _page?.mayListen(allowed: microphoneAllowed) ?? false;
 
   void open([String? address]) {
     if (_page == null) {
@@ -62,7 +68,7 @@ class WebTab extends ChangeNotifier {
     final page = _page;
     if (page == null || _resting) return;
     page.answer(allow: false);
-    if (page.trouble != null || page.mayListen(allowed: microphoneAllowed)) {
+    if (page.trouble != null || mayListen) {
       close();
       return;
     }
@@ -96,7 +102,9 @@ class WebTab extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Uint8List?> picture({double zoom = 1}) async {
+  Size? get shownSize => viewKey.currentContext?.size;
+
+  Future<Uint8List?> picture() async {
     final page = _page;
     final view = viewKey.currentContext;
     if (page == null || page.trouble != null || view == null) return null;
@@ -118,8 +126,13 @@ class WebTab extends ChangeNotifier {
       if (page.trouble != null) close();
       return;
     }
-    if (page.asking && sites.allows(webOrigin(page.address))) {
-      page.answer(allow: true);
+    if (!attended && mayListen) {
+      close();
+      page.go('about:blank');
+      return;
+    }
+    if (page.asking && (!attended || sites.allows(webOrigin(page.address)))) {
+      page.answer(allow: attended);
       return;
     }
     if (!page.loading && page.trouble == null) {

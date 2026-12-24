@@ -63,6 +63,20 @@ impl History {
             _ => vec![],
         }).collect()
     }
+
+    pub(crate) fn holds(&self, asset: u32) -> bool {
+        let shows = |content: &EmbedContent| content.asset_id() == Some(asset);
+        self.undo.iter().chain(&self.redo).any(|step| match step {
+            UndoAction::Edit { embeds, .. } => embeds.iter().any(|change| match change {
+                EmbedChange::Shown { before, after, .. } => shows(before) || shows(after),
+                EmbedChange::Added(_, _, embed) | EmbedChange::Removed(_, _, embed) => shows(&embed.content),
+                _ => false,
+            }),
+            UndoAction::PageInserted { slot, .. } | UndoAction::PageDeleted { slot, .. } =>
+                slot.iter().any(|page| page.scene.embeds.iter().any(|embed| shows(&embed.content))),
+            _ => false,
+        })
+    }
 }
 
 impl Session {

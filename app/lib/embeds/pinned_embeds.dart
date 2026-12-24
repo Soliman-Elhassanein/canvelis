@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -32,6 +33,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.controls,
     required this.onResize,
     required this.titleOf,
+    required this.onHold,
     required this.onSignal,
     required this.onTouchpad,
   });
@@ -45,6 +47,7 @@ class PinnedEmbeds extends StatefulWidget {
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
   final EmbedTitle Function(int id, String name) titleOf;
+  final void Function(int id, PointerEvent event) onHold;
   final void Function(PointerSignalEvent event) onSignal;
   final void Function(PointerEvent event) onTouchpad;
 
@@ -77,14 +80,15 @@ class _Pull {
 }
 
 class _PinnedEmbedsState extends State<PinnedEmbeds> {
-  EmbedFrame? _lastUsed;
+  EmbedFrame? _used;
   _Pull? _pull;
   bool _touchpadOnCanvas = false;
+  ({int pointer, EmbedFrame embed, double down})? _held;
 
   PinnedInUse get _inUse => widget.inUse;
 
   void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event) {
-    if (_pull != null || _inUse.websites.leaving || !widget.accepts(event)) return;
+    if (_pull != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize);
   }
@@ -136,7 +140,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     );
   }
 
-  bool _overUsed(Offset at) => _lastUsed?.card(widget.viewport).outerRect.contains(at) ?? false;
+  bool _overUsed(Offset at) => _used?.card(widget.viewport).outerRect.contains(at) ?? false;
 
   void _signal(PointerSignalEvent event) {
     if (!_overUsed(event.localPosition)) widget.onSignal(event);
@@ -147,88 +151,83 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     if (_touchpadOnCanvas) widget.onTouchpad(event);
   }
 
-  Rect _onPixels(Rect rect) {
-    final ratio = widget.pixelRatio;
-    return Offset((rect.left * ratio).roundToDouble() / ratio, (rect.top * ratio).roundToDouble() / ratio) & rect.size;
+  Widget _barOf(EmbedFrame embed) {
+    final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
+    if (embed.pageWidth == null) return EmbedBar(title: EmbedTitle(key: key, name: name, onRename: onRename));
+    final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
+    return embed.pdf
+        ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
+            on: _inUse.pdfs.inUse(embed.id),
+            start: () => _inUse.use(embed),
+            leave: () => unawaited(_inUse.pdfs.leave(embed.id)),
+          ))
+        : WebBar(tab: _inUse.websites.tab(embed.id), title: title, start: ([address]) => _inUse.use(embed, address));
   }
 
-  PinnedUse _use(EmbedFrame embed, {required bool on, double zoom = 1, bool barShown = true}) =>
-      PinnedUse(on: on, start: ([address]) => _inUse.use(embed, address), leave: _inUse.leave, zoom: zoom, barShown: barShown);
+  void _hold(EmbedFrame embed, PointerDownEvent event) {
+    if (event.buttons & kPrimaryButton == 0 || !widget.accepts(event)) return;
+    _inUse.release();
+    _held = (pointer: event.pointer, embed: embed, down: 0);
+  }
 
-  EmbedTitle _title(EmbedFrame embed) => widget.titleOf(embed.id, embed.name);
+  void _moveHeld(PointerEvent event) {
+    if (_held?.pointer != event.pointer) return;
+    if (event is PointerDownEvent) {
+      _held = (pointer: event.pointer, embed: _held!.embed, down: _held!.embed.pictureRect.center.dy - event.localPosition.dy);
+    }
+    final (:pointer, :embed, :down) = _held!;
+    widget.onHold(embed.id, event.transformed(Matrix4.translationValues(0, down, 0)..multiply(event.transform ?? Matrix4.identity())));
+    if (event is PointerUpEvent || event is PointerCancelEvent) _held = null;
+  }
 
-  Widget _restingBar(EmbedFrame embed, Rect bar, Iterable<RRect> covering) => Positioned.fromRect(
+  Widget _bar(EmbedFrame embed, Rect bar, Iterable<RRect> covering) => Positioned.fromRect(
     key: ValueKey('pinned-bar-${embed.id}'),
     rect: bar,
     child: ClipPath(
       clipper: _Uncovered(embed.card(widget.viewport), [for (final card in covering) card], bar.topLeft),
-      child: scaledEmbedBar(bar, Listener(
-        onPointerDown: (_) => _inUse.leave(),
-        child: Material(child: embed.pageWidth == null
-            ? EmbedBar(title: _title(embed))
-            : embed.pdf
-                ? _inUse.pdfs.restingBar(embed.id, _title(embed), _use(embed, on: false))
-                : WebBar(tab: _inUse.websites.tab(embed.id), title: _title(embed), pinned: _use(embed, on: false))),
+      child: scaledEmbedBar(bar, TapRegion(
+        groupId: pinnedEmbedGroup,
+        child: Listener(
+          onPointerDown: (_) {
+            if (embed.id != _inUse.id) _inUse.release();
+          },
+          child: Material(child: _barOf(embed)),
+        ),
       )),
     ),
   );
 
-  List<Widget> _shownInUse(EmbedFrame embed) {
-    final onScreen = widget.embeds.contains(embed);
-    final bar = embed.bar(widget.viewport);
+  Widget _ring(EmbedFrame embed) {
     final shape = embed.card(widget.viewport);
-    final card = onScreen ? _onPixels(shape.outerRect) : widget.viewport.bottomRight(Offset.zero) & shape.outerRect.size;
-    final width = embed.pageWidth!;
-    final height = width * embed.rect[3] / embed.rect[2] + (bar == null ? 0 : embedBarHeight);
-    final use = _use(embed, on: true, zoom: embed.pageZoom, barShown: bar != null);
-    return [
-      Positioned.fromRect(
-        rect: card.inflate(_ringGap + _ringWidth),
-        child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
-          border: Border.all(color: selectionColor, width: _ringWidth),
-          borderRadius: BorderRadius.circular(shape.tlRadiusX + _ringGap + _ringWidth),
-        ))),
-      ),
-      Positioned.fromRect(
-        key: ValueKey('embed-in-use-${embed.id}'),
-        rect: card,
-        child: TapRegion(
-          groupId: pinnedEmbedGroup,
-          onTapOutside: embed.pdf ? null : (_) => _inUse.leave(),
-          child: Listener(
-            onPointerSignal: (event) => GestureBinding.instance.pointerSignalResolver.register(event, (_) {}),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(shape.tlRadiusX),
-              child: FittedBox(fit: BoxFit.fill, child: SizedBox(width: width, height: height, child: embed.pdf
-                  ? MediaQuery(
-                      data: MediaQuery.of(context).copyWith(devicePixelRatio: widget.pixelRatio * embed.pageZoom),
-                      child: _inUse.pdfs.windowInUse(embed.id, _title(embed), use),
-                    )
-                  : WebWindow(tab: _inUse.websites.tab(embed.id), accepts: _inUse.websites.accepts, title: _title(embed), pinned: use))),
-            ),
-          ),
-        ),
-      ),
-    ];
+    return Positioned.fromRect(
+      key: const ValueKey('pinned-ring'),
+      rect: pinnedOnPixels(shape.outerRect, widget.pixelRatio).inflate(_ringGap + _ringWidth),
+      child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
+        border: Border.all(color: selectionColor, width: _ringWidth),
+        borderRadius: BorderRadius.circular(shape.tlRadiusX + _ringGap + _ringWidth),
+      ))),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final used = _inUse.id;
-    final shown = widget.embeds.where((embed) => embed.id == used).firstOrNull ?? _lastUsed;
-    _lastUsed = shown?.id == used ? shown : null;
+    _used = widget.embeds.where((embed) => embed.id == used).firstOrNull;
     final cards = [for (final embed in widget.embeds) embed.card(widget.viewport)];
     final pullable = widget.embeds.where((embed) => embed.id == (used ?? widget.cornersOn)).firstOrNull;
     return Listener(
+      onPointerDown: _moveHeld,
+      onPointerMove: _moveHeld,
+      onPointerUp: _moveHeld,
+      onPointerCancel: _moveHeld,
       onPointerSignal: _signal,
       onPointerPanZoomStart: _touchpad,
       onPointerPanZoomUpdate: _touchpad,
       onPointerPanZoomEnd: _touchpad,
       child: Stack(children: [
         for (final (index, embed) in widget.embeds.indexed)
-          if (embed.id != used)
-            if (embed.bar(widget.viewport) case final bar?) _restingBar(embed, bar, cards.skip(index + 1)),
-        if (_lastUsed case final embed?) ..._shownInUse(embed),
+          if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, cards.skip(index + 1)),
+        if (_used case final embed?) _ring(embed),
         if (pullable case final embed? when embed.pageWidth != null && embed.pictureRect.shortestSide >= floatingMinSide)
           for (final corner in EmbedCorner.values) _corner(embed, corner),
       ]),

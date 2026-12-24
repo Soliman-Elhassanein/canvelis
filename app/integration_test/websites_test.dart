@@ -188,8 +188,6 @@ void main() {
 
     final still = card();
     final asset = still.assetId;
-    await tester.tap(find.text('Use'));
-    await until(tester, 'the page in use', () => find.text('Done').evaluate().isNotEmpty);
     await pressOnPage(90, 244);
     await until(tester, 'a press on the page in place', () => said.contains('press 1 at 0'));
     if (Platform.isLinux) {
@@ -212,9 +210,8 @@ void main() {
     core.undo();
     await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
-    await tester.tap(find.text('Done'));
-    await until(tester, 'the page at rest', () => find.text('Use').evaluate().isNotEmpty);
-    expect(card().assetId, isNot(asset), reason: 'a fresh picture');
+    await tester.tapAt(still.pictureRect.bottomRight + const Offset(20, 20), kind: kind);
+    await until(tester, 'a fresh picture', () => card().assetId != asset);
     expect((card().pictureRect.topLeft - still.pictureRect.topLeft).distance, lessThan(1));
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 500));

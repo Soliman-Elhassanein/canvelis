@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
-import '../canvas/adapters/web_pages.dart';
+import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
+import '../embeds/embed_bar.dart' show pinnedEmbedGroup;
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
 import '../embeds/embed_title.dart';
@@ -18,10 +20,13 @@ import '../embeds/embeds_list.dart';
 import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
+import '../embeds/live_pages.dart';
 import '../embeds/minimized_button.dart';
+import '../embeds/page_presses.dart';
 import '../embeds/pdf_import.dart';
 import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
+import '../embeds/pdf_reading.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
@@ -44,6 +49,10 @@ class CanvasEmbeds {
     required this.clearPopovers,
     required this.openList,
     required this.closeInspector,
+    required this.startPage,
+    required this.canvasHeld,
+    required this.onHandle,
+    required this.holdOnCanvas,
   }) {
     _windows;
   }
@@ -54,6 +63,10 @@ class CanvasEmbeds {
   final VoidCallback clearPopovers;
   final VoidCallback openList;
   final VoidCallback closeInspector;
+  final WebPage Function(String address) startPage;
+  final bool Function() canvasHeld;
+  final bool Function(Offset at) onHandle;
+  final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -188,25 +201,35 @@ class CanvasEmbeds {
     };
   }
 
-  bool _copyText() {
-    final text = _windows.picked?.picker.text;
+  bool _copyText(PdfReading? reading) {
+    final text = reading?.picker.text;
     if (text == null || text.isEmpty) return false;
     unawaited(Clipboard.setData(ClipboardData(text: text)));
     _host.announce('Text copied.');
     return true;
   }
 
-  Widget? pdfPopup() => switch (_windows.picked) {
-    final reading? => Positioned.fill(child: PdfPopup(
-      reading: reading,
-      windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
-      copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
-      onCopy: _copyText,
-      highlight: () => _host.settings.highlighterColor,
-      speaker: _windows.speaker,
-    )),
-    null => null,
-  };
+  bool _keepsNote(PdfReading reading, PointerDownEvent press) {
+    final id = _windows.pinnedAs(reading);
+    if (id == null) return false;
+    final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+    final card = _pinned.where((embed) => embed.id == id).firstOrNull?.card(_host.feed.viewport!);
+    return card == null || !card.contains(canvas.globalToLocal(press.position));
+  }
+
+  Iterable<Widget> pdfPopups() => [
+    for (final reading in _windows.popups)
+      if (_windows.pinnedAs(reading) case final id when id == null || _pinned.any((embed) => embed.id == id))
+        Positioned.fill(key: ObjectKey(reading), child: TapRegion(groupId: pinnedEmbedGroup, child: PdfPopup(
+          reading: reading,
+          windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
+          copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
+          onCopy: () => _copyText(reading),
+          highlight: () => _host.settings.highlighterColor,
+          speaker: _windows.speaker,
+          keepsNote: (press) => _keepsNote(reading, press),
+        ))),
+  ];
 
   bool _accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
     id: 0,
@@ -240,10 +263,9 @@ class CanvasEmbeds {
   late final _websites = WebWindows(
     engine: _host.engine,
     controller: _host.controller,
-    start: openWebPage,
+    start: startPage,
     sites: _DeviceMicrophoneSites(_host),
     accepts: _accepts,
-    images: _host.images,
     refresh: () {
       if (_host.mounted()) _host.refresh();
     },
@@ -255,15 +277,34 @@ class CanvasEmbeds {
   List<EmbedFrame> _pinned = const [];
   PointerDownEvent? _lastPress;
 
-  late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows);
+  late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
-  Future<void> leaveUsed() => _inUse.leave();
+  EmbedFrame? _pageAt(Offset at) {
+    if (canvasHeld() || onHandle(at)) return null;
+    final top = _pinned.where((embed) => embed.card(_host.feed.viewport!).contains(at)).lastOrNull;
+    return top != null && _inUse.takesPresses(top) && top.pictureRect.contains(at) ? top : null;
+  }
+
+  late final presses = PagePresses(pageAt: _pageAt, accepts: _accepts, used: () => _inUse.id, onPress: _inUse.use);
+
+  Future<void> settleBeforeClose() async {
+    _windows.keepNotes();
+    _inUse.release();
+    await renewPictures();
+  }
+
+  Future<void> renewPictures() {
+    _windows.settle();
+    return _websites.renewPictures();
+  }
+
+  Future<void> beforeSave() async {
+    unawaited(savePdfs());
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) await _websites.renewPictures(saving: true);
+  }
 
   bool pressTaken(PointerDownEvent event, {required bool alone}) {
-    if (_inUse.id != null) {
-      unawaited(leaveUsed());
-      return true;
-    }
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
@@ -275,8 +316,8 @@ class CanvasEmbeds {
       return false;
     }
     final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
-    if (embed == null || embed.pageWidth == null) return false;
-    unawaited(_inUse.use(embed));
+    if (embed == null || !embed.pdf) return false;
+    _inUse.use(embed);
     return true;
   }
 
@@ -288,12 +329,35 @@ class CanvasEmbeds {
     if (name != null && _host.mounted()) actions.rename(id, name);
   }
 
+  void _holdPinned(int id, PointerEvent event) => holdOnCanvas(event, select: () {
+    actions.unfocus();
+    _host.controller.selectImages([id]);
+    _host.refresh();
+  });
+
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
-    if (width != embed.pageWidth && _inUse.id != embed.id) unawaited(_inUse.use(embed));
+    if (width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
     _host.refresh();
   }
+
+  LayeredPresenter? get _layers => switch (_host.presenter) {
+    final LayeredPresenter layers => layers,
+    _ => null,
+  };
+
+  void layer(FrameOut frame) =>
+      _layers?.livePages = {for (final embed in frame.pinned) if (_inUse.shown(embed.id)) embed.id};
+
+  Widget livePages(Size viewport) => Positioned.fill(child: LivePages(
+    embeds: _pinned,
+    inUse: _inUse,
+    presses: presses,
+    presenter: _layers,
+    viewport: viewport,
+    pixelRatio: _host.feed.pixelRatio,
+  ));
 
   Widget pinnedEmbeds(
     Size viewport, {
@@ -312,6 +376,7 @@ class CanvasEmbeds {
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
       titleOf: _title,
+      onHold: _holdPinned,
       onSignal: onSignal,
       onTouchpad: onTouchpad,
     ),
@@ -332,7 +397,7 @@ class CanvasEmbeds {
   bool clone() => actions.onKeyboardTarget(actions.clone);
 
   bool copy({required bool cut}) =>
-      !cut && _copyText() || actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
+      !cut && _copyText(_windows.picked) || actions.onKeyboardTarget((id) => actions.copy(id, cut: cut, toSystem: external));
 
   bool step({Offset move = Offset.zero, double resize = 0}) =>
       actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
@@ -344,7 +409,7 @@ class CanvasEmbeds {
   bool dismissMenus() {
     if (_windows.unpick()) return true;
     if (_inUse.id != null) {
-      unawaited(leaveUsed());
+      _inUse.release();
     } else if (actions.layerMenu != null) {
       actions.dismissLayerMenu();
     } else if (actions.actionsFor case final id?) {
@@ -383,11 +448,15 @@ class CanvasEmbeds {
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required ({int id, Rect rect})? selected}) {
     _windows.follow(frame.floatingEmbeds);
+    final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
-        if (embed.pageWidth == null || (embed.pdf ? _host.engine.pdfEmbed(embed.id) : _host.engine.webAddress(embed.id)) != null) embed,
+        if (!floating.contains(embed.id) &&
+            (embed.pageWidth == null || (embed.pdf ? _host.engine.pdfEmbed(embed.id) : _host.engine.webAddress(embed.id)) != null))
+          embed,
     ];
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
+    _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
           selected: selected?.id, selectedRect: selected?.rect);
   }
@@ -427,7 +496,7 @@ class CanvasEmbeds {
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: (id) {
-        unawaited(leaveUsed());
+        _inUse.release();
         actions.focus(id);
       },
       onPin: actions.pin,
