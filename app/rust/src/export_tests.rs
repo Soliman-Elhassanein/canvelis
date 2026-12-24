@@ -111,7 +111,7 @@ fn page_export_keeps_pinned_order_and_sheet_clip_and_counts_all_floating_states(
     ];
     for (id, state) in (4..).zip([FloatingState::Open, FloatingState::Minimized, FloatingState::Closed]) {
         let mut embed = pinned_image(id, [0.0; 2], [1.0; 2]);
-        embed.place = EmbedPlace::Floating { rect: [10.0, 10.0, 1.0, 1.0], state };
+        embed.place = EmbedPlace::Floating { rect: [10.0, 10.0, 1.0, 1.0], window: None, state };
         document.floating_embeds.push(embed);
     }
     let snapshot = ExportSnapshot { document: document.into(), camera: core.view.camera.clone(), viewport: VIEW };

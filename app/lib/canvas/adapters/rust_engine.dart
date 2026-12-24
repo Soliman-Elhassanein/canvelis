@@ -153,10 +153,11 @@ class RustEngine implements CanvasEngine {
   bool floatEmbed(int id) => core.floatEmbed(id: id);
 
   @override
-  bool pinEmbed(int id, List<double> shown) => core.pinEmbed(id: id, shown: shown);
+  bool pinEmbed(int id, List<double> shown, {double? width}) => core.pinEmbed(id: id, shown: shown, width: width);
 
   @override
-  bool pinWeb(int id, List<double> shown, Uint8List png) => core.pinWeb(id: id, shown: shown, png: png);
+  bool pinWeb(int id, List<double> shown, Uint8List png, {double? width}) =>
+      core.pinWeb(id: id, shown: shown, width: width, png: png);
 
   @override
   int? cloneEmbed(int id) => core.cloneEmbed(id: id);
@@ -208,8 +209,8 @@ class RustEngine implements CanvasEngine {
   bool copyFloatingEmbed(int id, {required bool cut}) => core.copyFloatingEmbed(id: id, cut: cut);
 
   @override
-  bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
-      core.moveFloatingEmbed(id: id, rect: rect, commit: commit);
+  bool moveFloatingEmbed(int id, List<double> rect, {double? width, required bool commit}) =>
+      core.moveFloatingEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>

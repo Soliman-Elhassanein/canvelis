@@ -5,7 +5,7 @@ mod placing;
 mod web;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{embed_name, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
+use canvas_model::embed::{embed_name, Embed, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -57,18 +57,18 @@ pub(crate) fn embed_lists<'a>(space: &'a Space, floating: &'a [Embed]) -> impl I
 
 pub(crate) const WINDOW_HEADER_PX: f64 = 49.0;
 
-pub(crate) fn pinned_part(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
-    match embed.content {
-        EmbedContent::Pdf(_) | EmbedContent::Web { .. } if h > WINDOW_HEADER_PX => [x, y + WINDOW_HEADER_PX, w, h - WINDOW_HEADER_PX],
-        _ => [x, y, w, h],
-    }
+fn page_width(width: f64, shown: f64) -> f64 { if (width - shown).abs() < 1e-6 { shown } else { width } }
+
+fn header(window: Option<f64>, shown: f64) -> f64 { window.map_or(0.0, |width| WINDOW_HEADER_PX * (shown / width)) }
+
+pub(crate) fn pinned_part([x, y, w, h]: [f64; 4], window: Option<f64>) -> [f64; 4] {
+    let header = header(window, w);
+    if h > header { [x, y + header, w, h - header] } else { [x, y, w, h] }
 }
 
-pub(crate) fn window_around(embed: &Embed, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
-    match embed.content {
-        EmbedContent::Pdf(_) | EmbedContent::Web { .. } => [x, y - WINDOW_HEADER_PX, w, h + WINDOW_HEADER_PX],
-        _ => [x, y, w, h],
-    }
+pub(crate) fn window_around([x, y, w, h]: [f64; 4], window: Option<f64>) -> [f64; 4] {
+    let header = header(window, w);
+    [x, y - header, w, h + header]
 }
 
 impl Session {

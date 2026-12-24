@@ -45,11 +45,11 @@ class WebWindows {
 
   int? get used => _used;
 
-  Widget window(int id, EmbedTitle title) {
+  Widget window(int id, EmbedTitle title, double zoom) {
     final tab = this.tab(id);
     final built = _built[id];
-    if (built != null && built.tab == tab && built.title.name == title.name) return built;
-    return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title);
+    if (built != null && built.tab == tab && built.title.name == title.name && built.zoom == zoom) return built;
+    return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title, zoom: zoom);
   }
 
   WebTab tab(int id) => _windows[id] ??= WebTab(
@@ -61,7 +61,7 @@ class WebWindows {
 
   void open(int id) => tab(id).open();
 
-  Future<Uint8List?> picture(int id) async => _windows[id]?.picture();
+  Future<Uint8List?> picture(int id, double zoom) async => (_windows[id]?..zoom = zoom)?.picture();
 
   Future<void> add(BuildContext context, {required ShowCanvasToast toast, required Rect Function() area, required bool Function() phone}) async {
     if (engine.embedsLeft() == 0) {

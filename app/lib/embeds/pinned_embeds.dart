@@ -16,7 +16,6 @@ import 'web_window.dart';
 
 const _ringWidth = 3.0;
 const _ringGap = 2.0;
-const _mostWindowSide = 16000.0;
 const _pullSlop = 2.0;
 
 typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
@@ -73,9 +72,8 @@ class _Pull {
       resize(embed, scaledFromLeft(from, next, least: floatingMinSide / from.shortestSide), width: embed.pageWidth!, commit: commit);
       return;
     }
-    final width = (from.width + next.dx).clamp(embedWindowMin.width * zoom, _mostWindowSide * zoom);
-    final height = (from.height + next.dy).clamp((embedWindowMin.height - embedBarHeight) * zoom, _mostWindowSide * zoom);
-    resize(embed, Rect.fromLTWH(from.left, from.top, width, height), width: width / zoom, commit: commit);
+    final rect = resizedWindow(from, next, zoom: zoom, least: Size(embedWindowMin.width, embedWindowMin.height - embedBarHeight));
+    resize(embed, rect, width: rect.width / zoom, commit: commit);
   }
 }
 

@@ -19,28 +19,29 @@ import 'web_address_field.dart';
 import 'web_tab.dart';
 
 class WebWindow extends StatelessWidget {
-  const WebWindow({super.key, required this.tab, required this.accepts, required this.title});
+  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.zoom = 1});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
   final EmbedTitle title;
+  final double zoom;
 
   @override
   Widget build(BuildContext context) => Material(
     color: BrandTokens.of(context).desk,
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       WebBar(tab: tab, title: title),
-      Expanded(child: WebPageArea(tab: tab, accepts: accepts)),
+      Expanded(child: WebPageArea(tab: tab, accepts: accepts, zoom: zoom)),
     ]),
   );
 }
 
 class WebPageArea extends StatelessWidget {
-  const WebPageArea({super.key, required this.tab, required this.accepts, this.zoom, this.onEscape});
+  const WebPageArea({super.key, required this.tab, required this.accepts, required this.zoom, this.onEscape});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
-  final double? zoom;
+  final double zoom;
   final VoidCallback? onEscape;
 
   @override
@@ -51,7 +52,7 @@ class WebPageArea extends StatelessWidget {
       final page = tab.page;
       final question = page != null && page.asking ? _question(t, page) : null;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (zoom == null) ?question,
+        if (onEscape == null) ?question,
         Expanded(child: Stack(fit: StackFit.expand, children: [
           RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
             if (page != null) _pageView(page),
@@ -64,7 +65,7 @@ class WebPageArea extends StatelessWidget {
             else if (page.trouble case final trouble?)
               _Notice(text: _troubleText(trouble, page.address), action: 'Try again', onAction: page.reload),
           ])),
-          if (zoom != null && question != null) Align(alignment: Alignment.topCenter, child: question),
+          if (onEscape != null && question != null) Align(alignment: Alignment.topCenter, child: question),
         ])),
       ]);
     },

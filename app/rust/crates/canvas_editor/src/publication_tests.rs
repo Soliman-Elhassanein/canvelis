@@ -134,15 +134,15 @@ fn held_floating_drag_keeps_the_committed_snapshot_until_commit() {
     let id = s.add_images(&ticket, &[image()]).added[0];
     assert!(s.float_embed(id));
     let committed = s.snapshot();
-    let EmbedPlace::Floating { rect: start, state: FloatingState::Open } = committed.floating_embeds[0].place else {
+    let EmbedPlace::Floating { rect: start, state: FloatingState::Open, .. } = committed.floating_embeds[0].place else {
         panic!("not an open floating embed");
     };
     let n = s.publishes;
     let moved = [start[0] + 50.0, start[1] + 30.0, start[2], start[3]];
-    assert!(s.move_floating_embed(id, moved, false));
+    assert!(s.move_floating_embed(id, moved, None, false));
     unchanged(&s, &committed, n);
     assert_eq!(s.document_now().floating_embeds[0].place, committed.floating_embeds[0].place);
-    assert!(s.move_floating_embed(id, moved, true));
+    assert!(s.move_floating_embed(id, moved, None, true));
     assert_eq!(s.publishes, n + 1);
     assert!(matches!(s.snapshot().floating_embeds[0].place, EmbedPlace::Floating { rect, .. } if rect == moved));
 }

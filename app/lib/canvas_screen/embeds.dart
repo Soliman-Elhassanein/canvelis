@@ -104,7 +104,7 @@ class CanvasEmbeds {
     keyText: _host.keyText,
     viewport: () => _host.feed.viewport,
     openWebsite: (id) => _websites.open(id),
-    websitePicture: (id) => _websites.picture(id),
+    websitePicture: _websites.picture,
   )..addListener(_host.refresh);
 
   bool get external => _intake.external;

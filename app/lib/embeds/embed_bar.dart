@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../canvas/render/pinned_card.dart' show embedBarHeight;
+import '../canvas/render/pinned_card.dart' show embedBarHeight, pageZoomOf;
 import '../theme/brand.dart';
 import 'embed_title.dart';
 
@@ -18,6 +18,27 @@ Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(
   fit: BoxFit.fill,
   child: SizedBox(width: bar.width * embedBarHeight / bar.height, height: embedBarHeight, child: child),
 );
+
+Widget scaledWindow(BuildContext context, {
+  required Size shown,
+  required double width,
+  required double pixelRatio,
+  required bool pdf,
+  required Widget child,
+}) {
+  final zoom = pageZoomOf(shown.width, width);
+  final height = shown.height / zoom;
+  return FittedBox(
+    fit: BoxFit.fill,
+    child: SizedBox(
+      width: width,
+      height: zoom == 1 ? height : (height * 100).roundToDouble() / 100,
+      child: pdf
+          ? MediaQuery(data: MediaQuery.of(context).copyWith(devicePixelRatio: pixelRatio * zoom), child: child)
+          : child,
+    ),
+  );
+}
 
 class EmbedBar extends StatelessWidget {
   const EmbedBar({super.key, required this.title, this.named = true, this.pinned, this.children = const []});

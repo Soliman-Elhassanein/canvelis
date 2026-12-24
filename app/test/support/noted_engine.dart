@@ -157,11 +157,12 @@ abstract class NotedEngine implements CanvasEngine {
   bool floatEmbed(int id) => answer('floatEmbed($id)', (e) => e.floatEmbed(id));
 
   @override
-  bool pinEmbed(int id, List<double> shown) => answer('pinEmbed($id, $shown)', (e) => e.pinEmbed(id, shown));
+  bool pinEmbed(int id, List<double> shown, {double? width}) =>
+      answer('pinEmbed($id, $shown, $width)', (e) => e.pinEmbed(id, shown, width: width));
 
   @override
-  bool pinWeb(int id, List<double> shown, Uint8List png) =>
-      answer('pinWeb($id, $shown)', (e) => e.pinWeb(id, shown, png));
+  bool pinWeb(int id, List<double> shown, Uint8List png, {double? width}) =>
+      answer('pinWeb($id, $shown, $width)', (e) => e.pinWeb(id, shown, png, width: width));
 
   @override
   int? cloneEmbed(int id) => answer('cloneEmbed($id)', (e) => e.cloneEmbed(id));
@@ -216,8 +217,8 @@ abstract class NotedEngine implements CanvasEngine {
       answer('copyFloatingEmbed($id, $cut)', (e) => e.copyFloatingEmbed(id, cut: cut));
 
   @override
-  bool moveFloatingEmbed(int id, List<double> rect, {required bool commit}) =>
-      answer('moveFloatingEmbed($id, $rect, $commit)', (e) => e.moveFloatingEmbed(id, rect, commit: commit));
+  bool moveFloatingEmbed(int id, List<double> rect, {double? width, required bool commit}) =>
+      answer('moveFloatingEmbed($id, $rect, $width, $commit)', (e) => e.moveFloatingEmbed(id, rect, width: width, commit: commit));
 
   @override
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>

@@ -131,14 +131,20 @@ bool setWebAddress({required int id, required String address}) =>
 bool floatEmbed({required int id}) =>
     RustLib.instance.api.crateApiFloatEmbed(id: id);
 
-bool pinEmbed({required int id, required List<double> shown}) =>
-    RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown);
+bool pinEmbed({required int id, required List<double> shown, double? width}) =>
+    RustLib.instance.api.crateApiPinEmbed(id: id, shown: shown, width: width);
 
 bool pinWeb({
   required int id,
   required List<double> shown,
+  double? width,
   required List<int> png,
-}) => RustLib.instance.api.crateApiPinWeb(id: id, shown: shown, png: png);
+}) => RustLib.instance.api.crateApiPinWeb(
+  id: id,
+  shown: shown,
+  width: width,
+  png: png,
+);
 
 bool renewWeb({
   required int id,
@@ -149,10 +155,12 @@ bool renewWeb({
 bool moveFloatingEmbed({
   required int id,
   required List<double> rect,
+  double? width,
   required bool commit,
 }) => RustLib.instance.api.crateApiMoveFloatingEmbed(
   id: id,
   rect: rect,
+  width: width,
   commit: commit,
 );
 
@@ -1188,6 +1196,7 @@ class FloatingEmbedOut {
   final int assetId;
   final EmbedKind kind;
   final String name;
+  final double? pageWidth;
   final Float64List rect;
   final FloatingState state;
   final bool damaged;
@@ -1197,6 +1206,7 @@ class FloatingEmbedOut {
     required this.assetId,
     required this.kind,
     required this.name,
+    this.pageWidth,
     required this.rect,
     required this.state,
     required this.damaged,
@@ -1208,6 +1218,7 @@ class FloatingEmbedOut {
       assetId.hashCode ^
       kind.hashCode ^
       name.hashCode ^
+      pageWidth.hashCode ^
       rect.hashCode ^
       state.hashCode ^
       damaged.hashCode;
@@ -1221,6 +1232,7 @@ class FloatingEmbedOut {
           assetId == other.assetId &&
           kind == other.kind &&
           name == other.name &&
+          pageWidth == other.pageWidth &&
           rect == other.rect &&
           state == other.state &&
           damaged == other.damaged;

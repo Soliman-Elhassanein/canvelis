@@ -20,28 +20,22 @@ class LivePages extends StatelessWidget {
   final Size viewport;
   final double pixelRatio;
 
-  Widget _page(EmbedFrame embed, {Offset? parked}) {
+  Widget _page(BuildContext context, EmbedFrame embed, {Offset? parked}) {
     final rect = pinnedOnPixels(embed.pictureRect, pixelRatio);
     final radius = Radius.circular(embed.card(viewport).tlRadiusX);
-    final width = embed.pageWidth!;
     return Positioned.fromRect(
       key: ValueKey('page-${embed.id}'),
       rect: parked == null ? rect : parked & rect.size,
       child: ClipRRect(
         borderRadius: BorderRadius.vertical(top: embed.bar(viewport) == null ? radius : Radius.zero, bottom: radius),
-        child: FittedBox(
-          fit: BoxFit.fill,
-          child: SizedBox(
-            width: width,
-            height: width * rect.height / rect.width,
-            child: MetaData(behavior: HitTestBehavior.opaque, child: embed.pdf
-                ? Builder(builder: (context) => MediaQuery(
-                    data: MediaQuery.of(context).copyWith(devicePixelRatio: pixelRatio * embed.pageZoom),
-                    child: inUse.pdfs.page(embed.id),
-                  ))
-                : _website(embed)),
-          ),
-        ),
+        child: MetaData(behavior: HitTestBehavior.opaque, child: scaledWindow(
+          context,
+          shown: rect.size,
+          width: embed.pageWidth!,
+          pixelRatio: pixelRatio,
+          pdf: embed.pdf,
+          child: embed.pdf ? inUse.pdfs.page(embed.id) : _website(embed),
+        )),
       ),
     );
   }
@@ -71,11 +65,11 @@ class LivePages extends StatelessWidget {
       child: Stack(children: [
         for (final (index, embed) in embeds.indexed)
           if (inUse.takesPresses(embed)) ...[
-            _page(embed),
+            _page(context, embed),
             if (presenter case final presenter? when inUse.shown(embed.id) && _covered(index))
               Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _OverPage(presenter, embeds, embed.id)))),
           ],
-        for (final embed in inUse.outOfView(embeds)) _page(embed, parked: viewport.bottomRight(Offset.zero)),
+        for (final embed in inUse.outOfView(embeds)) _page(context, embed, parked: viewport.bottomRight(Offset.zero)),
       ]),
     ),
   );
