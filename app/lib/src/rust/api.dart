@@ -1099,8 +1099,8 @@ class EmbedFrame {
   final int id;
   final String name;
   final int assetId;
-  final bool pdf;
-  final double? pageWidth;
+  final EmbedKind kind;
+  final double pageWidth;
   final Float32List rect;
   final bool damaged;
   final bool selected;
@@ -1109,8 +1109,8 @@ class EmbedFrame {
     required this.id,
     required this.name,
     required this.assetId,
-    required this.pdf,
-    this.pageWidth,
+    required this.kind,
+    required this.pageWidth,
     required this.rect,
     required this.damaged,
     required this.selected,
@@ -1121,7 +1121,7 @@ class EmbedFrame {
       id.hashCode ^
       name.hashCode ^
       assetId.hashCode ^
-      pdf.hashCode ^
+      kind.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
@@ -1135,7 +1135,7 @@ class EmbedFrame {
           id == other.id &&
           name == other.name &&
           assetId == other.assetId &&
-          pdf == other.pdf &&
+          kind == other.kind &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
           damaged == other.damaged &&
@@ -1206,7 +1206,7 @@ class FloatingEmbedOut {
   final int assetId;
   final EmbedKind kind;
   final String name;
-  final double? pageWidth;
+  final double pageWidth;
   final Float64List rect;
   final FloatingState state;
   final bool damaged;
@@ -1216,7 +1216,7 @@ class FloatingEmbedOut {
     required this.assetId,
     required this.kind,
     required this.name,
-    this.pageWidth,
+    required this.pageWidth,
     required this.rect,
     required this.state,
     required this.damaged,

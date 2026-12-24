@@ -95,7 +95,7 @@ VisibleTile _tile(BigInt id, Mesh? mesh, int color, {bool highlighter = false, d
         changedStyles: mesh == null ? null : [styled(mesh, color, highlighter: highlighter)], bounds: Float32List(4));
 
 EmbedFrame _embed(int id, int asset, List<double> ltwh, {bool damaged = false}) =>
-    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), pdf: false, damaged: damaged, selected: false);
+    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), kind: EmbedKind.image, pageWidth: 340, damaged: damaged, selected: false);
 
 FrameOut _infinite(PaperSpecOut paper, List<VisibleTile> tiles, List<EmbedFrame> images,
         {InfinitePatternFrame? pattern}) =>

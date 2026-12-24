@@ -217,7 +217,7 @@ class RustEngine implements CanvasEngine {
       core.moveFloatingEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
-  bool resizePinnedEmbed(int id, List<double> rect, {required double? width, required bool commit}) =>
+  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
       core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override

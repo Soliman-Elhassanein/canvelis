@@ -77,7 +77,7 @@ impl Session {
         let size = match embed.place {
             EmbedPlace::Pinned { size, .. } => size,
             EmbedPlace::Floating { rect, window, .. } => {
-                let [_, _, w, h] = pinned_part(rect, window);
+                let [_, _, w, h] = pinned_part(rect, Some(window));
                 [w, h]
             }
         };
@@ -105,7 +105,7 @@ impl Session {
         self.next_embed_id += 1;
         let embed = Embed {
             id, name: embed_name("PDF", name, id), content: EmbedContent::Pdf(Arc::new(pdf)),
-            place: EmbedPlace::Floating { rect, window: Some(rect[2]), state: FloatingState::Open }, damaged: false,
+            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
         let added = EmbedChange::Added(None, floating.len(), embed.clone());
@@ -136,7 +136,7 @@ mod tests {
         let id = add(&mut session, &[(61, 38), (120, 2)]).unwrap();
         let embed = session.document.floating_embeds[0].clone();
         assert_eq!((embed.id, embed.name.as_str()), (id, "Physics"));
-        assert_eq!(embed.place, EmbedPlace::Floating { rect: RECT, window: Some(RECT[2]), state: FloatingState::Open });
+        assert_eq!(embed.place, EmbedPlace::Floating { rect: RECT, window: RECT[2], state: FloatingState::Open });
         let EmbedContent::Pdf(pdf) = &embed.content else { panic!("a PDF embed") };
         assert_eq!(pdf.view, PdfView { page: 61, down: 0.0, across: 0.0, zoom: 1.0 });
         session.undo();
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(session.pdf_embed(id).unwrap().1, [270.0, 250.0 - WINDOW_HEADER_PX / 2.0]);
         assert!(session.copy_floating_embed(id, true));
         session.paste(500.0, 400.0);
-        assert!(matches!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned { size: [270.0, _], window: Some(540.0), .. }));
+        assert!(matches!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned { size: [270.0, _], window: 540.0, .. }));
     }
 
     #[test]

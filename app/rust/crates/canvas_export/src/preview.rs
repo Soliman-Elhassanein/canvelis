@@ -327,7 +327,7 @@ mod tests {
             place: canvas_model::embed::EmbedPlace::Pinned {
                 origin: CanvasPos::default().shifted([x, 0.0]),
                 size: [20.0, 10.0],
-                window: None,
+                window: 340.0,
             },
             damaged: false,
         }

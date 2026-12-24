@@ -5450,8 +5450,8 @@ impl SseDecode for crate::api::EmbedFrame {
         let mut var_id = <u32>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_assetId = <u32>::sse_decode(deserializer);
-        let mut var_pdf = <bool>::sse_decode(deserializer);
-        let mut var_pageWidth = <Option<f64>>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::EmbedKind>::sse_decode(deserializer);
+        let mut var_pageWidth = <f64>::sse_decode(deserializer);
         let mut var_rect = <Vec<f32>>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
         let mut var_selected = <bool>::sse_decode(deserializer);
@@ -5459,7 +5459,7 @@ impl SseDecode for crate::api::EmbedFrame {
             id: var_id,
             name: var_name,
             asset_id: var_assetId,
-            pdf: var_pdf,
+            kind: var_kind,
             page_width: var_pageWidth,
             rect: var_rect,
             damaged: var_damaged,
@@ -5781,7 +5781,7 @@ impl SseDecode for crate::api::FloatingEmbedOut {
         let mut var_assetId = <u32>::sse_decode(deserializer);
         let mut var_kind = <crate::api::EmbedKind>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
-        let mut var_pageWidth = <Option<f64>>::sse_decode(deserializer);
+        let mut var_pageWidth = <f64>::sse_decode(deserializer);
         let mut var_rect = <Vec<f64>>::sse_decode(deserializer);
         let mut var_state = <crate::api::FloatingState>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
@@ -8188,7 +8188,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::EmbedFrame {
             self.id.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.asset_id.into_into_dart().into_dart(),
-            self.pdf.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
             self.page_width.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.damaged.into_into_dart().into_dart(),
@@ -10007,8 +10007,8 @@ impl SseEncode for crate::api::EmbedFrame {
         <u32>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <u32>::sse_encode(self.asset_id, serializer);
-        <bool>::sse_encode(self.pdf, serializer);
-        <Option<f64>>::sse_encode(self.page_width, serializer);
+        <crate::api::EmbedKind>::sse_encode(self.kind, serializer);
+        <f64>::sse_encode(self.page_width, serializer);
         <Vec<f32>>::sse_encode(self.rect, serializer);
         <bool>::sse_encode(self.damaged, serializer);
         <bool>::sse_encode(self.selected, serializer);
@@ -10254,7 +10254,7 @@ impl SseEncode for crate::api::FloatingEmbedOut {
         <u32>::sse_encode(self.asset_id, serializer);
         <crate::api::EmbedKind>::sse_encode(self.kind, serializer);
         <String>::sse_encode(self.name, serializer);
-        <Option<f64>>::sse_encode(self.page_width, serializer);
+        <f64>::sse_encode(self.page_width, serializer);
         <Vec<f64>>::sse_encode(self.rect, serializer);
         <crate::api::FloatingState>::sse_encode(self.state, serializer);
         <bool>::sse_encode(self.damaged, serializer);

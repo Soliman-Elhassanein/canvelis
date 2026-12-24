@@ -225,7 +225,7 @@ mod tests {
             id,
             name: canvas_model::embed::embed_name("Image", "", id),
             content: canvas_model::embed::EmbedContent::Image { asset_id: id },
-            place: EmbedPlace::Pinned { origin, size, window: None },
+            place: EmbedPlace::Pinned { origin, size, window: 340.0 },
             damaged: false,
         }
     }

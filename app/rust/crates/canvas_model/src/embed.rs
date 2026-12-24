@@ -14,6 +14,8 @@ pub const MAX_ICC_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_IMAGES_PER_ADD: usize = 20;
 pub const MAX_ADDRESS_BYTES: usize = 4096;
 pub const MAX_WINDOW_SIDE: f64 = 16384.0;
+const LEAST_IMAGE_PAGE: f64 = 340.0;
+const MOST_IMAGE_PAGE: f64 = 1024.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Embed {
@@ -49,6 +51,18 @@ impl EmbedContent {
 
     pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. }) }
 
+    pub fn fits(&self, place: &EmbedPlace) -> bool {
+        let (size, window) = match *place {
+            EmbedPlace::Pinned { size, window, .. } => (size, window),
+            EmbedPlace::Floating { rect: [_, _, w, h], window, .. } => ([w, h], window),
+        };
+        valid_size(size) && match (self, place) {
+            (Self::Image { .. }, _) => valid_size([window, 1.0]),
+            (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
+            (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
+        }
+    }
+
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
@@ -60,8 +74,8 @@ impl EmbedContent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedPlace {
-    Pinned { origin: CanvasPos, size: [f64; 2], window: Option<f64> },
-    Floating { rect: [f64; 4], window: Option<f64>, state: FloatingState },
+    Pinned { origin: CanvasPos, size: [f64; 2], window: f64 },
+    Floating { rect: [f64; 4], window: f64, state: FloatingState },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,9 +121,7 @@ pub fn valid_window(width: f64, size: [f64; 2]) -> bool {
     [width, width * size[1] / size[0]].iter().all(|side| (1.0..=MAX_WINDOW_SIDE).contains(side))
 }
 
-pub fn valid_floating_window(width: f64, shown: f64) -> bool {
-    width == shown || (1.0..=MAX_WINDOW_SIDE).contains(&width)
-}
+pub fn image_page_width(shown: f64) -> f64 { shown.clamp(LEAST_IMAGE_PAGE, MOST_IMAGE_PAGE) }
 
 pub fn valid_size(size: [f64; 2]) -> bool {
     size.into_iter().all(|side| side.is_finite() && side > 0.0)

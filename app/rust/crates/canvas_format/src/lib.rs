@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{valid_address, valid_floating_window, valid_window, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
+use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -31,7 +31,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 11;
+pub const FORMAT_VERSION: u16 = 12;
+const FORMAT_WITHOUT_IMAGE_WINDOW: u16 = 11;
 const FORMAT_WITHOUT_FLOATING_WINDOW: u16 = 10;
 const FORMAT_WITHOUT_PDF_WINDOW: u16 = 9;
 const FORMAT_WITHOUT_WEB_WINDOW: u16 = 8;
@@ -129,15 +130,12 @@ fn validate_embeds(
                 EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
             };
             let valid = match &e.place {
-                EmbedPlace::Pinned { origin, size, window } => !floating && valid_size(*size)
-                    && window.is_some() == e.content.has_window() && window.is_none_or(|width| valid_window(width, *size))
+                EmbedPlace::Pinned { origin, .. } => !floating
                     && (-MAX_LEVEL..=MAX_LEVEL).contains(&origin.level)
                     && origin.offset.iter().all(|x| x.is_finite()),
-                EmbedPlace::Floating { rect, window, .. } => floating && rect[0].is_finite()
-                    && rect[1].is_finite() && valid_size([rect[2], rect[3]])
-                    && window.is_some() == e.content.has_window() && window.is_none_or(|width| valid_floating_window(width, rect[2])),
+                EmbedPlace::Floating { rect, .. } => floating && rect[0].is_finite() && rect[1].is_finite(),
             };
-            if !valid || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
+            if !valid || !e.content.fits(&e.place) || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
                 || !content_valid || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
             {
                 return Err("Invalid embed".into());
@@ -273,13 +271,13 @@ impl Writer {
             }
             match &e.place {
                 EmbedPlace::Pinned { origin, size, window } => {
-                    if let Some(width) = window { self.f64(*width); }
+                    if saves_window(e.content.kind(), false, version) { self.f64(*window); }
                     self.pos(origin);
                     self.f64(size[0]);
                     self.f64(size[1]);
                 }
                 EmbedPlace::Floating { rect, window, state } => {
-                    if let Some(width) = window.filter(|_| version > FORMAT_WITHOUT_FLOATING_WINDOW) { self.f64(width); }
+                    if saves_window(e.content.kind(), true, version) { self.f64(*window); }
                     for v in rect { self.f64(*v); }
                     self.u8(match state {
                         FloatingState::Open => 0,
@@ -470,6 +468,15 @@ impl Writer {
     }
 }
 
+fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
+    version > match (kind, floating) {
+        (EmbedKind::Image, _) => FORMAT_WITHOUT_IMAGE_WINDOW,
+        (_, true) => FORMAT_WITHOUT_FLOATING_WINDOW,
+        (EmbedKind::Pdf, false) => FORMAT_WITHOUT_PDF_WINDOW,
+        (EmbedKind::Web, false) => FORMAT_WITHOUT_WEB_WINDOW,
+    }
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -500,10 +507,8 @@ impl Reader<'_> {
                 }
                 _ => return Err("Unknown embed type".into()),
             };
+            let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
             let place = if floating {
-                let has_window = content.has_window();
-                let saved = has_window && version > FORMAT_WITHOUT_FLOATING_WINDOW;
-                let window = if saved { Some(self.f64()?) } else { None };
                 let rect = [self.f64()?, self.f64()?, self.f64()?, self.f64()?];
                 let state = match self.u8()? {
                     0 => FloatingState::Open,
@@ -511,22 +516,17 @@ impl Reader<'_> {
                     2 => FloatingState::Closed,
                     _ => return Err("Unknown floating state".into()),
                 };
-                EmbedPlace::Floating { rect, window: window.or(has_window.then_some(rect[2])), state }
+                let window = window.unwrap_or(if content.has_window() { rect[2] } else { image_page_width(rect[2]) });
+                EmbedPlace::Floating { rect, window, state }
             } else {
-                let saved = match content.kind() {
-                    EmbedKind::Image => false,
-                    EmbedKind::Web => version > FORMAT_WITHOUT_WEB_WINDOW,
-                    EmbedKind::Pdf => version > FORMAT_WITHOUT_PDF_WINDOW,
-                };
-                let window = if saved { Some(self.f64()?) } else { None };
                 let (origin, size) = (self.pos()?, [self.f64()?, self.f64()?]);
-                let window = window.or_else(|| {
+                let window = window.unwrap_or_else(|| {
                     let width = match content.kind() {
-                        EmbedKind::Image => return None,
+                        EmbedKind::Image => return image_page_width(size[0]),
                         EmbedKind::Web => size[0],
                         EmbedKind::Pdf => OLD_PDF_WINDOW,
                     };
-                    Some(if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) })
+                    if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) }
                 });
                 EmbedPlace::Pinned { origin, size, window }
             };
@@ -809,8 +809,9 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
     let version = document.all_embeds().map(|e| match (&e.content, &e.place) {
-        (EmbedContent::Image { .. }, _) => FORMAT_WITHOUT_PDF,
-        (_, EmbedPlace::Floating { rect, window: Some(width), .. }) if *width != rect[2] => FORMAT_VERSION,
+        (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
+            if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_VERSION },
+        (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
@@ -1769,7 +1770,7 @@ mod tests {
         let origin = CanvasPos { level, ..CanvasPos::default() }.shifted([-23.5, 17.25]);
         Embed {
             id, name: format!("Image {id}"), content: EmbedContent::Image { asset_id },
-            place: EmbedPlace::Pinned { origin, size: [3.125, 9.5], window: None }, damaged: false,
+            place: EmbedPlace::Pinned { origin, size: [3.125, 9.5], window: 340.0 }, damaged: false,
         }
     }
 
@@ -1787,7 +1788,7 @@ mod tests {
             list[3].damaged = true;
             for (id, state) in [(5, FloatingState::Open), (6, FloatingState::Minimized), (7, FloatingState::Closed)] {
                 let mut e = pinned(id, if id == 7 { 4 } else { 3 }, 0);
-                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], window: None, state };
+                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], window: 340.0, state };
                 meta.floating_embeds.push(e);
             }
             let bytes = encoded(&meta).unwrap();
@@ -1819,7 +1820,7 @@ mod tests {
 
     fn with_pdf(id: u32, pdf: PdfEmbed) -> Embed {
         let mut embed = Embed { content: EmbedContent::Pdf(Arc::new(pdf)), ..pinned(id, 1, 0) };
-        if let EmbedPlace::Pinned { window, .. } = &mut embed.place { *window = Some(612.5); }
+        if let EmbedPlace::Pinned { window, .. } = &mut embed.place { *window = 612.5; }
         embed
     }
 
@@ -1832,7 +1833,7 @@ mod tests {
             list.extend([with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() })), pinned(2, 99, 0)]);
             list[1].damaged = true;
             let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Open };
+            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Open };
             meta.floating_embeds.push(floating);
             let bytes = encoded(&meta).unwrap();
             assert_eq!(bytes[4], 10);
@@ -1846,7 +1847,7 @@ mod tests {
             let width = older.windows(8).position(|w| w == 612.5_f64.to_le_bytes()).unwrap();
             older.drain(width..width + 8);
             let mut first = with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() }));
-            if let EmbedPlace::Pinned { window, .. } = &mut first.place { *window = Some(540.0); }
+            if let EmbedPlace::Pinned { window, .. } = &mut first.place { *window = 540.0; }
             for version in [7, 9] {
                 older[4] = version;
                 assert_eq!(parse(&older).unwrap().meta.all_embeds().find(|e| e.id == 1), Some(&first));
@@ -1855,7 +1856,7 @@ mod tests {
             assert_eq!(classify(&older), DocumentClass::Corrupt);
         }
         let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-        floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Open };
+        floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Open };
         let mut meta = DocumentMeta::infinite_default();
         meta.floating_embeds.push(floating);
         assert_eq!(encoded(&meta).unwrap()[4], 7, "an older app can still open a floating PDF");
@@ -1866,7 +1867,7 @@ mod tests {
         let mut meta = DocumentMeta::infinite_default();
         let web = |address: &str| Embed {
             content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Closed }, ..pinned(4, 1, 0)
+            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Closed }, ..pinned(4, 1, 0)
         };
         meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
         let bytes = encoded(&meta).unwrap();
@@ -1881,17 +1882,17 @@ mod tests {
             content: EmbedContent::Web { address: "https://a.example/".into(), picture },
             place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [280.0, 310.0], window }, ..pinned(5, 1, 0)
         };
-        meta.embeds.push(shown(Some(1), Some(560.0)));
+        meta.embeds.push(shown(Some(1), 560.0));
         let bytes_with_picture = encoded(&meta).unwrap();
-        assert_eq!(parse(&bytes_with_picture).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), Some(560.0)) }]);
+        assert_eq!(parse(&bytes_with_picture).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), 560.0) }]);
         let width = bytes_with_picture.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
         let mut eight = bytes_with_picture;
         eight.drain(width..width + 8);
         eight[4] = 8;
-        assert_eq!(parse(&eight).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), Some(280.0)) }]);
+        assert_eq!(parse(&eight).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), 280.0) }]);
         for size in [[60000.0, 90000.0], [0.5, 0.3]] {
             let mut far = meta.clone();
-            far.embeds[0].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size, window: Some(777.0) };
+            far.embeds[0].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size, window: 777.0 };
             let mut eight = encoded(&far).unwrap();
             let width = eight.windows(8).position(|w| w == 777.0_f64.to_le_bytes()).unwrap();
             eight.drain(width..width + 8);
@@ -1899,7 +1900,7 @@ mod tests {
             let opened = parse(&eight).unwrap().meta;
             assert_eq!(parse(&encoded(&opened).unwrap()).unwrap().meta.embeds, opened.embeds, "{size:?}");
         }
-        for (picture, window) in [(None, Some(560.0)), (Some(0), Some(560.0)), (Some(1), None), (Some(1), Some(0.0)), (Some(1), Some(f64::NAN)), (Some(1), Some(1e9))] {
+        for (picture, window) in [(None, 560.0), (Some(0), 560.0), (Some(1), 0.0), (Some(1), f64::NAN), (Some(1), 1e9)] {
             meta.embeds[0] = shown(picture, window);
             assert!(encoded(&meta).is_err());
         }
@@ -1913,26 +1914,26 @@ mod tests {
     }
 
     #[test]
-    fn only_a_scaled_floating_window_needs_the_newest_format_and_it_keeps_its_page_width() {
-        let web = |width: Option<f64>| Embed {
+    fn only_a_scaled_floating_window_needs_format_eleven_and_it_keeps_its_page_width() {
+        let web = |width: f64| Embed {
             content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
             place: EmbedPlace::Floating { rect: [1.0, 2.0, 336.0, 372.0], window: width, state: FloatingState::Minimized }, ..pinned(4, 1, 0)
         };
-        let book = |width: Option<f64>| Embed {
+        let book = |width: f64| Embed {
             content: EmbedContent::Pdf(Arc::new(pdf(PdfLink::Copy { file_name: "a.pdf".into() }))), id: 5, ..web(width)
         };
         let mut meta = DocumentMeta::infinite_default();
-        meta.floating_embeds = vec![book(Some(336.0))];
+        meta.floating_embeds = vec![book(336.0)];
         assert_eq!(encoded(&meta).unwrap()[4], 7);
-        meta.floating_embeds.push(web(Some(336.0)));
+        meta.floating_embeds.push(web(336.0));
         let unscaled = encoded(&meta).unwrap();
         assert_eq!(unscaled[4], 9);
         assert_eq!(parse(&unscaled).unwrap().meta.floating_embeds, meta.floating_embeds);
         meta.assets.push(sample_asset(1, ImageMime::Png, 10, 10, tiny_png()));
         let mut picture = pinned(6, 1, 0);
-        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: None, state: FloatingState::Open };
-        for scaled in [web(Some(560.0)), book(Some(560.0)), web(Some(210.0))] {
-            meta.floating_embeds = vec![book(Some(336.0)), picture.clone(), scaled];
+        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: 340.0, state: FloatingState::Open };
+        for scaled in [web(560.0), book(560.0), web(210.0)] {
+            meta.floating_embeds = vec![book(336.0), picture.clone(), scaled];
             meta.floating_embeds[0].id = 7;
             let bytes = encoded(&meta).unwrap();
             assert_eq!(bytes[4], 11);
@@ -1943,21 +1944,58 @@ mod tests {
                 assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
             }
         }
-        meta.floating_embeds = vec![web(Some(560.0))];
+        meta.floating_embeds = vec![web(560.0)];
         let bytes = encoded(&meta).unwrap();
         let width = bytes.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
         for bad in [0.0, -560.0, 0.5, 1e9, f64::NAN, f64::INFINITY] {
             let mut damaged = bytes.clone();
             damaged[width..width + 8].copy_from_slice(&bad.to_le_bytes());
             assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
-            meta.floating_embeds = vec![web(Some(bad))];
+            meta.floating_embeds = vec![web(bad)];
             assert!(encoded(&meta).is_err(), "{bad}");
         }
-        meta.floating_embeds = vec![web(None)];
-        assert!(encoded(&meta).is_err());
-        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: Some(30.0), state: FloatingState::Open };
-        meta.floating_embeds = vec![picture];
-        assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
+    fn an_image_keeps_its_page_width_and_an_older_one_opens_with_a_width_that_suits_its_size() {
+        let image = |id, size: [f64; 2], window| Embed {
+            damaged: true, place: EmbedPlace::Pinned { origin: CanvasPos::default(), size, window }, ..pinned(id, 9, 0)
+        };
+        let floating = |id, side: f64, window| Embed {
+            place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window, state: FloatingState::Open }, ..image(id, [1.0; 2], 0.0)
+        };
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds = vec![image(1, [64.0, 48.0], 340.0), image(2, [810.0, 540.0], 810.0), image(3, [7200.0, 4800.0], 1024.0), image(4, [0.01, 900.0], 340.0)];
+        meta.floating_embeds = vec![floating(5, 96.0, 340.0), floating(6, 500.0, 500.0)];
+        let six = encoded(&meta).unwrap();
+        assert_eq!(six[4], 6, "an older app can still open images that kept the width they started with");
+        assert!(parse(&six).unwrap().meta.all_embeds().eq(meta.all_embeds()));
+
+        let scaled = Embed {
+            content: EmbedContent::Web { address: "https://a.example/".into(), picture: None }, damaged: false, ..floating(7, 300.0, 560.0)
+        };
+        let mut eleven = meta.clone();
+        eleven.floating_embeds.push(scaled);
+        let bytes = encoded(&eleven).unwrap();
+        assert_eq!(bytes[4], 11);
+        assert!(parse(&bytes).unwrap().meta.all_embeds().eq(eleven.all_embeds()));
+
+        for changed in [image(1, [64.0, 48.0], 212.5), floating(5, 96.0, 212.5)] {
+            let mut resized = meta.clone();
+            let place = if changed.id == 1 { &mut resized.embeds[0] } else { &mut resized.floating_embeds[0] };
+            *place = changed;
+            let bytes = encoded(&resized).unwrap();
+            assert_eq!(bytes[4], 12);
+            let loaded = parse(&bytes).unwrap().meta;
+            assert!(loaded.all_embeds().eq(resized.all_embeds()));
+            assert_eq!(encoded(&loaded).unwrap(), bytes);
+            let width = bytes.windows(8).position(|w| w == 212.5_f64.to_le_bytes()).unwrap();
+            for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                let mut damaged = bytes.clone();
+                damaged[width..width + 8].copy_from_slice(&bad.to_le_bytes());
+                assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
+            }
+        }
     }
 
     #[test]
@@ -1966,7 +2004,7 @@ mod tests {
         for (id, side) in [(1, 0.25), (2, 560.0), (3, 90000.0)] {
             meta.floating_embeds.push(Embed {
                 content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
-                place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window: Some(side), state: FloatingState::Open }, ..pinned(id, 1, 0)
+                place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window: side, state: FloatingState::Open }, ..pinned(id, 1, 0)
             });
         }
         let bytes = encoded(&meta).unwrap();
@@ -2046,7 +2084,7 @@ mod tests {
         let mut bytes = encoded(&meta).unwrap();
         assert_eq!(parse(&bytes).unwrap().meta.assets.len(), 264);
         let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds, FORMAT_VERSION);
+        section.embeds(&meta.embeds, FORMAT_WITHOUT_PDF);
         let start = bytes.len() - section.bytes.len() - 4;
         bytes.truncate(start);
         bytes.extend_from_slice(&[0; 8]);
@@ -2109,7 +2147,7 @@ mod tests {
         meta.embeds.push(pinned(1, 9, 0));
         let mut bytes = encoded(&meta).unwrap();
         let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds, FORMAT_VERSION);
+        section.embeds(&meta.embeds, FORMAT_WITHOUT_PDF);
         bytes.truncate(bytes.len() - section.bytes.len() - 4);
         bytes.extend_from_slice(&[0; 8]);
         assert!(parse(&bytes).unwrap_err().contains("Paper images exceed limit"));

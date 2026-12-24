@@ -494,7 +494,7 @@ void main() {
     expect(window(id), findsNothing);
     final frame = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero);
     final pinned = frame.pinnedEmbeds.single;
-    expect(pinned.pdf, isTrue);
+    expect(pinned.kind, core.EmbedKind.pdf);
     expect(pinned.rect[1], closeTo(before.top + 49, 0.01));
     expect(core.floatEmbed(id: id), isTrue);
     await wait(tester);
