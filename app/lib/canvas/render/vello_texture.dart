@@ -243,7 +243,7 @@ typedef _Placed = (BigInt, int, double, double, double, double);
 
 class _Key {
   _Key(this.width, this.height, this.placed,
-      {this.inks = const [], this.resting = const [], this.pose, this.content = const [], this.fits = false, this.ratio = 1});
+      {this.inks = const [], this.resting = const [], this.pose, this.stretching, this.content = const [], this.fits = false, this.ratio = 1});
 
   final int width;
   final int height;
@@ -251,6 +251,7 @@ class _Key {
   final List<_Ink> inks;
   final List<BigInt> resting;
   final InkPose? pose;
+  final int? stretching;
   final List<(BigInt, int, double, double, double)> content;
   final bool fits;
   final double ratio;
@@ -260,9 +261,10 @@ class _Key {
   bool same(_Key? other) =>
       other != null && width == other.width && height == other.height && listEquals(placed, other.placed);
 
-  bool sameContent(_Key? other) =>
-      other != null && width == other.width && height == other.height && ratio == other.ratio &&
-      listEquals(content, other.content);
+  bool sameContent(_Key? other) => other != null && sameSize(other) && listEquals(content, other.content);
+
+  bool samePicture(_Key? other) =>
+      sameContent(other) || stretching != null && stretching == other?.stretching && sameSize(other!);
 }
 
 class _Shown {
@@ -1045,7 +1047,7 @@ class VelloTexture {
     final shown = lane.shown;
     final placement = committedShown ? _floatingPlacement(shown, key, floating.pose) : null;
     final reachesPastScreen = key.pose != floating.pose;
-    lane.wanted = placement != null && reachesPastScreen ? shown!.key : key;
+    lane.wanted = placement != null && reachesPastScreen && key.sameContent(shown!.key) ? shown.key : key;
     if (placement != null) {
       lane.covering = shown!..used = true;
       _floatTransform = placement.$1;
@@ -1058,24 +1060,25 @@ class VelloTexture {
   }
 
   static (Matrix4?, ui.FilterQuality)? _floatingPlacement(_Shown? shown, _Key wanted, InkPose pose) =>
-      shown != null && shown.key.fits && shown.key.sameContent(wanted)
+      shown != null && shown.key.fits && (wanted.fits ? shown.key.samePicture(wanted) : shown.key.sameContent(wanted))
           ? _placement(shown.key.pose!, pose, wanted.ratio)
           : null;
 
   static (Matrix4?, ui.FilterQuality)? _placement(InkPose from, InkPose to, double ratio) {
     if (from == to) return (null, ui.FilterQuality.none);
-    final (x0, y0, a0, k0) = from;
-    final (x, y, a, k) = to;
-    final s = k / k0;
-    if (!(s > 0.8 && s < 1.25)) return null;
-    if (a == a0 && k == k0) {
+    final (x0, y0, a0, b0, c0, d0) = from;
+    final (x, y, a1, b1, c1, d1) = to;
+    if ((a0, b0, c0, d0) == (a1, b1, c1, d1)) {
       final dx = ((x - x0) * ratio).roundToDouble() / ratio, dy = ((y - y0) * ratio).roundToDouble() / ratio;
       return (Matrix4.translationValues(dx, dy, 0), ui.FilterQuality.none);
     }
-    final turn = a - a0;
-    final (c, d) = (s * math.cos(turn), s * math.sin(turn));
+    final det = a0 * d0 - b0 * c0;
+    final (a, b) = ((a1 * d0 - b1 * c0) / det, (b1 * a0 - a1 * b0) / det);
+    final (c, d) = ((c1 * d0 - d1 * c0) / det, (d1 * a0 - c1 * b0) / det);
+    final even = math.sqrt(math.pow(a + d, 2) + math.pow(c - b, 2)), odd = math.sqrt(math.pow(a - d, 2) + math.pow(c + b, 2));
+    if (!((even - odd).abs() > 1.6 && even + odd < 2.5)) return null;
     return (
-      Matrix4(c, d, 0, 0, -d, c, 0, 0, 0, 0, 1, 0, x - (c * x0 - d * y0), y - (d * x0 + c * y0), 0, 1),
+      Matrix4(a, c, 0, 0, b, d, 0, 0, 0, 0, 1, 0, x - (a * x0 + b * y0), y - (c * x0 + d * y0), 0, 1),
       ui.FilterQuality.low,
     );
   }
@@ -1159,7 +1162,8 @@ class VelloTexture {
       if (!_place(placed, piece, k * t.scale * ratio, angle, dx, dy)) return null;
     }
     return _Key(size.$1, size.$2, placed,
-        pose: (at.dx, at.dy, angle, k),
+        pose: floating.poseAt(at),
+        stretching: floating.stretch?.drag,
         content: [
           for (final (i, piece) in floating.pieces.indexed)
             (piece.id, placed[i].$2, piece.transform.scale, piece.transform.translateX, piece.transform.translateY),
@@ -1216,7 +1220,7 @@ class VelloTexture {
     if (lane.busy || lane.retry != null || !_working(lane) || key == null || key.same(lane.shown?.key)) return;
     if (lane.floating && _floatingPlacement(lane.shown, key, key.pose!) != null) {
       final awaitsFrame = !lane.shown!.used;
-      final wouldCutOffInk = !key.fits;
+      final wouldCutOffInk = !key.fits && key.sameContent(lane.shown!.key);
       if (awaitsFrame || wouldCutOffInk) return;
     }
     lane.busy = true;
@@ -1224,7 +1228,7 @@ class VelloTexture {
   }
 
   bool _current(_Lane lane, _Key key) {
-    if (lane.floating) return key.sameContent(lane.wanted);
+    if (lane.floating) return key.samePicture(lane.wanted);
     final wanted = lane.wanted;
     if (wanted == null) return false;
     if (key.same(wanted)) return true;

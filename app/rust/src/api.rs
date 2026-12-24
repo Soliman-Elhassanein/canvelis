@@ -28,7 +28,7 @@ pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
 pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
 pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate, ZoomGaugeOut};
 pub use canvas_editor::pages::ImageAssetIn;
-pub use canvas_editor::{SelectMode, Tool};
+pub use canvas_editor::{Corner, SelectMode, Tool};
 use crate::preview::{self, PreviewOut};
 use crate::scene::{drawn, StyleRun, Transform, VisibleTile};
 pub use crate::scene::{InfinitePatternFrame, MinimapStroke};
@@ -259,6 +259,11 @@ pub enum _Tool {
     Select,
 }
 
+#[flutter_rust_bridge::frb(mirror(Corner))]
+pub enum _Corner {
+    Shape,
+    Size,
+}
 #[flutter_rust_bridge::frb(mirror(SelectMode))]
 pub enum _SelectMode {
     Lasso,
@@ -277,15 +282,24 @@ pub struct SelectionOut {
     pub moved: Vec<f32>,
     pub has_embed: bool,
     pub has_ink: bool,
-    pub window_corners: bool,
+    pub stretch: Option<Stretch>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    pub drag: u32,
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RestedInk {
-    pub x: f32,
-    pub y: f32,
-    pub angle: f32,
-    pub scale: f32,
+    pub x: f64,
+    pub y: f64,
+    pub xx: f64,
+    pub xy: f64,
+    pub yx: f64,
+    pub yy: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -650,7 +664,7 @@ pub fn move_floating_embed(id: u32, rect: Vec<f64>, width: Option<f64>, commit: 
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn resize_pinned_embed(id: u32, rect: Vec<f64>, width: f64, commit: bool) -> bool {
+pub fn resize_pinned_embed(id: u32, rect: Vec<f64>, width: Option<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
     session().resize_pinned_embed(id, rect, width, commit)
 }
@@ -843,6 +857,8 @@ pub fn visible_tiles() -> Vec<VisibleTile> {
 pub fn pointer_down(id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
     session().pointer_down(id, x, y, pressure, t_us);
 }
+#[flutter_rust_bridge::frb(sync)]
+pub fn start_pull(id: u64, x: f64, y: f64, corner: Corner) { session().start_pull(id, [x, y], corner); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn pointer_move(id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {
     session().pointer_move(id, x, y, pressure, t_us);
@@ -1588,23 +1604,26 @@ mod tests {
         core.nudge_selection(1.0, -10.0);
         near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 553.0, 449.0]);
         let nudged_ink = ink_bounds(&core);
-        selection_tests::gesture(&mut core, &[[553.0, 449.0], [617.0, 497.0]]);
+        core.start_pull(9, [550.0, 445.0], Corner::Shape);
+        assert!(core.interaction().drag.is_none(), "ink with an image has no shape corner");
+        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 553.0, 449.0]);
+        selection_tests::pull(&mut core, Corner::Size, [-64.0, 48.0]);
         near_screen(ink_bounds(&core), std::array::from_fn(|i| {
-            let anchor = [489.0, 401.0][i % 2];
+            let anchor = [553.0, 401.0][i % 2];
             anchor + (nudged_ink[i] - anchor) * 2.0
         }));
-        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 617.0, 497.0]);
+        near_screen(core.selection_box().unwrap().0, [425.0, 401.0, 553.0, 497.0]);
         core.resize_selection_step(10.0);
-        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 627.0, 504.5]);
+        near_screen(core.selection_box().unwrap().0, [425.0, 401.0, 563.0, 504.5]);
         core.resize_selection_step(-10.0);
-        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 617.0, 497.0]);
+        near_screen(core.selection_box().unwrap().0, [425.0, 401.0, 553.0, 497.0]);
         let moved_embed = core.infinite_scene().embeds[0].clone();
         let moved_ink = crate::scene::ink(core.infinite_scene());
         core.restyle_selection(false, Some(0xAA5500), Some(6.0), false);
         assert_ne!(crate::scene::ink(core.infinite_scene()), moved_ink);
         assert_eq!(core.infinite_scene().embeds[0], moved_embed);
         core.resize_selection_step(-200.0);
-        near_screen(core.selection_box().unwrap().0, [489.0, 401.0, 493.0, 404.0]);
+        near_screen(core.selection_box().unwrap().0, [425.0, 401.0, 429.0, 404.0]);
         assert_eq!(core.history.undo.len(), history + 7);
         core.undo();
         assert_eq!(core.infinite_scene().embeds[0], moved_embed);
@@ -2550,7 +2569,7 @@ mod selection_tests {
     use super::*;
     use std::collections::HashSet;
     use canvas_editor::navigation::MAX_VIEW_HISTORY;
-    use canvas_editor::ROTATE_HANDLE_PX;
+    use canvas_editor::{Selecting, ROTATE_HANDLE_PX};
     use canvas_model::coords::Camera;
     use canvas_model::stroke::{BrushKind, StrokeStyle};
     use crate::frames::Canvas;
@@ -2588,14 +2607,17 @@ mod selection_tests {
     fn a_frame_says_where_dragged_ink_came_to_rest_until_the_ink_changes() {
         let mut core = three_lines();
         lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
-        let rested = |core: &mut Canvas| core.frame(W, H, 0).rested.map(|r| (r.x, r.y, r.angle, r.scale));
+        let rested = |core: &mut Canvas| core.frame(W, H, 0).rested.map(|r| {
+            assert_eq!([r.xx, r.xy, r.yx, r.yy], [1.0, 0.0, 0.0, 1.0]);
+            (r.x, r.y)
+        });
         let grab = |core: &mut Canvas, id: u64, at: [f64; 2], to: [f64; 2]| {
             core.pointer_down(id, at[0], at[1], None, 0);
             core.pointer_move(id, to[0], to[1], None, 0);
         };
         assert_eq!(rested(&mut core), None);
         let [left, top, right, bottom] = bounds(&core);
-        let home = (((left + right) / 2.0) as f32, ((top + bottom) / 2.0) as f32, 0.0, 1.0);
+        let home = ((left + right) / 2.0, (top + bottom) / 2.0);
 
         grab(&mut core, 50, [500.0, 400.0], [530.0, 440.0]);
         assert_eq!(rested(&mut core), None, "nothing rests while it moves");
@@ -2603,10 +2625,10 @@ mod selection_tests {
         assert_eq!(rested(&mut core), Some(home), "a cancelled drag rests where it began");
 
         grab(&mut core, 51, [500.0, 400.0], [530.0, 440.0]);
-        let carried = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        let carried = Some((home.0 + 30.0, home.1 + 40.0));
         assert_eq!(rested(&mut core), carried, "the same ink grabbed again carries its old image along");
         core.pointer_up(51, 0);
-        let dropped = Some((home.0 + 30.0, home.1 + 40.0, 0.0, 1.0));
+        let dropped = Some((home.0 + 30.0, home.1 + 40.0));
         assert_eq!(rested(&mut core), dropped);
         assert_eq!(rested(&mut core), dropped, "it holds for every frame until the ink changes");
         core.undo();
@@ -2780,14 +2802,13 @@ mod selection_tests {
     }
 
     #[test]
-    fn a_corner_doubles_size_and_width_and_the_rotate_handle_turns_it() {
+    fn the_size_corner_doubles_size_and_width_and_the_rotate_handle_turns_it() {
         let mut core = three_lines();
         lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
-        let (b, _) = core.selection_box().unwrap();
         let old = bounds(&core);
-        gesture(&mut core, &[[b[2], b[3]], [2.0 * b[2] - b[0], 2.0 * b[3] - b[1]]]);
+        pull(&mut core, Corner::Size, [old[0] - old[2], old[3] - old[1]]);
         let new = bounds(&core);
-        near([new[2] - new[0], new[3] - new[1], 0.0, 0.0], [2.0 * (old[2] - old[0]), 2.0 * (old[3] - old[1]), 0.0, 0.0]);
+        near(new, [2.0 * old[0] - old[2], old[1], old[2], 2.0 * old[3] - old[1]]);
         core.undo();
         core.set_tool(Tool::Select);
         lasso(&mut core, 380.0, 280.0, 620.0, 320.0);
@@ -2797,6 +2818,230 @@ mod selection_tests {
         gesture(&mut core, &[[c[0], r], [c[0] + (c[1] - r), c[1]]]);
         let turned = bounds(&core);
         near(turned, [c[0] - 1.5, c[1] - 101.5, c[0] + 1.5, c[1] + 101.5]);
+    }
+
+    pub(crate) fn pull(core: &mut Canvas, corner: Corner, by: [f64; 2]) {
+        hold(core, corner, by);
+        core.pointer_up(77, 0);
+    }
+
+    fn hold(core: &mut Canvas, corner: Corner, by: [f64; 2]) {
+        let (b, _) = core.selection_box().unwrap();
+        let at = [if corner == Corner::Shape { b[2] - 17.0 } else { b[0] + 11.0 }, b[3] - 9.0];
+        core.start_pull(77, at, corner);
+        core.pointer_move(77, at[0] + by[0] / 2.0, at[1] + by[1] / 2.0, None, 0);
+        core.frame(W, H, 0);
+        core.pointer_move(77, at[0] + by[0], at[1] + by[1], None, 0);
+    }
+
+    fn hook(tool: Tool) -> Canvas {
+        let mut core = Canvas::default();
+        core.frame(W, H, 0);
+        core.set_tool(tool);
+        gesture(&mut core, &[[400.0, 300.0], [400.0, 340.0], [400.0, 380.0], [460.0, 380.0], [520.0, 380.0]]);
+        gesture(&mut core, &[[430.0, 310.0], [500.0, 340.0]]);
+        core.set_tool(Tool::Select);
+        lasso(&mut core, 340.0, 240.0, 580.0, 440.0);
+        assert_eq!(core.selection_count(), 2);
+        core
+    }
+
+    fn first_point(core: &Canvas) -> [f64; 2] {
+        let selection = core.interaction.select.strokes();
+        let start = core.infinite_scene().screen_strokes(&core.view.camera, [W, H], &selection[..1], [0.0; 2])[0].points[0];
+        [f64::from(start.x), f64::from(start.y)]
+    }
+
+    #[test]
+    fn the_shape_corner_sets_width_and_height_apart_and_flips_past_the_far_edges() {
+        for tool in [Tool::Draw, Tool::Highlight] {
+            for by in [[60.0, -30.0], [-40.0, 90.0], [-300.0, 0.0], [0.0, -250.0], [-300.0, -250.0]] {
+                let mut core = hook(tool);
+                let before = crate::scene::ink(core.infinite_scene());
+                let old = bounds(&core);
+                let steps = core.history.undo.len();
+                pull(&mut core, Corner::Shape, by);
+                let far = [old[2] + by[0], old[3] + by[1]];
+                near(bounds(&core), [old[0].min(far[0]), old[1].min(far[1]), old[0].max(far[0]), old[1].max(far[1])]);
+                let start = first_point(&core);
+                let [left, top, right, bottom] = bounds(&core);
+                assert_eq!(start[0] < (left + right) / 2.0, far[0] > old[0], "{by:?} mirrors left and right: {start:?}");
+                assert_eq!(start[1] < (top + bottom) / 2.0, far[1] > old[1], "{by:?} mirrors up and down: {start:?}");
+                assert_eq!(core.history.undo.len(), steps + 1);
+                let after = crate::scene::ink(core.infinite_scene());
+                core.undo();
+                assert_eq!(crate::scene::ink(core.infinite_scene()), before);
+                core.redo();
+                assert_eq!(crate::scene::ink(core.infinite_scene()), after);
+            }
+        }
+    }
+
+    #[test]
+    fn the_shape_corner_never_makes_ink_vanish_and_keeps_the_side_the_pointer_is_on() {
+        for (past, left_of_the_edge) in [(1.0, false), (-1.0, true)] {
+            let mut core = hook(Tool::Draw);
+            let old = bounds(&core);
+            pull(&mut core, Corner::Shape, [old[0] - old[2] + past, old[1] - old[3] + past]);
+            let new = bounds(&core);
+            for axis in [0, 1] {
+                assert!((new[axis + 2] - new[axis] - 7.0).abs() < 0.1, "a pen of 3 and 4 more: {new:?}");
+                let edge = if left_of_the_edge { new[axis + 2] } else { new[axis] };
+                assert!((edge - old[axis]).abs() < 0.1, "{new:?} from {old:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_straight_line_only_grows_along_itself() {
+        let mut core = three_lines();
+        lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
+        let old = bounds(&core);
+        pull(&mut core, Corner::Shape, [100.0, 300.0]);
+        near(bounds(&core), [old[0], old[1], old[2] + 100.0, old[3]]);
+        pull(&mut core, Corner::Shape, [-900.0, -900.0]);
+        near(bounds(&core), [old[0] - 597.0, old[1], old[0], old[3]]);
+    }
+
+    #[test]
+    fn a_press_or_a_shake_on_a_corner_changes_nothing() {
+        for corner in [Corner::Shape, Corner::Size] {
+            for by in [[0.0, 0.0], [1.0, -1.0]] {
+                let mut core = hook(Tool::Draw);
+                let steps = core.history.undo.len();
+                let before = crate::scene::ink(core.infinite_scene());
+                pull(&mut core, corner, by);
+                assert_eq!((core.history.undo.len(), crate::scene::ink(core.infinite_scene())), (steps, before));
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_pull_works_from_the_box_as_it_stands_after_a_turn_or_a_flip() {
+        let mut core = hook(Tool::Draw);
+        let (b, _) = core.selection_box().unwrap();
+        let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        gesture(&mut core, &[[c[0], b[1] - ROTATE_HANDLE_PX], [c[0] + 80.0, c[1] - 60.0]]);
+        for by in [[50.0, 20.0], [-400.0, 0.0], [30.0, -10.0]] {
+            let old = bounds(&core);
+            pull(&mut core, Corner::Shape, by);
+            let right = old[2] + by[0];
+            near(bounds(&core), [old[0].min(right), old[1], old[0].max(right), old[3] + by[1]]);
+        }
+        let old = bounds(&core);
+        pull(&mut core, Corner::Size, [-20.0, 0.0]);
+        let new = bounds(&core);
+        assert!(new[0] < old[0] && (new[2] - old[2]).abs() < 0.1 && (new[1] - old[1]).abs() < 0.1, "{new:?} from {old:?}");
+    }
+
+    #[test]
+    fn the_size_corner_keeps_the_shape_and_never_flips() {
+        let mut core = hook(Tool::Draw);
+        let old = bounds(&core);
+        pull(&mut core, Corner::Size, [900.0, -900.0]);
+        let new = bounds(&core);
+        near(new, [old[2] - 4.0, old[1], old[2], old[1] + 4.0 * (old[3] - old[1]) / (old[2] - old[0])]);
+        assert!(first_point(&core)[0] < (new[0] + new[2]) / 2.0);
+    }
+
+    #[test]
+    fn only_the_two_lower_corners_resize() {
+        let mut core = hook(Tool::Draw);
+        let (b, _) = core.selection_box().unwrap();
+        for (x, out) in [(b[0], -1.0), (b[2], 1.0)] {
+            for y in [b[1], b[3]] {
+                let below = if y == b[1] { -1.0 } else { 1.0 };
+                core.pointer_down(9, x + 6.0 * out, y + 6.0 * below, None, 0);
+                assert!(matches!(core.interaction.select.gesture(), Some(Selecting::Lasso { .. })));
+                core.cancel_stroke();
+                core.pointer_down(9, x - 6.0 * out, y - 6.0 * below, None, 0);
+                core.pointer_move(9, x + 40.0 * out, y + 40.0 * below, None, 0);
+                let drag = core.interaction().drag.unwrap();
+                assert_eq!((drag.scale, drag.angle, drag.stretch), (1.0, 0.0, None), "a press inside the box moves it");
+                core.cancel_stroke();
+            }
+        }
+    }
+
+    fn same_box(now: &[f32], held: &[f32]) {
+        assert!(now.iter().zip(held).all(|(a, b)| (a - b).abs() < 0.01), "the box moved from {held:?} to {now:?} when let go");
+    }
+
+    #[test]
+    fn the_box_of_a_fast_stroke_stays_where_it_was_let_go() {
+        for by in [[900.0, 0.0], [0.0, 500.0], [-700.0, 300.0], [-500.0, -600.0]] {
+            let mut core = Canvas::default();
+            core.frame(W, H, 0);
+            core.set_tool(Tool::Draw);
+            gesture(&mut core, &[[400.0, 300.0], [450.0, 360.0], [510.0, 280.0], [530.0, 390.0], [580.0, 350.0]]);
+            core.set_tool(Tool::Select);
+            lasso(&mut core, 340.0, 240.0, 640.0, 440.0);
+            assert_eq!(core.selection_count(), 1);
+            let first = core.frame(W, H, 0).selection.unwrap().bounds;
+            hold(&mut core, Corner::Shape, by);
+            let held = core.frame(W, H, 0).selection.unwrap().bounds;
+            for axis in 0..2 {
+                let side = if by[axis] < f64::from(first[axis] - first[axis + 2]) { axis + 2 } else { axis };
+                assert!((held[side] - first[axis]).abs() < 0.01, "the upper left corner stays put");
+            }
+            core.pointer_up(77, 0);
+            same_box(&core.frame(W, H, 0).selection.unwrap().bounds, &held);
+        }
+    }
+
+    #[test]
+    fn a_pulled_picture_is_the_ink_it_becomes() {
+        for tool in [Tool::Draw, Tool::Highlight] {
+            for by in [[120.0, -30.0], [-420.0, -200.0]] {
+                let mut core = hook(tool);
+                core.frame(W, H, 0);
+                hold(&mut core, Corner::Shape, by);
+                let held = core.frame(W, H, 0).selection.unwrap();
+                let floating = held.mesh.unwrap();
+                let at = [0, 1].map(|i| held.pivot[i] + held.moved[i]);
+                assert_eq!((held.scale, held.angle), (1.0, 0.0));
+                assert!(core.frame(W, H, 0).selection.unwrap().mesh.is_none(), "a picture that did not change is sent once");
+                core.pointer_up(77, 0);
+                let frame = core.frame(W, H, 0);
+                same_box(&frame.selection.unwrap().bounds, &held.bounds);
+                let tile = frame.tiles.iter().find(|tile| tile.changed_mesh.is_some()).unwrap();
+                let rest = tile.changed_mesh.as_ref().unwrap();
+                let (t, shown) = (tile.transform, &floating.outline_points);
+                assert_eq!(shown.len(), rest.outline_points.len());
+                for (i, (a, b)) in shown.iter().zip(&rest.outline_points).enumerate() {
+                    let b = b * t.scale + [t.translate_x, t.translate_y][i % 2];
+                    assert!((a + at[i % 2] - b).abs() < 0.02, "{tool:?} {by:?} point {i}: {} and {b}", a + at[i % 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flipped_ink_is_ink_like_any_other() {
+        let mut core = hook(Tool::Draw);
+        pull(&mut core, Corner::Shape, [-300.0, -30.0]);
+        let ink = crate::scene::ink(core.infinite_scene());
+        let shown = bounds(&core);
+        let mut opened = Canvas::default();
+        opened.open_document(&core.save_document(&[1; 16]).unwrap()).unwrap();
+        opened.frame(W, H, 0);
+        assert_eq!(crate::scene::ink(opened.infinite_scene()), ink);
+        opened.set_tool(Tool::Select);
+        let start = first_point(&core);
+        gesture(&mut opened, &[start]);
+        assert_eq!(opened.selection_count(), 1, "a tap on flipped ink picks it");
+
+        assert!(core.copy_selection());
+        core.paste(shown[0] + 300.0, shown[1]);
+        near(bounds(&core), [shown[0] + 300.0, shown[1], shown[2] + 300.0, shown[3]]);
+
+        opened.set_tool(Tool::ErasePart);
+        gesture(&mut opened, &[[shown[0] + 60.0, shown[1] - 20.0], [shown[0] + 60.0, shown[3] + 20.0]]);
+        assert_eq!(crate::scene::ink(opened.infinite_scene()).len(), 4, "a rub across splits both strokes");
+        opened.undo();
+        opened.set_tool(Tool::EraseStroke);
+        gesture(&mut opened, &[[shown[0] + 60.0, shown[1] - 20.0], [shown[0] + 60.0, shown[3] + 20.0]]);
+        assert!(crate::scene::ink(opened.infinite_scene()).is_empty());
     }
 
     #[test]
@@ -2965,12 +3210,14 @@ mod selection_tests {
         lasso(&mut core, 380.0, 380.0, 620.0, 420.0);
         let before = crate::scene::ink(core.infinite_scene());
         let (b, _) = core.selection_box().unwrap();
-        gesture(&mut core, &[[b[2], b[3]], [b[2], b[3]]]);
-        assert_eq!(crate::scene::ink(core.infinite_scene()), before, "pressing a corner of a thin line without moving changes nothing");
+        for corner in [Corner::Size, Corner::Shape] {
+            pull(&mut core, corner, [0.0; 2]);
+            assert_eq!(crate::scene::ink(core.infinite_scene()), before, "pressing a corner of a thin line without moving changes nothing");
+        }
         let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-        gesture(&mut core, &[[b[2], b[3]], [c[0] + (b[2] - c[0]) / 2.0, c[1] + (b[3] - c[1]) / 2.0]]);
+        pull(&mut core, Corner::Size, [50.0, 0.0]);
         let shrunk = bounds(&core);
-        assert!(shrunk[2] - shrunk[0] < 203.0, "a thin line can shrink: {shrunk:?}");
+        assert!((shrunk[2] - shrunk[0] - 153.0).abs() < 0.1, "a thin line can shrink: {shrunk:?}");
 
         core.pan(20.0, 0.0);
         core.pointer_down(9, c[0] + 20.0, c[1], None, 0);
@@ -4073,24 +4320,29 @@ mod pages_paper_tests {
     }
 
     #[test]
-    fn image_corners_scale_around_opposite_corner_in_one_edit() {
-        for (sx,sy) in [(0.,0.),(1.,0.),(1.,1.),(0.,1.)] {
-            for factor in [2.,0.01] {
-                let mut core = image_canvas();
-                gesture(&mut core, &[[500.,400.]]);
-                let before = image_frame(&mut core).rect;
-                let [x,y,w,h] = std::array::from_fn(|i| f64::from(before[i]));
-                let (px,py) = (x+(1.-sx)*w,y+(1.-sy)*h);
-                let point = |f:f64| [px+(2.*sx-1.)*w*f,py+(2.*sy-1.)*h*f];
-                gesture(&mut core, &[point(1.),point(0.8),point(factor)]);
-                let after = image_frame(&mut core).rect;
-                let [l,t,a,b] = std::array::from_fn(|i| f64::from(after[i]));
-                assert!((a-(w*factor).max(4.)).abs()<0.1 && (a/b-w/h).abs()<0.01);
-                assert!((l+(1.-sx)*a-px).abs()<0.1 && (t+(1.-sy)*b-py).abs()<0.1);
-                core.undo();
-                assert_eq!(image_frame(&mut core).rect,before);
-            }
-        }
+    fn a_stretched_image_keeps_its_shape_when_saved_undone_and_unpinned() {
+        let mut core = image_canvas();
+        let before = image_frame(&mut core);
+        let [x, y] = [0, 1].map(|i| f64::from(before.rect[i]));
+        let wide = [x, y, 400.0, 60.0];
+        assert!(!core.resize_pinned_embed(before.id, wide, Some(400.0), true), "an image has no page width");
+        assert!(core.resize_pinned_embed(before.id, [x, y, 300.0, 50.0], None, false));
+        assert!(core.resize_pinned_embed(before.id, wide, None, true));
+        let is_wide = |rect: &[f32]| rect.iter().zip(wide).all(|(a, b)| (f64::from(*a) - b).abs() < 1e-3);
+        assert!(is_wide(&image_frame(&mut core).rect));
+        core.undo();
+        assert_eq!(image_frame(&mut core).rect, before.rect);
+        core.redo();
+        assert!(is_wide(&image_frame(&mut core).rect));
+
+        let bytes = core.save_document(&[1; 16]).unwrap();
+        let mut opened = Canvas::default();
+        opened.open_document(&bytes).unwrap();
+        assert!(is_wide(&image_frame(&mut opened).rect));
+
+        assert!(core.float_embed(before.id));
+        let floating = core.frame(W, H, 0).floating_embeds[0].rect.clone();
+        assert!((floating[2] / floating[3] - 400.0 / 60.0).abs() < 1e-3, "{floating:?}");
     }
 
     #[test]
@@ -4524,7 +4776,7 @@ mod pages_paper_tests {
             core.set_zoom_log10(zoom, false);
             let id = core.add_web("a.example", "https://a.example/", [10.0, 20.0, 400.0, 300.0]).unwrap();
             assert!(core.pin_web(id, [10.0, 20.0, 400.0, 300.0], None, &picture(1)), "{zoom}");
-            assert!(core.resize_pinned_embed(id, [10.0, 69.0, 700.0, 500.0], 700.0, true), "{zoom}");
+            assert!(core.resize_pinned_embed(id, [10.0, 69.0, 700.0, 500.0], Some(700.0), true), "{zoom}");
             assert!(core.renew_web(id, "https://a.example/b", &picture(2)), "{zoom}");
             let bytes = core.save_document(&[7; 16]).unwrap();
             let kept = core.infinite_scene().embeds.clone();
@@ -5348,10 +5600,7 @@ mod affine_duplicate_tests {
         let reopened_frame = reopened.frame(W, H, 0);
         assert_eq!(reopened_frame.tiles.len(), fast_drop.tiles.len());
 
-        let (b3, _) = core.selection_box().expect("box before resize");
-        core.pointer_down(90, b3[2], b3[3], None, 10_000_000);
-        core.pointer_move(90, b3[2] + 40.0, b3[3] + 40.0, None, 10_010_000);
-        core.pointer_up(90, 10_020_000);
+        selection_tests::pull(&mut core, Corner::Size, [-40.0, 40.0]);
         let resized = core.frame(W, H, 0);
         assert!(mesh_bytes(&resized).0 > 0);
 

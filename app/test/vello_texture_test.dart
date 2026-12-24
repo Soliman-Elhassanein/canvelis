@@ -206,6 +206,15 @@ VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlight
 int _darkest(int a, int b) => [for (final shift in [0, 8, 16, 24]) math.min((a >> shift) & 0xff, (b >> shift) & 0xff) << shift]
     .reduce((x, y) => x | y);
 
+RestedInk _rested(double x, double y, double angle, double scale) => RestedInk(
+  x: x,
+  y: y,
+  xx: scale * math.cos(angle),
+  xy: -scale * math.sin(angle),
+  yx: scale * math.sin(angle),
+  yy: scale * math.cos(angle),
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -924,6 +933,51 @@ void main() {
       expect(texture.floatingExact, isTrue, reason: 'until the image at that scale is ready');
     });
 
+    test('while ink is stretched, the last image shows at the new stretch and mirrors, and never in another drag', () async {
+      FrameOut pull(double x, double y, {int drag = 1, bool baked = true}) {
+        final mesh = square(math.min(0, 10 * x), math.min(0, 10 * y), math.max(0, 10 * x), math.max(0, 10 * y));
+        return infinite([tile(1)], selection: selected(mesh: baked ? mesh : null, bounds: [
+          40 + math.min(0, 10 * x), 20 + math.min(0, 10 * y), 40 + math.max(0, 10 * x), 20 + math.max(0, 10 * y),
+        ], pivot: [40, 20], stretch: Stretch(drag: drag, x: x, y: y)));
+      }
+
+      Future<void> held(double x, double y) async {
+        for (var i = 0; i < 3; i++) {
+          await pumpEventQueue();
+          presenter.update(pull(x, y, baked: false));
+        }
+      }
+
+      presenter.update(pull(1, 1));
+      await held(1, 1);
+      expect(texture.coversFloating, isTrue);
+      var far = const ui.Offset(50, 30);
+      for (final (x, y, corner) in const [
+        (1.1, 1.0, ui.Offset(51, 30)),
+        (1.1, 0.9, ui.Offset(51, 29)),
+        (-1.1, 0.9, ui.Offset(29, 29)),
+        (-1.1, -0.9, ui.Offset(29, 11)),
+      ]) {
+        final from = core.of(1).last.placements.single;
+        final last = texture.floatingExact;
+        presenter.update(pull(x, y));
+        expect(texture.coversFloating, isTrue, reason: 'stretched by $x and $y');
+        expect((last, texture.floatingExact), (true, false));
+        expect((from.dx, from.dy), (40.0, 20.0));
+        final shown = shownAt(texture.floatingLayer!, far);
+        expect((shown - corner).distance, lessThan(1e-6), reason: 'the far corner at $x and $y');
+        far = corner;
+        await held(x, y);
+        expect(texture.floatingExact, isTrue, reason: 'then an image of the ink as it is now');
+      }
+      presenter.update(pull(-2, -0.9));
+      expect(texture.coversFloating, isFalse, reason: 'pulled that far at once, the painter draws it');
+      await held(-2, -0.9);
+      expect(texture.floatingExact, isTrue);
+      presenter.update(pull(-2, -0.9, drag: 2));
+      expect(texture.coversFloating, isFalse, reason: 'another drag never shows an image of this one');
+    });
+
     test('an image holding all the floating ink follows a drag past the edge of the screen', () async {
       presenter.update(drag(lifted: [tile(2, x: 40, y: 10)]));
       await pumpEventQueue();
@@ -1055,7 +1109,7 @@ void main() {
       expect(core.of(1).last.changed, isEmpty);
       expect(placed(core.of(1).last).single.$3, 0.25);
 
-      final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: Float32List(0),
+      final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: Float32List(0),
           bounds: Float32List.fromList([40, 10, 50, 20]), mesh: mesh,
           styles: [StyleRun(color: 0xfff5c518, isHighlighter: true, indexStart: 0, indexCount: 0, outlineStart: 0,
               outlineCount: 1, outlinePointStart: 0, bounds: Float32List.fromList([-5, -5, 5, 5]))],
@@ -1077,7 +1131,7 @@ void main() {
         final spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: color, basePattern: PaperPattern.blank,
             spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: color, imageCoverFit: true);
         final from = drag(mesh: square(-5, -5, 5, 5)).selection!;
-        final glow = SelectionOut(windowCorners: false, hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
+        final glow = SelectionOut(hasEmbed: false, hasInk: true, outline: from.outline, bounds: from.bounds, mesh: from.mesh,
             styles: _ink(9, color: 0xfff5c518, highlighter: true).changedStyles, pivot: from.pivot, scale: 1, angle: 0,
             moved: from.moved);
         presenter.update(infinite([tile(1)], paper: spec, selection: glow));
@@ -1140,7 +1194,7 @@ void main() {
 
     FrameOut embedDrag({Mesh? mesh, double dx = 20, double angle = 0, double scale = 1}) {
       final at = drag(dx: dx, angle: angle, scale: scale).selection!;
-      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false, windowCorners: false,
+      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false,
           outline: at.outline, bounds: at.bounds, mesh: mesh, styles: mesh == null ? null : const [], pivot: at.pivot,
           scale: at.scale, angle: at.angle, moved: at.moved));
     }
@@ -1299,8 +1353,8 @@ void main() {
 
     group('holds the images it has', () {
       const at = [(5, 5), (45, 15), (67, 15)];
-      const home = RestedInk(x: 45, y: 15, angle: 0, scale: 1);
-      const away = RestedInk(x: 67, y: 15, angle: 0, scale: 1);
+      final home = _rested(45, 15, 0, 1);
+      final away = _rested(67, 15, 0, 1);
 
       Future<List<bool>> painted(FrameOut frame) async =>
           [for (final color in await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), at))
@@ -1406,7 +1460,7 @@ void main() {
         List<VisibleTile> merged({bool sent = false}) => [
               tile(1), sent ? tile(2, x: 62, y: 10) : _ink(2, x: 62, y: 10),
             ];
-        final drop = still(rested: const RestedInk(x: 70, y: 15, angle: 0, scale: 1), tiles: merged());
+        final drop = still(rested: _rested(70, 15, 0, 1), tiles: merged());
         presenter.update(drop);
         expect((texture.covering, texture.coversFloating, texture.exactCovering), (true, true, false));
         expect(shownAt(texture.floatingLayer!, const ui.Offset(69, 15)).dx, 70);
@@ -1479,15 +1533,12 @@ void main() {
         });
       }
 
-      for (final (what, pose) in [
-        ('turned', const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1)),
-        ('resized', const RestedInk(x: 45, y: 15, angle: 0, scale: 1.1)),
-      ]) {
+      for (final (what, angle, scale) in [('turned', 0.4, 1.0), ('resized', 0.0, 1.1)]) {
         test('$what ink is held at the pose it rests in', () async {
           await dragging();
-          await settle(part(angle: pose.angle, scale: pose.scale));
+          await settle(part(angle: angle, scale: scale));
           core.answer = null;
-          presenter.update(still(rested: pose, tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+          presenter.update(still(rested: _rested(45, 15, angle, scale), tiles: [tile(1), _ink(2, x: 40, y: 10)]));
           expect((texture.covering, texture.floatingExact), (true, true));
         });
       }
@@ -1496,7 +1547,7 @@ void main() {
         presenter.update(drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: [], dx: 0, view: 1));
         await settle(drag(tiles: [], angle: 0.4, dx: 0, view: 1));
         core.answer = null;
-        final drop = still(rested: const RestedInk(x: 45, y: 15, angle: 0.4, scale: 1), tiles: [_ink(1), _ink(2, x: 41, y: 10)]);
+        final drop = still(rested: _rested(45, 15, 0.4, 1), tiles: [_ink(1), _ink(2, x: 41, y: 10)]);
         presenter.update(drop);
         expect((texture.covering, texture.layer, texture.floatingLayer != null), (true, null, true));
         expect(await painted(drop), [false, false, false]);
@@ -1540,7 +1591,7 @@ void main() {
         final dropped = [tile(1), tile(2, x: 62, y: 10)];
         FrameOut again({Mesh? mesh, double dx = 0, double? carried, List<VisibleTile>? tiles, int view = 1}) =>
             infinite(tiles ?? [tile(1)], view: view,
-                rested: RestedInk(x: 67 + (carried ?? dx), y: 15, angle: 0, scale: 1),
+                rested: _rested(67 + (carried ?? dx), 15, 0, 1),
                 selection: selected(mesh: mesh, bounds: [62, 10, 72, 20], pivot: [67, 15], dx: dx));
 
         setUp(() async {
@@ -1590,7 +1641,7 @@ void main() {
 
         test('goes to the painter when it is dropped before its new image is up', () async {
           presenter.update(again(mesh: square(-5, -5, 5, 5), dx: 4, tiles: [_ink(1)]));
-          final drop = still(rested: const RestedInk(x: 71, y: 15, angle: 0, scale: 1),
+          final drop = still(rested: _rested(71, 15, 0, 1),
               tiles: [tile(1), _ink(2, x: 66, y: 10)]);
           presenter.update(drop);
           expect((texture.covering, texture.floatingLayer), (false, null));

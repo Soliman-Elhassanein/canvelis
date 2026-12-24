@@ -103,7 +103,7 @@ void main() {
 
     await path(tester, const [Offset(580, 250), Offset(820, 320)]);
     final box = tester.getRect(find.bySemanticsLabel('Move selection, 1 stroke selected'));
-    final corner = tester.getCenter(find.bySemanticsLabel('Resize from bottom right corner'));
+    final corner = tester.getCenter(find.bySemanticsLabel('Reshape or flip selection'));
     await path(tester, [corner, corner + const Offset(60, 30)]);
     expect(await save(), isNot(moved));
     await capture(tester, 'resized');
@@ -169,8 +169,7 @@ void main() {
         await lasso(tester, Rect.fromCenter(center: c, width: 40, height: 40));
         expect(core.selectionCount(), 1);
         final handles = [
-          for (final label in ['Resize from top left corner', 'Resize from top right corner',
-            'Resize from bottom right corner', 'Resize from bottom left corner', 'Move selection, 1 stroke selected',
+          for (final label in ['Reshape or flip selection', 'Resize selection, keeping its shape', 'Move selection, 1 stroke selected',
             'Rotate selection'])
             tester.getRect(find.bySemanticsLabel(label)),
         ];

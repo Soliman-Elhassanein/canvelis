@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
+import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
+import '../embeds/embed_corner.dart' show inWindow;
 import '../embeds/floating_layer.dart' show floatingActionsGroup;
 import '../settings.dart';
 import 'canvas_layout.dart';
@@ -120,22 +121,13 @@ class PagePullSlot extends StatelessWidget {
   }
 }
 
-List<Widget> selectionHandleLabels(Rect box, {required bool image, required bool corners, required int selected}) => [
-  for (final (at, label) in [
-    if (corners) ...[
-      (box.topLeft, 'Resize from top left corner'),
-      (box.topRight, 'Resize from top right corner'),
-      (box.bottomRight, 'Resize from bottom right corner'),
-      (box.bottomLeft, 'Resize from bottom left corner'),
-    ],
-    (box.center, image ? 'Move selection' : 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
-    if (!image) (box.topCenter.translate(0, -selectionRotateHandle), 'Rotate selection'),
+List<Widget> selectionHandleLabels(Rect box, {required Size window, required bool image, required int selected}) => [
+  for (final (area, label) in [
+    (moveHandle(box), image ? 'Move selection' : 'Move selection, $selected ${selected == 1 ? 'stroke' : 'strokes'} selected'),
+    if (!image) (rotateHandle(box), 'Rotate selection'),
   ])
-    Positioned(
-      left: at.dx - 24,
-      top: at.dy - 24,
-      width: 48,
-      height: 48,
+    if (inWindow(area, window)) Positioned.fromRect(
+      rect: area,
       child: IgnorePointer(child: Semantics(container: true, label: label, child: const SizedBox.expand())),
     ),
 ];

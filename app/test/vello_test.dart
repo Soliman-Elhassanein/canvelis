@@ -7,7 +7,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
-import 'package:canvelis/src/rust/api.dart' show FrameOut;
+import 'package:canvelis/src/rust/api.dart' show FrameOut, Stretch;
 import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -224,6 +224,19 @@ void main() {
     expect(await _pixel(presenter, released, 1270, 710, ratio: 2), 0x2e7d32ff);
     expect(presenter.screenFrame, same(released));
     expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+  });
+
+  test('ink being stretched shows its new shape without the direct texture', () async {
+    final presenter = TilePictures(
+      vello: VelloTiles(() {}, rasterizer: _Fake(hold: true)),
+      screenUpload: ScreenUpload(_DelayedCompositor(), () {}),
+    )..viewport = const ui.Size(200, 100);
+    addTearDown(presenter.dispose);
+    final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
+        stretch: const Stretch(drag: 1, x: 4, y: 1)));
+    presenter.update(frame);
+    expect(await _pixel(presenter, frame, 100, 50), isNot(_white));
+    expect(await _pixel(presenter, frame, 50, 80), _white);
   });
 
   final tooMuch = [

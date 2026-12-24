@@ -2,6 +2,8 @@ enum CanvasTool { draw, highlight, erasePart, eraseStroke, select }
 
 enum CanvasSelectMode { lasso, rectangle }
 
+enum SelectionCorner { shape, size }
+
 class PointerSample {
   const PointerSample({required this.pointer, required this.x, required this.y, this.pressure, required this.timeUs});
 

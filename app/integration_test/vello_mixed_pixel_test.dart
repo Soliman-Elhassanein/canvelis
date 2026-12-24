@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
+import 'package:canvelis/embeds/embed_corner.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/minimap.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -17,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'vello_mixed_scene.dart';
+import 'vello_parity.dart';
 import 'vello_pixel_compare.dart';
 
 final _boundary = GlobalKey();
@@ -42,7 +44,9 @@ Future<ByteData> _renderCpuFrame(
   final width = (size.width * ratio).round();
   final height = (size.height * ratio).round();
   final recorder = ui.PictureRecorder();
-  refPresenter.paintExportScreen(ui.Canvas(recorder)..scale(ratio), frame, pixelRatio: ratio, selectionChrome: selectionChrome);
+  final canvas = ui.Canvas(recorder)..scale(ratio);
+  refPresenter.paintExportScreen(canvas, frame, pixelRatio: ratio, selectionChrome: selectionChrome);
+  if (selectionChrome) paintShownSelection(refPresenter, canvas, frame);
   final picture = recorder.endRecording();
   final image = await picture.toImage(width, height);
   final bytes = (await image.toByteData())!;
@@ -67,6 +71,7 @@ List<Rect> _collectChromeMasks(WidgetTester tester, Size size) {
 
   addFinder(find.byKey(const ValueKey('floating-palette')));
   addFinder(find.byType(CanvasMinimapOverlay));
+  addFinder(find.byType(EmbedCornerMark));
   addFinder(find.byKey(const ValueKey('zoom-pill')));
   addFinder(find.byKey(const ValueKey('top-bar')));
   return rects;

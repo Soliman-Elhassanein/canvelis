@@ -602,20 +602,20 @@ impl Scene {
         viewport: [f64; 2],
         selection: &[(usize, usize)],
         pivot: [f64; 2],
-        linear: [f64; 4],
-        translate_px: [f64; 2],
+        AffineMap { linear, translate: translate_px, width_scale }: AffineMap,
     ) -> Vec<Change> {
         let [m00, m01, m10, m11] = linear;
         let det = m00 * m11 - m01 * m10;
         if !linear.iter().all(|v| v.is_finite())
             || !translate_px.iter().all(|v| v.is_finite())
+            || !width_scale.is_finite()
             || !det.is_finite()
             || det == 0.0
         {
             return Vec::new();
         }
         let pure_translate = linear == [1.0, 0.0, 0.0, 1.0];
-        let width_scale = if (det.abs() - 1.0).abs() <= 1e-12 { 1.0 } else { det.abs().sqrt() };
+        let width_scale = if (width_scale - 1.0).abs() <= 1e-12 { 1.0 } else { width_scale };
         let mut by_tile: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
         for &(tile, index) in selection {
             by_tile.entry(tile).or_default().push(index);
@@ -789,6 +789,28 @@ impl Scene {
             b = [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])];
         }
         b
+    }
+
+    pub fn screen_lines(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)],
+        origin: [f64; 2]) -> Vec<Vec<Point>> {
+        let mut scratch = Vec::new();
+        selection.iter().map(|&(tile, index)| {
+            let tile = &self.tiles[tile];
+            let stroke = &tile.strokes[index];
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            let o = camera.canvas_to_screen(&tile.origin, width, height);
+            let [x, y] = stroke.offset;
+            let place = |p: Point| Point {
+                x: (f64::from(p.x) * scale + o[0] - origin[0]) as f32,
+                y: (f64::from(p.y) * scale + o[1] - origin[1]) as f32,
+                width: (f64::from(p.width) * scale) as f32,
+            };
+            if large_enough(stroke.bounds, scale) {
+                stroke.points_in(&mut scratch).iter().map(|p| place(Point { x: p.x + x, y: p.y + y, ..*p })).collect()
+            } else {
+                vec![place(Point { x: stroke.bounds[0], y: stroke.bounds[1], width: 0.0 })]
+            }
+        }).filter(|line: &Vec<Point>| line.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.width.is_finite())).collect()
     }
 
     pub fn screen_strokes(&self, camera: &Camera, viewport: [f64; 2], selection: &[(usize, usize)],
@@ -1876,15 +1898,14 @@ mod tests {
         let camera = Camera::default();
         let viewport = [800.0, 600.0];
         let pivot = [400.0, 300.0];
-        let identity = [1.0, 0.0, 0.0, 1.0];
 
         let dup_sel: Vec<(usize, usize)> = vec![(1, 0); 100];
-        let dup_changes = scene.transform_affine(&camera, viewport, &dup_sel, pivot, identity, [10.0, 5.0]);
+        let dup_changes = scene.transform_affine(&camera, viewport, &dup_sel, pivot, AffineMap { translate: [10.0, 5.0], ..AffineMap::identity() });
         assert!(dup_changes.iter().all(|c| matches!(c, Change::Splice { .. })));
         scene.apply_all(&dup_changes, false);
 
         let small_sel: Vec<(usize, usize)> = (0..3).map(|i| (1, i)).collect();
-        let small_changes = scene.transform_affine(&camera, viewport, &small_sel, pivot, identity, [10.0, 5.0]);
+        let small_changes = scene.transform_affine(&camera, viewport, &small_sel, pivot, AffineMap { translate: [10.0, 5.0], ..AffineMap::identity() });
         assert!(small_changes.iter().all(|c| matches!(c, Change::Splice { .. })));
         scene.apply_all(&small_changes, false);
 
@@ -1895,7 +1916,7 @@ mod tests {
         let orig_t1 = scene.tiles()[1].origin.clone();
         let orig_t2_stroke0 = scene.tiles()[2].strokes[0].offset;
 
-        let changes = scene.transform_affine(&camera, viewport, &large_sel, pivot, identity, [20.0, -12.0]);
+        let changes = scene.transform_affine(&camera, viewport, &large_sel, pivot, AffineMap { translate: [20.0, -12.0], ..AffineMap::identity() });
         assert!(changes.iter().any(|c| matches!(c, Change::MoveTile { tile: 0, .. })));
         assert!(changes.iter().any(|c| matches!(c, Change::MoveTile { tile: 1, .. })));
         assert!(changes.iter().any(|c| matches!(c, Change::Splice { tile: 2, .. })));

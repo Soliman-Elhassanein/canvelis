@@ -25,7 +25,7 @@ export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
 typedef Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
-typedef _ShownGlow = ({List<Glow> under, List<Glow> floating, InkPose pose});
+typedef _ShownGlow = ({List<Glow> under, List<Glow> floating, InkPose pose, (double, double) stretch});
 
 class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   TilePictures({
@@ -474,24 +474,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (selection != null && selection.hasInk && selection.bounds.length == 4) vello.prepareFloating();
       vello.floating = pieces == null || selection == null || selection.pivot.length != 2 || selection.moved.length != 2
           ? null
-          : VelloFloating(
-              pieces,
-              at: ui.Offset(selection.pivot[0] + selection.moved[0], selection.pivot[1] + selection.moved[1]),
-              angle: selection.angle,
-              scale: selection.scale,
-              box: selection.bounds.length == 4
-                  ? ui.Rect.fromLTRB(
-                      selection.bounds[0],
-                      selection.bounds[1],
-                      selection.bounds[2],
-                      selection.bounds[3],
-                    ).shift(ui.Offset(-selection.pivot[0], -selection.pivot[1]))
-                  : ui.Rect.zero,
-            );
+          : _floatingOf(selection, pieces);
       final rested = frame.rested;
       vello.showView(
         frame.viewRevision,
-        rested: rested == null ? null : (rested.x, rested.y, rested.angle, rested.scale),
+        rested: rested == null ? null : (rested.x, rested.y, rested.xx, rested.xy, rested.yx, rested.yy),
       );
       _updateVello(vello, frame);
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
@@ -649,8 +636,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         if (readyPages) {
           final ink = _overPages(readyCanvas);
           _paintPages(readyCanvas, frame, ratio, readyInk: true, over: ink);
-          if (frame.selection case final selection?) {
-            _paintSelection(ink, selection, selectionChrome);
+          if (frame.selection case final selection? when selectionChrome && selection.outline.length >= 4) {
+            _paintSelectionOutline(ink, selection.outline);
           }
           _lastCompositionPath = CompositionPresentationPath.flutterPaper;
           _recordInkPath(hasInk: frame.pages.any((page) => page.tiles.isNotEmpty));
@@ -717,6 +704,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
             selection?.moved.join(','),
             selection?.angle,
             selection?.scale,
+            selection?.stretch,
             selection?.hasEmbed,
             activeTile != null,
             floating,
@@ -755,9 +743,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         return;
       }
       final shown = screenFrame!;
-      if (shown.selection case final kept? when selectionChrome) {
-        _paintSelection(canvas, kept, true, showOutline: false);
-      }
       _lastCompositionPath = CompositionPresentationPath.velloComposed;
       _recordInkPath(
         hasInk:
@@ -891,9 +876,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           _paintSyncFloating(output, frame, selection, ink, rough: rough);
           ink.flush(output);
         }
-        if (selectionChrome) {
-          _paintSelection(output, selection, true, showOutline: false);
-        }
       }
     } on ScreenInkBudgetExceeded {
       for (final canvas in {base, under, output}) {
@@ -949,30 +931,24 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     final dark = _isFloatingDarkPaper(frame);
     final inks = _floatingInks;
-    final pose = (
-      selection.pivot[0] + selection.moved[0],
-      selection.pivot[1] + selection.moved[1],
-      selection.angle,
-      selection.scale,
-    );
+    final pose = _floatingOf(selection, const []).pose;
     if (rough) return _paintRough(canvas, ink, inks, dark, pose: pose);
     for (final (local, content) in inks) {
       if (content.inkFor(overlap, dark) case final geometry?) ink.add(canvas, geometry, _placed(local, pose));
     }
   }
 
-  static const InkPose _still = (0, 0, 0, 1);
+  static const InkPose _still = (0, 0, 1, 0, 0, 1);
 
   static InkPlacement _placed(core.Transform t, InkPose pose) {
-    final (x, y, angle, scale) = pose;
-    final a = math.cos(angle) * scale, b = math.sin(angle) * scale;
+    final (x, y, xx, xy, yx, yy) = pose;
     return (
-      a: a * t.scale,
-      b: b * t.scale,
-      c: -b * t.scale,
-      d: a * t.scale,
-      x: x + a * t.translateX - b * t.translateY,
-      y: y + b * t.translateX + a * t.translateY,
+      a: xx * t.scale,
+      b: yx * t.scale,
+      c: xy * t.scale,
+      d: yy * t.scale,
+      x: x + xx * t.translateX + xy * t.translateY,
+      y: y + yx * t.translateX + yy * t.translateY,
     );
   }
 
@@ -984,12 +960,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _paintRough(ui.Canvas canvas, ScreenInk ink, List<(core.Transform, _RetainedInk)> inks, bool dark,
       {InkPose pose = _still}) {
-    final (x, y, angle, scale) = pose;
+    final (x, y, xx, xy, yx, yy) = pose;
     canvas
       ..save()
-      ..translate(x, y)
-      ..rotate(angle)
-      ..scale(scale);
+      ..transform(Matrix4(xx, yx, 0, 0, xy, yy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
     paintGlow(canvas, [
       for (final (transform, paths) in _glowOf(inks, dark))
         (transform, [for (final mark in paths) if (mark.$2.blendMode != ui.BlendMode.srcOver) mark]),
@@ -1051,13 +1025,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       if (_hasFloatingInk(frame)) tiles.paintFloating();
     }
-    if (frame.selection case final selection?) {
-      void paint(ui.Canvas canvas) => _paintSelection(canvas, selection, selectionChrome);
-      if (tiles?.leftToTexture == true && selectionChrome) {
-        _above.add(paint);
-      } else if (tiles?.leftToTexture != true) {
-        paint(ink);
-      }
+    if (frame.selection?.outline case final outline? when selectionChrome && outline.length >= 4) {
+      void paint(ui.Canvas canvas) => _paintSelectionOutline(canvas, outline);
+      tiles?.leftToTexture == true ? _above.add(paint) : paint(ink);
     }
     _recordInkPath(
       hasInk: frame.tiles.isNotEmpty || activeTile != null || _hasFloatingInk(frame),
@@ -1070,11 +1040,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   @override
   void paintBetween(ui.Canvas canvas) {
-    final (:floating, pose: (x, y, angle, scale), under: _) = _shownGlow!;
-    canvas
-      ..translate(x, y)
-      ..rotate(angle)
-      ..scale(scale);
+    final (:floating, pose: (x, y, xx, xy, yx, yy), stretch: (sx, sy), under: _) = _shownGlow!;
+    canvas.transform(Matrix4(xx / sx, yx / sx, 0, 0, xy / sy, yy / sy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
     paintGlow(canvas, floating);
   }
 
@@ -1095,21 +1062,17 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
               if (_pictures[tile.id] case final picture?) (tile.transform, picture),
           ], dark);
     if (last != null) {
-      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose);
+      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose, stretch: last.stretch);
     }
     final selection = frame.selection;
     if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
-      return (under: under, floating: const [], pose: (0, 0, 0, 1));
+      return (under: under, floating: const [], pose: (0, 0, 1, 0, 0, 1), stretch: (1, 1));
     }
     return (
       under: under,
       floating: _glowOf(_floatingInks, dark),
-      pose: (
-        selection.pivot[0] + selection.moved[0],
-        selection.pivot[1] + selection.moved[1],
-        selection.angle,
-        selection.scale,
-      ),
+      pose: _floatingOf(selection, const []).pose,
+      stretch: (selection.stretch?.x ?? 1, selection.stretch?.y ?? 1),
     );
   }
 
@@ -1396,6 +1359,21 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @visibleForTesting
   int get debugImageBytes => screenUpload.imageBytes;
 
+  static VelloFloating _floatingOf(SelectionOut selection, List<core.VisibleTile> pieces) {
+    final SelectionOut(:pivot, :moved, :bounds, scale: k) = selection;
+    final at = ui.Offset(pivot[0] + moved[0], pivot[1] + moved[1]);
+    return VelloFloating(
+      pieces,
+      at: at,
+      angle: selection.angle,
+      scale: k,
+      stretch: selection.stretch,
+      box: bounds.length != 4
+          ? ui.Rect.zero
+          : ui.Rect.fromLTRB((bounds[0] - at.dx) / k, (bounds[1] - at.dy) / k, (bounds[2] - at.dx) / k, (bounds[3] - at.dy) / k),
+    );
+  }
+
   void _dropFloating() {
     _pieces = null;
     _floatingMesh = null;
@@ -1403,39 +1381,23 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _lifted.clear();
   }
 
-  void _paintSelection(ui.Canvas canvas, SelectionOut selection, bool chrome, {bool showOutline = true}) {
-    final outline = selection.outline;
-    if (chrome && showOutline && outline.length >= 4) {
-      _paintSelectionOutline(canvas, outline);
-    }
-    final b = selection.bounds;
-    if (b.length != 4 || !b.every((side) => side.isFinite)) return;
-    var middle = viewport.center(ui.Offset.zero);
-    canvas.save();
-    if (selection.pivot case [final px, final py]) {
-      final moved = selection.moved;
-      final pivot = ui.Offset(px, py);
-      final turned = (middle - pivot - ui.Offset(moved[0], moved[1])) / selection.scale;
-      final (sin, cos) = (math.sin(selection.angle), math.cos(selection.angle));
-      middle = pivot + ui.Offset(cos * turned.dx + sin * turned.dy, cos * turned.dy - sin * turned.dx);
-      canvas.translate(px + moved[0], py + moved[1]);
-      canvas.rotate(selection.angle);
-      canvas.scale(selection.scale);
-      canvas.translate(-px, -py);
-    }
-    if (!chrome) {
-      canvas.restore();
-      return;
-    }
-    final box = ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]);
-    final top = ui.Offset(box.center.dx, box.top - selectionRotateHandle);
+  void paintSelectionBox(ui.Canvas canvas, ui.Rect box, double angle, {required bool turns}) {
+    final center = box.center;
+    final away = viewport.center(ui.Offset.zero) - center;
+    final (sin, cos) = (math.sin(angle), math.cos(angle));
+    canvas
+      ..save()
+      ..translate(center.dx, center.dy)
+      ..rotate(angle)
+      ..translate(-center.dx, -center.dy);
     _dashed(
       canvas,
       [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft],
-      middle,
-      selection.pivot.length == 2 ? selection.scale : 1,
+      center + ui.Offset(cos * away.dx + sin * away.dy, cos * away.dy - sin * away.dx),
+      1,
     );
-    if (!selection.hasEmbed) {
+    if (turns) {
+      final top = rotateHandle(box).center;
       canvas.drawLine(
         box.topCenter,
         top,
@@ -1443,14 +1405,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ..color = selectionColor
           ..strokeWidth = 1.5,
       );
+      _handle(canvas, top, 16, Icons.rotate_right);
     }
-    if (!selection.windowCorners) {
-      for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
-        _handle(canvas, corner, 7, null);
-      }
-    }
-    _handle(canvas, box.center, 16, Icons.open_with);
-    if (!selection.hasEmbed) _handle(canvas, top, 16, Icons.rotate_right);
+    _handle(canvas, center, 16, Icons.open_with);
     canvas.restore();
   }
 
@@ -1631,6 +1588,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 }
 
 const selectionRotateHandle = 40.0;
+
+ui.Rect moveHandle(ui.Rect box) => ui.Rect.fromCenter(center: box.center, width: 48, height: 48);
+
+ui.Rect rotateHandle(ui.Rect box) =>
+    ui.Rect.fromCenter(center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48);
 
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   final darkened = <ui.Color, int>{};

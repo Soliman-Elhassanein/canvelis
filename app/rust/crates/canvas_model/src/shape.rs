@@ -484,17 +484,17 @@ fn curved(points: &[Point]) -> Vec<Point> {
 
 pub fn curve_bounds(points: &[Point], offset: [f32; 2]) -> [f32; 4] {
     let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    curve(points, |p| union_point_bounds(&mut bounds, p, offset));
+    bounds
+}
+
+pub fn curve(points: &[Point], push: impl FnMut(Point)) {
     if points.len() <= 2 {
         let same_place = matches!(points, [a, b] if a.x == b.x && a.y == b.y);
-        for &p in &points[usize::from(same_place)..] {
-            union_point_bounds(&mut bounds, p, offset);
-        }
-        return bounds;
+        points[usize::from(same_place)..].iter().copied().for_each(push);
+    } else {
+        curved(points).into_iter().for_each(push);
     }
-    for p in curved(points) {
-        union_point_bounds(&mut bounds, p, offset);
-    }
-    bounds
 }
 
 pub(crate) fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {

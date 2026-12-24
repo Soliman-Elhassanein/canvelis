@@ -185,6 +185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SelectionOut dco_decode_box_autoadd_selection_out(dynamic raw);
 
   @protected
+  Stretch dco_decode_box_autoadd_stretch(dynamic raw);
+
+  @protected
   StyleRun dco_decode_box_autoadd_style_run(dynamic raw);
 
   @protected
@@ -213,6 +216,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckResult dco_decode_check_result(dynamic raw);
+
+  @protected
+  Corner dco_decode_corner(dynamic raw);
 
   @protected
   CoverSpecOut dco_decode_cover_spec_out(dynamic raw);
@@ -528,6 +534,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SelectionOut? dco_decode_opt_box_autoadd_selection_out(dynamic raw);
 
   @protected
+  Stretch? dco_decode_opt_box_autoadd_stretch(dynamic raw);
+
+  @protected
   StyleRun? dco_decode_opt_box_autoadd_style_run(dynamic raw);
 
   @protected
@@ -640,6 +649,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SpaceKind dco_decode_space_kind(dynamic raw);
+
+  @protected
+  Stretch dco_decode_stretch(dynamic raw);
 
   @protected
   StyleRun dco_decode_style_run(dynamic raw);
@@ -864,6 +876,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Stretch sse_decode_box_autoadd_stretch(SseDeserializer deserializer);
+
+  @protected
   StyleRun sse_decode_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
@@ -892,6 +907,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckResult sse_decode_check_result(SseDeserializer deserializer);
+
+  @protected
+  Corner sse_decode_corner(SseDeserializer deserializer);
 
   @protected
   CoverSpecOut sse_decode_cover_spec_out(SseDeserializer deserializer);
@@ -1267,6 +1285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Stretch? sse_decode_opt_box_autoadd_stretch(SseDeserializer deserializer);
+
+  @protected
   StyleRun? sse_decode_opt_box_autoadd_style_run(SseDeserializer deserializer);
 
   @protected
@@ -1389,6 +1410,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SpaceKind sse_decode_space_kind(SseDeserializer deserializer);
+
+  @protected
+  Stretch sse_decode_stretch(SseDeserializer deserializer);
 
   @protected
   StyleRun sse_decode_style_run(SseDeserializer deserializer);
@@ -1652,6 +1676,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_stretch(Stretch self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_style_run(
     StyleRun self,
     SseSerializer serializer,
@@ -1695,6 +1722,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_check_result(CheckResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_corner(Corner self, SseSerializer serializer);
 
   @protected
   void sse_encode_cover_spec_out(CoverSpecOut self, SseSerializer serializer);
@@ -2182,6 +2212,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_stretch(
+    Stretch? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_style_run(
     StyleRun? self,
     SseSerializer serializer,
@@ -2333,6 +2369,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_space_kind(SpaceKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stretch(Stretch self, SseSerializer serializer);
 
   @protected
   void sse_encode_style_run(StyleRun self, SseSerializer serializer);

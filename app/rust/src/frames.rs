@@ -5,13 +5,13 @@ use canvas_mesh::{add_run, MeshProducer, MeshTile};
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
 use canvas_model::embed::EmbedPlace;
-use canvas_model::interaction::{InteractionSnapshot, LiveStroke};
+use canvas_model::interaction::{InteractionSnapshot, LiveStroke, Rest};
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{large_enough, Scene};
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
-use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut};
+use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
@@ -236,12 +236,7 @@ impl Frames {
         self.catch_up(&read.events);
         let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
         let view_revision = Some(self.view_revision(&read.view));
-        let rested = read.interaction.rested.as_ref().map(|drag| RestedInk {
-            x: (drag.pivot[0] + drag.moved[0]) as f32,
-            y: (drag.pivot[1] + drag.moved[1]) as f32,
-            angle: drag.angle as f32,
-            scale: drag.scale as f32,
-        });
+        let rested = read.interaction.rested.map(|Rest { at: [x, y], linear: [xx, xy, yx, yy] }| RestedInk { x, y, xx, xy, yx, yy });
         let plan = self.scheduler.plan(&read.input());
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
@@ -417,9 +412,12 @@ impl Frames {
             Some(Floating::Lifted(tiles)) => (None, None, Some(tiles.into_iter().map(VisibleTile::from).collect())),
             None => (None, None, None),
         };
+        let stretch = interaction.drag.as_ref().and_then(|drag| {
+            drag.stretch.map(|[x, y]| Stretch { drag: drag.id as u32, x, y })
+        });
         let has_embed = !interaction.selected_embeds.is_empty();
         let has_ink = !interaction.selection.is_empty();
-        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, window_corners: interaction.window_corners })
+        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, stretch })
     }
 }
 

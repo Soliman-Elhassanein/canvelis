@@ -3,7 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
-import 'package:canvelis/src/rust/api.dart' show FrameOut;
+import 'package:canvelis/embeds/embed_corner.dart';
+import 'package:canvelis/src/rust/api.dart' show FrameOut, SelectionOut;
 import 'package:flutter_test/flutter_test.dart';
 
 Future<Uint8List> shot(
@@ -96,3 +97,13 @@ void expectVelloMatch(({int inside, double edges, int draws}) result, int draws,
   expect(result.inside, 0, reason: '$step: pixels that differ away from edges');
   expect(result.edges, lessThan(0.06), reason: '$step: share of edge pixels that differ');
 }
+
+void paintShownSelection(TilePictures pictures, ui.Canvas canvas, FrameOut frame) {
+  if (frame.selection case SelectionOut(bounds: [final left, final top, final right, final bottom], :final angle, :final hasEmbed)) {
+    pictures.paintSelectionBox(canvas, ui.Rect.fromLTRB(left, top, right, bottom), angle, turns: !hasEmbed);
+  }
+}
+
+List<ui.Rect> cornerMarks(WidgetTester tester) => [
+  for (final mark in find.byType(EmbedCornerMark).evaluate()) tester.getRect(find.byWidget(mark.widget)),
+];

@@ -17,6 +17,10 @@ class RustEngine implements CanvasEngine {
       y: sample.y, pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
 
   @override
+  void startPull(PointerSample sample, SelectionCorner corner) => core.startPull(id: BigInt.from(sample.pointer),
+      x: sample.x, y: sample.y, corner: corner.bridge);
+
+  @override
   void pointerMove(PointerSample sample) => core.pointerMove(id: BigInt.from(sample.pointer), x: sample.x,
       y: sample.y, pressure: sample.pressure, tUs: BigInt.from(sample.timeUs));
 
@@ -213,7 +217,7 @@ class RustEngine implements CanvasEngine {
       core.moveFloatingEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
-  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
+  bool resizePinnedEmbed(int id, List<double> rect, {required double? width, required bool commit}) =>
       core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
@@ -325,6 +329,13 @@ extension AppLayerStep on core.LayerStep {
     core.LayerStep.down => ImageLayerStep.down,
     core.LayerStep.top => ImageLayerStep.top,
     core.LayerStep.bottom => ImageLayerStep.bottom,
+  };
+}
+
+extension BridgeCorner on SelectionCorner {
+  core.Corner get bridge => switch (this) {
+    SelectionCorner.shape => core.Corner.shape,
+    SelectionCorner.size => core.Corner.size,
   };
 }
 

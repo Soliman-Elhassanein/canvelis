@@ -169,6 +169,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     systemClipboard: () => _embeds.external,
     pictureName: () => _embeds.selectedName,
+    accepts: _embeds.accepts,
   );
   late final CanvasViewOptions _view = CanvasViewOptions(_host, canvasIdHex: () => widget.canvasIdHex);
 
@@ -709,7 +710,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
-          _embeds.pinnedEmbeds(viewport, cornersOn: _selection.windowCornersOn,
+          _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
+              chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
@@ -724,7 +726,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             layout: layout,
             child: _drawing.dock(toolPosition, panning: _pointers.panning, onUndo: _undo, onRedo: _redo),
           ),
-          ..._selection.handles(),
+          ..._selection.handles(viewport),
           if (!popoverOpen)
             ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu, onRename: _embeds.askName),
           _navigation.lockPill(layout),

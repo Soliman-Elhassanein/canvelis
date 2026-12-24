@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../settings.dart' show DrawingPresets, HighlighterOverlap;
-import '../../src/rust/api.dart' show VelloTint, rasterizeInkFills;
+import '../../src/rust/api.dart' show Stretch, VelloTint, rasterizeInkFills;
 import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'highlighter.dart';
@@ -679,19 +679,26 @@ class VelloStyle {
   final Set<BigInt> darkPaper;
 }
 
-typedef InkPose = (double, double, double, double);
+typedef InkPose = (double x, double y, double xx, double xy, double yx, double yy);
 
 class VelloFloating {
   const VelloFloating(this.pieces,
-      {required this.at, required this.angle, required this.scale, this.box = ui.Rect.zero});
+      {required this.at, required this.angle, required this.scale, this.stretch, this.box = ui.Rect.zero});
 
   final List<VisibleTile> pieces;
   final ui.Offset at;
   final double angle;
   final double scale;
+  final Stretch? stretch;
   final ui.Rect box;
 
-  InkPose get pose => (at.dx, at.dy, angle, scale);
+  InkPose get pose => poseAt(at);
+
+  InkPose poseAt(ui.Offset at) {
+    final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
+    final (sx, sy) = (stretch?.x ?? 1.0, stretch?.y ?? 1.0);
+    return (at.dx, at.dy, cos * sx, -sin * sy, sin * sx, cos * sy);
+  }
 }
 
 class VelloTiles {

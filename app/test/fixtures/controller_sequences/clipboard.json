@@ -98,7 +98,7 @@
       "action": "paste",
       "calls": [
         "canPaste() -> true",
-        "paste(600.0, 400.0)",
+        "paste(700.0, 400.0)",
         "autosave.edited"
       ]
     },
@@ -178,7 +178,7 @@
       "action": "paste",
       "calls": [
         "canPaste() -> true",
-        "paste(600.0, 400.0)",
+        "paste(700.0, 400.0)",
         "autosave.edited"
       ]
     },

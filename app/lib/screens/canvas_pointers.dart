@@ -127,10 +127,10 @@ class CanvasPointerSurface extends StatelessWidget {
     required this.onDown,
     required this.onMove,
     required this.onRelease,
-    required this.onSignal,
-    required this.onTouchpadStart,
-    required this.onTouchpad,
-    required this.onTouchpadEnd,
+    this.onSignal,
+    this.onTouchpadStart,
+    this.onTouchpad,
+    this.onTouchpadEnd,
     required this.child,
   });
 
@@ -140,10 +140,10 @@ class CanvasPointerSurface extends StatelessWidget {
   final void Function(PointerMoveEvent event) onMove;
 
   final void Function(PointerEvent event) onRelease;
-  final void Function(PointerSignalEvent event) onSignal;
-  final void Function(PointerPanZoomStartEvent event) onTouchpadStart;
-  final void Function(PointerPanZoomUpdateEvent event) onTouchpad;
-  final void Function(PointerPanZoomEndEvent event) onTouchpadEnd;
+  final void Function(PointerSignalEvent event)? onSignal;
+  final void Function(PointerPanZoomStartEvent event)? onTouchpadStart;
+  final void Function(PointerPanZoomUpdateEvent event)? onTouchpad;
+  final void Function(PointerPanZoomEndEvent event)? onTouchpadEnd;
   final Widget child;
 
   @override
