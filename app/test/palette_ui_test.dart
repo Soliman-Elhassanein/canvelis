@@ -601,13 +601,22 @@ void main() {
     expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
     expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
 
-    final left = await openMoreAt(desktop, ToolPosition.left);
+    const tablet = Size(820, 1180);
+    final left = await openMoreAt(tablet, ToolPosition.left);
     expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
     expect(left.menu.left, closeTo(left.dock.left, 1.0));
 
-    final right = await openMoreAt(desktop, ToolPosition.right);
+    final right = await openMoreAt(tablet, ToolPosition.right);
     expect(right.menu.top, greaterThanOrEqualTo(right.dock.bottom));
     expect(right.menu.right, closeTo(right.dock.right, 1.0));
+
+    final besideLeft = await openMoreAt(desktop, ToolPosition.left);
+    expect(besideLeft.menu.left, besideLeft.dock.right + 8);
+    expect(besideLeft.menu.bottom, closeTo(besideLeft.more.bottom, 1.0));
+
+    final besideRight = await openMoreAt(desktop, ToolPosition.right);
+    expect(besideRight.menu.right, besideRight.dock.left - 8);
+    expect(besideRight.menu.bottom, closeTo(besideRight.more.bottom, 1.0));
 
     final shortLeft = await openMoreAt(const Size(900, 500), ToolPosition.left);
     expect(shortLeft.menu.left, greaterThanOrEqualTo(shortLeft.dock.right));

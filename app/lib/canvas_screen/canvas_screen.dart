@@ -548,6 +548,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _host.dispose();
     _embeds.dispose();
     _drawing.dispose();
+    _view.dispose();
     _bookmarks.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -598,6 +599,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final layout = CanvasChromeLayout(
           viewport: viewport,
           padding: MediaQuery.paddingOf(context),
+          titleWidth: _view.titleWidth(context, widget.title, back: widget.onBack != null),
           toolPosition: toolPosition,
           gaugePosition: _view.gaugePosition(toolPosition),
           rtl: Directionality.of(context) == TextDirection.rtl,

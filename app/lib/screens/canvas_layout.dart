@@ -6,6 +6,7 @@ import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
 import '../embeds/minimized_button.dart';
 import '../settings.dart';
 import 'canvas_controls.dart' show CanvasTopBar, SelectionActionBar;
+import 'canvas_dock.dart' show CanvasDock;
 import 'depth_gauge.dart';
 import 'inspector.dart';
 import 'minimap.dart';
@@ -14,6 +15,7 @@ class CanvasChromeLayout {
   CanvasChromeLayout({
     required this.viewport,
     required EdgeInsets padding,
+    required this.titleWidth,
     required this.toolPosition,
     required this.gaugePosition,
     required this.rtl,
@@ -29,6 +31,7 @@ class CanvasChromeLayout {
   static const dockReach = 64.0;
 
   final Size viewport;
+  final double titleWidth;
   final ToolPosition toolPosition;
   final ZoomGaugePosition gaugePosition;
   final bool rtl;
@@ -49,11 +52,14 @@ class CanvasChromeLayout {
 
   late final double clearLeft = leftSafe + _reach(ToolPosition.left);
   late final double clearRight = rightSafe + _reach(ToolPosition.right);
-  late final double topDockTop = topSafe + CanvasTopBar.actionSize + (toolPosition == ToolPosition.top ? 8 : 14);
-  late final double clearTop = topDockTop + _reach(ToolPosition.top);
+  late final double titleBottom = topSafe + CanvasTopBar.actionSize;
+  late final bool _dockFitsTitleRow = math.max(titleWidth, CanvasTopBar.optionsWidth) + 12 <=
+      (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
+  late final double dockTop = toolPosition == ToolPosition.top
+      ? (_dockFitsTitleRow ? topSafe : titleBottom + 8)
+      : math.max(clearTop, (topSafe + viewport.height - bottomSafe - CanvasDock.length) / 2);
+  late final double clearTop = toolPosition == ToolPosition.top ? dockTop + dockReach : titleBottom + 14;
   late final double clearBottom = bottomSafe + _reach(ToolPosition.bottom);
-
-  late final double zoomTop = toolPosition == ToolPosition.top ? topDockTop + 64 : topDockTop;
 
   late final Alignment minimapCorner = switch (minimapPosition) {
     MinimapPosition.topLeft => Alignment.topLeft,
@@ -88,7 +94,7 @@ class CanvasChromeLayout {
   );
   late final Offset paletteInitialPosition = Offset(
     _reach(ToolPosition.left) + math.min(64, paletteField.width * 0.055),
-    math.max(toolPosition == ToolPosition.top ? topDockTop + dockReach - topSafe : 72.0, paletteField.height * 0.24),
+    math.max(toolPosition == ToolPosition.top ? clearTop - topSafe : 72.0, paletteField.height * 0.24),
   );
 
   late final _areas = _floatingAreas();

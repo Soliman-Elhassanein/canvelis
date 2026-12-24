@@ -450,7 +450,7 @@ void main() {
     await tester.tap(find.text('CanvasB'));
     await _pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
-    expect(tester.getCenter(find.byType(CanvasDock)).dy, lessThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, 450);
 
     await tester.tap(find.byTooltip('Back'));
     await _pumpUntilFound(tester, find.text('CanvasA'));
