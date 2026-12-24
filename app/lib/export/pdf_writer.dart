@@ -11,6 +11,7 @@ import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
+import 'text_export.dart';
 
 class PdfImage {
   const PdfImage.jpeg(this.bytes, this.width, this.height, {required this.components}) : rgba = false;
@@ -47,15 +48,20 @@ Uint8List writePdf(
   ExportGeometry geometry, {
   required HighlighterOverlap overlap,
   Map<int, PdfImage> images = const {},
+  ExportTexts texts = const ExportTexts(),
 }) {
   final file = _PdfFile();
   final catalog = file.reserve();
   final pages = file.reserve();
   final imageRefs = {for (final entry in images.entries) entry.key: file.image(entry.value)};
+  final fonts = {for (final part in texts.fonts) part.font: _PdfFont(file, part)};
   final kids = [
     for (final page in geometry.pages)
-      _PageWriter(file, page, geometry.unitPerPx, overlap, images, imageRefs).write(pages),
+      _PageWriter(file, page, geometry.unitPerPx, overlap, images, imageRefs, texts, fonts).write(pages),
   ];
+  for (final font in fonts.values) {
+    font.finish();
+  }
   file.set(pages, '<< /Type /Pages /Kids [${kids.map((id) => '$id 0 R').join(' ')}] /Count ${kids.length} >>');
   file.set(catalog, '<< /Type /Catalog /Pages $pages 0 R >>');
   final info = file.add('<< /Producer (Canvelis) >>');
@@ -138,8 +144,58 @@ class _PdfFile {
   }
 }
 
+class _PdfFont {
+  _PdfFont(this.file, this.part) : id = file.reserve();
+
+  final _PdfFile file;
+  final FontPart part;
+  final int id;
+  final _codes = <(int, String, double), int>{};
+
+  String get name => 'F${part.font}';
+
+  int code(int glyph, String text, double width) =>
+      _codes.putIfAbsent((glyph, text, width), () => _codes.length + 1);
+
+  void finish() {
+    if (_codes.isEmpty) return;
+    final glyphs = Uint8List(_codes.length * 2 + 2);
+    final map = StringBuffer('/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n'
+        '/CMapName /Canvelis def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n');
+    final widths = StringBuffer();
+    final entries = _codes.entries.toList();
+    for (var from = 0; from < entries.length; from += 100) {
+      final some = entries.skip(from).take(100).where((entry) => entry.key.$2.isNotEmpty);
+      map.write('${some.length} beginbfchar\n');
+      for (final MapEntry(key: (_, text, _), value: code) in some) {
+        map.write('<${_hex(code)}> <${text.codeUnits.map(_hex).join()}>\n');
+      }
+      map.write('endbfchar\n');
+    }
+    for (final MapEntry(key: (glyph, _, width), value: code) in entries) {
+      glyphs[code * 2] = glyph >> 8;
+      glyphs[code * 2 + 1] = glyph & 0xFF;
+      widths.write('${_n(width * 1000)} ');
+    }
+    map.write('endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n');
+    final title = 'CNVLIS+Canvelis${part.font}';
+    final bounds = part.bounds.map((side) => _n(side * 1000)).join(' ');
+    final program = file.stream('/Length1 ${part.file.length}', part.file);
+    final descriptor = file.add('<< /Type /FontDescriptor /FontName /$title /Flags 4 /FontBBox [$bounds] /ItalicAngle 0 '
+        '/Ascent ${_n(part.ascent * 1000)} /Descent ${_n(part.descent * 1000)} /CapHeight ${_n(part.ascent * 1000)} /StemV 80 '
+        '/FontFile2 $program 0 R >>');
+    final shapes = file.add('<< /Type /Font /Subtype /CIDFontType2 /BaseFont /$title '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $descriptor 0 R '
+        '/DW 0 /W [1 [$widths]] /CIDToGIDMap ${file.stream('', glyphs)} 0 R >>');
+    file.set(id, '<< /Type /Font /Subtype /Type0 /BaseFont /$title /Encoding /Identity-H /DescendantFonts [$shapes 0 R] '
+        '/ToUnicode ${file.stream('', latin1.encode(map.toString()))} 0 R >>');
+  }
+}
+
+String _hex(int unit) => unit.toRadixString(16).padLeft(4, '0');
+
 class _PageWriter {
-  _PageWriter(this.file, this.page, this.unitPerPx, this.overlap, this.images, this.imageRefs);
+  _PageWriter(this.file, this.page, this.unitPerPx, this.overlap, this.images, this.imageRefs, this.texts, this.fonts);
 
   final _PdfFile file;
   final ExportPage page;
@@ -147,6 +203,9 @@ class _PageWriter {
   final HighlighterOverlap overlap;
   final Map<int, PdfImage> images;
   final Map<int, int> imageRefs;
+  final ExportTexts texts;
+  final Map<int, _PdfFont> fonts;
+  final _used = <int>{};
   final _states = <String, String>{};
   final _xobjects = <String, int>{};
 
@@ -171,7 +230,8 @@ class _PageWriter {
   String _resources() {
     final states = _states.entries.map((e) => '/${e.value} ${e.key}').join(' ');
     final objects = _xobjects.entries.map((e) => '/${e.key} ${e.value} 0 R').join(' ');
-    return '<< /ExtGState << $states >> /XObject << $objects >> >>';
+    final faces = _used.map((font) => '/${fonts[font]!.name} ${fonts[font]!.id} 0 R').join(' ');
+    return '<< /ExtGState << $states >> /XObject << $objects >>${faces.isEmpty ? '' : ' /Font << $faces >>'} >>';
   }
 
   String _state({double fill = 1, double line = 1, String blend = 'Normal'}) {
@@ -294,6 +354,10 @@ class _PageWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
+    if (embed.text != null) {
+      if (texts.of(embed) case final box?) _text(ops, box, rect.topLeft, rect.width / embed.pageWidth, visible);
+      return;
+    }
     if (embed.damaged || !imageRefs.containsKey(embed.assetId)) {
       ops
         ..fill(0xFFBDBDBD)
@@ -302,6 +366,86 @@ class _PageWriter {
     } else {
       _drawImage(ops, embed.assetId, rect, clip);
     }
+  }
+
+  void _text(_Ops ops, TextBoxOut box, ui.Offset at, double scale, ui.Rect visible) {
+    ui.Offset place(ui.Offset point) => at + point * scale;
+    ops
+      ..raw('q\n')
+      ..rect(visible)
+      ..raw('W n\n1 J 1 j\n');
+    for (final shape in box.shapes) {
+      final argb = shape.color.toARGB32();
+      final stroked = shape.stroke > 0;
+      stroked ? ops.stroke(argb) : ops.fill(argb);
+      ops.raw('/${_state(fill: shape.color.a, line: shape.color.a)} gs\n');
+      if (stroked) ops.raw('${fine(shape.stroke * scale)} w\n');
+      for (final (step, to) in pathOf(shape)) {
+        final points = to.map(place).map((point) => '${fine(point.dx)} ${fine(point.dy)} ').join();
+        ops.raw('$points${const {'M': 'm', 'L': 'l', 'C': 'c', 'Z': 'h'}[step]}\n');
+      }
+      ops.raw(stroked ? 'S\n' : 'f\n');
+    }
+    for (final word in box.words) {
+      if (word.picture case (:final id, place: final area)) {
+        final whole = place(area.topLeft) & area.size * scale;
+        ops.raw('/${_state()} gs\n');
+        _drawImage(ops, id, whole, whole);
+        _unseen(ops, word, place, scale);
+        continue;
+      }
+      if (word.shaped.glyphs.isEmpty) continue;
+      ops
+        ..fill(word.color.toARGB32())
+        ..raw('/${_state(fill: word.color.a)} gs\nBT\n');
+      _word(ops, word, place, scale);
+      ops.raw('ET\n');
+    }
+    ops.raw('Q\n');
+  }
+
+  void _word(_Ops ops, TextWordOut word, ui.Offset Function(ui.Offset) place, double scale) {
+    final letters = word.letters;
+    final heads = <int, WordGlyph>{};
+    for (final glyph in word.shaped.glyphs) {
+      heads.update(glyph.letter, (head) => glyph.advance > head.advance ? glyph : head, ifAbsent: () => glyph);
+    }
+    WordGlyph? last;
+    var pen = 0.0;
+    for (final glyph in word.shaped.glyphs) {
+      final font = fonts[glyph.font]!;
+      _used.add(glyph.font);
+      final text = identical(heads[glyph.letter], glyph) ? letters[glyph.letter]! : '';
+      final whole = [for (final rune in text.runes) String.fromCharCode(rune)];
+      final split = word.fromRight && whole.length > 1;
+      final code = font.code(glyph.glyph, split ? whole.first : text, glyph.advance);
+      if (last == null || last.font != glyph.font || last.y != glyph.y) {
+        if (last != null) ops.raw('] TJ\n');
+        final to = place(ui.Offset(word.place.left + glyph.x * word.stretch, word.baseline - glyph.y * word.size));
+        ops.raw('/${font.name} 1 Tf ${fine(word.stretch * scale)} 0 ${fine(word.slant * word.size * scale)} '
+            '${fine(-word.size * scale)} ${fine(to.dx)} ${fine(to.dy)} Tm [');
+      } else if ((pen - glyph.x).abs() > 0.0005) {
+        ops.raw('${_n((pen - glyph.x) * 1000)} ');
+      }
+      ops.raw('<${[
+        if (split) for (final letter in whole.skip(1).toList().reversed) _hex(font.code(font.part.blank, letter, 0)),
+        _hex(code),
+      ].join()}>');
+      pen = glyph.x + glyph.advance;
+      last = glyph;
+    }
+    ops.raw('] TJ\n');
+  }
+
+  void _unseen(_Ops ops, TextWordOut word, ui.Offset Function(ui.Offset) place, double scale) {
+    final font = fonts[0]!;
+    _used.add(0);
+    final letters = [for (final letter in word.text.runes) String.fromCharCode(letter)];
+    final to = place(ui.Offset(word.place.left, word.baseline));
+    ops.raw('BT /${font.name} 1 Tf ${fine(word.place.width / letters.length * scale)} 0 0 ${fine(-word.size * scale)} '
+        '${fine(to.dx)} ${fine(to.dy)} Tm <${[
+          for (final letter in word.fromRight ? letters.reversed : letters) _hex(font.code(font.part.blank, letter, 1)),
+        ].join()}> Tj ET\n');
   }
 
   void _drawImage(_Ops ops, int id, ui.Rect whole, ui.Rect clip) {

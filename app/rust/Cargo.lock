@@ -257,7 +257,9 @@ version = "0.1.0"
 dependencies = [
  "canvas_format",
  "canvas_model",
+ "harfrust",
  "jpeg-encoder",
+ "skrifa",
 ]
 
 [[package]]
@@ -821,6 +823,19 @@ dependencies = [
  "crunchy",
  "num-traits",
  "zerocopy",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]

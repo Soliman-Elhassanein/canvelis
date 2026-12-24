@@ -217,6 +217,21 @@ class RustEngine implements CanvasEngine {
       core.moveFloatingEmbed(id: id, rect: rect, width: width, commit: commit);
 
   @override
+  bool startText(double x, double y) => core.startText(x: x, y: y);
+
+  @override
+  int? addText(TextContent content, {required double width, required double height}) => core.addText(text: content.text,
+      color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
+
+  @override
+  bool? changeText(int id, TextContent content, {required double width, required double height}) => core.changeText(id: id,
+      text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
+
+  @override
+  void keepTyped(int? id, TextContent content, {required double width, required double height}) => core.keepTyped(id: id,
+      text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
+
+  @override
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
       core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
 
@@ -269,6 +284,8 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
+  core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);
+  (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
   String? webAddress(int id) => core.webAddress(id: id);
   bool gestureActive() => core.gestureActive();
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
@@ -285,6 +302,7 @@ extension BridgeTool on CanvasTool {
     CanvasTool.erasePart => core.Tool.erasePart,
     CanvasTool.eraseStroke => core.Tool.eraseStroke,
     CanvasTool.select => core.Tool.select,
+    CanvasTool.text => core.Tool.text,
   };
 }
 
@@ -295,6 +313,7 @@ extension AppTool on core.Tool {
     core.Tool.erasePart => CanvasTool.erasePart,
     core.Tool.eraseStroke => CanvasTool.eraseStroke,
     core.Tool.select => CanvasTool.select,
+    core.Tool.text => CanvasTool.text,
   };
 }
 

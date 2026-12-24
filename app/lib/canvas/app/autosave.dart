@@ -6,12 +6,14 @@ class Autosave {
   Autosave(this._store, {this._supported = true, this.onFailure});
 
   static const delay = Duration(seconds: 1);
+  static const longestWait = Duration(seconds: 10);
 
   final CanvasStore _store;
   final bool _supported;
   final void Function(Object error)? onFailure;
   void Function()? beforeSave;
   Timer? _timer;
+  Timer? _latest;
   bool _dirty = false;
   Future<bool>? _saving;
 
@@ -21,8 +23,19 @@ class Autosave {
     if (!_supported) return;
     _dirty = true;
     _timer?.cancel();
-    _timer = Timer(delay, () => _saving == null ? _save() : edited());
+    _timer = Timer(delay, _saveSoon);
   }
+
+  void typed() {
+    edited();
+    if (!_supported) return;
+    _latest ??= Timer(longestWait, () {
+      _latest = null;
+      _saveSoon();
+    });
+  }
+
+  void _saveSoon() => _saving == null ? _save() : edited();
 
   Future<void> flush() async {
     do {
@@ -34,6 +47,8 @@ class Autosave {
 
   Future<bool> _run() async {
     _dirty = false;
+    _latest?.cancel();
+    _latest = null;
     try {
       beforeSave?.call();
       await _store.save();

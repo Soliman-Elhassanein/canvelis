@@ -7,7 +7,7 @@ use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
 use canvas_model::asset::ImageMime;
-pub use canvas_model::embed::{EmbedKind, FloatingState};
+pub use canvas_model::embed::{EmbedKind, FloatingState, TextEmbed};
 use canvas_model::exact::covered;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
@@ -17,7 +17,8 @@ use crate::canvas_file::{
     self, CanvasHandle, CreateError, MovePathError, OpenError, RenameError, SaveOutcome,
 };
 use crate::export::{
-    self, ExportFormat, ExportGeometry, ExportRange, ExportSnapshotHandle, ExportSurvey, ExportUnit,
+    self, ExportFormat, ExportGeometry, ExportRange, ExportSnapshotHandle, ExportSurvey, ExportUnit, ShapedText,
+    TextWord,
 };
 use crate::frames::{Canvas, FrameRead, Frames};
 use crate::intake;
@@ -219,6 +220,7 @@ pub struct EmbedFrame {
     pub id: u32,
     pub name: String,
     pub asset_id: u32,
+    pub text_stamp: u32,
     pub kind: EmbedKind,
     pub page_width: f64,
     pub rect: Vec<f32>,
@@ -257,6 +259,7 @@ pub enum _Tool {
     ErasePart,
     EraseStroke,
     Select,
+    Text,
 }
 
 #[flutter_rust_bridge::frb(mirror(Corner))]
@@ -589,7 +592,40 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web }
+pub enum _EmbedKind { Image, Pdf, Web, Text }
+
+#[flutter_rust_bridge::frb(mirror(TextEmbed))]
+pub struct _TextEmbed {
+    pub text: String,
+    pub color: u32,
+    pub size: f64,
+    pub wrap: f64,
+    pub stamp: u32,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn text_embed(id: u32) -> Option<TextEmbed> { session().text_embed(id).cloned() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn start_text(x: f64, y: f64) -> bool { session().start_text(x, y) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn text_place(id: Option<u32>) -> Option<(f64, f64, f64)> { session().text_place(id).map(|[x, y, scale]| (x, y, scale)) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_text(text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64) -> Option<u32> {
+    session().add_text(TextEmbed::new(text, color, size, wrap), width, height)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn change_text(id: u32, text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64) -> Option<bool> {
+    session().change_text(id, TextEmbed::new(text, color, size, wrap), width, height)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn keep_typed(id: Option<u32>, text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64) {
+    session().keep_typed(id, TextEmbed::new(text, color, size, wrap), width, height);
+}
 
 #[flutter_rust_bridge::frb(mirror(LayerStep))]
 pub enum _LayerStep { Up, Down, Top, Bottom }
@@ -1070,7 +1106,7 @@ pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
     let (document, camera) = {
         let session = session();
-        (session.snapshot(), session.view.camera.clone())
+        (session.snapshot_to_save(), session.view.camera.clone())
     };
     #[cfg(feature = "lock-hooks")]
     crate::lock_hooks::pause(crate::lock_hooks::Stage::Serialize);
@@ -1110,6 +1146,10 @@ pub fn export_geometry(
     unit: ExportUnit,
 ) -> ExportGeometry {
     export::export_geometry_of(snapshot, range, page_from, page_to, unit)
+}
+
+pub fn shape_text(fonts: Vec<Vec<u8>>, words: Vec<TextWord>, outlines: bool) -> Option<ShapedText> {
+    canvas_export::glyphs::shape_words(fonts, &words, outlines)
 }
 
 pub fn open_document(bytes: Vec<u8>) -> Result<Vec<u8>, String> {

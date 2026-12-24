@@ -1,4 +1,4 @@
-enum CanvasTool { draw, highlight, erasePart, eraseStroke, select }
+enum CanvasTool { draw, highlight, erasePart, eraseStroke, select, text }
 
 enum CanvasSelectMode { lasso, rectangle }
 
@@ -16,6 +16,8 @@ class PointerSample {
 }
 
 typedef BrushStyle = ({int color, double widthPx});
+
+typedef TextContent = ({String text, int color, double size, double wrap});
 
 enum FloatingImageState { open, minimized, closed }
 

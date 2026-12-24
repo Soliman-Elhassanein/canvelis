@@ -48,6 +48,7 @@ import 'navigation.dart';
 import 'pages.dart';
 import 'pointer_input.dart';
 import 'selection.dart';
+import 'texts.dart';
 import 'view_options.dart';
 
 class CanvasScreen extends StatefulWidget {
@@ -121,6 +122,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _host,
     inkSelected: () => _selection.hasInk,
     toolChanging: () {
+      _texts.finish();
       _pointers.toolChanging();
       _navigation.resetPinchExit();
     },
@@ -135,8 +137,18 @@ class _CanvasScreenState extends State<CanvasScreen>
     startPage: widget.startPage,
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
-    holdOnCanvas: (event, {required select}) => _pointers.hold(event, select: select),
+    holdOnCanvas: (event, {required select}) {
+      if (event is PointerDownEvent) _texts.finish();
+      _pointers.hold(event, select: select);
+    },
     canvasIdHex: () => widget.canvasIdHex,
+    editText: (id) => _texts.edit(id),
+  );
+  late final CanvasTexts _texts = CanvasTexts(
+    _host,
+    activateSelect: () => _drawing.activate(Tool.select),
+    onSignal: (event) => _pointers.signal(event),
+    onTouchpad: (event) => _pointers.touchpad(event),
   );
   late final CanvasMinimap _minimap = CanvasMinimap(_host);
   late final CanvasNavigation _navigation = CanvasNavigation(
@@ -230,6 +242,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _CanvasInputSink(
         _controller,
         _host.ink,
+        _texts,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
         onPan: _pages.panned,
@@ -251,7 +264,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       frameOf: _rust.frame,
       onStrokeStart: _view.strokeStarted,
     );
-    widget.autosave?.beforeSave = _embeds.savePdfs;
+    widget.autosave?.beforeSave = _beforeSave;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
     SchedulerBinding.instance.addTimingsCallback(records.timings);
@@ -263,6 +276,11 @@ class _CanvasScreenState extends State<CanvasScreen>
       setState(() {});
     })..start();
     _openDirect();
+  }
+
+  void _beforeSave() {
+    _texts.keep();
+    unawaited(_embeds.savePdfs());
   }
 
   void _openDirect() {
@@ -319,6 +337,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _leaving = true;
     try {
       _pointers.drain();
+      _texts.finish();
       _embeds.settlePdfs();
       _host.ink.clear();
       await _embeds.settleBeforeClose();
@@ -385,6 +404,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   };
 
   Future<void> _openExport() async {
+    _texts.finish();
+    if (_texts.typing) return;
     unawaited(_embeds.savePdfs());
     await _embeds.renewPictures();
     if (!mounted) return;
@@ -444,9 +465,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     ));
   }
 
-  void _undo() => _afterHistory(_controller.undo());
+  void _undo() => _texts.typing ? _texts.undo() : _afterHistory(_controller.undo());
 
-  void _redo() => _afterHistory(_controller.redo());
+  void _redo() => _texts.typing ? _texts.redo() : _afterHistory(_controller.redo());
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
@@ -461,6 +482,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
+    if (_embeds.accepts(event) && _texts.pressTaken(event)) return true;
     if (_embeds.pressTaken(event, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
@@ -534,6 +556,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _feed.pause(away: away);
     if (away) {
       _pointers.drain();
+      if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
@@ -542,6 +565,7 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   Future<void> _flushForQuit() async {
     _pointers.drain();
+    _texts.finish();
     _embeds.settlePdfs();
     try {
       await _embeds.settleBeforeClose();
@@ -561,12 +585,13 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
-    if (widget.autosave case final autosave? when autosave.beforeSave == _embeds.savePdfs) autosave.beforeSave = null;
+    if (widget.autosave case final autosave? when autosave.beforeSave == _beforeSave) autosave.beforeSave = null;
     _pointers.cancelHold();
     _embeds.cancelIntake();
     _pointers.dispose();
     _host.dispose();
     _embeds.dispose();
+    _texts.dispose();
     _drawing.dispose();
     _bookmarks.dispose();
     _prefs.dispose();
@@ -593,6 +618,7 @@ class _CanvasScreenState extends State<CanvasScreen>
   @override
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
+    final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
     final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
@@ -632,7 +658,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _minimap.take(viewport);
+        final map = _texts.typing && keyboardShown ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
@@ -648,10 +674,11 @@ class _CanvasScreenState extends State<CanvasScreen>
         return Stack(key: _host.stackKey, children: [
           _pointers.surface(
             cursor: cursor.cursor,
-            child: CustomPaint(painter: CanvasPainter(
+            child: Semantics(container: true, child: CustomPaint(painter: CanvasPainter(
               frame, _host.presenter, recording: _feed.recording, presentedFrame: _feed.visibleFrame,
               onGoToEmbed: _embeds.actions.goTo, textDirection: Directionality.of(context),
-            )),
+              textOf: (embed) => _host.pictures?.texts.of(embed)?.plain,
+            ))),
           ),
           _embeds.livePages(viewport),
           if (_feed.recordingOver case final over?)
@@ -673,6 +700,7 @@ class _CanvasScreenState extends State<CanvasScreen>
           _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
+          ?_texts.field(viewport, layout.floatingArea),
           _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(
@@ -684,7 +712,14 @@ class _CanvasScreenState extends State<CanvasScreen>
           ),
           DockSlot(
             layout: layout,
-            child: _drawing.dock(toolPosition, panning: _pointers.panning, onUndo: _undo, onRedo: _redo),
+            child: _drawing.dock(
+              toolPosition,
+              panning: _pointers.panning,
+              canUndo: _texts.typing ? _texts.canUndo : _controller.canUndo,
+              canRedo: _texts.typing ? _texts.canRedo : _controller.canRedo,
+              onUndo: _undo,
+              onRedo: _redo,
+            ),
           ),
           ..._selection.handles(viewport),
           if (!popoverOpen)
@@ -722,7 +757,7 @@ class _CanvasScreenState extends State<CanvasScreen>
               bottom: 0,
               right: layout.rtl && layout.wide ? null : 0,
               left: !layout.rtl && layout.wide ? null : 0,
-              child: DefaultTextEditingShortcuts(
+              child: Listener(onPointerDown: (_) => _texts.finish(), child: DefaultTextEditingShortcuts(
                 child: Inspector(
                   section: section,
                   isPages: _host.space.pages,
@@ -731,7 +766,7 @@ class _CanvasScreenState extends State<CanvasScreen>
                   onClose: _closeInspector,
                   builder: (s) => _inspectorBody(s, toolPosition),
                 ),
-              ),
+              )),
             ),
           ..._embeds.pdfPopups(),
           ?_embeds.layerMenu(),
@@ -753,10 +788,11 @@ class _CanvasScreenState extends State<CanvasScreen>
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, {required this.pixelRatio, this.onZoom, this.onPan});
+  _CanvasInputSink(this._controller, this._ink, this._texts, {required this.pixelRatio, this.onZoom, this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
+  final CanvasTexts _texts;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy)? onPan;
@@ -764,21 +800,31 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void cancel() {
+    _texts.cancel();
     _controller.cancelStroke();
     _ink.clear();
   }
 
   @override
-  void down(InputSample sample) => _controller.pointerDown(_point(sample));
+  void down(InputSample sample) {
+    if (_texts.chosen) {
+      _texts.down(_point(sample));
+    } else {
+      _controller.pointerDown(_point(sample));
+    }
+  }
 
   @override
-  void move(InputSample sample) => _controller.pointerMove(_point(sample));
+  void move(InputSample sample) => _texts.chosen ? _texts.move(_point(sample)) : _controller.pointerMove(_point(sample));
 
   @override
-  void up(InputSample sample) => _controller.pointerUp(sample.pointer, sample.timeUs);
+  void up(InputSample sample) => _texts.chosen ? _texts.up() : _controller.pointerUp(sample.pointer, sample.timeUs);
 
   @override
-  void finish() => _controller.finishStroke();
+  void finish() {
+    _texts.up();
+    _controller.finishStroke();
+  }
 
   @override
   void pan(double dx, double dy) {

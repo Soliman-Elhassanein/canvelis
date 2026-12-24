@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use canvas_model::coords::Camera;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
 
@@ -21,6 +21,18 @@ pub enum ClipContent {
     Image(Option<IntakeItem>),
     Pdf(Arc<PdfEmbed>),
     Web { address: Arc<str>, picture: Option<IntakeItem> },
+    Text(Arc<TextEmbed>),
+}
+
+impl ClipContent {
+    fn kind(&self) -> EmbedKind {
+        match self {
+            Self::Image(_) => EmbedKind::Image,
+            Self::Pdf(_) => EmbedKind::Pdf,
+            Self::Web { .. } => EmbedKind::Web,
+            Self::Text(_) => EmbedKind::Text,
+        }
+    }
 }
 
 pub(crate) struct PlacedClip<'a> {
@@ -56,6 +68,7 @@ impl Session {
         let content = match &embed.content {
             EmbedContent::Image { asset_id } => ClipContent::Image(picture(*asset_id)),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
+            EmbedContent::Text(text) => ClipContent::Text(Arc::clone(text)),
             EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web { address: Arc::clone(address), picture: picture(*shown) },
             EmbedContent::Web { picture: None, .. } => return None,
         };
@@ -75,13 +88,13 @@ impl Session {
             places.push(PlacedClip { name, place: EmbedPlace::Pinned { origin, size, window: *window }, content });
         }
         if !places.is_empty() {
-            if !self.can_add_embed_copies(places.len()) { return None; }
+            if !self.can_add_embeds(places.iter().map(|clip| clip.content.kind())) { return None; }
             let budget = self.add_budget();
             let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
             let bytes: usize = places.iter()
                 .filter_map(|clip| match clip.content {
                     ClipContent::Image(asset) | ClipContent::Web { picture: asset, .. } => asset.as_ref(),
-                    ClipContent::Pdf(_) => None,
+                    ClipContent::Pdf(_) | ClipContent::Text(_) => None,
                 })
                 .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
             if bytes > budget.bytes_left as usize { return None; }
@@ -109,6 +122,7 @@ impl Session {
                     picture: Some(self.clip_asset(picture.as_ref())),
                 },
                 ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
+                ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),
             };
             let id = self.next_embed_id as u32;
             self.next_embed_id += 1;

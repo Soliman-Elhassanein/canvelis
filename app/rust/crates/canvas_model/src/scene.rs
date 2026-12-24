@@ -1351,11 +1351,11 @@ impl Scene {
     }
 
     fn embed_bounds<'a>(&'a self, reference: &'a CanvasPos, level: i64, zoom: f64)
-        -> impl Iterator<Item = (u32, [f64; 4])> + 'a {
+        -> impl Iterator<Item = (&'a Embed, [f64; 4])> + 'a {
         self.pinned().filter_map(move |(embed, origin, [w, h])| {
             let (scale, [x, y]) = Self::project_origin(origin, reference, level, zoom)?;
             let bounds = [x, y, x + w * scale, y + h * scale];
-            bounds.iter().all(|v| v.is_finite()).then_some((embed.id, bounds))
+            bounds.iter().all(|v| v.is_finite()).then_some((embed, bounds))
         })
     }
 
@@ -1433,21 +1433,24 @@ impl Scene {
             return Vec::new();
         }
         let mut outlines = Vec::new();
-        for (group, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
-            if outlines.len() >= max_points / 5 { break; }
+        let mut remaining = max_points;
+        for (embed, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
             if r < ex0 || b < ey0 || l > ex1 || t > ey1 { continue; }
             let [l, r] = [l, r].map(|x| ((x - ex0) / ew) as f32);
             let [t, b] = [t, b].map(|y| ((y - ey0) / eh) as f32);
             if ![l, t, r, b].iter().all(|v| v.is_finite()) { continue; }
+            if embed.content.text().is_none() {
+                let Some(left) = remaining.checked_sub(5) else { continue; };
+                remaining = left;
+            }
             outlines.push(MinimapStroke {
                 points: vec![l, t, r, t, r, b, l, b, l, t],
                 color: 0xff808080,
                 is_highlighter: false,
                 width_norm: 0.005,
-                group,
+                group: embed.id,
             });
         }
-        let remaining = max_points - outlines.len() * 5;
         if remaining > 0 {
             let ink = self.minimap_ink(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining);
             if outlines.is_empty() { return ink; }

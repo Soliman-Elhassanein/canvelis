@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES};
+use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -31,7 +31,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 12;
+pub const FORMAT_VERSION: u16 = 13;
+const FORMAT_WITHOUT_TEXT: u16 = 12;
 const FORMAT_WITHOUT_IMAGE_WINDOW: u16 = 11;
 const FORMAT_WITHOUT_FLOATING_WINDOW: u16 = 10;
 const FORMAT_WITHOUT_PDF_WINDOW: u16 = 9;
@@ -128,6 +129,7 @@ fn validate_embeds(
                 EmbedContent::Image { asset_id } => *asset_id != 0,
                 EmbedContent::Pdf(pdf) => pdf.is_valid(),
                 EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
+                EmbedContent::Text(text) => text.is_valid(),
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, .. } => !floating
@@ -135,13 +137,16 @@ fn validate_embeds(
                     && origin.offset.iter().all(|x| x.is_finite()),
                 EmbedPlace::Floating { rect, .. } => floating && rect[0].is_finite() && rect[1].is_finite(),
             };
-            if !valid || !e.content.fits(&e.place) || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
+            if !valid || !e.content.fits(&e.place) || e.id == 0 || !ids.insert(e.id)
                 || !content_valid || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
             {
                 return Err("Invalid embed".into());
             }
             images.extend(e.content.asset_id());
         }
+    }
+    if !EmbedCount::of(top.iter().chain(pages.iter().flat_map(|(_, embeds)| *embeds)).chain(floating_embeds)).fits() {
+        return Err("Too many embeds".into());
     }
     let mut count = 0;
     let mut paper_left = MAX_TOTAL_ASSET_BYTES;
@@ -257,6 +262,7 @@ impl Writer {
                 EmbedContent::Image { .. } => 0,
                 EmbedContent::Pdf(_) => 1,
                 EmbedContent::Web { .. } => 2,
+                EmbedContent::Text(_) => 3,
             });
             self.u16(e.name.len() as u16);
             self.bytes.extend_from_slice(e.name.as_bytes());
@@ -267,6 +273,12 @@ impl Writer {
                     self.u16(address.len() as u16);
                     self.bytes.extend_from_slice(address.as_bytes());
                     if let Some(asset_id) = picture { self.u32(*asset_id); }
+                }
+                EmbedContent::Text(text) => {
+                    self.text(&text.text);
+                    self.u32(text.color);
+                    self.f64(text.size);
+                    self.f64(text.wrap);
                 }
             }
             match &e.place {
@@ -474,6 +486,7 @@ fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
         (_, true) => FORMAT_WITHOUT_FLOATING_WINDOW,
         (EmbedKind::Pdf, false) => FORMAT_WITHOUT_PDF_WINDOW,
         (EmbedKind::Web, false) => FORMAT_WITHOUT_WEB_WINDOW,
+        (EmbedKind::Text, false) => FORMAT_WITHOUT_TEXT,
     }
 }
 
@@ -505,6 +518,7 @@ impl Reader<'_> {
                     let picture = if floating { None } else { Some(self.u32()?) };
                     (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
+                3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed()?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
             let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
@@ -524,15 +538,23 @@ impl Reader<'_> {
                     let width = match content.kind() {
                         EmbedKind::Image => return image_page_width(size[0]),
                         EmbedKind::Web => size[0],
-                        EmbedKind::Pdf => OLD_PDF_WINDOW,
+                        EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
                     };
                     if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) }
                 });
                 EmbedPlace::Pinned { origin, size, window }
             };
+            if matches!(&content, EmbedContent::Text(text) if !text.is_valid() || !content.fits(&place)) { continue; }
             list.push(Embed { id, name, place, content, damaged });
         }
         Ok(list)
+    }
+
+    fn text_embed(&mut self) -> Result<TextEmbed, String> {
+        let len = self.u32()? as usize;
+        let text = String::from_utf8_lossy(self.take(len)?).into_owned();
+        let kept = text[..text.floor_char_boundary(MAX_TEXT_BYTES)].to_owned();
+        Ok(TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?))
     }
 
     fn pdf(&mut self) -> Result<PdfEmbed, String> {
@@ -810,7 +832,8 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
     let version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
-            if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_VERSION },
+            if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
+        (EmbedContent::Text(_), _) => FORMAT_VERSION,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
@@ -1082,7 +1105,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
     };
 
     if version >= 6 {
-        let mut left = MAX_EMBEDS;
+        let mut left = MAX_EMBEDS + if version > FORMAT_WITHOUT_TEXT { MAX_TEXTS } else { 0 };
         let assets = meta.assets.iter().map(|a| a.id).collect();
         meta.embeds = reader.embeds(version, false, &mut left, &assets)?;
         for page in &mut meta.pages {
@@ -1996,6 +2019,52 @@ mod tests {
                 assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
             }
         }
+    }
+
+    fn text(id: u32, words: &str) -> Embed {
+        Embed {
+            id, name: format!("Text {id}"), content: EmbedContent::Text(Arc::new(TextEmbed::new(words.into(), 0xFF1B_2340, 20.0, 400.0))),
+            place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [60.5, 35.25], window: 121.0 }, damaged: false,
+        }
+    }
+
+    #[test]
+    fn only_a_canvas_with_text_needs_the_new_format_and_it_keeps_the_text_exactly() {
+        let mut meta = DocumentMeta::infinite_default();
+        meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
+        let mut wide = pinned(1, 1, 0);
+        let EmbedPlace::Pinned { window, .. } = &mut wide.place else { unreachable!() };
+        *window = 1000.0;
+        meta.embeds = vec![wide];
+        assert_eq!(encoded(&meta).unwrap()[4], FORMAT_WITHOUT_TEXT as u8, "a canvas without text still opens in older versions");
+        meta.embeds.push(text(2, "# مرحبا\n**bold**"));
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], FORMAT_VERSION as u8);
+        assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
+    }
+
+    #[test]
+    fn damaged_or_oversized_text_never_loses_the_rest_of_the_canvas() {
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds = vec![text(1, "first"), text(2, "MARKER"), text(3, "last")];
+        let bytes = encoded(&meta).unwrap();
+        let at = bytes.windows(6).position(|w| w == b"MARKER").unwrap();
+        let read = |bytes: &[u8]| -> Vec<_> {
+            parse(bytes).unwrap().meta.embeds.iter().map(|e| (e.id, e.content.text().unwrap().text.clone())).collect()
+        };
+        let mut broken = bytes.clone();
+        broken[at] = 0xFF;
+        assert_eq!(read(&broken), [(1, "first".into()), (2, "\u{FFFD}ARKER".into()), (3, "last".into())]);
+        let size = at + 6 + 4;
+        let mut broken = bytes.clone();
+        broken[size..size + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert_eq!(read(&broken), [(1, "first".into()), (3, "last".into())]);
+        let mut long = bytes[..at - 4].to_vec();
+        long.extend_from_slice(&((MAX_TEXT_BYTES + 3) as u32).to_le_bytes());
+        long.extend("é".repeat(MAX_TEXT_BYTES / 2 + 1).bytes().chain(*b"x"));
+        long.extend_from_slice(&bytes[at + 6..]);
+        let kept = read(&long);
+        assert_eq!((kept.len(), kept[1].1.len()), (3, MAX_TEXT_BYTES));
     }
 
     #[test]

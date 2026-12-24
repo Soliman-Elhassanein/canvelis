@@ -214,6 +214,21 @@ abstract class NotedEngine implements CanvasEngine {
   bool renameEmbed(int id, String name) => answer('renameEmbed($id, $name)', (e) => e.renameEmbed(id, name));
 
   @override
+  bool startText(double x, double y) => answer('startText($x, $y)', (e) => e.startText(x, y));
+
+  @override
+  int? addText(TextContent content, {required double width, required double height}) =>
+      answer('addText($content, $width, $height)', (e) => e.addText(content, width: width, height: height));
+
+  @override
+  bool? changeText(int id, TextContent content, {required double width, required double height}) =>
+      answer('changeText($id, $content, $width, $height)', (e) => e.changeText(id, content, width: width, height: height));
+
+  @override
+  void keepTyped(int? id, TextContent content, {required double width, required double height}) =>
+      answer('keepTyped($id, $content, $width, $height)', (e) => e.keepTyped(id, content, width: width, height: height));
+
+  @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));
 
   @override

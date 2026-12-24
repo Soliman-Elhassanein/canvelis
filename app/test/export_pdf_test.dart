@@ -258,9 +258,9 @@ void main() {
       height: 100,
       sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
       embeds: const [
-        ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, sheet: 0,
+        ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20, sheet: 0,
           overflow: true, damaged: false),
-        ExportEmbed(assetId: 2, left: 10, top: 20, right: 30, bottom: 35, sheet: 0,
+        ExportEmbed(assetId: 2, left: 10, top: 20, right: 30, bottom: 35, pageWidth: 20, sheet: 0,
           overflow: false, damaged: false),
       ],
       mesh: _square(13, 21, 10),

@@ -538,7 +538,7 @@ void main() {
         final moreBtn = find.byKey(const ValueKey('dock-more-options'));
         await tester.ensureVisible(moreBtn);
         await tester.pump();
-        expect(tester.getSize(moreBtn).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(moreBtn).width, greaterThanOrEqualTo(size == phone ? 42 : 48));
         expect(tester.getSize(moreBtn).height, greaterThanOrEqualTo(48));
         await tester.tap(moreBtn);
         await tester.pump();

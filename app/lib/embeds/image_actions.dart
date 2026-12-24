@@ -396,7 +396,7 @@ class CanvasImageActions extends ChangeNotifier {
         ? null
         : _shown(floatingImage.id);
     return [
-      if (selected != null)
+      if (selected != null && !_selected!.text)
         CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',
           keywords: const ['image', 'picture', 'embed'], run: () => float(selected)),
       if (floatingImage != null && shown != null)

@@ -10,6 +10,7 @@ import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart' show PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
+import '../canvas/render/text_box.dart';
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_bar.dart' show pinnedEmbedGroup;
@@ -54,6 +55,7 @@ class CanvasEmbeds {
     required this.onHandle,
     required this.holdOnCanvas,
     required this.canvasIdHex,
+    required this.editText,
   }) {
     _windows;
   }
@@ -69,6 +71,7 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
+  final void Function(int id) editText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -306,7 +309,12 @@ class CanvasEmbeds {
       return false;
     }
     final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
-    if (embed == null || !embed.pdf) return false;
+    if (embed == null) return false;
+    if (embed.text) {
+      editText(embed.id);
+      return true;
+    }
+    if (!embed.pdf) return false;
     _inUse.use(embed);
     return true;
   }
@@ -326,9 +334,33 @@ class CanvasEmbeds {
   });
 
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+    if (embed.text) {
+      _resizeText(embed, rect, width: width, commit: commit);
+      return;
+    }
     if (embed.kind != EmbedKind.image && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
+    _host.refresh();
+  }
+
+  void _resizeText(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+    final content = _host.engine.textEmbed(embed.id);
+    if (content == null) return;
+    var height = rect.height;
+    if (width != embed.pageWidth) {
+      final layout = TextBoxLayout(content.text, color: Color(content.color), size: content.size, width: width);
+      final box = layout.box;
+      layout.dispose();
+      height = box.height * rect.width / width;
+      if (commit) {
+        _host.controller.changeText(embed.id, (text: content.text, color: content.color, size: content.size, wrap: 0),
+            width: width, height: box.height);
+        _host.refresh();
+        return;
+      }
+    }
+    _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, height], width: width, commit: commit);
     _host.refresh();
   }
 
@@ -447,7 +479,7 @@ class CanvasEmbeds {
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
-          EmbedKind.image => true,
+          EmbedKind.image || EmbedKind.text => true,
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })

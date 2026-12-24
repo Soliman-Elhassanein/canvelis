@@ -191,7 +191,8 @@ class CanvasDrawing {
         if (ModalRoute.of(_host.context())?.isCurrent ?? true) closePopovers();
       }, child: child);
 
-  Widget dock(ToolPosition position, {required bool panning, required VoidCallback onUndo, required VoidCallback onRedo}) {
+  Widget dock(ToolPosition position, {required bool panning, required bool canUndo, required bool canRedo,
+      required VoidCallback onUndo, required VoidCallback onRedo}) {
     final settings = _host.settings;
     return _host.quiet(_styleRegion(CanvasDock(
       position: position,
@@ -200,8 +201,8 @@ class CanvasDrawing {
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
       eraserMode: settings.eraserMode,
-      canUndo: _host.controller.canUndo,
-      canRedo: _host.controller.canRedo,
+      canUndo: canUndo,
+      canRedo: canRedo,
       pen: (settings.penColor, settings.penWidth),
       highlighter: (settings.highlighterColor, settings.highlighterWidth),
       onSelectTool: _tools.select,
@@ -226,6 +227,7 @@ class CanvasDrawing {
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,
     selectMode: _host.settings.selectMode,
+    text: tool == Tool.text,
     brush: tool == Tool.draw || tool == Tool.highlight || isEraserTool(tool),
     brushDiameter: _cursorDiameter * _uiScale,
     scale: View.of(context).devicePixelRatio.round().clamp(1, 4),

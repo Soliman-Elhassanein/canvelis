@@ -1,7 +1,7 @@
 use canvas_format::{DocumentClass, DocumentStroke, DocumentTile, ParsedDocument};
 use canvas_model::asset::ImageAsset;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
-use canvas_model::embed::{pinned_rects, Embed};
+use canvas_model::embed::{pinned_rects, Embed, EmbedPlace, TextEmbed};
 use canvas_model::paper::{CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::stroke::BrushKind;
 
@@ -44,6 +44,8 @@ pub struct PreviewEmbed {
     pub right: f64,
     pub bottom: f64,
     pub image: Option<u32>,
+    pub text: Option<TextEmbed>,
+    pub page_width: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,9 +101,11 @@ fn preview_embeds(
     let mut visible: Vec<_> = pinned_rects(embeds, camera, [w, h])
         .filter_map(|(embed, [x, y, width, height])| {
             let (right, bottom) = (x + width, y + height);
+            let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
             (x < w && y < h && right > 0.0 && bottom > 0.0
                 && right.is_finite() && bottom.is_finite()).then_some((embed, PreviewEmbed {
                 left: x / w, top: y / h, right: right / w, bottom: bottom / h, image: None,
+                text: embed.content.text().cloned(), page_width: window,
             }))
         }).collect();
     let mut image_ids = Vec::new();

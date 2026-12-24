@@ -578,6 +578,7 @@ class _BrushCursorPainter extends CustomPainter {
   required bool hand,
   required bool selecting,
   required SelectMode selectMode,
+  required bool text,
   required bool brush,
   required double brushDiameter,
   required int scale,
@@ -591,6 +592,7 @@ class _BrushCursorPainter extends CustomPainter {
       cursor: CanvasImageCursor.select(selectMode, scale: scale),
     );
   }
+  if (text) return (kind: null, cursor: SystemMouseCursors.text);
   if (brush) return (kind: CanvasCursorKind.brush, cursor: CanvasImageCursor.brush(diameter: brushDiameter, scale: scale));
   return (kind: null, cursor: MouseCursor.defer);
 }

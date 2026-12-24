@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import '../../src/rust/api.dart' show EmbedFrame, FrameOut;
+import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, FrameOut;
 import '../../theme/brand.dart' show embedRadius, embedShadows;
 import 'vello_compose.dart' show VelloCanvas;
 
@@ -56,11 +56,13 @@ extension PinnedInFrame on FrameOut {
 }
 
 extension PinnedCard on EmbedFrame {
+  bool get text => kind == EmbedKind.text;
+
   Rect get pictureRect => Rect.fromLTWH(rect[0], rect[1], rect[2], rect[3]);
 
   double get pageZoom => pageZoomOf(rect[2], pageWidth);
 
-  Rect? bar(Size viewport) => embedBar(pictureRect, pageZoom, viewport);
+  Rect? bar(Size viewport) => text ? null : embedBar(pictureRect, pageZoom, viewport);
 
-  RRect card(Size viewport) => embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
+  RRect card(Size viewport) => text ? RRect.fromRectAndRadius(pictureRect, Radius.zero) : embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
 }

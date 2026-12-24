@@ -209,7 +209,8 @@ class CanvasSelection {
     final near = Rect.fromLTRB(_near(box.left), _near(box.top), _near(box.right), _near(box.bottom));
     final around = EmbedCorner.values.fold(title?.expandToInclude(near) ?? near,
         (around, corner) => around.expandToInclude(EmbedCornerMark.areaOf(corner, near)));
-    final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null);
+    final floats = picture != null && !picture.text;
+    final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null, floats: floats);
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,
@@ -221,8 +222,8 @@ class CanvasSelection {
         onCopy: copy,
         onDelete: delete,
         hasEmbed: _hasEmbed,
-        onFloat: picture == null ? null : () => onFloat(picture.id),
-        onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton.shift(bar.at)),
+        onFloat: !floats ? null : () => onFloat(picture.id),
+        onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
         onRename: picture == null ? null : () => onRename(picture.id),
       ),
     );

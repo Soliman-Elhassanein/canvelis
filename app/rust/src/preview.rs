@@ -1,4 +1,5 @@
 pub use canvas_export::preview::{PreviewEmbed, PreviewStroke};
+use canvas_model::embed::TextEmbed;
 use canvas_model::paper::SpaceKind;
 
 use crate::api::{CoverSpecOut, PaperSpecOut};
@@ -19,6 +20,8 @@ pub struct _PreviewEmbed {
     pub right: f64,
     pub bottom: f64,
     pub image: Option<u32>,
+    pub text: Option<TextEmbed>,
+    pub page_width: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

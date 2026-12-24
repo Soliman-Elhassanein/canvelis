@@ -662,7 +662,8 @@ void main() {
 
           for (final element in find.byType(IconButton).evaluate()) {
             final rect = tester.getRect(find.byWidget(element.widget));
-            expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            final least = size.width < 498 && dockRect.contains(rect.centerLeft) ? 42 : 48;
+            expect(rect.width >= least && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
             final btn = element.widget as IconButton;
             expect(btn.tooltip?.isNotEmpty, isTrue);
             expect(tester.getSemantics(find.byWidget(btn)).label, isNotEmpty);

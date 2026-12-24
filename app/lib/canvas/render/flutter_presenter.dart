@@ -15,6 +15,7 @@ import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
 import 'pinned_card.dart';
+import 'text_boxes.dart';
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
@@ -51,6 +52,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final void Function(List<RetainedTileAck>)? onRetainedAcks;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
+  final texts = TextBoxes();
+  final _textImages = <String, ui.Image>{};
   @override
   double pixelRatio = 1;
   bool _disposed = false;
@@ -723,7 +726,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           [
             for (final embed in frame.floatingEmbeds)
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
-            for (final embed in frame.pinned) (embed.id, embed.picture, embed.selected),
+            for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.selected),
           ],
         ),
       );
@@ -737,6 +740,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     while (_damagedImages.length > 8) {
       _damagedImages.remove(_damagedImages.keys.first)?.dispose();
+    }
+    while (_textImages.length > 4) {
+      _textImages.remove(_textImages.keys.first)?.dispose();
     }
     if (!exact &&
         !infinite &&
@@ -1326,7 +1332,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       canvas.drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07));
       canvas.drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
       if (roundEmbeds) {
-        for (final embed in page.pinnedEmbeds) {
+        for (final embed in page.pinnedEmbeds.where((embed) => !embed.text)) {
           paintCardShadow(canvas, embed.card(viewport), viewport);
         }
       }
@@ -1384,6 +1390,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   void relieve() {
+    texts.relieve();
     screenUpload.invalidate();
     _outlineImage?.image.dispose();
     _outlineImage = null;
@@ -1469,7 +1476,13 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   void _paintEmbeds(ui.Canvas canvas, List<EmbedFrame> frames, {bool shadows = true}) {
-    for (final frame in frames) {
+    for (final (index, frame) in frames.indexed) {
+      if (frame.text) {
+        if (index == 0 || !frames[index - 1].text) {
+          _paintTexts(canvas, [for (final next in frames.skip(index).takeWhile((next) => next.text)) if (next.id != texts.typed) next]);
+        }
+        continue;
+      }
       final rect = frame.pictureRect;
       final card = frame.card(viewport);
       if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
@@ -1482,6 +1495,19 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       canvas.restore();
     }
+  }
+
+  void _paintTexts(ui.Canvas canvas, List<EmbedFrame> frames) {
+    if (canvas is! VelloCanvas) return texts.paint(canvas, frames, viewport, pixelRatio);
+    if (!canvas.completeFrame) {
+      canvas.refused ??= 'text';
+      return;
+    }
+    if (frames.isEmpty) return;
+    final (width, height) = (canvas.width, canvas.height);
+    final key = [width, height, for (final frame in frames) '${frame.id} ${frame.textStamp} ${frame.pageWidth} ${frame.rect}'].join(',');
+    final image = _textImages[key] = _textImages.remove(key) ?? texts.picture(frames, viewport, width, height);
+    canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), ui.Offset.zero & viewport, ui.Paint());
   }
 
   void _paintSceneDamaged(VelloCanvas canvas, ui.Rect rect, int assetId) {
@@ -1625,6 +1651,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       image.dispose();
     }
     _damagedImages.clear();
+    for (final image in _textImages.values) {
+      image.dispose();
+    }
+    _textImages.clear();
+    texts.dispose();
     screenUpload.dispose();
     if (_ownsEmbeds) embeds.dispose();
     _dropFloating();
@@ -1705,10 +1736,12 @@ class CanvasPainter extends CustomPainter {
     this.presentedFrame,
     this.onGoToEmbed,
     this.textDirection,
+    this.textOf,
   });
 
   final FrameOut frame;
   final FramePresenter presenter;
+  final String? Function(EmbedFrame embed)? textOf;
   final ui.Picture? recording;
   final FrameOut? presentedFrame;
   final void Function(EmbedListItem)? onGoToEmbed;
@@ -1736,8 +1769,8 @@ class CanvasPainter extends CustomPainter {
           CustomPainterSemantics(
             rect: rect,
             properties: SemanticsProperties(
-              image: true,
-              label: '${item.kind.title}, ${item.name}, pinned, $place',
+              image: !embed.text,
+              label: embed.text ? textOf?.call(embed) : '${item.kind.title}, ${item.name}, pinned, $place',
               textDirection: direction,
               selected: embed.selected,
               onTap: () => onGoTo(item),
@@ -1762,6 +1795,24 @@ class CanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(CanvasPainter oldDelegate) => true;
+
+  static const _framesUntilDescribed = 4;
+  int _steady = 0;
+
+  @override
+  bool shouldRebuildSemantics(CanvasPainter oldDelegate) {
+    _steady = _looksLike(oldDelegate) ? oldDelegate._steady + 1 : 0;
+    return _steady == _framesUntilDescribed;
+  }
+
+  bool _looksLike(CanvasPainter other) {
+    final (now, before) = (_pinned, other._pinned);
+    return textDirection == other.textDirection && now.length == before.length && now.indexed.every((entry) {
+      final (embed, old) = (entry.$2, before[entry.$1]);
+      return embed.id == old.id && embed.name == old.name && embed.textStamp == old.textStamp &&
+          embed.selected == old.selected && embed.pictureRect == old.pictureRect;
+    });
+  }
 }
 
 class _RetainedInk {

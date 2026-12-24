@@ -23,6 +23,7 @@ class CanvasController {
   bool get handSelected => _handSelected;
 
   void edited() => _autosave?.edited();
+  void typed() => _autosave?.typed();
 
   void pointerDown(PointerSample sample) => _engine.pointerDown(sample);
   void startPull(PointerSample sample, SelectionCorner corner) => _engine.startPull(sample, corner);
@@ -284,6 +285,23 @@ class CanvasController {
   List<({int step, bool redone})> takeOutsideSteps() => _engine.takeOutsideSteps();
 
   bool renameImage(int id, String name) => _editedIf(_engine.renameEmbed(id, name));
+
+  bool startText(double x, double y) => _engine.startText(x, y);
+
+  int? addText(TextContent content, {required double width, required double height}) {
+    final id = _engine.addText(content, width: width, height: height);
+    if (id != null) edited();
+    return id;
+  }
+
+  bool? changeText(int id, TextContent content, {required double width, required double height}) {
+    final changed = _engine.changeText(id, content, width: width, height: height);
+    if (changed ?? false) edited();
+    return changed;
+  }
+
+  void keepTyped(int? id, TextContent content, {required double width, required double height}) =>
+      _engine.keepTyped(id, content, width: width, height: height);
 
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 

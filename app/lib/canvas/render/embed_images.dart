@@ -19,13 +19,17 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.image => 'image',
     EmbedKind.pdf => 'PDF',
     EmbedKind.web => 'website',
+    EmbedKind.text => 'text box',
   };
 
   IconData get icon => switch (this) {
     EmbedKind.image => Icons.image_outlined,
     EmbedKind.pdf => Icons.picture_as_pdf_outlined,
     EmbedKind.web => Icons.language,
+    EmbedKind.text => Icons.title,
   };
+
+  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web;
 
   String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
 }

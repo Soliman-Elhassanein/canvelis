@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use canvas_model::asset::validate_image_params;
-use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
 
 use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
@@ -65,7 +65,7 @@ impl Session {
     }
 
     pub fn add_web(&mut self, name: &str, address: &str, rect: [f64; 4]) -> Option<u32> {
-        if !self.embeds_idle() || !self.can_add_embed_copies(1) || !valid_address(address)
+        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Web]) || !valid_address(address)
             || !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]])
         {
             return None;
@@ -111,7 +111,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use canvas_model::asset::{sha256, ImageMime};
-    use canvas_model::embed::EmbedKind;
 
     use super::*;
 
