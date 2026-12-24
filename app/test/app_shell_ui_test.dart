@@ -533,6 +533,7 @@ void main() {
     final updated = await loadSettings(tester, store);
     expect(updated.penPopupShown, isTrue);
     expect(updated.fingerToPan, isFalse);
+    expect(updated.recent.single.path, 'Notes.cnvl');
 
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 12);
     await _pumpRealIo(tester);
@@ -541,7 +542,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(buildApp(updated, store));
     await pumpUntilFound(tester, find.text('Notes'));
-    await tester.tap(find.text('Notes'));
+    await tester.tap(find.text('Notes').first);
     await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 13);
     await _pumpRealIo(tester);

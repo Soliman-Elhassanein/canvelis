@@ -400,7 +400,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<DeviceSettings> _updateSettings(DeviceSettings updated, {bool optimistic = false}) async {
+  Future<DeviceSettings> _updateSettings(DeviceSettings updated) async {
     if (updated.canvasFolder != _settings.canvasFolder && updated.canvasFolder != null) {
       if (!_isFolderReadable(updated.canvasFolder!)) {
         throw const SettingsSaveException("Can't access that folder.");
@@ -410,7 +410,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       }
     }
     final seq = ++_settingsSeq;
-    if (optimistic && updated.canvasFolder == _settings.canvasFolder) _settings = updated;
+    if (updated.canvasFolder == _settings.canvasFolder) _settings = updated;
     try {
       await widget.settingsStore.save(updated);
       _lastSavedSettings = updated;
@@ -640,7 +640,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
-        onEnqueueSettings: (next) => _updateSettings(next, optimistic: true),
+        onEnqueueSettings: _updateSettings,
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
         onRegisterQuitFlush: (flush) => _activeCanvasFlush = flush,

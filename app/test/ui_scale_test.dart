@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -385,4 +386,52 @@ void main() {
       await tester.pump();
     }
   }));
+
+  testWidgets('a setting still being saved is kept when a canvas is opened', (tester) => _onLinux(() async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.runAsync(() => _writeBlankCanvas('${folder.path}/Scaled Canvas.cnvl'));
+    final store = _HeldStore(directory: settingsDir.path);
+    await tester.pumpWidget(CanvelisApp(
+      initialSettings: DeviceSettings(
+        canvasFolder: folder.path,
+        penPopupShown: true,
+        seenHints: const {'inkRing', 'pinchExit', 'penMenuHint', 'highlighterMenuHint'},
+      ),
+      settingsStore: store,
+      previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+      journalDirectory: journalDir.path,
+      inkLayer: false,
+    ));
+    await pumpUntilFound(tester, find.text('Scaled Canvas'));
+    await tester.tap(find.byTooltip('Settings'));
+    final slider = find.byKey(const ValueKey('settings-ui-scale-slider'));
+    await pumpUntilFound(tester, slider);
+    await tester.ensureVisible(slider);
+    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(8, 0));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await pumpUntilGone(tester, slider);
+    await tester.tap(find.text('Scaled Canvas'));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
+    store.release.complete();
+    await pumpUntil(tester, () => store.saved.length == 2);
+    expect(store.saved.last.recent, isNotEmpty);
+    expect(store.saved.last.uiScale, 1.5);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+}
+
+class _HeldStore extends SettingsStore {
+  _HeldStore({super.directory});
+
+  final release = Completer<void>();
+  final saved = <DeviceSettings>[];
+
+  @override
+  Future<void> save(DeviceSettings settings) async {
+    await release.future;
+    saved.add(settings);
+  }
 }
