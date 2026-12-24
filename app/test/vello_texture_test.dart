@@ -459,6 +459,7 @@ void main() {
     expect(core.renders, hasLength(2));
     expect(core.renders.last.changed, isEmpty);
     expect(transport.presented, hasLength(1));
+    expect(changes, 3, reason: 'once opened, once for the retry and once the frame is ready');
   });
 
   const scales = [1.0, 3.0, 9.0, 27.0];
@@ -2236,11 +2237,16 @@ void main() {
     await deliverCollected(0, 3);
     expect(transport.collectorTextureId.value, 99, reason: 'stale pending=0 for seq 3 must not clear seq 6');
 
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'collecting goes on in the next frame');
+    await tester.pump();
     await deliverCollected(1, 6);
     expect(transport.collectorTextureId.value, 99, reason: 'non-zero pending keeps collector active');
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
 
     await deliverCollected(0, 6);
     expect(transport.collectorTextureId.value, isNull, reason: 'matching seq with pending=0 clears collector');
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'nothing is left to collect');
 
     await deliverCollected(0, 9);
     await transport.close(3);
