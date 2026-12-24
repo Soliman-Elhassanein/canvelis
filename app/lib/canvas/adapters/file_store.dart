@@ -1,4 +1,3 @@
-import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import '../../src/rust/api.dart' as core;
@@ -6,6 +5,7 @@ import '../../src/rust/canvas_file.dart';
 import '../../src/rust/preview.dart' show PreviewOut;
 import '../app/autosave.dart';
 import '../app/ports.dart';
+import 'failure_log.dart';
 import 'local_store.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 
@@ -28,7 +28,7 @@ class FileStore implements CanvasStore {
 
   final String? _journalDirectory;
   final void Function(core.SaveStatus status)? onSaveOutcome;
-  final void Function(Object error)? onSaveFailure;
+  final void Function(Object error, StackTrace stack)? onSaveFailure;
 
   Autosave? _autosave;
   CanvasHandle? _handle;
@@ -79,7 +79,7 @@ class FileStore implements CanvasStore {
         return CanvasOpenResult.notFound;
       case core.OpenStatus.denied:
       case core.OpenStatus.other:
-        developer.log('Reading canvas failed; keeping file untouched', error: opened.message);
+        logFailure('Reading canvas failed; keeping file untouched', (opened.status, opened.message));
         return CanvasOpenResult.unreadable;
       case core.OpenStatus.ok:
         break;
@@ -94,7 +94,7 @@ class FileStore implements CanvasStore {
       _autosave = Autosave(this, onFailure: onSaveFailure);
       return CanvasOpenResult.opened;
     } catch (error, stack) {
-      developer.log('Parsing canvas failed; keeping file untouched', error: error, stackTrace: stack);
+      logFailure('Parsing canvas failed; keeping file untouched', error, stack);
       return CanvasOpenResult.unreadable;
     }
   }
@@ -104,7 +104,7 @@ class FileStore implements CanvasStore {
     try {
       saved = await platform.readFile(path);
     } catch (error, stack) {
-      developer.log('Reading canvas failed; keeping file untouched', error: error, stackTrace: stack);
+      logFailure('Reading canvas failed; keeping file untouched', error, stack);
       return CanvasOpenResult.unreadable;
     }
     if (saved == null) return CanvasOpenResult.notFound;
@@ -118,7 +118,7 @@ class FileStore implements CanvasStore {
       _autosave = Autosave(this, onFailure: onSaveFailure);
       return CanvasOpenResult.opened;
     } catch (error, stack) {
-      developer.log('Parsing canvas failed; keeping file untouched', error: error, stackTrace: stack);
+      logFailure('Parsing canvas failed; keeping file untouched', error, stack);
       return CanvasOpenResult.unreadable;
     }
   }

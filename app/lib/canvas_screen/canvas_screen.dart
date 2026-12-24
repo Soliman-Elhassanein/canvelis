@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
@@ -96,8 +97,8 @@ class CanvasScreen extends StatefulWidget {
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
 
-class _CanvasScreenState extends State<CanvasScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver {
+  static const _awakeAfterPointer = Duration(seconds: 2);
   static const _quitSaveTimeout = Duration(seconds: 5);
   static const _rust = RustEngine();
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
@@ -106,7 +107,11 @@ class _CanvasScreenState extends State<CanvasScreen>
   late final CanvasController _controller;
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
-  late final Ticker _ticker;
+  late int _nextFrame;
+  bool _refreshing = true;
+  bool _pointerSeen = false;
+  Duration _awakeUntil = Duration.zero;
+  bool _onScreen = true;
 
   late final CanvasBookmarks _bookmarks = CanvasBookmarks(
     _host,
@@ -170,6 +175,32 @@ class _CanvasScreenState extends State<CanvasScreen>
 
   void _refresh() {
     if (mounted) setState(() {});
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _refreshing = true;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _pointed(PointerEvent event) {
+    if (!_onScreen) return;
+    _pointerSeen = true;
+    _refresh();
+  }
+
+  void _frameStarted(Duration time) {
+    if (_pointerSeen) _awakeUntil = time + _awakeAfterPointer;
+    final settle = _refreshing;
+    final awake = settle || _onScreen && time < _awakeUntil;
+    _refreshing = _pointerSeen = false;
+    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted,
+        rescheduling: true, scheduleNewFrame: awake);
+    if (!_onScreen && !settle) return;
+    _feed.tick(time);
+    if (!awake) _feed.pause(away: false);
+    super.setState(() {});
   }
 
   @override
@@ -246,10 +277,8 @@ class _CanvasScreenState extends State<CanvasScreen>
     SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
-    _ticker = createTicker((elapsed) {
-      _feed.tick(elapsed);
-      setState(() {});
-    })..start();
+    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
     _openDirect();
   }
 
@@ -265,6 +294,8 @@ class _CanvasScreenState extends State<CanvasScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _drawing.scaled(AppScale.of(context));
+    _onScreen = TickerMode.valuesOf(context).enabled;
+    _refresh();
   }
 
   @override
@@ -283,6 +314,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _host.input.palmRejection = _settings.palmRejection;
       _host.input.fingerToPan = _settings.fingerToPan;
     }
+    _refresh();
   }
 
   void _settle() {
@@ -290,6 +322,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     _pointers.drain();
     _host.ink.clear();
     _pages.resetPull();
+    _refresh();
   }
 
   void _spaceChanged() {
@@ -312,10 +345,10 @@ class _CanvasScreenState extends State<CanvasScreen>
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
         ask,
-        failed: (error, stack, {required retry}) => developer.log(
+        failed: (error, stack, {required retry}) => logFailure(
             retry ? 'Retrying save before leaving canvas failed' : 'Saving before leaving canvas failed',
-            error: error,
-            stackTrace: stack),
+            error,
+            stack),
       );
       if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
       _prefs.saveWaitingBrushes();
@@ -502,6 +535,9 @@ class _CanvasScreenState extends State<CanvasScreen>
   }
 
   @override
+  void didChangeMetrics() => _refresh();
+
+  @override
   void didHaveMemoryPressure() {
     if (_host.pictures case final pictures?) {
       pictures.vello?.relieve();
@@ -519,6 +555,7 @@ class _CanvasScreenState extends State<CanvasScreen>
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
+      _refresh();
     }
   }
 
@@ -528,8 +565,9 @@ class _CanvasScreenState extends State<CanvasScreen>
     try {
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
-      developer.log('Saving the canvas on quit failed; closing anyway', error: error, stackTrace: stack);
+      logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
+    await failuresWritten();
   }
 
   @override
@@ -558,7 +596,8 @@ class _CanvasScreenState extends State<CanvasScreen>
       ..clear()
       ..followPalette(null)
       ..dispose();
-    _ticker.dispose();
+    SchedulerBinding.instance.cancelFrameCallbackWithId(_nextFrame);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
     _pointers.drain();
     unawaited(_controller.flush());
     _host.presenter.dispose();
@@ -578,7 +617,7 @@ class _CanvasScreenState extends State<CanvasScreen>
         final refreshRate = View.of(context).display.refreshRate;
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
-        _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio);
+        _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio, changed: _refresh);
         _navigation.finishPinchExit(taken.samples);
         final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
         final frame = _embeds.fitPhone(first, viewport);

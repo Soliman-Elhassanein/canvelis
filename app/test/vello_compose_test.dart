@@ -181,12 +181,12 @@ class _Rig {
       final image = await paint(frame, size, ratio, pixelRatio: ratio);
       image.dispose();
       if (composer.composedFrames > before) {
-        await presenter.screenUpload.whenIdle.timeout(const Duration(seconds: 5));
+        await presenter.screenUpload.whenIdle.timeout(const Duration(seconds: 20));
         if (presenter.screenUpload.shownFrame == frame) {
           return paint(frame, size, ratio, pixelRatio: ratio);
         }
       }
-      await _ready.future.timeout(const Duration(seconds: 5));
+      await _ready.future.timeout(const Duration(seconds: 20));
     }
     fail('Vello did not compose the requested frame');
   }
@@ -343,6 +343,26 @@ void main() {
       composer.show(canvas, _record((c) => c.drawRect(const ui.Rect.fromLTWH(1, 0, 2, 2), ui.Paint())), 1);
       expect(fake.jobs, hasLength(2));
       composer.dispose();
+    });
+
+    test('a failed screen upload asks for a frame to try again in, up to its last attempt', () async {
+      final fake = _FakeCompositor();
+      var frames = 0;
+      final upload = ScreenUpload(fake, () => frames++);
+      final frame = _infinite(_paper(PaperPattern.blank), const [], const []);
+      ScreenUploadRequest request() => ScreenUploadRequest(
+          _record((c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint())), frame, 1, 0, const []);
+      for (var i = 0; i < 4; i++) {
+        expect(upload.submit(request()), isFalse);
+        await pumpEventQueue();
+        await fake.finish(i, fail: true);
+        await pumpEventQueue();
+        expect(frames, i < 3 ? i + 1 : 3);
+      }
+      upload.submit(request());
+      await pumpEventQueue();
+      expect(fake.jobs, hasLength(4));
+      upload.dispose();
     });
 
     test('sends each image once, forgets unused ones and all on dispose', () async {

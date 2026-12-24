@@ -74,13 +74,13 @@ void main() {
     late CanvasController controller;
     late List<Object> failures;
 
-    void open({bool supported = true, void Function(Object error)? onFailure}) {
+    void open({bool supported = true, void Function(Object error, StackTrace stack)? onFailure}) {
       log = [];
       failures = [];
       store = MemoryStore()..onSave = () => log.add('save');
       final engine = FakeEngine();
       controller = CanvasController(engine,
-          autosave: Autosave(store, supported: supported, onFailure: onFailure ?? failures.add));
+          autosave: Autosave(store, supported: supported, onFailure: onFailure ?? (error, _) => failures.add(error)));
     }
 
     void draw() {
@@ -165,7 +165,7 @@ void main() {
     }));
 
     test('a save whose failure report throws still asks: retry, stay, leave', () => fakeAsync((time) {
-      open(onFailure: (_) => throw StateError('the report failed'));
+      open(onFailure: (_, _) => throw StateError('the report failed'));
       store.failure = StateError('read-only');
       draw();
       final reported = <(String, bool)>[];

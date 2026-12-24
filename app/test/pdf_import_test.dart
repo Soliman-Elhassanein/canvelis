@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdfium.dart';
+import 'support/pump.dart';
 
 const _sizes = [Size(375, 740), Size(820, 1180), Size(1440, 900)];
 const PdfBook _book = (
@@ -195,13 +196,6 @@ void main() {
     });
     tearDown(() => folder.deleteSync(recursive: true));
 
-    Future<void> wait(WidgetTester tester) async {
-      for (var i = 0; i < 30; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-    }
-
     Future<void> start(WidgetTester tester, String? picked, {int left = 200}) async {
       const channel = MethodChannel('plugins.flutter.io/file_selector');
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -218,16 +212,14 @@ void main() {
         phone: () => false,
         remember: (path, password) {},
       ).start('${folder.path}/PDFs'));
-      await wait(tester);
     }
 
     testWidgets('puts a copy in the PDFs folder and the PDF on the canvas, once per book', (tester) async {
       for (var i = 0; i < 2; i++) {
         await start(tester, 'test/fixtures/pdf/outline.pdf');
-        expect(find.text('outline.pdf'), findsOneWidget);
+        await pumpUntilFound(tester, find.text('outline.pdf'));
         await tester.tap(_add);
-        await wait(tester);
-        expect(find.byType(PdfSheet), findsNothing);
+        await pumpUntilGone(tester, find.byType(PdfSheet));
       }
       expect(toasts, isEmpty);
       final copies = Directory('${folder.path}/PDFs').listSync();
@@ -238,26 +230,38 @@ void main() {
     });
 
     testWidgets('says why a PDF was not added and leaves nothing behind', (tester) async {
+      final password = find.byKey(const ValueKey('pdf-password'));
+      final sheet = find.byType(PdfSheet);
+      Future<void> toast(String text) async {
+        await pumpUntil(tester, () => toasts.isNotEmpty);
+        expect(toasts.removeLast(), contains(text));
+      }
+
       await start(tester, null);
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
       expect(toasts, isEmpty);
       await start(tester, 'test/fixtures/pdf/locked_aes.pdf');
-      for (final (typed, opened) in [('wrong', false), ('open', true)]) {
-        await tester.enterText(find.byKey(const ValueKey('pdf-password')), typed);
+      await pumpUntilFound(tester, password);
+      for (final (typed, next) in [('wrong', find.text("That password didn't work.")), ('open', sheet)]) {
+        await tester.enterText(password, typed);
         await tester.tap(find.text('Open'));
-        await wait(tester);
-        expect(find.byType(PdfSheet), opened ? findsOneWidget : findsNothing);
+        await pumpUntilFound(tester, next);
+        expect(sheet, next == sheet ? findsOneWidget : findsNothing);
       }
-      Navigator.of(tester.element(find.byType(PdfSheet))).pop();
-      await wait(tester);
+      Navigator.of(tester.element(sheet)).pop();
+      await pumpUntilGone(tester, sheet);
       await start(tester, 'pubspec.yaml');
-      expect(toasts.removeLast(), contains('may be damaged'));
+      await toast('may be damaged');
       await start(tester, 'test/fixtures/pdf/outline.pdf', left: 0);
-      expect(toasts.removeLast(), contains('200 embeds'));
+      await toast('200 embeds');
       File('${folder.path}/PDFs').writeAsStringSync('in the way');
       await start(tester, 'test/fixtures/pdf/outline.pdf');
+      await pumpUntilFound(tester, sheet);
       await tester.tap(_add);
-      await wait(tester);
-      expect(toasts.removeLast(), contains("couldn't save a copy"));
+      await toast("couldn't save a copy");
       expect(core.embedsLeft(), 200);
     });
   });
