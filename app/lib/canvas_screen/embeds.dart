@@ -177,7 +177,7 @@ class CanvasEmbeds {
   }
 
   PdfPress _pressOnPdf(PointerDownEvent event) {
-    if (!_accepts(event)) return PdfPress.ignore;
+    if (!accepts(event)) return PdfPress.ignore;
     if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0 || _host.controller.handSelected) {
       return PdfPress.scroll;
     }
@@ -208,7 +208,7 @@ class CanvasEmbeds {
     null => null,
   };
 
-  bool _accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
+  bool accepts(PointerDownEvent event) => _host.input.acceptsOffCanvas(InputSample(
     id: 0,
     kind: InputKind.down,
     pointer: event.pointer,
@@ -242,7 +242,7 @@ class CanvasEmbeds {
     controller: _host.controller,
     start: openWebPage,
     sites: _DeviceMicrophoneSites(_host),
-    accepts: _accepts,
+    accepts: accepts,
     images: _host.images,
     refresh: () {
       if (_host.mounted()) _host.refresh();
@@ -288,7 +288,7 @@ class CanvasEmbeds {
     if (name != null && _host.mounted()) actions.rename(id, name);
   }
 
-  void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+  void _resizePinned(EmbedFrame embed, Rect rect, {required double? width, required bool commit}) {
     if (width != embed.pageWidth && _inUse.id != embed.id) unawaited(_inUse.use(embed));
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
@@ -298,6 +298,8 @@ class CanvasEmbeds {
   Widget pinnedEmbeds(
     Size viewport, {
     required int? cornersOn,
+    required List<Widget> chrome,
+    required List<Widget> marks,
     required void Function(PointerSignalEvent event) onSignal,
     required void Function(PointerEvent event) onTouchpad,
   }) => Positioned.fill(
@@ -306,9 +308,11 @@ class CanvasEmbeds {
       embeds: _pinned,
       inUse: _inUse,
       cornersOn: cornersOn,
+      chrome: chrome,
+      marks: marks,
       viewport: viewport,
       pixelRatio: _host.feed.pixelRatio,
-      accepts: _accepts,
+      accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
       titleOf: _title,
@@ -421,7 +425,7 @@ class CanvasEmbeds {
       pixelRatio: _host.feed.pixelRatio,
       actionsFor: actions.actionsFor,
       focused: actions.focused,
-      accepts: _accepts,
+      accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
       onMove: actions.move,

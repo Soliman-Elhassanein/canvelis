@@ -16,6 +16,7 @@ import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/floating_palette.dart';
 import 'package:canvelis/screens/minimap.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -39,13 +40,14 @@ Future<void> onLinux(Future<void> Function() body) async {
   }
 }
 
-Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSettings deviceSettings = settings}) async {
+Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSettings deviceSettings = settings, double uiScale = 1}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(const SizedBox.shrink());
   core.loadScene(seed: BigInt.zero, strokes: 0);
   await tester.pumpWidget(MaterialApp(
+    builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(inkLayer: false, settings: deviceSettings, onUpdateSettings: (next) async => next),
   ));
   await tester.pump();
@@ -283,6 +285,38 @@ void main() {
     final box = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).selection!.bounds;
     expect(box[0], lessThan(r.left - 100));
     expect(box[2], greaterThan(r.right + 100), reason: 'the stroke was not cut where it met the picture');
+  }));
+
+  testWidgets('a floating picture and the palette keep to the pointer at every UI scale', (tester) => onLinux(() async {
+    for (final scale in const [0.75, 1.0, 1.25]) {
+      await openCanvas(tester, uiScale: scale);
+      final id = await floatImage(tester);
+      final corner = find.byKey(const ValueKey('floating-resize'));
+      final paletteGrip = find.byKey(const ValueKey('floating-palette-grip'));
+      for (final (handle, by) in [
+        (find.byKey(ValueKey('floating-grip-$id')), const Offset(60, 40)),
+        (paletteGrip, const Offset(30, 20)),
+      ]) {
+        final from = tester.getCenter(handle);
+        final drag = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+        await drag.moveBy(by / 2);
+        await tester.pump();
+        await drag.moveBy(by / 2);
+        await tester.pump();
+        expect(tester.getCenter(handle), within(distance: 0.1, from: from + by), reason: '$handle at $scale');
+        await tester.pump(const Duration(seconds: 1));
+        await drag.up();
+        await tester.pump();
+      }
+      final before = tester.getRect(corner);
+      final picture = pictureRect(tester, id);
+      final drag = await tester.startGesture(before.center, kind: PointerDeviceKind.mouse);
+      await drag.moveBy(Offset(30, 30 * picture.height / picture.width));
+      await tester.pump();
+      expect(tester.getRect(corner).right - before.right, closeTo(30, 0.1), reason: 'corner at $scale');
+      await drag.up();
+      await tester.pump();
+    }
   }));
 
   testWidgets('writing fades the grip and resize mark while the image stays visible', (tester) => onLinux(() async {

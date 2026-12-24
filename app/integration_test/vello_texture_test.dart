@@ -14,6 +14,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'vello_parity.dart';
+
 final _boundary = GlobalKey();
 
 const _clear = Rect.fromLTRB(20, 345, 210, 500);
@@ -41,16 +43,20 @@ Future<void> _matchesVectors(
   final width = (shownSize.width * ratio).round();
   final shown = await _screen(tester, size);
   final recorder = ui.PictureRecorder();
-  pictures.paint(ui.Canvas(recorder)..scale(ratio), frame);
+  final canvas = ui.Canvas(recorder)..scale(ratio);
+  pictures.paint(canvas, frame);
+  paintShownSelection(pictures, canvas, frame);
   final picture = recorder.endRecording();
   final image = await picture.toImage(width, (shownSize.height * ratio).round());
   final vector = (await image.toByteData())!;
   image.dispose();
   picture.dispose();
   final paper = vector.getUint32(0);
+  final marks = cornerMarks(tester);
   var ink = 0, far = 0, stray = 0;
   for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
     for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+      if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
       final i = (y * width + x) * 4;
       final g = _gap(shown.getUint32(i), vector.getUint32(i));
       if (_gap(vector.getUint32(i), paper) > 64) {
@@ -397,14 +403,16 @@ void main() {
               s.pivot[1] + s.moved[1] + math.sin(s.angle) * x + math.cos(s.angle) * y);
         }
 
-        Future<void> drag(String what, (double, double) from, (double, double) Function(int) to) async {
+        Future<void> drag(String what, (double, double) from, (double, double) Function(int) to, {bool pull = false}) async {
           final pointer = BigInt.from(3000 + frames);
           final b = painter().frame.selection!.bounds;
           final inkPoint = Offset(b[0] + (b[2] - b[0]) * 0.15, b[1] + (b[3] - b[1]) * 0.5);
           final paper = at(await painted(), Offset.zero);
           var floating = 0, gpuFloating = 0, still = 0;
           (double, double, double, double)? lastPose;
-          core.pointerDown(id: pointer, x: from.$1, y: from.$2, tUs: BigInt.from(t += 8333));
+          pull
+              ? core.startPull(id: pointer, x: from.$1, y: from.$2, corner: core.Corner.size)
+              : core.pointerDown(id: pointer, x: from.$1, y: from.$2, tUs: BigInt.from(t += 8333));
           for (var i = 0; i < 200 && texture.floatingLayer == null; i++) {
             await tester.pump(const Duration(milliseconds: 8));
             expect(direct.usedInLastPaint, isTrue, reason: '$what is grabbed on the texture at $size');
@@ -468,7 +476,7 @@ void main() {
         await drag('a turn', ((b[0] + b[2]) / 2, b[1] - selectionRotateHandle),
             (step) => ((b[0] + b[2]) / 2 + step * 3, b[1] - selectionRotateHandle + step * 0.5));
         b = box();
-        await drag('a resize', (b[2], b[3]), (step) => (b[2] - step, b[3] - step * 0.5));
+        await drag('a resize', (b[0], b[3]), (step) => (b[0] + 3 + step, b[3] - step * 0.5), pull: true);
         expect(committed, greaterThan(frames ~/ 2), reason: 'most moving drag frames keep committed ink on the texture at $size');
 
         core.undo();
@@ -765,10 +773,12 @@ void main() {
         Future<void> matches(String step) => _matchesVectors(tester, pictures, painter().frame, size, step);
 
         Future<void> drag(String what, (double, double) Function(List<double>) grab, (double, double) by,
-            {bool cancel = false, bool underOthers = false}) async {
+            {bool cancel = false, bool underOthers = false, bool pull = false}) async {
           final pointer = BigInt.from(++id);
           final (x, y) = grab(painter().frame.selection!.bounds);
-          core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
+          pull
+              ? core.startPull(id: pointer, x: x, y: y, corner: core.Corner.size)
+              : core.pointerDown(id: pointer, x: x, y: y, tUs: BigInt.from(t += 8333));
           await tester.pump(const Duration(milliseconds: 8));
           expect(direct.usedInLastPaint, isTrue, reason: '$what is grabbed on the texture at $size');
           await matches('$what grabbed');
@@ -824,7 +834,7 @@ void main() {
           await drag('turning $what', (b) => ((b[0] + b[2]) / 2, b[1] - selectionRotateHandle), (2, 0));
           core.undo();
           await select();
-          await drag('resizing $what', (b) => (b[2], b[3]), (-1, -1));
+          await drag('resizing $what', (b) => (b[0], b[3]), (2, -1), pull: true);
           core.undo();
           if (what == 'a part') {
             await select();
@@ -960,6 +970,8 @@ void main() {
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder)..scale(ratio);
         pictures.paint(canvas, painter().frame);
+        paintShownSelection(pictures, canvas, painter().frame);
+        final marks = cornerMarks(tester);
         final blank = ui.PictureRecorder();
         ui.Canvas(blank);
         CanvasPainter(painter().frame, pictures, recording: blank.endRecording()).paint(canvas, size);
@@ -969,6 +981,7 @@ void main() {
         var all = 0, near = 0, far = 0, worst = 0;
         for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
           for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+            if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
             final gap = _gap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
             all++;
             if (gap > 2) near++;

@@ -150,7 +150,6 @@ SelectionOut _dragSelection(
   List<double>? bounds,
 }) =>
     SelectionOut(
-      windowCorners: false,
       bounds: Float32List.fromList(bounds ?? [30, 30, 50, 50]),
       outline: Float32List(0),
       pivot: Float32List.fromList([px, py]),
@@ -327,7 +326,6 @@ void main() {
         ),
       ],
       selection: SelectionOut(
-        windowCorners: false,
         bounds: Float32List.fromList([55, 50, 75, 70]),
         outline: Float32List(0),
         pivot: Float32List.fromList([65, 60]),
@@ -428,7 +426,7 @@ void main() {
       ],
       1,
       view: 1,
-      rested: (50.5, 45.25, 0, 1),
+      rested: (50.5, 45.25, 1, 0, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.coversFloating, isTrue);
@@ -469,7 +467,7 @@ void main() {
       ],
       1,
       view: 1,
-      rested: (55, 50, 0, 1),
+      rested: (55, 50, 1, 0, 0, 1),
     );
     expect(texture.coversFloating, isTrue);
     texture.update(

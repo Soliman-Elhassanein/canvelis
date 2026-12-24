@@ -254,14 +254,14 @@ class FloatingLayerState extends State<FloatingLayer> {
     widget.onFocus(embed.id);
     focusPicture(embed.id);
     final chosen = floatingRectOf(embed);
-    _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
+    _drag = _Drag(embed.id, event.pointer, event.localPosition, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
         pull: pull, window: embed.kind != EmbedKind.image);
   }
 
   void _move(PointerMoveEvent event) {
     final drag = _drag;
     if (drag == null || drag.pointer != event.pointer) return;
-    final d = event.position - drag.start;
+    final d = event.localPosition - drag.start;
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     drag.moved = true;
     final from = drag.from;
@@ -271,9 +271,10 @@ class FloatingLayerState extends State<FloatingLayer> {
       drag.rect = Rect.fromLTWH(from.left, from.top, math.max(embedWindowMin.width, from.width + d.dx),
           math.max(embedWindowMin.height, from.height + d.dy));
     } else if (drag.pull == _Pull.resize) {
-      final k = [(from.width + d.dx) / from.width, (from.height + d.dy) / from.height, floatingMinSide / from.longestSide]
-          .reduce(math.max);
-      drag.rect = Rect.fromLTWH(from.left, from.top, from.width * k, from.height * k);
+      double side(double was, double by, double room) =>
+          math.max(math.min(was, floatingMinSide), math.min(was + by, math.max(was, room)));
+      drag.rect = Rect.fromLTWH(from.left, from.top, side(from.width, d.dx, widget.area.right - from.left),
+          side(from.height, d.dy, widget.area.bottom - from.top));
     } else {
       drag.rect = from.shift(d);
     }
@@ -315,16 +316,16 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag.moved) widget.onMove(drag.id, drag.chosen, true);
   }
 
-  Widget _input(FloatingEmbedOut embed, Widget child, {_Pull pull = _Pull.move, MouseCursor cursor = SystemMouseCursors.grab}) =>
+  Widget _input(FloatingEmbedOut embed, Widget child) =>
       Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) => _down(embed, event, pull),
+        onPointerDown: (event) => _down(embed, event, _Pull.move),
         onPointerMove: _move,
         onPointerUp: _up,
         onPointerCancel: _cancel,
         onPointerSignal: (event) => GestureBinding.instance.pointerSignalResolver.register(event, (_) {}),
         onPointerPanZoomStart: (_) {},
-        child: MouseRegion(cursor: cursor, child: child),
+        child: MouseRegion(cursor: SystemMouseCursors.grab, child: child),
       );
 
   Widget _frame(Rect card, bool focused, BrandTokens t, Widget child) {
@@ -461,12 +462,19 @@ class FloatingLayerState extends State<FloatingLayer> {
       bottom: 0,
       width: (room / 3).clamp(math.min(24, room / 2), EmbedCornerMark.side).toDouble(),
       height: EmbedCornerMark.side,
-      child: widget.controls(_input(embed, EmbedCornerMark(
-        corner,
-        key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
-        name: embed.name,
-        onStep: (by) => step(embed.id, resize: by),
-      ), pull: pull, cursor: EmbedCornerMark.cursorOf(corner)), 0.12),
+      child: widget.controls(Listener(
+        onPointerSignal: (event) => GestureBinding.instance.pointerSignalResolver.register(event, (_) {}),
+        onPointerPanZoomStart: (_) {},
+        child: EmbedCornerMark(
+          corner,
+          key: ValueKey(left ? 'floating-scale' : 'floating-resize'),
+          name: embed.name,
+          onDown: (event) => _down(embed, event, pull),
+          onMove: _move,
+          onEnd: (event) => event is PointerUpEvent ? _up(event) : _cancel(event as PointerCancelEvent),
+          onStep: (by) => step(embed.id, resize: by),
+        ),
+      ), 0.12),
     );
   }
 

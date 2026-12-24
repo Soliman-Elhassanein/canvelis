@@ -1,14 +1,30 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 enum EmbedCorner { lowerRight, lowerLeft }
 
+bool inWindow(Rect area, Size window) => area.isFinite && area.overlaps(Offset.zero & window);
+
 class EmbedCornerMark extends StatelessWidget {
-  const EmbedCornerMark(this.corner, {super.key, required this.name, required this.onStep});
+  const EmbedCornerMark(this.corner, {
+    super.key,
+    required this.name,
+    this.flips = false,
+    required this.onDown,
+    required this.onMove,
+    required this.onEnd,
+    required this.onStep,
+  });
 
   static const side = 48.0;
 
   final EmbedCorner corner;
   final String name;
+  final bool flips;
+  final ValueChanged<PointerDownEvent> onDown;
+  final ValueChanged<PointerMoveEvent> onMove;
+  final ValueChanged<PointerEvent> onEnd;
   final ValueChanged<double> onStep;
 
   static MouseCursor cursorOf(EmbedCorner corner) => switch (corner) {
@@ -16,18 +32,39 @@ class EmbedCornerMark extends StatelessWidget {
     EmbedCorner.lowerLeft => SystemMouseCursors.resizeUpRightDownLeft,
   };
 
+  static Rect areaOf(EmbedCorner corner, Rect box) {
+    final out = math.max(0.0, side * 1.5 - box.width / 2);
+    return Rect.fromLTWH(
+      corner == EmbedCorner.lowerLeft ? box.left - out : box.right + out - side,
+      math.max(box.top, box.bottom - side),
+      side,
+      side,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final left = corner == EmbedCorner.lowerLeft;
-    return Semantics(
-      label: left ? 'Resize $name, keeping its shape' : 'Resize $name',
-      onIncrease: () => onStep(1),
-      onDecrease: () => onStep(-1),
-      child: Tooltip(
-        message: left ? 'Resize, keeping the shape' : 'Resize',
-        excludeFromSemantics: true,
-        waitDuration: const Duration(milliseconds: 800),
-        child: CustomPaint(size: Size.infinite, painter: left ? const _ScaleMark() : const _ResizeMark()),
+    final verb = flips && !left ? 'Reshape or flip' : 'Resize';
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: onDown,
+      onPointerMove: onMove,
+      onPointerUp: onEnd,
+      onPointerCancel: onEnd,
+      child: MouseRegion(
+        cursor: cursorOf(corner),
+        child: Semantics(
+          label: left ? 'Resize $name, keeping its shape' : '$verb $name',
+          onIncrease: () => onStep(1),
+          onDecrease: () => onStep(-1),
+          child: Tooltip(
+            message: left ? 'Resize, keeping the shape' : verb,
+            excludeFromSemantics: true,
+            waitDuration: const Duration(milliseconds: 800),
+            child: CustomPaint(size: Size.infinite, painter: left ? const _ScaleMark() : const _ResizeMark()),
+          ),
+        ),
       ),
     );
   }

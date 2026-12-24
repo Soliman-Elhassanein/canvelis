@@ -42,9 +42,11 @@ void main() {
     final count = core.selectionCount();
     expect(count, inInclusiveRange(8000, 12000));
 
-    List<int> drag(double x0, double y0, double Function(int) dx, double Function(int) dy) {
+    List<int> drag(double x0, double y0, double Function(int) dx, double Function(int) dy, {core.Corner? corner}) {
       final times = <int>[];
-      core.pointerDown(id: BigInt.two, x: x0, y: y0, tUs: BigInt.zero);
+      corner == null
+          ? core.pointerDown(id: BigInt.two, x: x0, y: y0, tUs: BigInt.zero)
+          : core.startPull(id: BigInt.two, x: x0, y: y0, corner: corner);
       for (var i = 1; i <= 60; i++) {
         times.add(us(() {
           core.pointerMove(id: BigInt.two, x: x0 + dx(i), y: y0 + dy(i), tUs: BigInt.from(i * 16_667));
@@ -60,7 +62,9 @@ void main() {
 
     final move = drag(w / 2, h / 2, (i) => i * 2.0, (i) => i.toDouble());
     var bounds = core.frame(width: w, height: h, frameIntervalUs: interval).selection!.bounds;
-    final resize = drag(bounds[2], bounds[3], (i) => i * 1.0, (i) => i * 1.0);
+    final resize = drag(bounds[0], bounds[3], (i) => -i * 1.0, (i) => i * 1.0, corner: core.Corner.size);
+    bounds = core.frame(width: w, height: h, frameIntervalUs: interval).selection!.bounds;
+    final reshape = drag(bounds[2], bounds[3], (i) => i * 1.0, (i) => i * 2.0, corner: core.Corner.shape);
     bounds = core.frame(width: w, height: h, frameIntervalUs: interval).selection!.bounds;
     final rotate = drag((bounds[0] + bounds[2]) / 2, bounds[1] - selectionRotateHandle,
       (i) => i * 3.0, (i) => i * 3.0);
@@ -73,6 +77,7 @@ void main() {
     debugPrint('Selection benchmark selected=$count box=${box ~/ 1000} ms '
       'move median=${median(move) ~/ 1000} ms worst=${worst(move) ~/ 1000} ms '
       'resize median=${median(resize) ~/ 1000} ms worst=${worst(resize) ~/ 1000} ms '
+      'reshape median=${median(reshape) ~/ 1000} ms worst=${worst(reshape) ~/ 1000} ms '
       'rotate median=${median(rotate) ~/ 1000} ms worst=${worst(rotate) ~/ 1000} ms '
       'recolor=${recolor ~/ 1000} ms; first/last frame move ${move.first ~/ 1000}/${move.last ~/ 1000} '
       'resize ${resize.first ~/ 1000}/${resize.last ~/ 1000} rotate ${rotate.first ~/ 1000}/${rotate.last ~/ 1000} ms');

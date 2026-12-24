@@ -7,6 +7,7 @@ import 'values.dart';
 
 abstract interface class CanvasEngine {
   void pointerDown(PointerSample sample);
+  void startPull(PointerSample sample, SelectionCorner corner);
   void pointerMove(PointerSample sample);
   void pointerUp(int pointer, int timeUs);
   void finishStroke();
@@ -78,7 +79,7 @@ abstract interface class CanvasEngine {
   bool copyFloatingEmbed(int id, {required bool cut});
 
   bool moveFloatingEmbed(int id, List<double> rect, {required bool commit});
-  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit});
+  bool resizePinnedEmbed(int id, List<double> rect, {required double? width, required bool commit});
   bool reorderEmbed(int id, ImageLayerStep step);
 
   int addPage({required bool afterActive});

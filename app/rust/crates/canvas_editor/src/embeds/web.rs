@@ -256,24 +256,24 @@ mod tests {
     fn a_corner_drag_on_a_pinned_website_is_one_step_and_is_not_saved_before_it_ends() {
         let (mut session, id) = pinned("https://a.example/");
         let steps = session.history.undo.len();
-        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], 500.0, false));
-        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, false));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], Some(500.0), false));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], Some(600.0), false));
         assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 600.0, 320.0], 600.0));
         assert!(!session.can_undo());
         session.publish();
         let saved = session.snapshot().scene.embeds[0].place.clone();
         assert!(matches!(saved, EmbedPlace::Pinned { window: Some(400.0), .. }), "a save during the drag keeps the old size");
-        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, true));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], Some(600.0), true));
         assert_eq!(session.history.undo.len(), steps + 1);
         session.undo();
         assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 400.0, 251.0], 400.0));
         session.redo();
         assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 600.0, 320.0], 600.0));
         for (bad, width) in [([f64::NAN, 0.0, 9.0, 9.0], 9.0), ([0.0, 0.0, 0.0, 9.0], 9.0), ([0.0, 0.0, 9.0, 9.0], 0.0)] {
-            assert!(!session.resize_pinned_embed(id, bad, width, true));
+            assert!(!session.resize_pinned_embed(id, bad, Some(width), true));
         }
         assert!(session.float_embed(id));
-        assert!(!session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], 500.0, true), "a floating window has its own sizes");
+        assert!(!session.resize_pinned_embed(id, [10.0, 69.0, 500.0, 300.0], Some(500.0), true), "a floating window has its own sizes");
     }
 
     #[test]
@@ -284,10 +284,10 @@ mod tests {
             (rect(session, id), page_width(session, id), session.snapshot().assets.iter().find(|a| a.id == asset).unwrap().bytes[8])
         };
         let first = shown(&session);
-        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 400.0, 251.0], 400.0, true));
+        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 400.0, 251.0], Some(400.0), true));
         let moved = shown(&session);
-        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 600.0, 320.0], 600.0, true));
-        assert!(session.resize_pinned_embed(id, [320.0, 80.0, 300.0, 160.0], 600.0, true));
+        assert!(session.resize_pinned_embed(id, [20.0, 80.0, 600.0, 320.0], Some(600.0), true));
+        assert!(session.resize_pinned_embed(id, [320.0, 80.0, 300.0, 160.0], Some(600.0), true));
         assert!(session.renew_web(id, "https://a.example/", &picture(2)));
         let last = shown(&session);
         session.undo();
@@ -303,28 +303,11 @@ mod tests {
     fn a_website_resized_and_put_back_never_rests_at_a_size_its_picture_does_not_fit() {
         let (mut session, id) = pinned("https://a.example/");
         let steps = session.history.undo.len();
-        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], 600.0, true));
-        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 400.0, 251.0], 400.0, true));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 600.0, 320.0], Some(600.0), true));
+        assert!(session.resize_pinned_embed(id, [10.0, 69.0, 400.0, 251.0], Some(400.0), true));
         assert!(session.renew_web(id, "https://a.example/", &picture(1)));
         assert_eq!(session.history.undo.len(), steps + 1);
         session.undo();
         assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 400.0, 251.0], 400.0));
-    }
-
-    #[test]
-    fn a_large_selected_website_leaves_its_corners_to_the_window_marks() {
-        let (mut session, id) = pinned("https://a.example/");
-        session.select_embeds(&[id]);
-        assert!(session.interaction().window_corners);
-        let grabs = |session: &mut Session, at: [f64; 2]| {
-            session.start_select(1, at);
-            session.interaction().drag.is_some()
-        };
-        assert!(!grabs(&mut session, [414.0, 324.0]));
-        session.view.camera.zoom = 0.4;
-        session.select_embeds(&[id]);
-        let [x, y, w, h] = rect(&session, id);
-        assert!(!session.interaction().window_corners, "a small card keeps the round handles");
-        assert!(grabs(&mut session, [x + w + 4.0, y + h + 4.0]));
     }
 }

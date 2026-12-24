@@ -1,20 +1,26 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
+import '../canvas/app/values.dart';
+import '../canvas/render/flutter_presenter.dart' show TilePictures, moveHandle, rotateHandle;
 import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
+import '../embeds/embed_corner.dart';
 import '../screens/canvas_controls.dart' show SelectionActionBar;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart' show selectionHandleLabels;
-import '../src/rust/api.dart' show EmbedFrame, FrameOut;
+import '../src/rust/api.dart' show EmbedFrame, FrameOut, SelectionOut;
 import 'canvas_host.dart';
 
 class CanvasSelection {
-  CanvasSelection(this._host, {required this.systemClipboard, required this.pictureName});
+  CanvasSelection(this._host, {required this.systemClipboard, required this.pictureName, required this.accepts});
 
   final CanvasHost _host;
   final bool Function() systemClipboard;
   final String? Function() pictureName;
+  final bool Function(PointerDownEvent event) accepts;
 
+  SelectionOut? _shown;
   Rect? _box;
   bool _hasEmbed = false;
   bool _hasInk = false;
@@ -34,11 +40,11 @@ class CanvasSelection {
     null => null,
   };
 
-  int? windowCornersOn;
+  int? get embedAlone => _onePicture?.id;
 
   void follow(FrameOut frame) {
-    final box = frame.selection?.bounds;
-    _box = box != null && box.length == 4 ? Rect.fromLTRB(box[0], box[1], box[2], box[3]) : null;
+    _shown = (_host.feed.visibleFrame ?? frame).selection;
+    _box = _boxOf(frame.selection);
     _hasEmbed = frame.selection?.hasEmbed ?? false;
     _hasInk = frame.selection?.hasInk ?? false;
     _dragging = frame.selection?.pivot.isNotEmpty ?? false;
@@ -47,7 +53,91 @@ class CanvasSelection {
         if (e.selected) e,
     ];
     _onePicture = count == 1 && pictures.length == 1 ? pictures.first : null;
-    windowCornersOn = frame.selection?.windowCorners ?? false ? _onePicture?.id : null;
+  }
+
+  static Rect? _boxOf(SelectionOut? selection) => switch (selection?.bounds) {
+    [final left, final top, final right, final bottom] when !selection!.bounds.any((side) => side.isNaN) =>
+      Rect.fromLTRB(left, top, right, bottom),
+    _ => null,
+  };
+
+  List<Widget> chrome(Size window, Widget Function(List<Rect> areas) handles) {
+    final (shown, box) = (_shown, _boxOf(_shown));
+    if (shown == null || box == null || !box.isFinite) return const [];
+    return [
+      Positioned.fill(child: IgnorePointer(child: CustomPaint(
+        key: const ValueKey('selection-chrome'),
+        painter: _Chrome(_host.pictures, box, angle: shown.angle, turns: !shown.hasEmbed),
+      ))),
+      handles([
+        for (final area in [moveHandle(box), if (!shown.hasEmbed) rotateHandle(box)])
+          if (inWindow(area, window)) area,
+      ]),
+    ];
+  }
+
+  List<Widget> marks(Size window) {
+    final (shown, box) = (_shown, _boxOf(_shown));
+    if (shown == null || box == null || _onePicture != null) return const [];
+    return [
+      for (final corner in [if (!shown.hasEmbed) EmbedCorner.lowerRight, EmbedCorner.lowerLeft])
+        if (_turned(EmbedCornerMark.areaOf(corner, box), box.center, shown.angle) case final area when inWindow(area, window))
+          Positioned.fromRect(
+            key: ValueKey('selection-${corner.name}'),
+            rect: area,
+            child: Transform.rotate(
+              angle: shown.angle,
+              child: EmbedCornerMark(
+                corner,
+                name: 'selection',
+                flips: true,
+                onDown: (event) => _pullDown(event, corner == EmbedCorner.lowerLeft ? SelectionCorner.size : SelectionCorner.shape),
+                onMove: _pullMove,
+                onEnd: _pullEnd,
+                onStep: resize,
+              ),
+            ),
+          ),
+    ];
+  }
+
+  static Rect _turned(Rect area, Offset center, double angle) {
+    final away = area.center - center;
+    return area.shift(Offset.fromDirection(away.direction + angle, away.distance) - away);
+  }
+
+  int? _pulling;
+
+  PointerSample _sample(PointerEvent event) => PointerSample(
+    pointer: event.pointer,
+    x: event.localPosition.dx,
+    y: event.localPosition.dy,
+    timeUs: event.timeStamp.inMicroseconds,
+  );
+
+  void _pullDown(PointerDownEvent event, SelectionCorner corner) {
+    if (_pulling != null || !accepts(event)) return;
+    if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
+    _pulling = event.pointer;
+    _host.controller.startPull(_sample(event), corner);
+    _host.refresh();
+  }
+
+  void _pullMove(PointerMoveEvent event) {
+    if (_pulling != event.pointer) return;
+    _host.controller.pointerMove(_sample(event));
+    _host.refresh();
+  }
+
+  void _pullEnd(PointerEvent event) {
+    if (_pulling != event.pointer) return;
+    _pulling = null;
+    if (event is PointerUpEvent) {
+      _host.controller.endPull(event.pointer, event.timeStamp.inMicroseconds);
+    } else {
+      _host.controller.cancelStroke();
+    }
+    _host.refresh();
   }
 
   void _changed(bool changed) {
@@ -100,9 +190,11 @@ class CanvasSelection {
 
   void resize(double step) => _changed(_host.controller.resizeSelection(step));
 
-  List<Widget> handles() => [
-    if (_box case final box? when !_dragging) ...selectionHandleLabels(box, image: _hasEmbed, corners: windowCornersOn == null, selected: count),
+  List<Widget> handles(Size window) => [
+    if (_box case final box? when !_dragging) ...selectionHandleLabels(box, window: window, image: _hasEmbed, selected: count),
   ];
+
+  static double _near(double side) => side.clamp(-1e9, 1e9);
 
   Widget? actionBar(
     CanvasChromeLayout layout, {
@@ -114,7 +206,10 @@ class CanvasSelection {
     if (box == null || _dragging) return null;
     final picture = _onePicture;
     final title = picture?.bar(layout.viewport);
-    final bar = layout.selectionBar(title?.expandToInclude(box) ?? box, image: _hasEmbed, oneImage: picture != null);
+    final near = Rect.fromLTRB(_near(box.left), _near(box.top), _near(box.right), _near(box.bottom));
+    final around = EmbedCorner.values.fold(title?.expandToInclude(near) ?? near,
+        (around, corner) => around.expandToInclude(EmbedCornerMark.areaOf(corner, near)));
+    final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null);
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,
@@ -132,4 +227,21 @@ class CanvasSelection {
       ),
     );
   }
+}
+
+class _Chrome extends CustomPainter {
+  const _Chrome(this.pictures, this.box, {required this.angle, required this.turns});
+
+  final TilePictures? pictures;
+  final Rect box;
+  final double angle;
+  final bool turns;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      pictures?.paintSelectionBox(canvas..clipRect(Offset.zero & size), box, angle, turns: turns);
+
+  @override
+  bool shouldRepaint(_Chrome old) =>
+      pictures != old.pictures || box != old.box || angle != old.angle || turns != old.turns;
 }

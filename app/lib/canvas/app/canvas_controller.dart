@@ -25,8 +25,10 @@ class CanvasController {
   void edited() => _autosave?.edited();
 
   void pointerDown(PointerSample sample) => _engine.pointerDown(sample);
+  void startPull(PointerSample sample, SelectionCorner corner) => _engine.startPull(sample, corner);
   void pointerMove(PointerSample sample) => _engine.pointerMove(sample);
   void pointerUp(int pointer, int timeUs) => _engine.pointerUp(pointer, timeUs);
+  void endPull(int pointer, int timeUs) => _onSelection(() => _engine.pointerUp(pointer, timeUs));
   void finishStroke() => _engine.finishStroke();
   void cancelStroke() => _engine.cancelStroke();
   void pan(double dx, double dy) => _engine.pan(dx, dy);
@@ -295,7 +297,7 @@ class CanvasController {
     if (commit) edited();
   }
 
-  void resizePinned(int id, List<double> rect, {required double width, required bool commit}) {
+  void resizePinned(int id, List<double> rect, {required double? width, required bool commit}) {
     if (_engine.resizePinnedEmbed(id, rect, width: width, commit: commit) && commit) edited();
   }
 

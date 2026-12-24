@@ -434,22 +434,26 @@ SelectionOut selected({
   List<VisibleTile>? lifted,
   required List<double> bounds,
   required List<double> pivot,
+  List<double> outline = const [],
   double dx = 0,
   double dy = 0,
   double angle = 0,
   double scale = 1,
+  Stretch? stretch,
 }) => SelectionOut(
-  windowCorners: false,
   hasEmbed: false,
   hasInk: true,
-  outline: Float32List(0),
-  bounds: f32(bounds),
+  outline: f32(outline),
+  bounds: f32(pivot.isEmpty ? bounds : [
+    for (final (i, side) in bounds.indexed) pivot[i % 2] + [dx, dy][i % 2] + scale * (side - pivot[i % 2]),
+  ]),
   mesh: mesh,
   styles: mesh == null ? null : [styled(mesh, _floatingColor)],
   lifted: lifted,
   pivot: f32(pivot),
   scale: scale,
   angle: angle,
+  stretch: stretch,
   moved: f32([dx, dy]),
 );
 
@@ -532,7 +536,8 @@ final scenarios = <String, Future<void> Function(Probe)>{
       [tile(1, mesh: box(10, 14, 40, 30)), tile(2, mesh: box(30, 20, 50, 36))],
       images: [pinned(1, _assets[0], [4, 4, 20, 20]), pinned(2, _assets[1], [14, 4, 20, 20])],
       live: box(40, 30, 56, 44),
-      selection: selected(mesh: box(-2, -6, 14, 10), bounds: [4.5, 4.5, 60.5, 60.5], pivot: [48, 48]),
+      selection: selected(mesh: box(-2, -6, 14, 10), bounds: [4.5, 4.5, 60.5, 60.5], pivot: [48, 48],
+          outline: [32, 25.2, 38, 25.2, 38, 25.8, 32, 25.8]),
     );
     p.update(frame);
     await p.decoded(_assets);
@@ -552,8 +557,8 @@ final scenarios = <String, Future<void> Function(Probe)>{
       }, 'pixel ratio $ratio');
       expect(view.shows(Layer.chrome, const ui.Rect.fromLTWH(0, 0, 64, 64)), isFalse);
       final chrome = await p.look(frame, pixelRatio: ratio, chrome: true);
-      expectTop(chrome, {(60, 53): Layer.chrome}, 'the corner handle is above the floating ink');
-      expect(chrome.shows(Layer.chrome, const ui.Rect.fromLTWH(58, 51, 5, 4)), isTrue);
+      expectTop(chrome, {(35, 25): Layer.chrome}, 'the lasso is above the ink');
+      expect(chrome.shows(Layer.chrome, const ui.Rect.fromLTWH(33, 23, 5, 4)), isTrue);
     }
   },
 
@@ -987,14 +992,15 @@ final scenarios = <String, Future<void> Function(Probe)>{
     final frame = infinite(
       [tile(1, mesh: box(10, 14, 40, 30)), tile(2, mesh: box(30, 4, 62, 36))],
       images: [pinned(1, _assets[0], [2, 2, 6, 6])],
-      selection: selected(mesh: box(-4, -4, 4, 4), bounds: [12.5, 18.5, 24.5, 28.5], pivot: [18, 23]),
+      selection: selected(mesh: box(-4, -4, 4, 4), bounds: [12.5, 18.5, 24.5, 28.5], pivot: [18, 23],
+          outline: [24, 16.2, 31, 16.2, 31, 16.8, 24, 16.8]),
     );
     p.update(frame);
     await p.decoded([_assets[0]]);
     const viewport = ui.Size(50.5, 31.25);
     final readyScreen = await p.look(frame, pixelRatio: 2, chrome: true);
     expect(
-      readyScreen.shows(Layer.chrome, const ui.Rect.fromLTWH(22, 26, 5, 5)),
+      readyScreen.shows(Layer.chrome, const ui.Rect.fromLTWH(24, 14, 5, 5)),
       isTrue,
       reason: 'the live screen has a ready composed frame before export',
         );
@@ -1012,10 +1018,10 @@ final scenarios = <String, Future<void> Function(Probe)>{
       (55, 25): null,
       (35, 31.75): null,
     }, 'two pixels per logical pixel, clipped to the viewport');
-    expect(export.shows(Layer.chrome, ui.Offset.zero & viewport), isFalse, reason: 'no selection box or handles');
+    expect(export.shows(Layer.chrome, ui.Offset.zero & viewport), isFalse, reason: 'no lasso');
     final screen = await p.look(frame, chrome: true);
-    expect(screen.shows(Layer.chrome, const ui.Rect.fromLTWH(22, 26, 5, 5)), isTrue,
-      reason: 'the screen shows the handle the export leaves out',
+    expect(screen.shows(Layer.chrome, const ui.Rect.fromLTWH(24, 14, 5, 5)), isTrue,
+      reason: 'the screen shows the lasso the export leaves out',
         );
       },
 

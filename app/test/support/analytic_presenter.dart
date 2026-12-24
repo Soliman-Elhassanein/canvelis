@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:canvelis/canvas/render/flutter_presenter.dart' show selectionRotateHandle;
 import 'package:canvelis/canvas/render/frame_presenter.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart';
@@ -126,8 +125,6 @@ class AnalyticPresenter implements FramePresenter {
         ..fillType = ui.PathFillType.evenOdd
         ..addPolygon([for (var i = 0; i + 1 < outline.length; i += 2) ui.Offset(outline[i], outline[i + 1])], true));
     }
-    final b = selection.bounds;
-    if (b.length != 4) return;
     if (selection.pivot case [final px, final py]) {
       final moved = selection.moved;
       final place = _Affine.translate(px + moved[0], py + moved[1]) *
@@ -136,21 +133,6 @@ class AnalyticPresenter implements FramePresenter {
       for (final (layer, piece) in _floating ?? const <(Layer, ui.Path)>[]) {
         add(layer, piece.transform(place.matrix));
       }
-    }
-    if (!chrome) return;
-    final box = ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]);
-    final top = ui.Offset(box.center.dx, box.top - selectionRotateHandle);
-    add(Layer.chrome, ui.Path.combine(ui.PathOperation.difference,
-        ui.Path()..addRect(box.inflate(0.75)), ui.Path()..addRect(box.deflate(0.75))));
-    if (!selection.hasEmbed) {
-      add(Layer.chrome, ui.Path()..addRect(ui.Rect.fromPoints(box.topCenter, top).inflate(0.75)));
-    }
-    for (final (at, radius) in [
-      for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) (corner, 7.0),
-      (box.center, 16.0),
-      if (!selection.hasEmbed) (top, 16.0),
-    ]) {
-      add(Layer.chrome, ui.Path()..addOval(ui.Rect.fromCircle(center: at, radius: radius + 1)));
     }
   }
 

@@ -167,15 +167,16 @@ impl Session {
         true
     }
 
-    pub fn resize_pinned_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4], width: f64, commit: bool) -> bool {
+    pub fn resize_pinned_embed(&mut self, id: u32, [x, y, w, h]: [f64; 4], window: Option<f64>, commit: bool) -> bool {
         if !self.idle() || !x.is_finite() || !y.is_finite() { return false; }
         let Some(found @ (Some(page_id), index)) = self.find_embed(id) else { return false; };
         let Some(cam) = self.page_camera_for_id(page_id) else { return false; };
         let [vw, vh] = self.view.viewport;
         let size = [w / cam.zoom, h / cam.zoom];
-        if !self.embed_list_mut(found.0)[index].content.has_window() || !valid_size(size) || !valid_window(width, size) { return false; }
+        let has_window = self.embed_list_mut(found.0)[index].content.has_window();
+        if window.is_some() != has_window || !valid_size(size) || window.is_some_and(|width| !valid_window(width, size)) { return false; }
         let origin = cam.screen_to_canvas(x, y, vw, vh).at_level(cam.view_level);
-        self.drag_place(id, found, EmbedPlace::Pinned { origin, size, window: Some(width) }, commit);
+        self.drag_place(id, found, EmbedPlace::Pinned { origin, size, window }, commit);
         true
     }
 

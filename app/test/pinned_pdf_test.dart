@@ -186,7 +186,7 @@ void main() {
     core.selectEmbeds(ids: [id]);
     tester.binding.scheduleFrame();
     await wait(tester, 3);
-    expect(find.bySemanticsLabel('Resize from bottom right corner'), findsNothing, reason: 'one set of corners');
+    expect(find.bySemanticsLabel(RegExp('^Resize|^Reshape')), findsNWidgets(2), reason: 'one set of corners');
     await tester.drag(find.byKey(ValueKey('pinned-scale-$id')), const Offset(-108, 0), kind: PointerDeviceKind.mouse);
     await wait(tester, 5);
     expect(find.text('Use'), findsOneWidget, reason: 'scaling needs no live pages');

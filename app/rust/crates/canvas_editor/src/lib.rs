@@ -12,6 +12,6 @@ pub use embeds::{Clip, ClipContent};
 pub use history::{EmbedChange, UndoAction};
 pub use session::{pages_margin_fraction, History, SceneEvent, Session, View};
 pub use tools::{
-    corners, Drag, EraserState, Interaction, PenState, SelectMode, SelectState, Selecting, Tool, Tools, ERASER_RADIUS_PX,
+    corners, Corner, Drag, EraserState, Interaction, PenState, SelectMode, SelectState, Selecting, Tool, Tools, ERASER_RADIUS_PX,
     ROTATE_HANDLE_PX,
 };

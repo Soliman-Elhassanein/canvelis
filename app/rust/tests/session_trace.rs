@@ -47,11 +47,15 @@ struct Session {
 }
 
 impl Session {
-    fn gesture(&mut self, points: &[[f64; 2]]) {
+    fn gesture(&mut self, points: &[[f64; 2]], corner: Option<Corner>) {
         self.pointer += 1;
         let id = self.pointer;
         self.time_us += 100_000;
-        pointer_down(id, points[0][0], points[0][1], Some(0.5), self.time_us);
+        let [x, y] = points[0];
+        match corner {
+            Some(corner) => start_pull(id, x, y, corner),
+            None => pointer_down(id, x, y, Some(0.5), self.time_us),
+        }
         for p in &points[1..] {
             self.time_us += 8_000;
             pointer_move(id, p[0], p[1], Some(0.5), self.time_us);
@@ -87,20 +91,21 @@ impl Session {
             SelectMode::Lasso => OCTAGON.iter().map(|[x, y]| [cx + r * x, cy + 0.7 * r * y]).collect(),
             SelectMode::Rectangle => vec![[cx - r, cy - r / 2.0], [cx, cy], [cx + r, cy + r / 2.0]],
         };
-        self.gesture(&points);
+        self.gesture(&points, None);
     }
 
     fn drag_handle(&mut self, handle: &str) {
         let Some([l, t, r, b]) = self.selection_box() else { return };
         set_tool(Tool::Select);
-        let grip = match handle {
-            "drag" => [(l + r) / 2.0, (t + b) / 2.0],
-            "resize" => [r, b],
-            _ => [(l + r) / 2.0, t - ROTATE_HANDLE_PX],
+        let (grip, corner) = match handle {
+            "drag" => ([(l + r) / 2.0, (t + b) / 2.0], None),
+            "resize" if self.pointer.is_multiple_of(2) => ([r, b], Some(Corner::Shape)),
+            "resize" => ([l, b], Some(Corner::Size)),
+            _ => ([(l + r) / 2.0, t - ROTATE_HANDLE_PX], None),
         };
         let d = [self.rng.range(-60.0, 60.0), self.rng.range(-60.0, 60.0)];
         let path: Vec<[f64; 2]> = (0..=4).map(|i| [grip[0] + d[0] * f64::from(i) / 4.0, grip[1] + d[1] * f64::from(i) / 4.0]).collect();
-        self.gesture(&path);
+        self.gesture(&path, corner);
     }
 
     fn add_image(&mut self) {
@@ -136,7 +141,7 @@ impl Session {
                     set_pen_style(0xFF00_0000 | (self.rng.next() as u32 & 0xFF_FFFF), self.rng.range(1.0, 12.0) as f32);
                 }
                 let line = self.line();
-                self.gesture(&line);
+                self.gesture(&line, None);
             }
             "lasso" => self.select(SelectMode::Lasso),
             "rectangle" => self.select(SelectMode::Rectangle),

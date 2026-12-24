@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 907315373;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1071509481;
 
 // Section: executor
 
@@ -3397,7 +3397,7 @@ fn wire__crate__api__resize_pinned_embed_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <u32>::sse_decode(&mut deserializer);
             let api_rect = <Vec<f64>>::sse_decode(&mut deserializer);
-            let api_width = <f64>::sse_decode(&mut deserializer);
+            let api_width = <Option<f64>>::sse_decode(&mut deserializer);
             let api_commit = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
@@ -4084,6 +4084,41 @@ fn wire__crate__api__set_zoom_log10_impl(
                     api_target_log10,
                     api_keep_history,
                 ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__start_pull_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_pull",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <u64>::sse_decode(&mut deserializer);
+            let api_x = <f64>::sse_decode(&mut deserializer);
+            let api_y = <f64>::sse_decode(&mut deserializer);
+            let api_corner = <crate::api::Corner>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::start_pull(api_id, api_x, api_y, api_corner);
+                })?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -5225,6 +5260,18 @@ impl SseDecode for crate::api::CheckResult {
             name: var_name,
             depth: var_depth,
             error_px: var_errorPx,
+        };
+    }
+}
+
+impl SseDecode for crate::api::Corner {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::Corner::Shape,
+            1 => crate::api::Corner::Size,
+            _ => unreachable!("Invalid variant for Corner: {}", inner),
         };
     }
 }
@@ -6656,6 +6703,17 @@ impl SseDecode for Option<crate::api::SelectionOut> {
     }
 }
 
+impl SseDecode for Option<crate::api::Stretch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::Stretch>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::scene::StyleRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7101,15 +7159,19 @@ impl SseDecode for crate::api::RenameStatus {
 impl SseDecode for crate::api::RestedInk {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_x = <f32>::sse_decode(deserializer);
-        let mut var_y = <f32>::sse_decode(deserializer);
-        let mut var_angle = <f32>::sse_decode(deserializer);
-        let mut var_scale = <f32>::sse_decode(deserializer);
+        let mut var_x = <f64>::sse_decode(deserializer);
+        let mut var_y = <f64>::sse_decode(deserializer);
+        let mut var_xx = <f64>::sse_decode(deserializer);
+        let mut var_xy = <f64>::sse_decode(deserializer);
+        let mut var_yx = <f64>::sse_decode(deserializer);
+        let mut var_yy = <f64>::sse_decode(deserializer);
         return crate::api::RestedInk {
             x: var_x,
             y: var_y,
-            angle: var_angle,
-            scale: var_scale,
+            xx: var_xx,
+            xy: var_xy,
+            yx: var_yx,
+            yy: var_yy,
         };
     }
 }
@@ -7193,7 +7255,7 @@ impl SseDecode for crate::api::SelectionOut {
         let mut var_moved = <Vec<f32>>::sse_decode(deserializer);
         let mut var_hasEmbed = <bool>::sse_decode(deserializer);
         let mut var_hasInk = <bool>::sse_decode(deserializer);
-        let mut var_windowCorners = <bool>::sse_decode(deserializer);
+        let mut var_stretch = <Option<crate::api::Stretch>>::sse_decode(deserializer);
         return crate::api::SelectionOut {
             outline: var_outline,
             bounds: var_bounds,
@@ -7206,7 +7268,7 @@ impl SseDecode for crate::api::SelectionOut {
             moved: var_moved,
             has_embed: var_hasEmbed,
             has_ink: var_hasInk,
-            window_corners: var_windowCorners,
+            stretch: var_stretch,
         };
     }
 }
@@ -7236,6 +7298,20 @@ impl SseDecode for crate::api::SpaceKind {
             0 => crate::api::SpaceKind::Infinite,
             1 => crate::api::SpaceKind::Pages,
             _ => unreachable!("Invalid variant for SpaceKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::Stretch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_drag = <u32>::sse_decode(deserializer);
+        let mut var_x = <f64>::sse_decode(deserializer);
+        let mut var_y = <f64>::sse_decode(deserializer);
+        return crate::api::Stretch {
+            drag: var_drag,
+            x: var_x,
+            y: var_y,
         };
     }
 }
@@ -7551,14 +7627,14 @@ fn pde_ffi_dispatcher_primary_impl(
         100 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
         105 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
         106 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__unused_pdfs_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__unused_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7667,20 +7743,21 @@ fn pde_ffi_dispatcher_sync_impl(
         120 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
         121 => wire__crate__api__set_web_address_impl(ptr, rust_vec_len, data_len),
         122 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__start_pull_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7900,6 +7977,25 @@ impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api:
 impl flutter_rust_bridge::IntoIntoDart<crate::api::CheckResult> for crate::api::CheckResult {
     fn into_into_dart(self) -> crate::api::CheckResult {
         self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::Corner> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            crate::api::Corner::Shape => 0.into_dart(),
+            crate::api::Corner::Size => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::Corner>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::Corner>> for crate::api::Corner {
+    fn into_into_dart(self) -> FrbWrapper<crate::api::Corner> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -9114,8 +9210,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::RestedInk {
         [
             self.x.into_into_dart().into_dart(),
             self.y.into_into_dart().into_dart(),
-            self.angle.into_into_dart().into_dart(),
-            self.scale.into_into_dart().into_dart(),
+            self.xx.into_into_dart().into_dart(),
+            self.xy.into_into_dart().into_dart(),
+            self.yx.into_into_dart().into_dart(),
+            self.yy.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9235,7 +9333,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SelectionOut {
             self.moved.into_into_dart().into_dart(),
             self.has_embed.into_into_dart().into_dart(),
             self.has_ink.into_into_dart().into_dart(),
-            self.window_corners.into_into_dart().into_dart(),
+            self.stretch.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9291,6 +9389,23 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::SpaceKind>>
 {
     fn into_into_dart(self) -> FrbWrapper<crate::api::SpaceKind> {
         self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Stretch {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.drag.into_into_dart().into_dart(),
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Stretch {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Stretch> for crate::api::Stretch {
+    fn into_into_dart(self) -> crate::api::Stretch {
+        self
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -9722,6 +9837,22 @@ impl SseEncode for crate::api::CheckResult {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.depth, serializer);
         <f64>::sse_encode(self.error_px, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Corner {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::Corner::Shape => 0,
+                crate::api::Corner::Size => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -10840,6 +10971,16 @@ impl SseEncode for Option<crate::api::SelectionOut> {
     }
 }
 
+impl SseEncode for Option<crate::api::Stretch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::Stretch>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::scene::StyleRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11193,10 +11334,12 @@ impl SseEncode for crate::api::RenameStatus {
 impl SseEncode for crate::api::RestedInk {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <f32>::sse_encode(self.x, serializer);
-        <f32>::sse_encode(self.y, serializer);
-        <f32>::sse_encode(self.angle, serializer);
-        <f32>::sse_encode(self.scale, serializer);
+        <f64>::sse_encode(self.x, serializer);
+        <f64>::sse_encode(self.y, serializer);
+        <f64>::sse_encode(self.xx, serializer);
+        <f64>::sse_encode(self.xy, serializer);
+        <f64>::sse_encode(self.yx, serializer);
+        <f64>::sse_encode(self.yy, serializer);
     }
 }
 
@@ -11277,7 +11420,7 @@ impl SseEncode for crate::api::SelectionOut {
         <Vec<f32>>::sse_encode(self.moved, serializer);
         <bool>::sse_encode(self.has_embed, serializer);
         <bool>::sse_encode(self.has_ink, serializer);
-        <bool>::sse_encode(self.window_corners, serializer);
+        <Option<crate::api::Stretch>>::sse_encode(self.stretch, serializer);
     }
 }
 
@@ -11315,6 +11458,15 @@ impl SseEncode for crate::api::SpaceKind {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::Stretch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.drag, serializer);
+        <f64>::sse_encode(self.x, serializer);
+        <f64>::sse_encode(self.y, serializer);
     }
 }
 

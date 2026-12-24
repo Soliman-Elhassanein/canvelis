@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
+import '../embeds/embed_corner.dart' show EmbedCornerMark;
 import '../embeds/minimized_button.dart';
 import '../settings.dart';
 import 'canvas_controls.dart' show CanvasTopBar, SelectionActionBar;
@@ -144,7 +145,8 @@ class CanvasChromeLayout {
     final bottom = image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
     final maxY = bottom - bar.height;
     final above = box.top - (image ? 0 : selectionRotateHandle) - 16 - 8 - bar.height;
-    final y = above >= minY ? above : box.bottom + 16;
+    final below = box.bottom + 16;
+    final y = above >= minY ? above : below <= maxY ? below : box.bottom - EmbedCornerMark.side - 8 - bar.height;
     return (
       at: Offset((box.center.dx - bar.width / 2).clamp(minX, math.max(minX, maxX)), y.clamp(minY, math.max(minY, maxY))),
       twoRows: twoRows,

@@ -25,7 +25,7 @@ export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
 typedef Glow = (core.Transform, List<(ui.Path, ui.Paint)>);
-typedef _ShownGlow = ({List<Glow> under, List<Glow> floating, InkPose pose});
+typedef _ShownGlow = ({List<Glow> under, List<Glow> floating, InkPose pose, (double, double) stretch});
 
 class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   TilePictures({
@@ -435,24 +435,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (selection != null && selection.hasInk && selection.bounds.length == 4) vello.prepareFloating();
       vello.floating = pieces == null || selection == null || selection.pivot.length != 2 || selection.moved.length != 2
           ? null
-          : VelloFloating(
-              pieces,
-              at: ui.Offset(selection.pivot[0] + selection.moved[0], selection.pivot[1] + selection.moved[1]),
-              angle: selection.angle,
-              scale: selection.scale,
-              box: selection.bounds.length == 4
-                  ? ui.Rect.fromLTRB(
-                      selection.bounds[0],
-                      selection.bounds[1],
-                      selection.bounds[2],
-                      selection.bounds[3],
-                    ).shift(ui.Offset(-selection.pivot[0], -selection.pivot[1]))
-                  : ui.Rect.zero,
-            );
+          : _floatingOf(selection, pieces);
       final rested = frame.rested;
       vello.showView(
         frame.viewRevision,
-        rested: rested == null ? null : (rested.x, rested.y, rested.angle, rested.scale),
+        rested: rested == null ? null : (rested.x, rested.y, rested.xx, rested.xy, rested.yx, rested.yy),
       );
       _updateVello(vello, frame);
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
@@ -606,8 +593,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         final readyCanvas = ui.Canvas(recorder);
         if (readyPages) {
           _paintPages(readyCanvas, frame, ratio, readyInk: true);
-          if (frame.selection case final selection?) {
-            _paintSelection(readyCanvas, selection, selectionChrome);
+          if (frame.selection case final selection? when selectionChrome && selection.outline.length >= 4) {
+            _paintSelectionOutline(readyCanvas, selection.outline);
           }
           _lastCompositionPath = CompositionPresentationPath.flutterPaper;
           _recordInkPath(hasInk: frame.pages.any((page) => page.tiles.isNotEmpty));
@@ -673,6 +660,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
             selection?.moved.join(','),
             selection?.angle,
             selection?.scale,
+            selection?.stretch,
             selection?.hasEmbed,
             activeTile != null,
             floating,
@@ -712,9 +700,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         return;
       }
       final shown = screenFrame!;
-      if (shown.selection case final kept? when selectionChrome) {
-        _paintSelection(canvas, kept, true, showOutline: false);
-      }
       _lastCompositionPath = CompositionPresentationPath.velloComposed;
       _recordInkPath(
         hasInk:
@@ -831,14 +816,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       if (frame.selection case final selection?) {
         if (selectionChrome && selection.outline.length >= 4) {
-          _paintSelectionOutline(output, _selectionOutline(selection.outline));
+          _paintSelectionOutline(output, selection.outline);
         }
         if (floating && !(direct && directFloating)) {
           _paintSyncFloating(output, frame, selection, ink);
           ink.flush(output);
-        }
-        if (selectionChrome) {
-          _paintSelection(output, selection, true, showOutline: false);
         }
       }
     } on ScreenInkBudgetExceeded {
@@ -1045,13 +1027,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       if (floatingInk && _hasFloatingInk(frame)) tiles.paintFloating();
     }
-    if (frame.selection case final selection?) {
-      void paint(ui.Canvas canvas) => _paintSelection(canvas, selection, selectionChrome);
-      if (tiles?.leftToTexture == true && selectionChrome) {
-        _above.add(paint);
-      } else if (tiles?.leftToTexture != true) {
-        paint(canvas);
-      }
+    if (frame.selection?.outline case final outline? when selectionChrome && outline.length >= 4) {
+      void paint(ui.Canvas canvas) => _paintSelectionOutline(canvas, outline);
+      tiles?.leftToTexture == true ? _above.add(paint) : paint(canvas);
     }
     _recordInkPath(
       hasInk: frame.tiles.isNotEmpty || activeTile != null || (floatingInk && _hasFloatingInk(frame)),
@@ -1064,11 +1042,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   @override
   void paintBetween(ui.Canvas canvas) {
-    final (:floating, pose: (x, y, angle, scale), under: _) = _shownGlow!;
-    canvas
-      ..translate(x, y)
-      ..rotate(angle)
-      ..scale(scale);
+    final (:floating, pose: (x, y, xx, xy, yx, yy), stretch: (sx, sy), under: _) = _shownGlow!;
+    canvas.transform(Matrix4(xx / sx, yx / sx, 0, 0, xy / sy, yy / sy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
     paintGlow(canvas, floating);
   }
 
@@ -1089,11 +1064,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
               if (_pictures[tile.id] case final picture?) (tile.transform, picture),
           ], dark);
     if (last != null) {
-      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose);
+      if (texture.draggedPose case final pose?) return (under: under, floating: last.floating, pose: pose, stretch: last.stretch);
     }
     final selection = frame.selection;
     if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
-      return (under: under, floating: const [], pose: (0, 0, 0, 1));
+      return (under: under, floating: const [], pose: (0, 0, 1, 0, 0, 1), stretch: (1, 1));
     }
     return (
       under: under,
@@ -1104,12 +1079,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           for (final piece in _pieces ?? const <core.VisibleTile>[])
             if (_lifted[piece.id]?.picture case final picture?) (piece.transform, picture),
       ], dark),
-      pose: (
-        selection.pivot[0] + selection.moved[0],
-        selection.pivot[1] + selection.moved[1],
-        selection.angle,
-        selection.scale,
-      ),
+      pose: _floatingOf(selection, const []).pose,
+      stretch: (selection.stretch?.x ?? 1, selection.stretch?.y ?? 1),
     );
   }
 
@@ -1198,7 +1169,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         ui.Canvas(recorder)
           ..scale(ratio)
           ..translate(-rect.left, -rect.top),
-        path,
+        outline,
       );
       final picture = recorder.endRecording();
       final image = picture.toImageSync(width, height);
@@ -1365,6 +1336,21 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @visibleForTesting
   int get debugImageBytes => screenUpload.imageBytes;
 
+  static VelloFloating _floatingOf(SelectionOut selection, List<core.VisibleTile> pieces) {
+    final SelectionOut(:pivot, :moved, :bounds, scale: k) = selection;
+    final at = ui.Offset(pivot[0] + moved[0], pivot[1] + moved[1]);
+    return VelloFloating(
+      pieces,
+      at: at,
+      angle: selection.angle,
+      scale: k,
+      stretch: selection.stretch,
+      box: bounds.length != 4
+          ? ui.Rect.zero
+          : ui.Rect.fromLTRB((bounds[0] - at.dx) / k, (bounds[1] - at.dy) / k, (bounds[2] - at.dx) / k, (bounds[3] - at.dy) / k),
+    );
+  }
+
   void _dropFloating() {
     _pieces = null;
     _floatingMesh = null;
@@ -1372,29 +1358,23 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _lifted.clear();
   }
 
-  void _paintSelection(ui.Canvas canvas, SelectionOut selection, bool chrome, {bool showOutline = true}) {
-    final outline = selection.outline;
-    if (chrome && showOutline && outline.length >= 4) {
-      _paintSelectionOutline(canvas, _selectionOutline(outline));
-    }
-    final b = selection.bounds;
-    if (b.length != 4) return;
-    canvas.save();
-    if (selection.pivot case [final px, final py]) {
-      final moved = selection.moved;
-      canvas.translate(px + moved[0], py + moved[1]);
-      canvas.rotate(selection.angle);
-      canvas.scale(selection.scale);
-      canvas.translate(-px, -py);
-    }
-    if (!chrome) {
-      canvas.restore();
-      return;
-    }
-    final box = ui.Rect.fromLTRB(b[0], b[1], b[2], b[3]);
-    final top = ui.Offset(box.center.dx, box.top - selectionRotateHandle);
-    _dashed(canvas, ui.Path()..addRect(box));
-    if (!selection.hasEmbed) {
+  void paintSelectionBox(ui.Canvas canvas, ui.Rect box, double angle, {required bool turns}) {
+    final center = box.center;
+    final away = viewport.center(ui.Offset.zero) - center;
+    final (sin, cos) = (math.sin(angle), math.cos(angle));
+    canvas
+      ..save()
+      ..translate(center.dx, center.dy)
+      ..rotate(angle)
+      ..translate(-center.dx, -center.dy);
+    _dashed(
+      canvas,
+      [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft],
+      center + ui.Offset(cos * away.dx + sin * away.dy, cos * away.dy - sin * away.dx),
+      1,
+    );
+    if (turns) {
+      final top = rotateHandle(box).center;
       canvas.drawLine(
         box.topCenter,
         top,
@@ -1402,14 +1382,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ..color = selectionColor
           ..strokeWidth = 1.5,
       );
+      _handle(canvas, top, 16, Icons.rotate_right);
     }
-    if (!selection.windowCorners) {
-      for (final corner in [box.topLeft, box.topRight, box.bottomRight, box.bottomLeft]) {
-        _handle(canvas, corner, 7, null);
-      }
-    }
-    _handle(canvas, box.center, 16, Icons.open_with);
-    if (!selection.hasEmbed) _handle(canvas, top, 16, Icons.rotate_right);
+    _handle(canvas, center, 16, Icons.open_with);
     canvas.restore();
   }
 
@@ -1471,17 +1446,48 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     return path..close();
   }
 
-  static void _paintSelectionOutline(ui.Canvas canvas, ui.Path path) {
-    canvas.drawPath(path, ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
-    _dashed(canvas, path);
+  void _paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
+    canvas.drawPath(_selectionOutline(outline), ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
+    _dashed(
+      canvas,
+      [for (var i = 0; i + 1 < outline.length; i += 2) ui.Offset(outline[i], outline[i + 1])],
+      viewport.center(ui.Offset.zero),
+      1,
+    );
   }
 
-  static void _dashed(ui.Canvas canvas, ui.Path path) {
+  void _dashed(ui.Canvas canvas, List<ui.Offset> corners, ui.Offset middle, double scale) {
+    final reach = viewport.bottomRight(ui.Offset.zero).distance / 2 / scale + 13;
+    final period = math.max(13.0, 1 / scale);
     final dashes = ui.Path();
-    for (final metric in path.computeMetrics()) {
-      for (var d = 0.0; d < metric.length; d += 13) {
-        dashes.addPath(metric.extractPath(d, math.min(d + 7, metric.length)), ui.Offset.zero);
+    var walked = 0.0;
+    var atCorner = false;
+    for (final (i, from) in corners.indexed) {
+      final to = corners[(i + 1) % corners.length];
+      final length = (to - from).distance;
+      if (length == 0) continue;
+      final along = (to - from) / length;
+      final across = ui.Offset(-along.dy, along.dx);
+      final away = from - middle;
+      final aside = away.dx * across.dx + away.dy * across.dy;
+      final nearest = middle + across * aside;
+      final corner = away.dx * along.dx + away.dy * along.dy;
+      final start = math.max(corner, -reach);
+      final end = math.min(corner + length, reach);
+      final continues = atCorner;
+      atCorner = false;
+      if (aside.abs() < reach) {
+        for (var d = start - (walked + start - corner) % period; d < end; d += period) {
+          final stop = math.min(d + period * 7 / 13, end);
+          if (stop <= start) continue;
+          final first = nearest + along * math.max(d, start);
+          final last = nearest + along * stop;
+          if (d > start || !continues) dashes.moveTo(first.dx, first.dy);
+          dashes.lineTo(last.dx, last.dy);
+          atCorner = stop == corner + length;
+        }
       }
+      walked += length;
     }
     canvas.drawPath(
       dashes,
@@ -1557,6 +1563,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 }
 
 const selectionRotateHandle = 40.0;
+
+ui.Rect moveHandle(ui.Rect box) => ui.Rect.fromCenter(center: box.center, width: 48, height: 48);
+
+ui.Rect rotateHandle(ui.Rect box) =>
+    ui.Rect.fromCenter(center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48);
 
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   final darkened = <ui.Color, int>{};

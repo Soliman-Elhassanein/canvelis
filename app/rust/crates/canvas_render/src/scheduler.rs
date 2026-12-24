@@ -119,6 +119,7 @@ impl Hidden {
 
 struct Lift<C> {
     id: u64,
+    stretch: Option<[f64; 2]>,
     hidden: Hidden,
     floating: Option<Floating<C>>,
 }
@@ -218,20 +219,26 @@ impl<P: TileProducer> Scheduler<P> {
             self.lift = None;
             return;
         };
-        if self.lift.as_ref().is_some_and(|lift| lift.id == drag.id) {
+        if self.lift.as_ref().is_some_and(|lift| lift.id == drag.id && lift.stretch == drag.stretch) {
             return;
         }
         let viewport = input.view.viewport;
         let selection = &interaction.selection;
         let floating = selection_scene(input).map(|(scene, camera)| {
             let lifted = match self.caches.get(&interaction.selection_page) {
-                Some(cache) if input.document.space_kind == SpaceKind::Infinite => {
+                Some(cache) if input.document.space_kind == SpaceKind::Infinite && drag.stretch.is_none() => {
                     sent_whole_tiles(&self.producer, scene, cache, &camera, viewport, selection)
                 }
                 _ => None,
             };
             lifted.map(Floating::Lifted).unwrap_or_else(|| {
-                let strokes = scene.screen_strokes(&camera, viewport, selection, drag.pivot);
+                let mut strokes = scene.screen_strokes(&camera, viewport, selection, drag.pivot);
+                if let Some([sx, sy]) = drag.stretch {
+                    for point in strokes.iter_mut().flat_map(|stroke| &mut stroke.points) {
+                        point.x = (f64::from(point.x) * sx) as f32;
+                        point.y = (f64::from(point.y) * sy) as f32;
+                    }
+                }
                 let placed: Vec<PlacedStroke> = strokes
                     .iter()
                     .map(|stroke| PlacedStroke { style: stroke.style, group: stroke.group, points: &stroke.points })
@@ -239,7 +246,7 @@ impl<P: TileProducer> Scheduler<P> {
                 Floating::Content(self.producer.floating(&placed, drag.pivot))
             })
         });
-        self.lift = Some(Lift { id: drag.id, hidden: Hidden::new(&interaction.hidden), floating });
+        self.lift = Some(Lift { id: drag.id, stretch: drag.stretch, hidden: Hidden::new(&interaction.hidden), floating });
     }
 
     pub fn take_floating(&mut self) -> Option<Floating<P::Content>> {

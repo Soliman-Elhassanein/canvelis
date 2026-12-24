@@ -122,7 +122,6 @@ Future<int> _pixelAt(TilePictures presenter, FrameOut frame, int x, int y) async
 }
 
 SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionOut(
-      windowCorners: false,
       bounds: Float32List.fromList([10, 10, 90, 90]),
       outline: Float32List(0),
       pivot: Float32List.fromList([50, 50]),
@@ -307,7 +306,6 @@ void main() {
     presenter.update(_frame(
       const [],
       selection: SelectionOut(
-        windowCorners: false,
         bounds: Float32List.fromList([10, 10, 90, 90]),
         outline: Float32List(0),
         pivot: Float32List.fromList([50, 50]),
@@ -473,7 +471,6 @@ void main() {
     final fDrag = _frame(
       [VisibleTile(id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1))],
       selection: SelectionOut(
-        windowCorners: false,
         bounds: Float32List.fromList([30, 30, 50, 50]),
         outline: Float32List(0),
         pivot: Float32List.fromList([40, 40]),
@@ -601,7 +598,7 @@ void main() {
       ],
       1,
       view: 1,
-      rested: (60, 55, 0, 1),
+      rested: (60, 55, 1, 0, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.coversFloating, isTrue);
@@ -620,7 +617,7 @@ void main() {
       ],
       1,
       view: 1,
-      rested: (60, 55, 0, 1),
+      rested: (60, 55, 1, 0, 0, 1),
     );
     expect(texture.covering, isTrue);
     expect(texture.exactCovering, isTrue);

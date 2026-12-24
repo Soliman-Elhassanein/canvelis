@@ -9,7 +9,7 @@ use crate::embeds::EmbedState;
 use crate::session::Session;
 pub use eraser::{EraserState, ERASER_RADIUS_PX};
 pub use pen::PenState;
-pub use select::{corners, Drag, SelectMode, SelectState, Selecting, ROTATE_HANDLE_PX};
+pub use select::{corners, Corner, Drag, SelectMode, SelectState, Selecting, ROTATE_HANDLE_PX};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {

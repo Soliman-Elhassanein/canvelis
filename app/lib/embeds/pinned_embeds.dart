@@ -17,8 +17,9 @@ const _ringWidth = 3.0;
 const _ringGap = 2.0;
 const _mostWindowSide = 16000.0;
 const _pullSlop = 2.0;
+const _leastImageSide = 4.0;
 
-typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
+typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double? width, required bool commit});
 
 class PinnedEmbeds extends StatefulWidget {
   const PinnedEmbeds({
@@ -26,6 +27,8 @@ class PinnedEmbeds extends StatefulWidget {
     required this.embeds,
     required this.inUse,
     required this.cornersOn,
+    this.chrome = const [],
+    this.marks = const [],
     required this.viewport,
     required this.pixelRatio,
     required this.accepts,
@@ -39,6 +42,8 @@ class PinnedEmbeds extends StatefulWidget {
   final List<EmbedFrame> embeds;
   final PinnedInUse inUse;
   final int? cornersOn;
+  final List<Widget> chrome;
+  final List<Widget> marks;
   final Size viewport;
   final double pixelRatio;
   final bool Function(PointerDownEvent event) accepts;
@@ -65,16 +70,27 @@ class _Pull {
   void to(Offset next, {required bool commit}) {
     by = next;
     final from = embed.pictureRect;
-    final zoom = embed.pageZoom;
+    final pageWidth = embed.pageWidth;
     if (corner == EmbedCorner.lowerLeft) {
-      resize(embed, scaledFromLeft(from, next, least: floatingMinSide / from.shortestSide), width: embed.pageWidth!, commit: commit);
+      resize(embed, scaledFromLeft(from, next, least: _leastScale(embed)), width: pageWidth, commit: commit);
       return;
     }
+    if (pageWidth == null) {
+      final size = Size(math.max(math.min(from.width, _leastImageSide), from.width + next.dx),
+          math.max(math.min(from.height, _leastImageSide), from.height + next.dy));
+      resize(embed, from.topLeft & size, width: null, commit: commit);
+      return;
+    }
+    final zoom = embed.pageZoom;
     final width = (from.width + next.dx).clamp(embedWindowMin.width * zoom, _mostWindowSide * zoom);
     final height = (from.height + next.dy).clamp((embedWindowMin.height - embedBarHeight) * zoom, _mostWindowSide * zoom);
     resize(embed, Rect.fromLTWH(from.left, from.top, width, height), width: width / zoom, commit: commit);
   }
 }
+
+double _leastScale(EmbedFrame embed) => math.min(1, embed.pageWidth == null
+    ? _leastImageSide / embed.pictureRect.longestSide
+    : floatingMinSide / embed.pictureRect.shortestSide);
 
 class _PinnedEmbedsState extends State<PinnedEmbeds> {
   EmbedFrame? _lastUsed;
@@ -86,13 +102,13 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event) {
     if (_pull != null || _inUse.websites.leaving || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
-    _pull = _Pull(embed, corner, event.pointer, event.position, widget.onResize);
+    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize);
   }
 
   void _pullMove(PointerMoveEvent event) {
     final pull = _pull;
     if (pull == null || pull.pointer != event.pointer) return;
-    final by = event.position - pull.start;
+    final by = event.localPosition - pull.start;
     if (pull.by == null && by.dx.abs() + by.dy.abs() <= _pullSlop) return;
     pull.to(by, commit: false);
   }
@@ -106,35 +122,25 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   void _step(EmbedFrame embed, double by) {
     final rect = embed.pictureRect;
-    final k = math.max(floatingMinSide / rect.shortestSide, 1 + by / rect.longestSide);
-    widget.onResize(embed, Rect.fromLTWH(rect.left, rect.top, rect.width * k, rect.height * k), width: embed.pageWidth!, commit: true);
+    final k = math.max(_leastScale(embed), 1 + by / rect.longestSide);
+    widget.onResize(embed, Rect.fromLTWH(rect.left, rect.top, rect.width * k, rect.height * k), width: embed.pageWidth, commit: true);
   }
 
-  Widget _corner(EmbedFrame embed, EmbedCorner corner) {
-    final left = corner == EmbedCorner.lowerLeft;
-    final rect = embed.pictureRect;
-    return Positioned(
-      key: ValueKey('pinned-${left ? 'scale' : 'resize'}-${embed.id}'),
-      left: left ? rect.left : rect.right - EmbedCornerMark.side,
-      top: rect.bottom - EmbedCornerMark.side,
-      width: EmbedCornerMark.side,
-      height: EmbedCornerMark.side,
-      child: TapRegion(
-        groupId: pinnedEmbedGroup,
-        child: widget.controls(Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (event) => _pullDown(embed, corner, event),
-          onPointerMove: _pullMove,
-          onPointerUp: _pullEnd,
-          onPointerCancel: _pullEnd,
-          child: MouseRegion(
-            cursor: EmbedCornerMark.cursorOf(corner),
-            child: EmbedCornerMark(corner, name: embed.pdf ? 'PDF' : 'website', onStep: (by) => _step(embed, by)),
-          ),
-        )),
-      ),
-    );
-  }
+  Widget _corner(EmbedFrame embed, EmbedCorner corner) => Positioned.fromRect(
+    key: ValueKey('pinned-${corner == EmbedCorner.lowerLeft ? 'scale' : 'resize'}-${embed.id}'),
+    rect: EmbedCornerMark.areaOf(corner, embed.pictureRect),
+    child: TapRegion(
+      groupId: pinnedEmbedGroup,
+      child: widget.controls(EmbedCornerMark(
+        corner,
+        name: embed.pageWidth == null ? 'image' : embed.pdf ? 'PDF' : 'website',
+        onDown: (event) => _pullDown(embed, corner, event),
+        onMove: _pullMove,
+        onEnd: _pullEnd,
+        onStep: (by) => _step(embed, by),
+      )),
+    ),
+  );
 
   bool _overUsed(Offset at) => _lastUsed?.card(widget.viewport).outerRect.contains(at) ?? false;
 
@@ -228,9 +234,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
         for (final (index, embed) in widget.embeds.indexed)
           if (embed.id != used)
             if (embed.bar(widget.viewport) case final bar?) _restingBar(embed, bar, cards.skip(index + 1)),
+        ...widget.chrome,
         if (_lastUsed case final embed?) ..._shownInUse(embed),
-        if (pullable case final embed? when embed.pageWidth != null && embed.pictureRect.shortestSide >= floatingMinSide)
-          for (final corner in EmbedCorner.values) _corner(embed, corner),
+        if (pullable case final embed?)
+          for (final corner in EmbedCorner.values)
+            if (inWindow(EmbedCornerMark.areaOf(corner, embed.pictureRect), widget.viewport)) _corner(embed, corner),
+        ...widget.marks,
       ]),
     );
   }

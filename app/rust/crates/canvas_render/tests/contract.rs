@@ -363,7 +363,7 @@ fn p5_floating_covers_the_dragged_strokes_in_stacking_order<P: Subject>() {
     let interaction = InteractionSnapshot {
         selection: Arc::clone(&selection),
         hidden: Arc::clone(&selection),
-        drag: Some(DragState { id: 7, pivot, scale: 1.0, angle: 0.0, moved: [0.0; 2] }),
+        drag: Some(DragState { id: 7, pivot, scale: 1.0, angle: 0.0, moved: [0.0; 2], stretch: None }),
         ..InteractionSnapshot::default()
     };
     let input = FrameInput { document: &read_now.document, view: &read_now.view, interaction: &interaction };

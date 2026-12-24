@@ -1,8 +1,9 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
-import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
+import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
 import '../input.dart';
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
@@ -129,8 +130,7 @@ class CanvasPointerInput {
     _hold.cancel();
     final at = event.localPosition;
     final box = selectionBox();
-    final onSelection = box != null && (box.inflate(24).contains(at) || Rect.fromCenter(
-      center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48).contains(at));
+    final onSelection = box != null && [box, moveHandle(box), rotateHandle(box)].any((area) => area.contains(at));
     if (!_selecting || onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste()) return;
     if (event.kind == PointerDeviceKind.touch && _host.input.gestureFor(InputSample(
       id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
@@ -186,5 +186,29 @@ class CanvasPointerInput {
     child: child,
   ));
 
+  Widget handles(List<Rect> areas, {required MouseCursor cursor}) => Positioned.fill(child: ClipPath(
+    clipper: _Areas(areas),
+    child: CanvasPointerSurface(
+      pointers: _pointers,
+      cursor: cursor,
+      onDown: _down,
+      onMove: _move,
+      onRelease: _release,
+      child: const SizedBox.expand(),
+    ),
+  ));
+
   void dispose() => _pointers.dispose();
+}
+
+class _Areas extends CustomClipper<Path> {
+  const _Areas(this.areas);
+
+  final List<Rect> areas;
+
+  @override
+  Path getClip(Size size) => areas.fold(Path(), (path, area) => path..addRect(area));
+
+  @override
+  bool shouldReclip(_Areas old) => !listEquals(areas, old.areas);
 }

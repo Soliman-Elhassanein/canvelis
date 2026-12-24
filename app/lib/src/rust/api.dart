@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -159,7 +159,7 @@ bool moveFloatingEmbed({
 bool resizePinnedEmbed({
   required int id,
   required List<double> rect,
-  required double width,
+  double? width,
   required bool commit,
 }) => RustLib.instance.api.crateApiResizePinnedEmbed(
   id: id,
@@ -311,6 +311,14 @@ void pointerDown({
   pressure: pressure,
   tUs: tUs,
 );
+
+void startPull({
+  required BigInt id,
+  required double x,
+  required double y,
+  required Corner corner,
+}) =>
+    RustLib.instance.api.crateApiStartPull(id: id, x: x, y: y, corner: corner);
 
 void pointerMove({
   required BigInt id,
@@ -909,6 +917,8 @@ class CheckResult {
           depth == other.depth &&
           errorPx == other.errorPx;
 }
+
+enum Corner { shape, size }
 
 class CoverSpecOut {
   final bool hasCover;
@@ -1969,18 +1979,28 @@ enum RenameStatus { ok, taken, invalid, unsupported, failed }
 class RestedInk {
   final double x;
   final double y;
-  final double angle;
-  final double scale;
+  final double xx;
+  final double xy;
+  final double yx;
+  final double yy;
 
   const RestedInk({
     required this.x,
     required this.y,
-    required this.angle,
-    required this.scale,
+    required this.xx,
+    required this.xy,
+    required this.yx,
+    required this.yy,
   });
 
   @override
-  int get hashCode => x.hashCode ^ y.hashCode ^ angle.hashCode ^ scale.hashCode;
+  int get hashCode =>
+      x.hashCode ^
+      y.hashCode ^
+      xx.hashCode ^
+      xy.hashCode ^
+      yx.hashCode ^
+      yy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1989,8 +2009,10 @@ class RestedInk {
           runtimeType == other.runtimeType &&
           x == other.x &&
           y == other.y &&
-          angle == other.angle &&
-          scale == other.scale;
+          xx == other.xx &&
+          xy == other.xy &&
+          yx == other.yx &&
+          yy == other.yy;
 }
 
 class RetainedTileAck {
@@ -2074,7 +2096,7 @@ class SelectionOut {
   final Float32List moved;
   final bool hasEmbed;
   final bool hasInk;
-  final bool windowCorners;
+  final Stretch? stretch;
 
   const SelectionOut({
     required this.outline,
@@ -2088,7 +2110,7 @@ class SelectionOut {
     required this.moved,
     required this.hasEmbed,
     required this.hasInk,
-    required this.windowCorners,
+    this.stretch,
   });
 
   @override
@@ -2104,7 +2126,7 @@ class SelectionOut {
       moved.hashCode ^
       hasEmbed.hashCode ^
       hasInk.hashCode ^
-      windowCorners.hashCode;
+      stretch.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2122,7 +2144,7 @@ class SelectionOut {
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
           hasInk == other.hasInk &&
-          windowCorners == other.windowCorners;
+          stretch == other.stretch;
 }
 
 enum SkipReason {
@@ -2136,6 +2158,26 @@ enum SkipReason {
 }
 
 enum SpaceKind { infinite, pages }
+
+class Stretch {
+  final int drag;
+  final double x;
+  final double y;
+
+  const Stretch({required this.drag, required this.x, required this.y});
+
+  @override
+  int get hashCode => drag.hashCode ^ x.hashCode ^ y.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Stretch &&
+          runtimeType == other.runtimeType &&
+          drag == other.drag &&
+          x == other.x &&
+          y == other.y;
+}
 
 enum Tool { draw, highlight, erasePart, eraseStroke, select }
 

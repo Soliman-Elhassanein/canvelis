@@ -256,7 +256,7 @@ void main() {
     expect(rgb(data, 4, 4), highlighterInk(0xFF38BDF8).toARGB32() & 0xffffff);
   });
 
-  test('painting without selection chrome keeps selected ink and drops the box and handles', () async {
+  test('painting without selection chrome keeps selected ink and drops the lasso', () async {
     final pictures = TilePictures();
     addTearDown(pictures.dispose);
     final ink = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
@@ -265,7 +265,6 @@ void main() {
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
-        windowCorners: false,
         outline: Float32List.fromList([4, 4, 60, 4, 60, 60, 4, 60]),
         bounds: Float32List.fromList([4, 4, 60, 60]),
         mesh: ink,
@@ -295,38 +294,17 @@ void main() {
     final export = await pixels((canvas) { white(canvas); pictures.paint(canvas, frame, selectionChrome: false); });
     expect(rgb(screen, 11, 32), 0x202020);
     expect(rgb(export, 11, 32), 0x202020, reason: 'selected ink stays in the export');
-    expect(marksOutsideInk(screen), greaterThan(100), reason: 'the screen shows the box and handles');
-    expect(marksOutsideInk(export), 0, reason: 'the export has no box, outline or handles');
+    expect(marksOutsideInk(screen), greaterThan(100), reason: 'the screen shows the lasso');
+    expect(marksOutsideInk(export), 0, reason: 'the export has no lasso');
   });
 
-  test('a selection holding an image has no rotate handle', () async {
-    final pictures = TilePictures();
+  test('a selection that cannot turn has no rotate handle', () async {
+    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
     addTearDown(pictures.dispose);
-    Future<int> marksAbove(bool hasEmbed) async {
-      final frame = FrameOut(floatingEmbeds: const [],
-        pinnedEmbeds: const [],
-        tiles: [],
-        activeMesh: triangles([]),
-        selection: SelectionOut(
-          windowCorners: false,
-          outline: Float32List(0),
-          bounds: Float32List.fromList([12, 52, 52, 62]),
-          styles: const [],
-          pivot: Float32List(0),
-          scale: 1,
-          angle: 0,
-          moved: Float32List(0),
-          hasEmbed: hasEmbed,
-          hasInk: true,
-        ),
-        spaceKind: SpaceKind.infinite,
-        pages: const [],
-        activePageIndex: 0,
-        pageCount: 0,
-      );
+    Future<int> marksAbove({required bool turns}) async {
       final data = await pixels((canvas) {
         canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 64, 64), ui.Paint()..color = const ui.Color(0xffffffff));
-        pictures.paint(canvas, frame);
+        pictures.paintSelectionBox(canvas, const ui.Rect.fromLTRB(12, 52, 52, 62), 0, turns: turns);
       });
       return [
         for (var y = 0; y < 40; y++)
@@ -335,8 +313,8 @@ void main() {
       ].length;
     }
 
-    expect(await marksAbove(false), greaterThan(0));
-    expect(await marksAbove(true), 0);
+    expect(await marksAbove(turns: true), greaterThan(0));
+    expect(await marksAbove(turns: false), 0);
   });
 
   test('overlapping lasso fill uses even-odd rule so overlapping loops cancel their tint', () async {
@@ -347,7 +325,6 @@ void main() {
       tiles: [],
       activeMesh: triangles([]),
       selection: SelectionOut(
-        windowCorners: false,
         outline: Float32List.fromList([
           4, 4, 60, 4, 60, 60, 4, 60, 4, 18,
           46, 18, 46, 46, 18, 46, 18, 18, 4, 18,
@@ -375,6 +352,89 @@ void main() {
     expect(rgb(data, 32, 10), isNot(0xffffff), reason: 'covered once is tinted');
     expect(rgb(data, 32, 32), 0xffffff, reason: 'overlapped loop cancels tint');
     expect(rgb(data, 1, 1), 0xffffff, reason: 'outside stays white');
+  });
+
+  FrameOut lasso(List<double> outline, {bool page = false}) => FrameOut(
+    floatingEmbeds: const [],
+    pinnedEmbeds: const [],
+    tiles: const [],
+    activeMesh: triangles([]),
+    selection: SelectionOut(
+      outline: Float32List.fromList(outline),
+      bounds: Float32List(0),
+      pivot: Float32List(0),
+      scale: 1,
+      angle: 0,
+      moved: Float32List(2),
+      hasEmbed: false,
+      hasInk: false,
+    ),
+    spaceKind: page ? SpaceKind.pages : SpaceKind.infinite,
+    pages: [
+      if (page)
+        PageFrameOut(
+          pinnedEmbeds: const [],
+          pageId: BigInt.one,
+          pageNumber: 1,
+          rectScreen: Float32List.fromList([0, 0, 64, 64]),
+          paper: const PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xFFFFFFFF,
+            basePattern: PaperPattern.blank, spacingMm: 8, marginEnabled: false, marginMm: 25,
+            lineColor: 0xFFD6DCE6, imageCoverFit: true),
+          tiles: [VisibleTile(id: BigInt.one, transform: const Transform(scale: 1, translateX: 0, translateY: 0),
+            bounds: Float32List(4))],
+          activeMesh: triangles([]),
+          hasOverflow: false,
+        ),
+    ],
+    activePageIndex: 0,
+    pageCount: page ? 1 : 0,
+  );
+
+  test('a selection box or lasso of any size is drawn at once', () async {
+    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    addTearDown(pictures.dispose);
+    for (final far in [2e7, 1e17, 1e38]) {
+      for (final (name, paint) in <(String, void Function(ui.Canvas))>[
+        for (final (name, box, angle) in [
+          ('box', ui.Rect.fromLTRB(10, 10, far, far), 0.0),
+          ('box around the window', ui.Rect.fromLTRB(-far, -far, far, far), 0.0),
+          ('box off the window', ui.Rect.fromLTRB(far / 2, far / 2, far, far), 0.0),
+          ('turned box', ui.Rect.fromLTRB(10, 10, far, far), 0.4),
+        ])
+          (name, (canvas) => pictures.paintSelectionBox(canvas, box, angle, turns: true)),
+        for (final page in [false, true])
+          ('lasso', (canvas) {
+            final frame = lasso([10, 10, far, 10, far, far, 10, far], page: page);
+            pictures
+              ..update(frame)
+              ..paint(canvas, frame);
+          }),
+      ]) {
+        final recorder = ui.PictureRecorder();
+        final watch = Stopwatch()..start();
+        paint(ui.Canvas(recorder));
+        recorder.endRecording().dispose();
+        expect(watch.elapsedMilliseconds, lessThan(500), reason: '$name reaching to $far');
+      }
+    }
+    final data = await pixels((canvas) => pictures.paintSelectionBox(canvas, const ui.Rect.fromLTRB(-1e30, 10, 1e30, 1e30), 0, turns: false));
+    expect([for (var x = 0; x < 64; x++) if (alpha(data, x, 10) > 128) x].length, inInclusiveRange(30, 40),
+      reason: 'the edge in the window is still dashed');
+  });
+
+  test('dashes in the window stay in place however far the box reaches', () async {
+    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    addTearDown(pictures.dispose);
+    Future<Uint8List> shown(ui.Rect box, double angle) async =>
+        (await pixels((canvas) => pictures.paintSelectionBox(canvas, box, angle, turns: false))).buffer.asUint8List();
+    for (final (near, far) in const [
+      (ui.Rect.fromLTRB(10, 10, 1310, 1310), ui.Rect.fromLTRB(10, 10, 130010, 130010)),
+      (ui.Rect.fromLTRB(-1253, -1253, 47, 47), ui.Rect.fromLTRB(-129953, -129953, 47, 47)),
+    ]) {
+      final (a, b) = (await shown(near, 0), await shown(far, 0));
+      expect([for (var i = 3; i < a.length; i += 4) if (a[i] > 128) 1].length, greaterThan(20));
+      expect([for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs()].reduce(math.max), lessThan(8), reason: '$far');
+    }
   });
 
   Future<ByteData> raster(int w, int h, void Function(ui.Canvas) draw) async {

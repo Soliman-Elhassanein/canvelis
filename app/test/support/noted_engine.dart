@@ -17,6 +17,10 @@ abstract class NotedEngine implements CanvasEngine {
   void pointerDown(PointerSample sample) => answer('pointerDown(${_sample(sample)})', (e) => e.pointerDown(sample));
 
   @override
+  void startPull(PointerSample sample, SelectionCorner corner) =>
+      answer('startPull(${_sample(sample)}, ${corner.name})', (e) => e.startPull(sample, corner));
+
+  @override
   void pointerMove(PointerSample sample) => answer('pointerMove(${_sample(sample)})', (e) => e.pointerMove(sample));
 
   @override
@@ -220,7 +224,7 @@ abstract class NotedEngine implements CanvasEngine {
       answer('moveFloatingEmbed($id, $rect, $commit)', (e) => e.moveFloatingEmbed(id, rect, commit: commit));
 
   @override
-  bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
+  bool resizePinnedEmbed(int id, List<double> rect, {required double? width, required bool commit}) =>
       answer('resizePinnedEmbed($id, $rect, $width, $commit)', (e) => e.resizePinnedEmbed(id, rect, width: width, commit: commit));
 
   @override

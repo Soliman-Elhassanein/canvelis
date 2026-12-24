@@ -96,7 +96,7 @@ fn parts(scene: &Scene, camera: &Camera, width: f64, height: f64, hidden: &[(usi
     };
     let hidden: Arc<[(usize, usize)]> = hidden.into();
     let interaction = InteractionSnapshot {
-        drag: (!hidden.is_empty()).then_some(DragState { id: 1, pivot: [0.0; 2], scale: 1.0, angle: 0.0, moved: [0.0; 2] }),
+        drag: (!hidden.is_empty()).then_some(DragState { id: 1, pivot: [0.0; 2], scale: 1.0, angle: 0.0, moved: [0.0; 2], stretch: None }),
         selection: Arc::clone(&hidden),
         hidden,
         ..InteractionSnapshot::default()
