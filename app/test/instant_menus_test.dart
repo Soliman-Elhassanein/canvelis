@@ -24,6 +24,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 void _expectImmediateFrame(WidgetTester tester, Finder item) {
   expect(item, findsOneWidget);
   expect(tester.getSize(item).height, greaterThan(0));
@@ -419,11 +421,7 @@ void main() {
           onRootMissing: () {},
         ),
       ));
-      for (var i = 0; i < 40 && find.text('Notes').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      await tester.pump();
+      await pumpUntilFound(tester, find.text('Notes'));
     }
 
     addTearDown(tester.view.reset);

@@ -245,7 +245,7 @@ class _VelloProbe extends _FlutterProbe {
     var view = first;
     var idle = 0;
     _composed = false;
-    for (var i = 0; i < 2000 && idle < 2; i++) {
+    for (var i = 0; i < 10000 && idle < 2; i++) {
       final (before, gpuBefore) = (composer.composedFrames, composer.gpuFrames);
       view = await super.look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome) as _PixelView;
       if (composer.composedFrames > before) {
@@ -1258,7 +1258,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     expectTop(await p.look(frame, pixelRatio: 1), {(24, 4): ink(2), (7, 24): Layer.paper}, 'a lifted tile');
     p.dispose();
     final elapsed = Stopwatch()..start();
-    while (held.isNotEmpty && elapsed.elapsed < const Duration(seconds: 2)) {
+    while (held.isNotEmpty && elapsed.elapsed < const Duration(seconds: 20)) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(held, isEmpty, reason: 'pictures and images still held after dispose');

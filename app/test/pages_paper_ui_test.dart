@@ -23,7 +23,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
-import 'package:canvelis/theme/zoom_route.dart';
+
+import 'support/pump.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;
@@ -120,21 +121,6 @@ Future<T> _onLinux<T>(Future<T> Function() body) async {
     return await body();
   } finally {
     debugDefaultTargetPlatformOverride = null;
-  }
-}
-
-Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 80 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
-}
-
-Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 80 && finder.evaluate().isNotEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
   }
 }
 
@@ -464,13 +450,13 @@ void main() {
         inkLayer: false,
         pickImageFile: () async => nextPickedPath,
       ));
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
     }
 
     await pumpApp(settings);
 
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _pumpFrames(tester);
     expect(find.byKey(const ValueKey('page-indicator-pill')), findsOneWidget);
     expect(find.text('1 / 1'), findsOneWidget);
@@ -478,12 +464,12 @@ void main() {
     expect(core.canvasSpaceInfo().infiniteZoom, isFalse);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('tile-page-badge')));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('tile-page-badge')));
     expect(find.byKey(const ValueKey('tile-page-badge')), findsWidgets);
 
     await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('setup-title-field')));
 
     expect(find.byKey(const ValueKey('setup-infinite-zoom-switch')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('setup-space-infinite')));
@@ -521,18 +507,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('setup-tab-cover')));
     await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('cover-import-image-button')));
-    await _pumpUntilFound(tester, find.text('Choose a PNG or JPEG image.'));
+    await pumpUntilFound(tester, find.text('Choose a PNG or JPEG image.'));
 
     nextPickedPath = validPng.path;
     await tester.tap(find.byKey(const ValueKey('cover-import-image-button')));
-    await _pumpUntilFound(tester, find.byTooltip('Imported cover'));
+    await pumpUntilFound(tester, find.byTooltip('Imported cover'));
     expect(find.text('Choose a PNG or JPEG image.'), findsNothing);
 
     await tester.tap(find.byTooltip('Sky Blueprint'));
     await _pumpFrames(tester);
 
     await tester.tap(find.byKey(const ValueKey('setup-create-button')));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _pumpFrames(tester);
 
     final info = core.canvasSpaceInfo();
@@ -547,7 +533,7 @@ void main() {
     final reloaded = (await tester.runAsync(() => SettingsStore(directory: settingsDir.path).load()))!;
     await pumpApp(reloaded);
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _pumpFrames(tester);
     final quickInfo = core.canvasSpaceInfo();
     expect(quickInfo.pageWidthMm, closeTo(420.0, 0.5));
@@ -578,9 +564,9 @@ void main() {
       journalDirectory: journalDir.path,
       inkLayer: false,
     ));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _pumpFrames(tester);
 
     final deskTap = await tester.startGesture(const Offset(120, 300), kind: PointerDeviceKind.mouse);
@@ -590,9 +576,9 @@ void main() {
     expect(core.canUndo(), isFalse);
 
     await tester.tap(find.byTooltip('More'));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('inspector-section-paper')));
     await tester.tap(find.byKey(const ValueKey('inspector-section-paper')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('locked-structure-card')));
     expect(find.text('Canvas space'), findsOneWidget);
     expect(find.textContaining('A4 Portrait'), findsOneWidget);
 
@@ -601,7 +587,7 @@ void main() {
     expect(find.byKey(const ValueKey('infinite-zoom-switch')), findsNothing);
     expect(core.canvasSpaceInfo().infiniteZoom, isFalse);
     await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
+    await pumpUntilGone(tester, find.byKey(const ValueKey('locked-structure-card')));
 
     core.jumpToPage(index: 0, fitMode: 1);
     await _pumpFrames(tester);
@@ -779,7 +765,7 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('page-indicator-pill')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('pages-add-end-button')));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('pages-add-end-button')));
     final movedPageId = core.listPages()[0].pageId;
 
     await tester.tap(find.byKey(const ValueKey('page-menu-0')));
@@ -806,10 +792,10 @@ void main() {
     expect(core.listPages().length, 2);
 
     await tester.tap(find.byKey(const ValueKey('pages-fit-width-button')));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
+    await _pumpFrames(tester);
 
     await tester.tap(find.byKey(const ValueKey('page-indicator-pill')));
-    await _pumpUntilFound(tester, find.byKey(const ValueKey('pages-add-end-button')));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('pages-add-end-button')));
     await tester.tap(find.byKey(const ValueKey('page-menu-1')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -818,7 +804,7 @@ void main() {
     expect(core.listPages().length, 1);
     expect(find.text('A Pages canvas keeps at least 1 page.'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
+    await pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
 
     await tester.tap(find.byTooltip('Undo'));
     await _pumpFrames(tester);
@@ -897,7 +883,7 @@ void main() {
         journalDirectory: journalDir.path,
         inkLayer: false,
       ));
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
       expect(tester.takeException(), isNull, reason: 'Library at $size');
 
       final createRect = tester.getRect(
@@ -909,13 +895,13 @@ void main() {
       expect(setupRect.right <= size.width && createRect.left >= 0, isTrue, reason: 'FAB inside $size');
 
       await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
-      await _pumpUntilFound(tester, find.byKey(const ValueKey('setup-create-button')));
+      await pumpUntilFound(tester, find.byKey(const ValueKey('setup-create-button')));
       expect(tester.takeException(), isNull, reason: 'Setup at $size');
       final createBtnRect = tester.getRect(find.byKey(const ValueKey('setup-create-button')));
       expect(createBtnRect.width >= 48 && createBtnRect.height >= 48, isTrue);
 
       await tester.tap(find.byKey(const ValueKey('setup-create-button')));
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
       await _pumpFrames(tester);
 
       for (final dockPos in [
@@ -931,9 +917,9 @@ void main() {
           journalDirectory: journalDir.path,
           inkLayer: false,
         ));
-        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        await pumpUntilFound(tester, find.byType(CanvasesScreen));
         await tester.tap(find.text('New canvas'));
-        await _pumpUntilFound(tester, find.byType(CanvasScreen));
+        await pumpUntilFound(tester, find.byType(CanvasScreen));
         await _pumpFrames(tester);
         expect(tester.takeException(), isNull, reason: 'Canvas $dockPos at $size');
 
@@ -1019,9 +1005,9 @@ void main() {
         journalDirectory: journalDir.path,
         inkLayer: false,
       ));
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
       await tester.tap(find.text('New canvas'));
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
       core.jumpToPage(index: 0, fitMode: 1);
       await _pumpFrames(tester);
 

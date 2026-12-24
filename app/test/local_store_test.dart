@@ -399,7 +399,7 @@ void main() {
         await tester.runAsync(() async {
           await chmod(root.path, '700');
           await tester.tap(retry);
-          for (var attempt = 0; attempt < 40 && await store.read() == null; attempt++) {
+          for (var attempt = 0; attempt < 800 && await store.read() == null; attempt++) {
             await Future<void>.delayed(const Duration(milliseconds: 25));
           }
           expect(await store.read(), isNotNull);

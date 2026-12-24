@@ -7,11 +7,12 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
-import 'package:canvelis/theme/zoom_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/pump.dart';
 
 CommandItem _item(String label, CommandKind kind, {List<String> keywords = const [], int? recent}) =>
     CommandItem(kind: kind, label: label, keywords: keywords, recencyIndex: recent, run: () {});
@@ -114,19 +115,12 @@ void main() {
         journalDirectory: '${root.path}/journal',
         inkLayer: false,
       ));
-      for (var i = 0; i < 40 && find.text('Physics').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      await tester.pump(ZoomSwitcher.duration);
+      await pumpUntilFound(tester, find.text('Physics'));
 
       await _ctrl(tester, LogicalKeyboardKey.keyK);
       expect(find.byKey(const ValueKey('command-bar')), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'lect');
-      for (var i = 0; i < 40 && find.text('Lecture 4').evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await pumpUntilFound(tester, find.text('Lecture 4'));
       expect(find.text('Lecture 4'), findsOneWidget);
       expect(find.text('Physics'), findsWidgets, reason: 'shows the folder it lives in');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

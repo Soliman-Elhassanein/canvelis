@@ -205,7 +205,7 @@ void main() {
     }
 
     paintFrame(f0);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await pictures.screenUpload.whenIdle;
     paintFrame(f0);
     expect(compRaster.calls, greaterThan(0));
 
@@ -341,7 +341,7 @@ void main() {
       }
 
       await renderBytes(withCompose, f0, ratio: 1.0);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await withCompose.screenUpload.whenIdle;
       await renderBytes(withCompose, f0, ratio: 1.0);
 
       final tPan = _densePenTile(1, contours: 300, scale: 1.0, tx: 72, ty: 68, span: 120, includeMesh: false);
