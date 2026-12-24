@@ -86,13 +86,13 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event) {
     if (_pull != null || _inUse.websites.leaving || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
-    _pull = _Pull(embed, corner, event.pointer, event.position, widget.onResize);
+    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize);
   }
 
   void _pullMove(PointerMoveEvent event) {
     final pull = _pull;
     if (pull == null || pull.pointer != event.pointer) return;
-    final by = event.position - pull.start;
+    final by = event.localPosition - pull.start;
     if (pull.by == null && by.dx.abs() + by.dy.abs() <= _pullSlop) return;
     pull.to(by, commit: false);
   }

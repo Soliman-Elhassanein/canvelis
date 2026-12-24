@@ -19,6 +19,7 @@ import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -135,7 +136,7 @@ void main() {
     started = [];
   });
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {double uiScale = 1}) async {
     tester.view
       ..physicalSize = _view
       ..devicePixelRatio = 1;
@@ -163,7 +164,8 @@ void main() {
       press: (_) => PdfPress.ignore, cursor: () => MouseCursor.defer, pen: () => (color: 0, width: 1, highlighter: false),
       saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
     );
-    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: _Canvas(key: key, inUse = PinnedInUse(websites: windows, pdfs: pdfs), controller)));
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(),
+        builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!), home: _Canvas(key: key, inUse = PinnedInUse(websites: windows, pdfs: pdfs), controller)));
     addTearDown(images.dispose);
     addTearDown(windows.dispose);
     addTearDown(pdfs.dispose);
@@ -425,6 +427,23 @@ void main() {
     expect((_card(id).assetId, _card(id).pageWidth), (before.assetId, before.pageWidth));
     core.redo();
     expect(_card(id).pictureRect, rectMoreOrLessEquals(last.pictureRect, epsilon: .01));
+  });
+
+  testWidgets('the corners of a pinned website keep to the pointer when the UI is scaled', (tester) async {
+    await show(tester, uiScale: 0.75);
+    final id = await pinned(tester, 'a.example', at: const [250, 50, 400, 300]);
+    await tester.tap(find.text('Use'));
+    await tester.pump();
+    await tester.pump();
+    for (final corner in const ['resize', 'scale']) {
+      final picture = _card(id).pictureRect;
+      final by = corner == 'resize' ? const Offset(60, 45) : Offset(-40, 40 * picture.height / picture.width);
+      final mark = find.byKey(ValueKey('pinned-$corner-$id'));
+      final from = tester.getCenter(mark);
+      await tester.drag(mark, by, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(tester.getCenter(mark) - from, within(distance: 0.5, from: by), reason: corner);
+    }
   });
 
   testWidgets('leaving during a corner drag waits for its end and pictures the last size', (tester) async {

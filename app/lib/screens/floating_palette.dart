@@ -293,12 +293,12 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
                               onPanStart: (details) => setState(() {
                                 Focus.of(context).requestFocus();
                                 _stop();
-                                _lastPointer = details.globalPosition;
+                                _lastPointer = details.localPosition;
                                 _dragging = true;
                               }),
                               onPanUpdate: (details) => setState(() {
-                                if (_lastPointer case final previous?) _move(details.globalPosition - previous);
-                                _lastPointer = details.globalPosition;
+                                if (_lastPointer case final previous?) _move(details.localPosition - previous);
+                                _lastPointer = details.localPosition;
                               }),
                               onPanEnd: (details) => setState(() {
                                 _dragging = false;

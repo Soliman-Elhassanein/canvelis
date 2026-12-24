@@ -254,14 +254,14 @@ class FloatingLayerState extends State<FloatingLayer> {
     widget.onFocus(embed.id);
     focusPicture(embed.id);
     final chosen = floatingRectOf(embed);
-    _drag = _Drag(embed.id, event.pointer, event.position, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
+    _drag = _Drag(embed.id, event.pointer, event.localPosition, _fit(chosen, window: embed.kind != EmbedKind.image).rect, chosen,
         pull: pull, window: embed.kind != EmbedKind.image);
   }
 
   void _move(PointerMoveEvent event) {
     final drag = _drag;
     if (drag == null || drag.pointer != event.pointer) return;
-    final d = event.position - drag.start;
+    final d = event.localPosition - drag.start;
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     drag.moved = true;
     final from = drag.from;
