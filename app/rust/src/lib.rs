@@ -13,6 +13,8 @@ mod pdf_use;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod shape_tests;
 mod frb_generated;
 pub mod scene;
 pub mod stroke;

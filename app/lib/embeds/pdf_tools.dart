@@ -53,7 +53,7 @@ class PdfTools {
   }
 
   PdfTool? _inHand(int id) => switch (chosen(id)) {
-    PdfTool.canvas when controller.handSelected => null,
+    PdfTool.canvas when controller.handSelected || controller.tool == CanvasTool.shape => null,
     PdfTool.canvas => switch (controller.tool) {
       CanvasTool.select => PdfTool.select,
       CanvasTool.draw => PdfTool.pen,

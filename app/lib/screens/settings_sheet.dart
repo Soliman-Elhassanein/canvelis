@@ -480,6 +480,26 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         ),
       ),
+      Semantics(
+        toggled: _settings.holdToStraighten,
+        label: 'Hold to straighten',
+        child: Tooltip(
+          message: 'Hold the pen still at the end of a stroke to straighten it',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Hold to straighten',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              'Hold the pen still at the end of a stroke to make a clean shape',
+              style: TextStyle(fontSize: 13, color: t.graphite),
+            ),
+            value: _settings.holdToStraighten,
+            onChanged: (value) => _save(_settings.copyWith(holdToStraighten: value)),
+          ),
+        ),
+      ),
     ];
   }
 

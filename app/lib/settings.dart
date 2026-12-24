@@ -574,6 +574,7 @@ class DeviceSettings {
     this.defaultToolPosition,
     this.palmRejection = true,
     this.fingerToPan = true,
+    this.holdToStraighten = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
     this.defaultPdfTool = PdfTool.select,
@@ -593,6 +594,7 @@ class DeviceSettings {
     this.penSizes,
     this.highlighterSizes,
     this.selectMode = core.SelectMode.lasso,
+    this.shapeKind = core.ShapeKind.rectangle,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
     this.floatingPaletteVisible = true,
@@ -616,6 +618,7 @@ class DeviceSettings {
   final ToolPosition? defaultToolPosition;
   final bool palmRejection;
   final bool fingerToPan;
+  final bool holdToStraighten;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
   final PdfTool defaultPdfTool;
@@ -639,6 +642,7 @@ class DeviceSettings {
   BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette, savedSizes: penSizes);
   BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette, savedSizes: highlighterSizes);
   final core.SelectMode selectMode;
+  final core.ShapeKind shapeKind;
   final EraserMode eraserMode;
   final bool minimapVisible;
   final bool floatingPaletteVisible;
@@ -688,6 +692,7 @@ class DeviceSettings {
     bool clearDefaultToolPosition = false,
     bool? palmRejection,
     bool? fingerToPan,
+    bool? holdToStraighten,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
     PdfTool? defaultPdfTool,
@@ -707,6 +712,7 @@ class DeviceSettings {
     List<double>? penSizes,
     List<double>? highlighterSizes,
     core.SelectMode? selectMode,
+    core.ShapeKind? shapeKind,
     EraserMode? eraserMode,
     bool? minimapVisible,
     bool? floatingPaletteVisible,
@@ -731,6 +737,7 @@ class DeviceSettings {
         : (defaultToolPosition ?? this.defaultToolPosition),
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
+    holdToStraighten: holdToStraighten ?? this.holdToStraighten,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
@@ -750,6 +757,7 @@ class DeviceSettings {
     penSizes: penSizes ?? this.penSizes,
     highlighterSizes: highlighterSizes ?? this.highlighterSizes,
     selectMode: selectMode ?? this.selectMode,
+    shapeKind: shapeKind ?? this.shapeKind,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
     floatingPaletteVisible: floatingPaletteVisible ?? this.floatingPaletteVisible,
@@ -775,6 +783,7 @@ class DeviceSettings {
     'defaultToolPosition': defaultToolPosition?.name,
     'palmRejection': palmRejection,
     'fingerToPan': fingerToPan,
+    'holdToStraighten': holdToStraighten,
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
@@ -800,6 +809,7 @@ class DeviceSettings {
     if (penSizes != null) 'penSizes': penSizes,
     if (highlighterSizes != null) 'highlighterSizes': highlighterSizes,
     'selectMode': selectMode.name,
+    'shapeKind': shapeKind.name,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'floatingPaletteVisible': floatingPaletteVisible,
@@ -870,6 +880,7 @@ class DeviceSettings {
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
       fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
+      holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
       defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,
@@ -894,6 +905,7 @@ class DeviceSettings {
       highlighterSmoothing: _parseSmoothing(json['highlighterSmoothing']),
       highlighterPrediction: json['highlighterPrediction'] == true,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
+      shapeKind: core.ShapeKind.values.asNameMap()[json['shapeKind']] ?? core.ShapeKind.rectangle,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
       floatingPaletteVisible: json['floatingPaletteVisible'] is bool ? json['floatingPaletteVisible'] as bool : true,

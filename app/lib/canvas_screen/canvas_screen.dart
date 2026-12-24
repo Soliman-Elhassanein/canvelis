@@ -261,6 +261,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _CanvasInputSink(
         _controller,
         _host.ink,
+        drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
         onPan: _pages.panned,
@@ -540,6 +541,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
 
   void _closeOrClear() {
+    if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
       _drawing.closePopovers();
@@ -638,6 +640,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
         final refreshRate = View.of(context).display.refreshRate;
+        _drawing.followShift();
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
         _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio, changed: _refresh);
@@ -711,6 +714,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
+          ?_drawing.ring,
           _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
@@ -794,10 +798,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, {required this.pixelRatio, this.onZoom, this.onPan});
+  _CanvasInputSink(this._controller, this._ink, {required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
+  final CanvasDrawing drawing;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy)? onPan;
@@ -807,19 +812,33 @@ class _CanvasInputSink implements InputSink {
   void cancel() {
     _controller.cancelStroke();
     _ink.clear();
+    drawing.strokeEnded();
   }
 
   @override
-  void down(InputSample sample) => _controller.pointerDown(_point(sample));
+  void down(InputSample sample) {
+    _controller.pointerDown(_point(sample));
+    drawing.strokeStarted(Offset(sample.x, sample.y));
+  }
 
   @override
-  void move(InputSample sample) => _controller.pointerMove(_point(sample));
+  void move(InputSample sample) {
+    _controller.pointerMove(_point(sample));
+    drawing.hold.move(Offset(sample.x, sample.y));
+  }
 
   @override
-  void up(InputSample sample) => _controller.pointerUp(sample.pointer, sample.timeUs);
+  void up(InputSample sample) {
+    if (sample.kind == InputKind.cancel && _controller.tool == CanvasTool.shape) return cancel();
+    _controller.pointerUp(sample.pointer, sample.timeUs);
+    drawing.strokeEnded();
+  }
 
   @override
-  void finish() => _controller.finishStroke();
+  void finish() {
+    _controller.finishStroke();
+    drawing.strokeEnded();
+  }
 
   @override
   void pan(double dx, double dy) {

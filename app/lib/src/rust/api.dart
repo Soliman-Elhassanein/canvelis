@@ -457,6 +457,14 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
+void setShapeKind({required ShapeKind kind}) =>
+    RustLib.instance.api.crateApiSetShapeKind(kind: kind);
+
+void setShapeExact({required bool exact}) =>
+    RustLib.instance.api.crateApiSetShapeExact(exact: exact);
+
+bool straightenStroke() => RustLib.instance.api.crateApiStraightenStroke();
+
 void clearSelection() => RustLib.instance.api.crateApiClearSelection();
 
 DebugSessionStats debugSessionStats() =>
@@ -2172,6 +2180,8 @@ class SelectionOut {
           stretch == other.stretch;
 }
 
+enum ShapeKind { line, arrow, rectangle, ellipse }
+
 enum SkipReason {
   notImage,
   damaged,
@@ -2204,7 +2214,7 @@ class Stretch {
           y == other.y;
 }
 
-enum Tool { draw, highlight, erasePart, eraseStroke, select }
+enum Tool { draw, highlight, erasePart, eraseStroke, select, shape }
 
 class VelloDirectFrame {
   final VelloDirectStatus status;

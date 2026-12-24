@@ -9,6 +9,7 @@ use canvas_format::{DocumentClass, ParsedDocument};
 use canvas_model::asset::ImageMime;
 pub use canvas_model::embed::{EmbedKind, FloatingState};
 use canvas_model::exact::covered;
+pub use canvas_model::figure::ShapeKind;
 use canvas_model::paper::{CoverKind, PaperSpec};
 pub use canvas_model::paper::{PaperPattern, SpaceKind};
 use canvas_model::pdf::{PageRange, PdfLink, PdfMark, PdfShape, PdfTextMark, PdfView};
@@ -257,6 +258,15 @@ pub enum _Tool {
     ErasePart,
     EraseStroke,
     Select,
+    Shape,
+}
+
+#[flutter_rust_bridge::frb(mirror(ShapeKind))]
+pub enum _ShapeKind {
+    Line,
+    Arrow,
+    Rectangle,
+    Ellipse,
 }
 
 #[flutter_rust_bridge::frb(mirror(Corner))]
@@ -965,6 +975,12 @@ pub fn can_undo() -> bool { session().can_undo() }
 pub fn can_redo() -> bool { session().can_redo() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_select_mode(mode: SelectMode) { session().set_select_mode(mode); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_shape_kind(kind: ShapeKind) { session().set_shape_kind(kind); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_shape_exact(exact: bool) { session().set_shape_exact(exact); }
+#[flutter_rust_bridge::frb(sync)]
+pub fn straighten_stroke() -> bool { session().straighten_stroke() }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn clear_selection() { session().clear_selection(); }
