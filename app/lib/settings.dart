@@ -30,6 +30,18 @@ enum EraserMode {
   final core.Tool tool;
 }
 
+enum PdfTool {
+  select('Select'),
+  pen('Pen'),
+  highlighter('Highlighter'),
+  eraser('Eraser'),
+  canvas('Same as canvas');
+
+  const PdfTool(this.label);
+
+  final String label;
+}
+
 enum ThemeChoice { system, light, dark }
 
 const double minUiScale = 0.75;
@@ -564,6 +576,9 @@ class DeviceSettings {
     this.fingerToPan = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
+    this.defaultPdfTool = PdfTool.select,
+    this.pdfTools = const {},
+    this.pdfHighlightColor,
     this.penColor = DrawingPresets.darkInk,
     this.penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
@@ -603,6 +618,9 @@ class DeviceSettings {
   final bool fingerToPan;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
+  final PdfTool defaultPdfTool;
+  final Map<String, Map<int, PdfTool>> pdfTools;
+  final int? pdfHighlightColor;
   final int penColor;
   final double penWidth;
   final int highlighterColor;
@@ -672,6 +690,9 @@ class DeviceSettings {
     bool? fingerToPan,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
+    PdfTool? defaultPdfTool,
+    Map<String, Map<int, PdfTool>>? pdfTools,
+    int? pdfHighlightColor,
     int? penColor,
     double? penWidth,
     int? highlighterColor,
@@ -712,6 +733,9 @@ class DeviceSettings {
     fingerToPan: fingerToPan ?? this.fingerToPan,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
+    defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
+    pdfTools: pdfTools ?? this.pdfTools,
+    pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
     penColor: penColor ?? this.penColor,
     penWidth: penWidth ?? this.penWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
@@ -755,6 +779,12 @@ class DeviceSettings {
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
     },
+    'defaultPdfTool': defaultPdfTool.name,
+    'pdfTools': {
+      for (final MapEntry(key: canvas, value: tools) in pdfTools.entries)
+        canvas: {for (final MapEntry(key: id, value: tool) in tools.entries) '$id': tool.name},
+    },
+    'pdfHighlightColor': pdfHighlightColor,
     'penColor': penColor,
     'penWidth': penWidth,
     'highlighterColor': highlighterColor,
@@ -797,6 +827,11 @@ class DeviceSettings {
     return null;
   }
 
+  static Map<int, PdfTool> _parsePdfTools(Map<Object?, Object?> raw) => {
+    for (final MapEntry(key: id, value: tool) in raw.entries)
+      if ((int.tryParse('$id'), PdfTool.values.asNameMap()[tool]) case (final id?, final tool?)) id: tool,
+  };
+
   static double _parseSmoothing(Object? raw) =>
       raw is num && raw.isFinite ? raw.toDouble().clamp(0.0, 1.0) : 0.5;
 
@@ -828,6 +863,8 @@ class DeviceSettings {
     final legacyPalette = json['paletteVersion'] != 2;
     final penPalette = DrawingPresets.pen.readPalette(json['penPalette'], legacy: legacyPalette);
     final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette'], legacy: legacyPalette);
+    final pdfTools = json['pdfTools'];
+    final pdfHighlightColor = json['pdfHighlightColor'];
     return DeviceSettings(
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
@@ -835,6 +872,13 @@ class DeviceSettings {
       fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
+      defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,
+      pdfTools: {
+        if (pdfTools is Map)
+          for (final MapEntry(key: canvas, value: tools) in pdfTools.entries)
+            if (canvas is String && tools is Map) canvas: _parsePdfTools(tools),
+      },
+      pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
       penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
       highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),

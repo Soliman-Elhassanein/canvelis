@@ -121,36 +121,24 @@ Future<void> main() async {
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('keys and the wheel go to the page until the canvas is pressed or Escape', (tester) async {
+  testWidgets('keys go to the page until the canvas is pressed or Escape, and the wheel goes to it either way', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show();
     await canvas.pin('a.example', _place);
-    Future<void> wheel() async {
-      await tester.sendEventToBinding(const PointerScrollEvent(position: _onPage, scrollDelta: Offset(0, 40)));
-      await tester.pump();
-    }
-    Offset place() => canvas.frame.pinnedEmbeds.single.pictureRect.topLeft;
-    Future<void> scrollsCanvas(String reason) async {
-      final before = place();
-      await wheel();
-      final moved = place() - before;
-      expect(moved.distance, greaterThan(1), reason: reason);
-      core.pan(dx: -moved.dx, dy: -moved.dy);
-      await tester.pump();
-    }
-    await scrollsCanvas('a page at rest leaves the wheel to the canvas');
+    Rect place() => canvas.frame.pinnedEmbeds.single.pictureRect;
+    await canvas.wheel(_onPage);
+    expect(place().width, lessThan(_place.width), reason: 'the picture of a page that never loaded has nothing to scroll');
     expect(canvas.pages, isEmpty);
-    await canvas.press(_onPage);
+    await canvas.press(place().center);
     final page = canvas.pages.single..loaded();
     await tester.pump();
     for (final leave in ['press', 'escape']) {
       page.helper.told.clear();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       final before = place();
-      await wheel();
+      await canvas.wheel(before.center);
       expect(page.all('key'), isNotEmpty, reason: leave);
       expect(page.all('wheel'), hasLength(1), reason: leave);
-      expect(place(), before);
       expect(_ring, findsOneWidget);
       if (leave == 'escape') {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -160,18 +148,169 @@ Future<void> main() async {
       await tester.pump();
       expect(_ring, findsNothing, reason: leave);
       page.helper.told.clear();
+      final drawn = strokes();
+      await canvas.wheel(before.center);
+      expect(page.all('wheel'), hasLength(1), reason: leave);
+      expect(place(), before);
+      expect(page.told, isNot(contains('focus')), reason: leave);
+      expect(_ring, findsNothing, reason: 'the wheel does not put the page in use');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       expect(page.all('key'), isEmpty, reason: leave);
-      await scrollsCanvas('$leave gives the wheel back to the canvas');
-      expect(page.all('wheel'), isEmpty, reason: leave);
-      final drawn = strokes();
       await canvas.press(_outside);
       expect(strokes(), drawn, reason: 'the canvas shortcut picked Select');
       expect(page.playing, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
-      await canvas.press(_onPage);
+      await canvas.press(place().center);
       await tester.pump();
     }
+    await canvas.close();
+  }, variant: onLinux);
+
+  for (final scale in [1.0, 0.75]) {
+    group('scrolling at a UI scale of $scale', () {
+      late WebCanvas canvas;
+      late FakePage page;
+
+      Future<void> open(WidgetTester tester) async {
+        canvas = WebCanvas(tester, uiScale: scale);
+        await canvas.show();
+        await canvas.pin('a.example', _place);
+        await canvas.press(_onPage);
+        page = canvas.pages.single..loaded();
+        await canvas.press(_outside);
+        page.helper.told.clear();
+      }
+
+      Rect place() => canvas.frame.pinnedEmbeds.first.pictureRect;
+
+      Future<void> pan(WidgetTester tester, double dx) async {
+        core.pan(dx: dx, dy: 0);
+        await tester.pump();
+      }
+
+      testWidgets('a wheel scroll stays where it began, whatever slides under the pointer', (tester) async {
+        await open(tester);
+        await pan(tester, 500);
+        await canvas.wheel(_onPage, by: 0, after: 1000);
+        await pan(tester, -500);
+        final before = place();
+        await canvas.wheel(_onPage + const Offset(2, 1), after: 400);
+        expect(page.all('wheel'), isEmpty, reason: 'the scroll began on the canvas');
+        expect(place().width, lessThan(before.width));
+        await canvas.wheel(_onPage, after: 1000);
+        expect(page.all('wheel'), hasLength(1), reason: 'a pause ends a scroll');
+        await pan(tester, 500);
+        final away = place();
+        await canvas.wheel(_onPage, after: 400);
+        expect(page.all('wheel'), hasLength(2), reason: 'the scroll began on the page');
+        expect(place(), away);
+        await canvas.wheel(_onPage + const Offset(12, 0), after: 100);
+        expect(page.all('wheel'), hasLength(2), reason: 'a moved pointer begins a new scroll');
+        expect(place().width, lessThan(away.width));
+        await canvas.close();
+      }, variant: onLinux);
+
+      testWidgets('Ctrl with the wheel zooms the canvas, also right after a scroll on the page', (tester) async {
+        await open(tester);
+        await canvas.wheel(_onPage);
+        final before = place();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await canvas.wheel(_onPage);
+        expect(place().width, lessThan(before.width));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        expect(page.all('wheel'), hasLength(1));
+        await canvas.press(_onPage);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await canvas.wheel(_onPage);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        expect(page.all('wheel'), hasLength(2), reason: 'a page in use hears Ctrl with the wheel itself');
+        await canvas.close();
+      }, variant: onLinux);
+
+      testWidgets('two fingers on a touchpad scroll the page they began on, and a pinch zooms the canvas', (tester) async {
+        await open(tester);
+        Future<void> gesture(List<({Offset pan, double scale})> moves, {double slide = 0}) async {
+          final pad = TestPointer(7, PointerDeviceKind.trackpad);
+          final at = canvas.on(_onPage);
+          await tester.sendEventToBinding(pad.panZoomStart(at));
+          if (slide != 0) await pan(tester, slide);
+          for (final (:pan, :scale) in moves) {
+            await tester.sendEventToBinding(pad.panZoomUpdate(at, pan: pan, scale: scale));
+            await tester.pump();
+          }
+          await tester.sendEventToBinding(pad.panZoomEnd());
+          await tester.pump();
+        }
+        const swipe = [(pan: Offset(0, -20), scale: 1.0), (pan: Offset(0, -60), scale: 1.05), (pan: Offset(0, -90), scale: 1.0)];
+        final before = place();
+        await gesture(swipe);
+        expect(page.all('wheel').map((wheel) => wheel['dy']).fold<num>(0, (sum, dy) => sum + (dy! as num)), closeTo(-90 / scale, 2));
+        expect(place(), before);
+        expect(_ring, findsNothing);
+        page.helper.told.clear();
+        await gesture(const [(pan: Offset(1, 0), scale: 1.05), (pan: Offset(0, -30), scale: 1.3)]);
+        expect(place().width, closeTo(before.width * 1.3, 1));
+        expect(page.all('wheel'), isEmpty);
+        await tester.pump();
+        await pan(tester, 700);
+        final away = place();
+        await gesture(swipe, slide: -700);
+        expect(page.all('wheel'), isEmpty, reason: 'the gesture began on the canvas');
+        expect(place().top, lessThan(away.top));
+        await canvas.close();
+      }, variant: onLinux);
+
+      testWidgets('a picture, a bar and a floating window over a page take the wheel there', (tester) async {
+        await open(tester);
+        final ticket = core.beginAddImages(at: (_onPage.dx, _onPage.dy));
+        final png = await webPicturePng(tester);
+        final image = (await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket))))!.item!;
+        expect(core.addImages(ticket: ticket, items: [image]).status, core.AddStatus.added);
+        core.clearSelection();
+        await canvas.press(_outside);
+        var before = place();
+        await canvas.wheel(_onPage);
+        expect(page.all('wheel'), isEmpty, reason: 'an image has nothing to scroll');
+        expect(place().width, lessThan(before.width));
+        await canvas.pin('picture.example', Rect.fromLTWH(_onPage.dx - 100, _onPage.dy - 100, 200, 200));
+        before = place();
+        await canvas.wheel(_onPage, after: 1000);
+        expect(place().width, lessThan(before.width));
+        await canvas.wheel(_onPage - const Offset(0, 60), after: 1000);
+        expect(page.all('wheel'), isEmpty, reason: 'the bar of the picture lies there');
+        final high = core.addWeb(name: 'high.example', address: 'https://high.example/', rect: [_place.left, _place.top, 400, 300])!;
+        await tester.pump();
+        before = place();
+        await canvas.wheel(_onPage, after: 1000);
+        expect(page.all('wheel'), isEmpty);
+        expect(place(), before, reason: 'a floating window keeps the wheel');
+        expect(core.listEmbeds().firstWhere((embed) => embed.id == high).floating, isTrue);
+        await canvas.close();
+      }, variant: onLinux);
+    });
+  }
+
+  testWidgets('the wheel wakes a page at rest for the time it scrolls and pauses no other', (tester) async {
+    final canvas = WebCanvas(tester);
+    await canvas.show();
+    final places = [for (final (x, y) in [(150.0, 100.0), (600.0, 100.0), (150.0, 420.0), (600.0, 420.0)]) Rect.fromLTWH(x, y, 380, 250)];
+    for (final (index, place) in places.indexed) {
+      await canvas.pin('$index.example', place);
+      await canvas.press(place.center);
+      canvas.pages.last.loaded();
+    }
+    final first = canvas.pages.first;
+    await pumpUntil(tester, () => !first.playing, waitingFor: 'the first page to rest');
+    first.helper.told.clear();
+    for (var tick = 0; tick < 5; tick++) {
+      await canvas.wheel(places.first.center);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(canvas.pages.map((page) => page.playing), everyElement(isTrue));
+    }
+    expect(first.all('wheel'), hasLength(5));
+    expect(first.told.first, 'rest', reason: 'the page wakes before it is scrolled');
+    await pumpUntil(tester, () => !first.playing, waitingFor: 'the first page to rest again');
+    expect(canvas.pages.skip(1).map((page) => page.playing), everyElement(isTrue));
     await canvas.close();
   }, variant: onLinux);
 

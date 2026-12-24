@@ -401,6 +401,8 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.text('Right'));
     await _pumpRealIo(tester);
+    await tester.scrollUntilVisible(find.text('Finger to pan'), 200,
+        scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Finger to pan'));
@@ -782,6 +784,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await tester.pump();
 
+    await tester.scrollUntilVisible(find.text('Finger to pan'), 200,
+        scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
     await tester.pump();
     await tester.tap(find.text('Finger to pan'));

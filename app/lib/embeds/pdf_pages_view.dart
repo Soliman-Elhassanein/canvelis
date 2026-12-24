@@ -23,7 +23,7 @@ class PdfPagesView extends StatefulWidget {
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
-  final MouseCursor Function() cursor;
+  final MouseCursor cursor;
   final PdfPen Function() pen;
 
   @override
@@ -144,12 +144,16 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _edge?.cancel();
     _edge = null;
     if (_reading.picker.picking) return _reading.picker.finish();
+    if (event is PointerUpEvent) _click(event, twice: true);
+  }
+
+  void _click(PointerUpEvent event, {required bool twice}) {
     if (_reading.marking.openNoteAt(event.localPosition)) return;
     final last = _lastClick;
     _lastClick = (time: event.timeStamp, at: event.localPosition);
-    if (last != null && event.timeStamp - last.time < kDoubleTapTimeout && (event.localPosition - last.at).distance < _slop) {
-      _reading.pick(event.localPosition, words: true);
-      _reading.picker.finish();
+    if (twice && last != null && event.timeStamp - last.time < kDoubleTapTimeout &&
+        (event.localPosition - last.at).distance < _slop) {
+      unawaited(_reading.pickWordOrAddNote(event.localPosition));
     } else {
       _reading.picker.clear();
     }
@@ -207,9 +211,9 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
     _hold?.cancel();
-    final tapped = event is PointerUpEvent && _held.length == 1 && (event.localPosition - _pressed).distance <= _slop;
-    if (tapped && _held.containsKey(event.pointer) && !_reading.marking.openNoteAt(event.localPosition)) {
-      _reading.picker.clear();
+    if (event is PointerUpEvent && _held.length == 1 && _held.containsKey(event.pointer) &&
+        (event.localPosition - _pressed).distance <= _slop) {
+      _click(event, twice: event.kind == PointerDeviceKind.touch);
     }
     if (_held.remove(event.pointer) == null) return;
     final speed = _speed?.getVelocity().pixelsPerSecond;
@@ -227,13 +231,10 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
       _fling.stop();
       final keys = HardwareKeyboard.instance;
-      final by = event.scrollDelta;
       if (keys.isControlPressed || keys.isMetaPressed) {
-        _reading.zoomAt(event.localPosition, math.exp(-by.dy / 200));
-      } else if (keys.isShiftPressed && by.dx == 0) {
-        _reading.scrollBy(by.dy, 0);
+        _reading.zoomAt(event.localPosition, math.exp(-event.scrollDelta.dy / 200));
       } else {
-        _reading.scrollBy(by.dx, by.dy);
+        _reading.wheel(event);
       }
     });
   }
@@ -264,7 +265,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
         }
       },
       child: MouseRegion(
-        cursor: widget.cursor(),
+        cursor: widget.cursor,
         child: RepaintBoundary(
           child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
         ),

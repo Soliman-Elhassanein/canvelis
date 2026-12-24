@@ -18,7 +18,7 @@ void main() {
   setUpPdfWindows();
 
   Future<Rect> openToDraw(WidgetTester tester) async {
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     return tester.getRect(find.byType(PdfPagesView));
   }
@@ -38,7 +38,7 @@ void main() {
   testWidgets('a damaged PDF says so, and a missing one is found again with its Canvelis marks', (tester) async {
     File('${folder.path}/PDFs/bad.pdf').writeAsStringSync('not a PDF');
     final bad = add(link: 'bad.pdf');
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     expect(find.textContaining('It may be damaged.'), findsOneWidget);
     await close(tester);
     core.deleteEmbed(id: bad);
@@ -48,7 +48,7 @@ void main() {
       core.PdfMarkData(page: 2, color: 0xFF000000, kind: core.PdfMarkKind.note, places: Float32List.fromList([0.5, 0.5]), width: 0, text: 'Kept'),
     ]);
     final steps = core.canUndo();
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     expect(find.textContaining("can't find this PDF"), findsOneWidget);
     pick(tester, 'test/fixtures/pdf/signed.pdf');
     await tester.tap(find.text('Find file'));
@@ -68,7 +68,7 @@ void main() {
   testWidgets('a locked PDF opens with its password, asks again for a wrong one, and keeps neither', (tester) async {
     File('test/fixtures/pdf/locked_aes.pdf').copySync(file('locked').path);
     add(link: 'locked.pdf', pages: [(0, 1)]);
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     final password = find.byKey(const ValueKey('pdf-password'));
     await tester.enterText(password, 'wrong');
     await tester.tap(find.text('Open'));
@@ -79,7 +79,7 @@ void main() {
     await wait(tester);
     expect(find.byType(PdfPagesView), findsOneWidget);
     await close(tester);
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     expect(password, findsOneWidget);
     await close(tester);
   });
@@ -171,7 +171,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
-      home: CanvasScreen(inkLayer: false, settings: DeviceSettings(canvasFolder: folder.path), onBack: () => left++),
+      home: CanvasScreen(inkLayer: false, settings: DeviceSettings(canvasFolder: folder.path, defaultPdfTool: PdfTool.canvas), onBack: () => left++),
     ));
     await wait(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);

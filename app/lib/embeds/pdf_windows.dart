@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
@@ -12,6 +13,7 @@ import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/render/embed_images.dart';
+import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
 import '../theme/brand.dart';
 import 'embed_bar.dart';
@@ -23,11 +25,12 @@ import 'pdf_pages_view.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 import 'pdf_speaker.dart';
+import 'pdf_tool_button.dart' show PdfToolChoice;
 import 'pdf_window.dart';
 
 class PdfWindows {
   PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.refresh,
-      required this.press, required this.cursor, required this.pen, required this.saveFailed,
+      required this.press, required this.cursor, required this.pen, required this.tool, required this.chooseTool, required this.saveFailed,
       required this.find, required this.cannotSpeak}) {
     images.drawPdf = _picture;
   }
@@ -37,9 +40,11 @@ class PdfWindows {
   final EmbedImages images;
   final String? Function() folder;
   final VoidCallback refresh;
-  final PdfPress Function(PointerDownEvent event) press;
-  final MouseCursor Function() cursor;
-  final PdfPen Function() pen;
+  final PdfPress Function(int id, PointerDownEvent event) press;
+  final MouseCursor Function(int id) cursor;
+  final PdfPen Function(int id) pen;
+  final PdfTool Function(int id) tool;
+  final void Function(int id, PdfTool tool) chooseTool;
   final void Function(OpenPdf pdf, Object error) saveFailed;
   final void Function(int id, String path) find;
 
@@ -65,9 +70,14 @@ class PdfWindows {
   Widget window(int id, EmbedTitle title) {
     final reading = _windows[id] ??= _start(id);
     final built = _built[id];
-    if (built != null && built.reading == reading && built.title.name == title.name) return built;
-    return _built[id] = PdfWindow(reading: reading, title: title, pages: _pagesOf(id, reading));
+    if (built != null && built.reading == reading && built.title.name == title.name &&
+        built.tool.tool == tool(id) && built.pages.cursor == cursor(id)) {
+      return built;
+    }
+    return _built[id] = PdfWindow(reading: reading, title: title, tool: _toolOf(id), pages: _pagesOf(id, reading));
   }
+
+  PdfToolChoice _toolOf(int id) => (tool: tool(id), choose: (tool) => chooseTool(id, tool));
 
   PdfReading _start(int id) {
     final embed = engine.pdfEmbed(id)!;
@@ -86,14 +96,33 @@ class PdfWindows {
 
   VoidCallback _findOf(int id) => () => find(id, _pathOf(engine.pdfEmbed(id)!));
 
-  Widget page(int id) => _pagesOf(id, _windows[id] ??= _start(id));
+  Widget page(int id) => inUse(id)
+      ? _pagesOf(id, _windows[id] ??= _start(id))
+      : Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent) _scroll(id, (reading) => reading.wheel(event));
+          },
+          onPointerPanZoomUpdate: (event) =>
+              _scroll(id, (reading) => reading.scrollBy(-event.localPanDelta.dx, -event.localPanDelta.dy)),
+          child: _scrolled.containsKey(id)
+              ? IgnorePointer(child: ExcludeFocus(child: Opacity(opacity: shown(id) ? 1 : 0, child: _pagesOf(id, _windows[id]!))))
+              : null,
+        );
 
   PdfPagesArea _pagesOf(int id, PdfReading reading) =>
-      PdfPagesArea(key: ObjectKey(reading), reading: reading, press: press, cursor: cursor, pen: pen, speaker: speaker, onFind: _findOf(id));
+      PdfPagesArea(key: ObjectKey(reading), reading: reading, press: (event) => press(id, event), cursor: cursor(id),
+          pen: () => pen(id), speaker: speaker, onFind: _findOf(id));
 
   Widget bar(int id, EmbedTitle title, PinnedUse pinned) => pinned.on
-      ? PdfBar(reading: _windows[id] ??= _start(id), title: title, pinned: pinned)
-      : PdfRestingBar(title: title, page: _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned, reading: () => readingOf(id));
+      ? PdfBar(reading: _windows[id] ??= _start(id), title: title, tool: _toolOf(id), pinned: pinned)
+      : _restingBar(id, title, pinned, scrolled: shown(id) ? _windows[id] : null);
+
+  Widget _restingBar(int id, EmbedTitle title, PinnedUse pinned, {required PdfReading? scrolled}) => ListenableBuilder(
+    listenable: Listenable.merge([scrolled]),
+    builder: (_, _) => PdfRestingBar(title: title, page: scrolled?.page ?? _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned,
+        reading: () => readingOf(id)),
+  );
 
   final _pictured = <int, int>{};
 
@@ -107,8 +136,58 @@ class PdfWindows {
 
   bool inUse(int id) => _used.contains(id);
 
+  static const _scrollRests = Duration(seconds: 2);
+
+  final _scrolled = <int, Timer>{};
+  final _drawn = <int>{};
+
+  bool shown(int id) => inUse(id) || _drawn.contains(id);
+
+  bool scrolls(int id) => inUse(id) || !images.failed(~id);
+
+  void _scroll(int id, void Function(PdfReading reading) by) {
+    if (_disposed || inUse(id) || engine.pdfEmbed(id) == null) return;
+    final reading = _windows[id] ??= _start(id);
+    by(reading);
+    final timer = _scrolled[id];
+    _scrolled[id] = Timer(_scrollRests, () => unawaited(_restScrolled(id)));
+    if (timer == null) {
+      unawaited(_showScrolled(id, reading));
+    } else {
+      timer.cancel();
+    }
+  }
+
+  Future<void> _showScrolled(int id, PdfReading reading) async {
+    await _framesUntil(() => reading.drawn);
+    if (!_scrolled.containsKey(id)) return;
+    _drawn.add(id);
+    refresh();
+  }
+
+  Future<void> _restScrolled(int id) async {
+    _windows[id]!.settleNow();
+    await _renewPicture(id);
+    if (_scrolled[id]?.isActive ?? true) return;
+    _rest(id);
+    refresh();
+  }
+
+  Future<void> _framesUntil(bool Function() done) async {
+    for (var frames = 0; frames < _pictureFrames && !_disposed && !done(); frames++) {
+      refresh();
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  Future<void> _renewPicture(int id) async {
+    if (!_outdated.remove(id)) return;
+    images.forgetPdf(id);
+    await _framesUntil(() => images.has(~id) || images.failed(~id));
+  }
+
   void redrawLater(int id) {
-    if (inUse(id)) {
+    if (inUse(id) || _scrolled.containsKey(id)) {
       _outdated.add(id);
     } else {
       images.forgetPdf(id);
@@ -117,6 +196,7 @@ class PdfWindows {
 
   void use(int id) {
     if (_disposed || engine.pdfEmbed(id) == null) return;
+    _forgetScroll(id);
     _used.add(id);
     if (_focused != id) controller.clearSelection();
     _focused = id;
@@ -140,13 +220,7 @@ class PdfWindows {
     readingOf(id)
       ?..marking.keepNote()
       ..settleNow();
-    if (_outdated.remove(id)) {
-      images.forgetPdf(id);
-      for (var frames = 0; frames < _pictureFrames && !_disposed && !images.has(~id) && !images.failed(~id); frames++) {
-        refresh();
-        await WidgetsBinding.instance.endOfFrame;
-      }
-    }
+    await _renewPicture(id);
     _leaving.remove(id);
     if (_disposed || !inUse(id)) return;
     if (_focused == id) release();
@@ -154,10 +228,16 @@ class PdfWindows {
     refresh();
   }
 
+  void _forgetScroll(int id) {
+    _scrolled.remove(id)?.cancel();
+    _drawn.remove(id);
+  }
+
   void _rest(int id) {
+    _forgetScroll(id);
     _used.remove(id);
     if (_focused == id) _focused = null;
-    if (_outdated.remove(id)) images.forgetPdf(id);
+    if (_outdated.remove(id)) WidgetsBinding.instance.addPostFrameCallback((_) => images.forgetPdf(id));
   }
 
   void keepNotes() {
@@ -304,12 +384,12 @@ class PdfWindows {
   }
 
   void follow(List<FloatingEmbedOut> embeds) {
-    for (final id in _used.toList()) {
+    for (final id in [..._used, ..._scrolled.keys]) {
       if (embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
     }
     _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (_windows.isEmpty) return;
-    final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used};
+    final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used, ..._scrolled.keys};
     final gone = [for (final id in _windows.keys) if (!open.contains(id)) id];
     if (gone.isEmpty) return;
     final readings = [for (final id in gone) _windows.remove(id)!];
@@ -402,6 +482,7 @@ class PdfWindows {
   void dispose() {
     _disposed = true;
     images.drawPdf = null;
+    _scrolled.keys.toList().forEach(_forgetScroll);
     for (final reading in _windows.values) {
       _finish(reading);
     }

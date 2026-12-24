@@ -22,9 +22,19 @@ class PinnedInUse {
     EmbedKind.web => true,
   };
 
+  bool scrolls(EmbedFrame embed) => switch (embed.kind) {
+    EmbedKind.image => false,
+    EmbedKind.pdf => pdfs.scrolls(embed.id),
+    EmbedKind.web => websites.scrolls(embed.id),
+  };
+
+  void keepAwake(EmbedFrame embed) {
+    if (!embed.pdf) websites.keepAwake(embed.id);
+  }
+
   bool live(int id) => websites.live(id) || pdfs.inUse(id);
 
-  bool shown(int id) => websites.loaded(id) || pdfs.inUse(id);
+  bool shown(int id) => websites.loaded(id) || pdfs.shown(id);
 
   void use(EmbedFrame embed, [String? address]) {
     if (embed.pdf) {

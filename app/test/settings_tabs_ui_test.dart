@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Future<void> open(WidgetTester tester, Size size, ThemeData theme) async {
+  Future<void> open(WidgetTester tester, Size size, ThemeData theme, {ValueChanged<DeviceSettings>? onSaved}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -16,7 +16,10 @@ void main() {
           context: context,
           initialSettings: const DeviceSettings(canvasFolder: '/notes'),
           viewportWidth: size.width,
-          onSettingsChanged: (settings) async => settings,
+          onSettingsChanged: (settings) async {
+            onSaved?.call(settings);
+            return settings;
+          },
           onPickFolder: () async => null,
         ),
         child: const Text('Open Settings'),
@@ -84,6 +87,25 @@ void main() {
       await navigator.maybePop();
       await tester.pumpAndSettle();
       expect(find.byType(SettingsSheetContent), findsNothing, reason: 'back on the list closes Settings');
+    }
+  });
+
+  testWidgets('the default PDF tool starts as Select and is saved when another is picked', (tester) async {
+    for (final size in const [Size(375, 740), Size(820, 1180)]) {
+      final saved = <PdfTool>[];
+      await open(tester, size, CanvelisTheme.light(), onSaved: (settings) => saved.add(settings.defaultPdfTool));
+      await tester.tap(tab(SettingsSection.drawing));
+      await tester.pumpAndSettle();
+      Semantics row(PdfTool tool) => tester.widget(find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == 'Default PDF tool ${tool.label}'));
+      expect([for (final tool in PdfTool.values) if (row(tool).properties.selected!) tool], [PdfTool.select]);
+      await tester.ensureVisible(find.text('Same as canvas'));
+      await tester.tap(find.text('Same as canvas'));
+      await tester.pumpAndSettle();
+      expect(saved, [PdfTool.canvas]);
+      expect(row(PdfTool.canvas).properties.selected, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     }
   });
 }

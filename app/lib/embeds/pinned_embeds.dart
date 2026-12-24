@@ -12,6 +12,7 @@ import 'embed_bar.dart';
 import 'embed_corner.dart';
 import 'embed_title.dart';
 import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
+import 'page_presses.dart';
 import 'pinned_in_use.dart';
 import 'web_window.dart';
 
@@ -27,6 +28,7 @@ class PinnedEmbeds extends StatefulWidget {
     super.key,
     required this.embeds,
     required this.inUse,
+    required this.presses,
     required this.cornersOn,
     this.chrome = const [],
     this.marks = const [],
@@ -43,6 +45,7 @@ class PinnedEmbeds extends StatefulWidget {
 
   final List<EmbedFrame> embeds;
   final PinnedInUse inUse;
+  final PagePresses presses;
   final int? cornersOn;
   final List<Widget> chrome;
   final List<Widget> marks;
@@ -144,7 +147,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   bool _overUsed(Offset at) => _used?.card(widget.viewport).outerRect.contains(at) ?? false;
 
   void _signal(PointerSignalEvent event) {
-    if (!_overUsed(event.localPosition)) widget.onSignal(event);
+    if (!widget.presses.takesSignal(event, _overUsed(event.localPosition) ? (_) {} : null)) widget.onSignal(event);
   }
 
   void _touchpad(PointerEvent event) {
