@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
@@ -16,7 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'render_contract_test.dart' show infinite, paged, selected, square, tile, triangles;
+import 'render_contract_test.dart' show infinite, paged, pinned, selected, spread, square, tile, triangles, wide;
 
 class _Render {
   _Render(this.target, this.generation, this.width, this.height, this.changed, this.keep, this.placements);
@@ -709,6 +710,84 @@ void main() {
       painter.dispose();
     });
   }
+
+  group('on a screen too large to draw sharp at once', () {
+    late EmbedImages images;
+    late TilePictures presenter;
+    late VelloTexture texture;
+
+    setUp(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const ui.Color(0xff3366cc), ui.BlendMode.src);
+      final png = (await (await recorder.endRecording().toImage(8, 8)).toByteData(format: ui.ImageByteFormat.png))!;
+      images = EmbedImages((_) => png.buffer.asUint8List());
+      texture = await opened()
+        ..viewport = wide;
+      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(() {})..texture = texture)..viewport = wide;
+    });
+
+    tearDown(() {
+      presenter.dispose();
+      images.dispose();
+    });
+
+    Future<List<int>> colors(FrameOut frame, List<ui.Offset> at) async {
+      presenter.update(frame);
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      presenter.paint(canvas, frame, pixelRatio: 1);
+      final image = await recorder.endRecording().toImage(wide.width.toInt(), wide.height.toInt());
+      final bytes = (await image.toByteData())!;
+      image.dispose();
+      return [for (final ui.Offset(:dx, :dy) in at) bytes.getUint32((dy.toInt() * image.width + dx.toInt()) * 4)];
+    }
+
+    test('a zoom past the last image shows paper, pictures and all ink at once', () async {
+      final picture = [pinned(1, 5, [900, 300, 200, 200])];
+      await colors(infinite([
+        tile(1, mesh: spread(10, 10)),
+        tile(2, mesh: spread(10, 40), highlighter: true),
+        tile(3, mesh: spread(10, 70)),
+      ], images: picture), const []);
+      await pumpEventQueue();
+      final still = infinite([tile(1), tile(2), tile(3)], images: picture);
+      await colors(still, const []);
+      expect(texture.covering, isTrue);
+
+      core.answer = null;
+      final zoomed = infinite([for (var id = 1; id <= 3; id++) tile(id, scale: 3)], images: picture);
+      const at = [ui.Offset(600, 600), ui.Offset(1000, 400), ui.Offset(45, 45), ui.Offset(45, 135), ui.Offset(45, 225),
+        ui.Offset(1845, 1045), ui.Offset(1845, 955), ui.Offset(1845, 865)];
+      final shown = await colors(zoomed, at);
+      expect(texture.covering, isFalse, reason: 'the last image is too small for this zoom');
+      final [paper, blue, pen, marker, other, penFar, markerFar, otherFar] = shown;
+      expect((paper, blue), (0xffffffff, 0x3366ccff));
+      expect({pen, marker, other}, hasLength(3));
+      expect({pen, marker, other}, isNot(contains(paper)));
+      expect((penFar, markerFar, otherFar), (pen, marker, other));
+      expect(presenter.screenFrame, same(zoomed));
+      expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+    });
+
+    test('a strip coming into view keeps its ink when there is too much to draw sharp', () async {
+      const pairs = 140;
+      List<VisibleTile> ink({bool send = false, double scale = 1}) => [
+        for (var n = 0; n <= pairs * 2; n++)
+          tile(n + 1, mesh: send ? spread(-600, n < pairs * 2 ? -300 : -240, right: 2600, bottom: n < pairs * 2 ? -10 : -70) : null,
+              scale: scale, x: scale == 1 ? 0 : 500, y: scale == 1 ? 0 : 300, highlighter: n.isOdd),
+      ];
+      await colors(infinite(ink(send: true)), const []);
+      await pumpEventQueue();
+      core.answer = null;
+      final [paper, near, far, top, topFar] = await colors(infinite(ink(scale: .55)),
+          const [ui.Offset(1000, 200), ui.Offset(172, 137), ui.Offset(1927, 292),
+            ui.Offset(172, 170), ui.Offset(1927, 259)]);
+      expect(texture.kept, isNotNull);
+      expect(paper, 0xffffffff);
+      expect({near, top}, isNot(contains(paper)));
+      expect((far, topFar), (near, top));
+    });
+  });
 
   group('selection drags', () {
     const paper = 0xffffffff, clear = 0;

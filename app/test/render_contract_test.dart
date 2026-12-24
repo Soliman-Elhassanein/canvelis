@@ -404,6 +404,19 @@ Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
   outlineCounts: Uint32List.fromList(List.filled(copies, 4)),
 );
 
+const wide = ui.Size(2048, 1200);
+
+Mesh spread(double left, double top, {double right = 620, double bottom = 0}) {
+  final low = bottom == 0 ? 360 - top : bottom;
+  final [first, second] = [square(left, top, left + 10, top + 10), square(right - 10, low - 10, right, low)];
+  return Mesh(
+    vertices: Float32List(0),
+    indices: Uint32List(0),
+    outlinePoints: f32([...first.outlinePoints, ...second.outlinePoints]),
+    outlineCounts: Uint32List.fromList([4, 4]),
+  );
+}
+
 StyleRun styled(Mesh mesh, int color, {bool highlighter = false}) => StyleRun(
   color: color,
   isHighlighter: highlighter,
