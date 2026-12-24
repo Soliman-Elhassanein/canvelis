@@ -17,6 +17,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 String _activatorId(SingleActivator key) =>
   '${key.control}|${key.meta}|${key.alt}|${key.shift}|${key.trigger.keyId}';
 
@@ -213,10 +215,7 @@ void main() {
       journalDirectory: '${root.path}/journal',
       inkLayer: false,
     ));
-    for (var i = 0; i < 40 && find.byType(CanvasesScreen).evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     final desk = _bound(tester, find.byType(CanvasesScreen));
     expect(desk, _listed(['Anywhere', 'Desk'], overrides)..removeAll(
       [for (final key in AppShortcuts.effective(AppShortcuts.leaveSearch, overrides).keys) _activatorId(key)]));
@@ -254,10 +253,7 @@ void main() {
       journalDirectory: '${root.path}/journal',
       inkLayer: false,
     ));
-    for (var i = 0; i < 40 && find.byType(CanvasesScreen).evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     final desk = find.byType(CanvasesScreen);
     expect(_bound(tester, desk), _listed(['Anywhere', 'Desk'])
         ..removeAll([for (final key in AppShortcuts.leaveSearch.keys) _activatorId(key)]),

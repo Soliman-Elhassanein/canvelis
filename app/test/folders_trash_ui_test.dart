@@ -15,7 +15,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:canvelis/theme/zoom_route.dart';
+
+import 'support/pump.dart';
 
 Future<void> _onLinux(Future<void> Function() body) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -24,14 +25,6 @@ Future<void> _onLinux(Future<void> Function() body) async {
   } finally {
     debugDefaultTargetPlatformOverride = null;
   }
-}
-
-Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _settleAnimations(WidgetTester tester) async {
@@ -43,24 +36,10 @@ Future<void> _settleAnimations(WidgetTester tester) async {
 Future<void> _tapMenu(WidgetTester tester, String tooltip, String item) async {
   await _settleAnimations(tester);
   await tester.tap(find.byTooltip(tooltip));
-  await _pumpUntilFound(tester, find.text(item));
+  await pumpUntilFound(tester, find.text(item));
   await _settleAnimations(tester);
   await tester.tap(find.text(item));
   await _settleAnimations(tester);
-}
-
-Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isNotEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-}
-
-Future<void> _pumpRealIo(WidgetTester tester, [int steps = 5]) async {
-  for (var i = 0; i < steps; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
 }
 
 Future<void> _writeStrokeCanvas(String path) async {
@@ -129,11 +108,11 @@ void main() {
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(buildApp(store, settings));
-    await _pumpUntilFound(tester, find.text('Physics'));
+    await pumpUntilFound(tester, find.text('Physics'));
 
     await _settleAnimations(tester);
     await tester.tap(find.byTooltip('More actions for Broken'));
-    await _pumpUntilFound(tester, find.text('Rename canvas'));
+    await pumpUntilFound(tester, find.text('Rename canvas'));
     await _settleAnimations(tester);
     expect(find.text('Rename canvas'), findsOneWidget);
     expect(find.text('Move'), findsOneWidget);
@@ -141,20 +120,20 @@ void main() {
     expect(find.text('Delete'), findsOneWidget);
     expect(find.text('Open'), findsNothing);
     await tester.tapAt(const Offset(10, 10));
-    await _pumpUntilGone(tester, find.text('Move'));
+    await pumpUntilGone(tester, find.text('Move'));
     await _settleAnimations(tester);
 
     await _tapMenu(tester, 'More actions for Physics', 'Rename folder');
-    await _pumpUntilFound(tester, find.byType(TextField));
+    await pumpUntilFound(tester, find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'Science');
     await tester.tap(find.text('Rename'));
-    await _pumpUntilGone(tester, find.byType(AlertDialog));
-    await _pumpUntilFound(tester, find.text('Science'));
+    await pumpUntilGone(tester, find.byType(AlertDialog));
+    await pumpUntilFound(tester, find.text('Science'));
     expect(Directory('${folder.path}/Science').existsSync(), isTrue);
 
     await _tapMenu(tester, 'More actions for Science', 'Move');
-    await _pumpUntilFound(tester, find.byType(FolderPickerDialog));
-    await _pumpUntilFound(tester, find.text("Can't move into itself"));
+    await pumpUntilFound(tester, find.byType(FolderPickerDialog));
+    await pumpUntilFound(tester, find.text("Can't move into itself"));
     expect(find.text("Can't move into itself"), findsOneWidget);
     final moveBtnDisabled = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, 'Move here'),
@@ -165,34 +144,34 @@ void main() {
       of: find.byType(FolderPickerDialog),
       matching: find.text('Archive'),
     ));
-    await _pumpRealIo(tester);
+    await pumpUntilFound(tester, find.text('No subfolders inside this folder.'));
     final moveBtnEnabled = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, 'Move here'),
     );
     expect(moveBtnEnabled.onPressed, isNotNull);
     await tester.tap(find.widgetWithText(FilledButton, 'Move here'));
-    await _pumpUntilGone(tester, find.byType(FolderPickerDialog));
-    await _pumpUntilGone(tester, find.text('Science'));
-    await _pumpUntilFound(tester, find.text('Archive'));
+    await pumpUntilGone(tester, find.byType(FolderPickerDialog));
+    await pumpUntilGone(tester, find.text('Science'));
+    await pumpUntilFound(tester, find.text('Archive'));
     await _settleAnimations(tester);
     expect(Directory('${folder.path}/Archive/Science').existsSync(), isTrue);
 
     await tester.tap(find.text('Archive'));
-    await _pumpUntilFound(tester, find.text('Science'));
+    await pumpUntilFound(tester, find.text('Science'));
     await tester.tap(find.text('Science'));
-    await _pumpUntilFound(tester, find.text('Labs'));
-    await _pumpUntilFound(tester, find.byTooltip('More actions for Waves'));
+    await pumpUntilFound(tester, find.text('Labs'));
+    await pumpUntilFound(tester, find.byTooltip('More actions for Waves'));
 
     await _tapMenu(tester, 'More actions for Waves', 'Copy');
-    await _pumpUntilFound(tester, find.byType(FolderPickerDialog));
+    await pumpUntilFound(tester, find.byType(FolderPickerDialog));
     await tester.tap(find.descendant(
       of: find.byType(FolderPickerDialog),
       matching: find.text('Archive'),
     ));
-    await _pumpRealIo(tester);
+    await pumpUntilFound(tester, find.byTooltip('Open Science'));
     await tester.tap(find.widgetWithText(FilledButton, 'Copy here'));
-    await _pumpUntilGone(tester, find.byType(FolderPickerDialog));
-    await _pumpUntilFound(tester, find.text('Copied as "Waves 2".'));
+    await pumpUntilGone(tester, find.byType(FolderPickerDialog));
+    await pumpUntilFound(tester, find.text('Copied as "Waves 2".'));
     expect(File('${folder.path}/Archive/Waves 2.cnvl').existsSync(), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -220,57 +199,57 @@ void main() {
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
-    await _pumpUntilFound(tester, find.text('Draft'));
+    await pumpUntilFound(tester, find.text('Draft'));
 
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
-    await _pumpUntilFound(tester, find.text('Moved "Draft" to Trash'));
+    await pumpUntilFound(tester, find.text('Moved "Draft" to Trash'));
     expect(find.text('Draft'), findsNothing);
     await _settleAnimations(tester);
     await tester.tap(find.text('Undo'));
-    await _pumpUntilFound(tester, find.text('Draft'));
+    await pumpUntilFound(tester, find.text('Draft'));
     expect(File('${folder.path}/Draft.cnvl').existsSync(), isTrue);
 
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
-    await _pumpUntilGone(tester, find.text('Draft'));
-    await _pumpUntilFound(tester, find.byTooltip('More actions for Physics'));
+    await pumpUntilGone(tester, find.text('Draft'));
+    await pumpUntilFound(tester, find.byTooltip('More actions for Physics'));
 
     await _tapMenu(tester, 'More actions for Physics', 'Delete');
-    await _pumpUntilGone(tester, find.text('Physics'));
+    await pumpUntilGone(tester, find.text('Physics'));
 
     await tester.tap(find.byTooltip('Trash'));
-    await _pumpUntilFound(tester, find.byType(TrashScreen));
-    await _pumpUntilFound(tester, find.text('Draft'));
+    await pumpUntilFound(tester, find.byType(TrashScreen));
+    await pumpUntilFound(tester, find.text('Draft'));
     expect(find.text('Physics'), findsOneWidget);
     expect(find.text('Canvas · From Canvases'), findsOneWidget);
     expect(find.text('Folder · From Canvases'), findsOneWidget);
     expect(find.text('30 days left'), findsNWidgets(2));
 
     await tester.tap(find.text('Draft'));
-    await _pumpUntilFound(tester, find.textContaining('cannot be opened for drawing'));
+    await pumpUntilFound(tester, find.textContaining('cannot be opened for drawing'));
     expect(find.byType(CanvasScreen), findsNothing);
     await tester.tap(find.text('Cancel'));
-    await _pumpUntilGone(tester, find.textContaining('cannot be opened for drawing'));
+    await pumpUntilGone(tester, find.textContaining('cannot be opened for drawing'));
 
     await tester.tap(find.byTooltip('Delete Draft permanently'));
-    await _pumpUntilFound(tester, find.text('Delete permanently?'));
+    await pumpUntilFound(tester, find.text('Delete permanently?'));
     await tester.tap(find.text('Cancel'));
-    await _pumpUntilGone(tester, find.text('Delete permanently?'));
+    await pumpUntilGone(tester, find.text('Delete permanently?'));
     expect(find.text('Draft'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Delete Draft permanently'));
-    await _pumpUntilFound(tester, find.text('Delete permanently?'));
+    await pumpUntilFound(tester, find.text('Delete permanently?'));
     await tester.tap(find.widgetWithText(FilledButton, 'Delete permanently'));
-    await _pumpUntilGone(tester, find.text('Draft'));
+    await pumpUntilGone(tester, find.text('Draft'));
 
-    await _pumpUntilFound(tester, find.byTooltip('Restore Physics'));
+    await pumpUntilFound(tester, find.byTooltip('Restore Physics'));
     await _settleAnimations(tester);
     await tester.tap(find.byTooltip('Restore Physics'));
-    await _pumpUntilGone(tester, find.text('Physics'));
+    await pumpUntilGone(tester, find.text('Physics'));
     expect(find.text('Trash is empty'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-    await _pumpUntilFound(tester, find.text('Physics'));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.text('Physics'));
     expect(File('${folder.path}/Physics/Waves.cnvl').existsSync(), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -301,45 +280,45 @@ void main() {
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
-    await _pumpUntilFound(tester, find.text('Year 1'));
+    await pumpUntilFound(tester, find.text('Year 1'));
 
     await tester.tap(find.text('Year 1'));
-    await _pumpUntilFound(tester, find.text('Physics'));
+    await pumpUntilFound(tester, find.text('Physics'));
     await tester.tap(find.text('Physics'));
-    await _pumpUntilFound(tester, find.text('Waves Lab'));
+    await pumpUntilFound(tester, find.text('Waves Lab'));
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await _pumpUntilFound(tester, find.text('Searching in Physics'));
+    await pumpUntilFound(tester, find.text('Searching in Physics'));
 
     await tester.enterText(find.byType(TextField), 'lab');
-    await _pumpRealIo(tester);
+    await pumpUntilFound(tester, find.text('Waves Lab'));
     expect(find.text('Waves Lab'), findsOneWidget);
     expect(find.text('Organic Lab'), findsNothing);
     expect(find.text('Trashed Lab'), findsNothing);
 
     await tester.tap(find.byType(Switch));
-    await _pumpUntilFound(tester, find.text('Organic Lab'));
+    await pumpUntilFound(tester, find.text('Organic Lab'));
     expect(find.text('Waves Lab'), findsOneWidget);
     expect(find.text('Trashed Lab'), findsNothing);
     expect(find.text('Search all'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _pumpUntilGone(tester, find.text('Search all'));
-    await _pumpRealIo(tester);
+    await pumpUntilGone(tester, find.text('Search all'));
+    await pumpUntilFound(tester, find.text('Waves Lab'));
     expect(find.text('Search all'), findsNothing);
     expect(find.text('Waves Lab'), findsOneWidget);
     expect(find.text('Organic Lab'), findsNothing);
     expect(find.text('Physics'), findsWidgets);
 
     await tester.tap(find.byTooltip('Search'));
-    await _pumpUntilFound(tester, find.text('Search all'));
+    await pumpUntilFound(tester, find.text('Search all'));
     await tester.tap(find.byType(Switch));
     await tester.enterText(find.byType(TextField), 'chem');
-    await _pumpUntilFound(tester, find.text('Chemistry'));
+    await pumpUntilFound(tester, find.text('Chemistry'));
     await tester.tap(find.text('Chemistry'));
-    await _pumpUntilFound(tester, find.text('Organic Lab'));
+    await pumpUntilFound(tester, find.text('Organic Lab'));
     expect(find.text('Search all'), findsNothing);
     expect(find.text('Chemistry'), findsWidgets);
 
@@ -396,59 +375,58 @@ void main() {
         tester.view.physicalSize = size;
 
         await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
-        await _pumpUntilFound(tester, find.text('Physics'));
-        await _pumpRealIo(tester);
+        await pumpUntilFound(tester, find.byKey(const ValueKey('tile-infinite-badge')));
         verifyButtonsAndSemantics(size, 'Canvases');
 
         await _tapMenu(tester, 'More actions for Physics', 'Move');
-        await _pumpUntilFound(tester, find.byType(FolderPickerDialog));
+        await pumpUntilFound(tester, find.byType(FolderPickerDialog));
         verifyButtonsAndSemantics(size, 'FolderPickerDialog');
         await tester.tap(find.text('Cancel'));
-        await _pumpUntilGone(tester, find.byType(FolderPickerDialog));
+        await pumpUntilGone(tester, find.byType(FolderPickerDialog));
 
         await tester.tap(find.text('Physics'));
-        await _pumpUntilFound(tester, find.text('Waves'));
+        await pumpUntilFound(tester, find.text('Waves'));
         await tester.tap(find.byTooltip('Search'));
-        await _pumpUntilFound(tester, find.text('Search all'));
+        await pumpUntilFound(tester, find.text('Search all'));
         await tester.enterText(find.byType(TextField), 'waves');
-        await _pumpRealIo(tester);
+        await pumpUntilFound(tester, find.descendant(of: find.byType(ListView), matching: find.text('Waves')));
         verifyButtonsAndSemantics(size, 'SearchView');
         await tester.tap(find.byTooltip('Close search'));
-        await _pumpUntilGone(tester, find.text('Search all'));
+        await pumpUntilGone(tester, find.text('Search all'));
 
         await tester.tap(find.byTooltip('Trash'));
-        await _pumpUntilFound(tester, find.byType(TrashScreen));
-        await _pumpUntilFound(tester, find.text('Old'));
+        await pumpUntilFound(tester, find.byType(TrashScreen));
+        await pumpUntilFound(tester, find.text('Old'));
         await _settleAnimations(tester);
         verifyButtonsAndSemantics(size, 'TrashScreen');
 
         await tester.tap(find.byTooltip('Delete Old permanently'));
-        await _pumpUntilFound(tester, find.text('Delete permanently?'));
+        await pumpUntilFound(tester, find.text('Delete permanently?'));
         await _settleAnimations(tester);
         verifyButtonsAndSemantics(size, 'TrashConfirmDialog');
         await tester.tap(find.text('Cancel'));
-        await _pumpUntilGone(tester, find.text('Delete permanently?'));
+        await pumpUntilGone(tester, find.text('Delete permanently?'));
 
         await tester.tap(find.byTooltip('Empty Trash'));
-        await _pumpUntilFound(tester, find.text('Empty Trash?'));
+        await pumpUntilFound(tester, find.text('Empty Trash?'));
         await _settleAnimations(tester);
         verifyButtonsAndSemantics(size, 'EmptyTrashConfirmDialog');
         await tester.tap(find.text('Cancel'));
-        await _pumpUntilGone(tester, find.text('Empty Trash?'));
+        await pumpUntilGone(tester, find.text('Empty Trash?'));
 
         await tester.tap(find.byTooltip('Back'));
-        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        await pumpUntilFound(tester, find.byType(CanvasesScreen));
 
         if (size.width == 375) {
           await _settleAnimations(tester);
           await tester.tap(find.byTooltip('Back'));
-          await _pumpUntilFound(tester, find.text('Draft'));
+          await pumpUntilFound(tester, find.text('Draft'));
           await _tapMenu(tester, 'More actions for Draft', 'Delete');
-          await _pumpUntilFound(tester, find.text('Undo'));
+          await pumpUntilFound(tester, find.text('Undo'));
           await _settleAnimations(tester);
           expect(tester.takeException(), isNull, reason: 'Undo snackbar at $size');
           await tester.tap(find.text('Undo'));
-          await _pumpUntilFound(tester, find.text('Draft'));
+          await pumpUntilFound(tester, find.text('Draft'));
         }
 
         await tester.pumpWidget(const SizedBox.shrink());

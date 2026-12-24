@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdf_windows.dart';
+import 'support/pump.dart';
 
 void main() {
   setUpPdfWindows();
@@ -134,7 +135,8 @@ void main() {
     await draw(tester, page);
     expect(find.text("Your marks aren't saved yet"), findsOneWidget);
     await tester.tap(find.text('Make a copy'));
-    await wait(tester, 120);
+    await pumpUntil(tester, () => !core.pdfEmbed(id: id)!.original);
+    await wait(tester, 100);
     expect(find.byType(AlertDialog), findsNothing);
     final embed = core.pdfEmbed(id: id)!;
     expect(embed.original, isFalse);
@@ -153,7 +155,8 @@ void main() {
     expect(find.textContaining("can't find this PDF"), findsOneWidget);
     pick(tester, moved.path);
     await tester.tap(find.text('Find file'));
-    await wait(tester, 120);
+    await pumpUntil(tester, () => core.pdfEmbed(id: id)!.link != 'reading.pdf');
+    await wait(tester, 100);
     File('${folder.path}/PDFs/${core.pdfEmbed(id: id)!.link}').copySync(file().path);
     expect(await marksIn(tester, 2), hasLength(1));
     await close(tester);

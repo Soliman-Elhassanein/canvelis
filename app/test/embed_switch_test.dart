@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 const size = Size(1440, 900);
 
 Rect? pinnedRect() {
@@ -100,14 +102,10 @@ Future<void> switchBothWays(WidgetTester tester) async {
   final pinned = pinnedRect()!;
   final assetId = core.listEmbeds().single.assetId;
   ui.Image? decoded;
-  for (var i = 0; i < 50 && decoded == null; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump();
+  await pumpUntil(tester, () {
     decoded = images.lookup(assetId, pinned.longestSide, 1);
-  }
-  expect(decoded, isNotNull);
+    return decoded != null;
+  });
   expect(images.failed(assetId), isFalse);
 
   (Rect, ui.Image?) shown() {

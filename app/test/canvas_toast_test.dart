@@ -13,6 +13,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 const _sizes = [Size(375, 740), Size(820, 1180), Size(1440, 900)];
 
 void main() {
@@ -196,15 +198,9 @@ void main() {
       await tester.tap(exportBtn);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      for (var i = 0; i < 10; i++) {
-        await tester.pump();
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      }
+      await pumpUntilExportReady(tester);
       await tester.tap(find.byKey(const ValueKey('export-button')));
-      for (var i = 0; i < 30; i++) {
-        await tester.pump();
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      }
+      await pumpUntilFound(tester, find.byType(CanvasToast));
       await tester.pump(const Duration(milliseconds: 400));
     }
 

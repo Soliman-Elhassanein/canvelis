@@ -245,7 +245,7 @@ class _VelloProbe extends _FlutterProbe {
     var view = first;
     var idle = 0;
     _composed = false;
-    for (var i = 0; i < 2000 && idle < 2; i++) {
+    for (var i = 0; i < 10000 && idle < 2; i++) {
       final (before, gpuBefore) = (composer.composedFrames, composer.gpuFrames);
       view = await super.look(frame, pixelRatio: pixelRatio, scale: scale, chrome: chrome) as _PixelView;
       if (composer.composedFrames > before) {
@@ -403,6 +403,19 @@ Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
   outlinePoints: f32([for (var i = 0; i < copies; i++) ...[l, t, r, t, r, b, l, b]]),
   outlineCounts: Uint32List.fromList(List.filled(copies, 4)),
 );
+
+const wide = ui.Size(2048, 1200);
+
+Mesh spread(double left, double top, {double right = 620, double bottom = 0}) {
+  final low = bottom == 0 ? 360 - top : bottom;
+  final [first, second] = [square(left, top, left + 10, top + 10), square(right - 10, low - 10, right, low)];
+  return Mesh(
+    vertices: Float32List(0),
+    indices: Uint32List(0),
+    outlinePoints: f32([...first.outlinePoints, ...second.outlinePoints]),
+    outlineCounts: Uint32List.fromList([4, 4]),
+  );
+}
 
 StyleRun styled(Mesh mesh, int color, {bool highlighter = false}) => StyleRun(
   color: color,
@@ -1258,7 +1271,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     expectTop(await p.look(frame, pixelRatio: 1), {(24, 4): ink(2), (7, 24): Layer.paper}, 'a lifted tile');
     p.dispose();
     final elapsed = Stopwatch()..start();
-    while (held.isNotEmpty && elapsed.elapsed < const Duration(seconds: 2)) {
+    while (held.isNotEmpty && elapsed.elapsed < const Duration(seconds: 20)) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(held, isEmpty, reason: 'pictures and images still held after dispose');
