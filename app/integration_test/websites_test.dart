@@ -42,6 +42,7 @@ const say = (what) => fetch('/said?' + encodeURIComponent(what));
 words.oninput = () => say('typed ' + words.value);
 let presses = 0;
 onresize = () => say('wide ' + innerWidth);
+onscroll = () => say('at ' + Math.round(scrollY));
 count.onclick = () => say('press ' + ++presses + ' at ' + Math.round(scrollY));
 say('next');
 </script>''';
@@ -218,6 +219,16 @@ void main() {
     expect((fromMiddle() - place).distance, lessThan(1));
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 500));
+    if (desktop) {
+      final resting = view();
+      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(card().pictureRect.center);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 200)));
+      await until(tester, 'scrolling without a press', () => said.last.startsWith('at ') && said.last != 'at 0');
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -400)));
+      await until(tester, 'scrolling back to the top', () => said.last == 'at 0');
+      expect(find.byKey(const ValueKey('pinned-ring')), findsNothing, reason: 'the page never came into use');
+      expect(view(), resting);
+    }
     core.selectEmbeds(ids: [id]);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Float on screen'));

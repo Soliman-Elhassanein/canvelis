@@ -1,10 +1,13 @@
 
+import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
+import 'package:canvelis/embeds/pdf_reading.dart';
 import 'package:canvelis/embeds/pdf_window.dart';
+import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -106,7 +109,7 @@ void main() {
       (tester) async {
     add(link: 'reading.pdf', pages: [(2, 7)]);
     final original = file().readAsBytesSync();
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     final page = tester.getRect(find.byType(PdfPagesView));
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await selectSome(tester, page);
@@ -141,7 +144,7 @@ void main() {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     final original = file().readAsBytesSync();
     core.keepPdfMarksInCanvas(id: id, stay: true);
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     expect(find.byTooltip('Where marks are saved'), findsNothing);
     final page = tester.getRect(find.byType(PdfPagesView));
     await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
@@ -280,6 +283,130 @@ void main() {
     await close(tester);
   });
 
+  final field = find.byKey(const ValueKey('pdf-note'));
+
+  Future<List<PdfNoteMark>> notesIn(WidgetTester tester, int page) async {
+    await wait(tester, 100);
+    return (await marksIn(tester, page)).whereType<PdfNoteMark>().toList();
+  }
+
+  PdfReading readingOf(WidgetTester tester) => tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+
+  Offset onScreen(WidgetTester tester, int index, double x, double y) {
+    final reading = readingOf(tester);
+    final view = tester.getRect(find.byType(PdfPagesView));
+    final sheet = pdfPageRect(reading.scroll!.visible.firstWhere((spot) => spot.index == index), reading.pixelRatio);
+    return view.topLeft + Offset(sheet.left + x * sheet.width, sheet.top + y * sheet.height) * (view.width / reading.width);
+  }
+
+  Future<void> write(WidgetTester tester, String text) async {
+    expect(field, findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(tester.state<EditableTextState>(find.descendant(of: field, matching: find.byType(EditableText))).widget.focusNode.hasFocus, isTrue,
+        reason: 'typing goes to the note at once');
+    tester.testTextInput.enterText(text);
+    await tester.pump();
+    await tester.tap(find.text('Done'));
+    await wait(tester, 5);
+    expect(field, findsNothing);
+  }
+
+  for (final scale in [1.0, 0.75]) {
+    testWidgets('a double click on an empty part of a page writes a note there, at a UI scale of $scale', (tester) async {
+      add(link: 'reading.pdf', pages: [(2, 7)]);
+      await open(tester, uiScale: scale, pdfTool: PdfTool.canvas);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await wait(tester, 3);
+      Offset at(double x, double y) => onScreen(tester, 0, x, y);
+      final size = readingOf(tester).pdf.contents!.sizes[2];
+      Offset middle(PdfNoteMark note) => Offset(note.at.x + pdfNoteSide / 2 / size.width, note.at.y + pdfNoteSide / 2 / size.height);
+
+      final steps = core.debugSessionStats().undoLen;
+      await click(tester, at(.6, .5));
+      expect(field, findsNothing, reason: 'one click writes nothing');
+      await click(tester, at(.6, .5), times: 2);
+      expect(field, findsOneWidget);
+      await tester.tap(find.text('Done'));
+      expect(await notesIn(tester, 2), isEmpty, reason: 'an empty note leaves nothing');
+      expect(core.debugSessionStats().undoLen, steps);
+
+      await click(tester, at(.6, .5), times: 2);
+      await write(tester, 'First');
+      expect(middle((await notesIn(tester, 2)).single), within(distance: .003, from: const Offset(.6, .5)));
+      await undo(tester);
+      expect(await notesIn(tester, 2), isEmpty);
+      await undo(tester, redo: true);
+      expect((await notesIn(tester, 2)).single.text, 'First');
+
+      await click(tester, at(.6, .5), times: 2);
+      expect(tester.widget<TextField>(field).controller!.text, 'First', reason: 'a note opens, and none is added over it');
+      await tester.tap(find.text('Done'));
+      await wait(tester, 5);
+
+      await click(tester, at(.999, .55), times: 2, kind: PointerDeviceKind.stylus);
+      await write(tester, 'Edge');
+      final edge = (await notesIn(tester, 2)).singleWhere((note) => note.text == 'Edge').boundsOn(size);
+      expect(edge.right, closeTo(1, .001));
+      expect((edge.top + edge.bottom) / 2, closeTo(.55, .003));
+
+      await click(tester, at(-.012, .5), times: 2);
+      expect(field, findsNothing, reason: 'the desk takes no notes');
+
+      final line = (await tester.runAsync(() => readingOf(tester).pdf.text(2)))!.linesOf((first: 0, count: 4)).first;
+      await click(tester, at((line.left + line.right) / 2, (line.top + line.bottom) / 2), times: 2);
+      expect(field, findsNothing);
+      expect(readingOf(tester).picker.text, 'Page');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await click(tester, at(.6, .53));
+      await tester.dragFrom(at(.5, .5), at(.7, .5) - at(.5, .5), kind: PointerDeviceKind.mouse);
+      expect((await notesIn(tester, 2)).map((note) => note.text), ['Edge']);
+      await close(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a note lands under the click on turned, cropped and zoomed pages at a UI scale of $scale', (tester) async {
+      add(link: 'reading.pdf', pages: [(4, 2)]);
+      await open(tester, uiScale: scale);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await wait(tester, 3);
+      for (final (index, zoom) in [(0, 1.0), (1, 1.9)]) {
+        final reading = readingOf(tester)..goTo(4 + index);
+        reading.zoomAt(const Offset(200, 100), zoom);
+        await wait(tester);
+        final view = tester.getRect(find.byType(PdfPagesView));
+        final press = view.center + const Offset(37, 61);
+        final spot = reading.scroll!.visible.firstWhere((spot) => spot.index == index);
+        final from = onScreen(tester, index, 0, 0);
+        final to = onScreen(tester, index, 1, 1);
+        final wanted = Offset((press.dx - from.dx) / (to.dx - from.dx), (press.dy - from.dy) / (to.dy - from.dy));
+        expect(spot.index, index);
+        await click(tester, press, times: 2);
+        await write(tester, 'Here $index');
+        final note = (await notesIn(tester, 4 + index)).single;
+        final size = reading.pdf.contents!.sizes[4 + index];
+        expect(Offset(note.at.x + pdfNoteSide / 2 / size.width, note.at.y + pdfNoteSide / 2 / size.height),
+            within(distance: .004, from: wanted), reason: 'page ${4 + index}');
+      }
+      await close(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
+  testWidgets('a double tap writes a note kept in the canvas, and selects a word', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    core.keepPdfMarksInCanvas(id: id, stay: true);
+    await open(tester);
+    Offset at(double x, double y) => onScreen(tester, 0, x, y);
+    await click(tester, at(.6, .5), times: 2, kind: PointerDeviceKind.touch);
+    await write(tester, 'By hand');
+    expect((const RustEngine().pdfMarks(id).single.mark as PdfNoteMark).text, 'By hand');
+    final line = (await tester.runAsync(() => readingOf(tester).pdf.text(2)))!.linesOf((first: 0, count: 4)).first;
+    await click(tester, at((line.left + line.right) / 2, (line.top + line.bottom) / 2), times: 2, kind: PointerDeviceKind.touch);
+    expect(readingOf(tester).picker.text, 'Page');
+    expect(field, findsNothing);
+    await close(tester);
+  });
+
   testWidgets('going to a page lands on the nearest chosen one', (tester) async {
     final id = add();
     await open(tester);
@@ -378,7 +505,7 @@ void main() {
 
   testWidgets('text, marks, the pen, notes and the wheel land where they should in a scaled window', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
-    await open(tester);
+    await open(tester, pdfTool: PdfTool.canvas);
     final popup = find.byKey(const ValueKey('pdf-popup'));
     var ink = 0;
     for (final by in [1.0, .6, 2.0]) {

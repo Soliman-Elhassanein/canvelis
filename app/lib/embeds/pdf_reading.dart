@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_layout.dart';
@@ -139,6 +141,18 @@ class PdfReading extends ChangeNotifier {
     picker.begin(place, words: words);
   }
 
+  Future<void> pickWordOrAddNote(Offset at) async {
+    final place = placeOn(at);
+    if (place == null) return;
+    final word = await picker.hasTextAt(place);
+    if (_disposed || picker.picking || marking.note != null) return;
+    if (!word) return marking.addNoteAt(place);
+    onPick();
+    picker
+      ..begin(place, words: true)
+      ..finish();
+  }
+
   void pickTo(Offset at) {
     final place = placeAt(at);
     if (place != null) picker.extend(place);
@@ -173,9 +187,14 @@ class PdfReading extends ChangeNotifier {
     final contents = pdf.contents;
     if (_scroll != null || contents == null || _size.isEmpty) return;
     _scroll = PdfScroll(pdfLayoutOf(parts, contents.sizes), _place, width: _size.width, height: _size.height);
+    if (_early != Offset.zero) _unsaved = _scroll!.scrollBy(_early.dx, _early.dy);
     _drawnScale = _scale;
-    _want();
+    _follow();
   }
+
+  Offset _early = Offset.zero;
+
+  bool get drawn => _scroll?.visible.every((spot) => pdf.rasters!.whole(_scroll!.layout.pages[spot.index], 1) != null) ?? false;
 
   double get _scale => (_scroll?.zoom ?? 1) * _size.width * _pixelRatio;
 
@@ -195,7 +214,13 @@ class PdfReading extends ChangeNotifier {
     }
   }
 
+  void wheel(PointerScrollEvent event) {
+    final by = event.scrollDelta;
+    HardwareKeyboard.instance.isShiftPressed && by.dx == 0 ? scrollBy(by.dy, 0) : scrollBy(by.dx, by.dy);
+  }
+
   void scrollBy(double dx, double dy) {
+    if (_scroll == null) _early += Offset(dx, dy);
     if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
   }
 

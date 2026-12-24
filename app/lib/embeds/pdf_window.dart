@@ -10,27 +10,30 @@ import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
 import 'pdf_speaker.dart';
+import 'pdf_tool_button.dart';
 import 'pdf_trouble_view.dart';
 
 class PdfWindow extends StatelessWidget {
-  const PdfWindow({super.key, required this.reading, required this.title, required this.pages});
+  const PdfWindow({super.key, required this.reading, required this.title, required this.tool, required this.pages});
 
   final PdfReading reading;
   final EmbedTitle title;
+  final PdfToolChoice tool;
   final PdfPagesArea pages;
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    PdfBar(reading: reading, title: title),
+    PdfBar(reading: reading, title: title, tool: tool),
     Expanded(child: pages),
   ]);
 }
 
 class PdfBar extends StatelessWidget {
-  const PdfBar({super.key, required this.reading, required this.title, this.pinned});
+  const PdfBar({super.key, required this.reading, required this.title, required this.tool, this.pinned});
 
   final PdfReading reading;
   final EmbedTitle title;
+  final PdfToolChoice tool;
   final PinnedUse? pinned;
 
   @override
@@ -39,23 +42,25 @@ class PdfBar extends StatelessWidget {
       listenable: Listenable.merge([reading.pdf, reading.chrome]),
       builder: (context, _) {
         final narrow = constraints.maxWidth < _narrow;
-        return EmbedBar(title: title, named: reading.finder == null, pinned: pinned, children: switch (reading.finder) {
-          final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
-          null => _header(short: narrow),
-        });
+        final ready = reading.pdf.contents != null;
+        return EmbedBar(
+          title: title,
+          leading: PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
+              ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
+          named: reading.finder == null,
+          pinned: pinned,
+          children: switch (reading.finder) {
+            final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
+            null => [
+              _PageButton(reading: reading, short: narrow),
+              PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+              PdfToolButton(choice: tool),
+            ],
+          },
+        );
       },
     )),
   );
-
-  List<Widget> _header({required bool short}) {
-    final ready = reading.pdf.contents != null;
-    return [
-      PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
-          ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-      _PageButton(reading: reading, short: short),
-      PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-    ];
-  }
 }
 
 class PdfPagesArea extends StatelessWidget {
@@ -64,7 +69,7 @@ class PdfPagesArea extends StatelessWidget {
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
-  final MouseCursor Function() cursor;
+  final MouseCursor cursor;
   final PdfPen Function() pen;
   final VoidCallback onFind;
   final PdfSpeaker? speaker;
@@ -164,16 +169,20 @@ class PdfRestingBar extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => EmbedBar(title: title, pinned: pinned, children: [
-    PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
-    TextButton(
-      onPressed: pinned.start,
-      style: _pageStyle(BrandTokens.of(context)),
-      child: Text(_pageLabel(page, short: constraints.maxWidth < _narrow),
-          style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
-    ),
-    PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
-  ]));
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => EmbedBar(
+    title: title,
+    leading: PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
+    pinned: pinned,
+    children: [
+      TextButton(
+        onPressed: pinned.start,
+        style: _pageStyle(BrandTokens.of(context)),
+        child: Text(_pageLabel(page, short: constraints.maxWidth < _narrow),
+            style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
+      ),
+      PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
+    ],
+  ));
 }
 
 const _narrow = 480.0;

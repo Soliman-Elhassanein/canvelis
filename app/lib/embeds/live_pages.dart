@@ -64,7 +64,7 @@ class LivePages extends StatelessWidget {
       onTapOutside: (_) => inUse.release(),
       child: Stack(children: [
         for (final (index, embed) in embeds.indexed)
-          if (inUse.takesPresses(embed)) ...[
+          if (embed.pageWidth != null) ...[
             _page(context, embed),
             if (presenter case final presenter? when inUse.shown(embed.id) && _covered(index))
               Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _OverPage(presenter, embeds, embed.id)))),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_marks.dart';
@@ -219,6 +221,15 @@ class PdfMarking {
     }
     picker.clear();
     _openNote(PdfNote(at: (index: index, x: x, y: y), inCanvas: stay));
+  }
+
+  void addNoteAt(PdfAt at) {
+    final size = _reading.pdf.contents!.sizes[_pageAt(at.index)];
+    double fit(double middle, double side) => (middle - side / 2).clamp(0.0, math.max(0.0, 1 - side));
+    _openNote(PdfNote(
+      at: (index: at.index, x: fit(at.x, pdfNoteSide / size.width), y: fit(at.y, pdfNoteSide / size.height)),
+      inCanvas: stay,
+    ));
   }
 
   void keepNote() {

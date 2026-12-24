@@ -17,9 +17,15 @@ class PinnedInUse {
 
   bool takesPresses(EmbedFrame embed) => embed.pageWidth != null && (!embed.pdf || pdfs.inUse(embed.id));
 
+  bool scrolls(EmbedFrame embed) => embed.pageWidth != null && (embed.pdf ? pdfs.scrolls(embed.id) : websites.scrolls(embed.id));
+
+  void keepAwake(EmbedFrame embed) {
+    if (!embed.pdf) websites.keepAwake(embed.id);
+  }
+
   bool live(int id) => websites.live(id) || pdfs.inUse(id);
 
-  bool shown(int id) => websites.loaded(id) || pdfs.inUse(id);
+  bool shown(int id) => websites.loaded(id) || pdfs.shown(id);
 
   void use(EmbedFrame embed, [String? address]) {
     if (embed.pdf) {

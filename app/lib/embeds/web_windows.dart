@@ -32,6 +32,7 @@ class WebWindows {
 
   static const liveLimit = 3;
   static const restingLimit = 3;
+  static const _awakeTime = Duration(seconds: 2);
   static const _pictureWait = Duration(seconds: 3);
   static const _listeningWait = Duration(milliseconds: 500);
 
@@ -41,6 +42,8 @@ class WebWindows {
   final _leaving = <int>{};
   final _renewing = <int, Future<void>>{};
   int? _used;
+  int? _awake;
+  Timer? _sleeps;
   bool _disposed = false;
 
   int? get used => _used;
@@ -80,6 +83,20 @@ class WebWindows {
   }
 
   bool loaded(int id) => _windows[id]?.page != null;
+
+  bool scrolls(int id) => switch (_windows[id]?.page) { final page? => page.trouble == null, null => false };
+
+  void keepAwake(int id) {
+    final tab = _windows[id]!;
+    if (!tab.resting && id != _awake) return;
+    tab.wake();
+    _awake = id;
+    _sleeps?.cancel();
+    _sleeps = Timer(_awakeTime, () {
+      _awake = null;
+      refresh();
+    });
+  }
 
   bool live(int id) => _pinned.contains(id) && (_windows[id]?.live ?? false);
 
@@ -121,7 +138,7 @@ class WebWindows {
     if (gone.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => gone.forEach(_finish));
     final live = [
       for (final MapEntry(key: id, value: tab) in _windows.entries)
-        if (_pinned.contains(id) && tab.live && !_leaving.contains(id)) id,
+        if (_pinned.contains(id) && tab.live && id != _awake && !_leaving.contains(id)) id,
     ];
     for (final id in live.where((id) => id != _used).take(math.max(0, live.length - liveLimit)).toList()) {
       unawaited(_rest(id));
@@ -134,7 +151,7 @@ class WebWindows {
     _leaving.add(id);
     await _renew(id);
     _leaving.remove(id);
-    if (_disposed || id == _used || !_pinned.contains(id)) return;
+    if (_disposed || id == _used || id == _awake || !_pinned.contains(id)) return;
     _windows[id]!.rest();
     final resting = [for (final tab in _windows.values) if (tab.resting) tab];
     for (final oldest in resting.take(math.max(0, resting.length - restingLimit))) {
@@ -248,6 +265,7 @@ class WebWindows {
 
   void dispose() {
     _disposed = true;
+    _sleeps?.cancel();
     for (final tab in _windows.values) {
       tab.dispose();
     }

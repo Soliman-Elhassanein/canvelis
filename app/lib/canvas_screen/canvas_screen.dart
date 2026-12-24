@@ -136,6 +136,7 @@ class _CanvasScreenState extends State<CanvasScreen>
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
     holdOnCanvas: (event, {required select}) => _pointers.hold(event, select: select),
+    canvasIdHex: () => widget.canvasIdHex,
   );
   late final CanvasMinimap _minimap = CanvasMinimap(_host);
   late final CanvasNavigation _navigation = CanvasNavigation(

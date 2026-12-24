@@ -144,6 +144,14 @@ class WebCanvas {
 
   Future<void> press(Offset at, {PointerDeviceKind kind = PointerDeviceKind.mouse}) => stroke([at], kind: kind);
 
+  Duration time = Duration.zero;
+
+  Future<void> wheel(Offset at, {double by = 40, int after = 100}) async {
+    time += Duration(milliseconds: after);
+    await tester.sendEventToBinding(PointerScrollEvent(timeStamp: time, position: on(at), scrollDelta: Offset(0, by)));
+    await tester.pump();
+  }
+
   core.FrameOut get frame => core.frame(width: viewport.width, height: viewport.height, frameIntervalUs: BigInt.zero);
 
   Future<void> close() async {

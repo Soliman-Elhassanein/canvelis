@@ -6,7 +6,6 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
-import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
@@ -24,9 +23,9 @@ import '../embeds/live_pages.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/page_presses.dart';
 import '../embeds/pdf_import.dart';
-import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
+import '../embeds/pdf_tools.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
@@ -53,6 +52,7 @@ class CanvasEmbeds {
     required this.canvasHeld,
     required this.onHandle,
     required this.holdOnCanvas,
+    required this.canvasIdHex,
   }) {
     _windows;
   }
@@ -67,6 +67,7 @@ class CanvasEmbeds {
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
+  final String? Function() canvasIdHex;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -149,23 +150,26 @@ class CanvasEmbeds {
     folder: _pdfFolder,
   );
 
+  late final _pdfTools = PdfTools(
+    engine: _host.engine,
+    controller: _host.controller,
+    prefs: _host.prefs,
+    canvasIdHex: canvasIdHex,
+    accepts: accepts,
+    refresh: _host.refresh,
+  );
+
   late final PdfWindows _windows = PdfWindows(
     engine: _host.engine,
     controller: _host.controller,
     images: _host.images,
     folder: _pdfFolder,
     refresh: _host.refresh,
-    press: _pressOnPdf,
-    cursor: () => switch (_host.controller) {
-      CanvasController(handSelected: true) => SystemMouseCursors.grab,
-      CanvasController(tool: CanvasTool.select) => SystemMouseCursors.text,
-      _ => SystemMouseCursors.precise,
-    },
-    pen: () => (
-      color: _host.prefs.brushColor,
-      width: _host.prefs.brushWidth,
-      highlighter: _host.controller.tool == CanvasTool.highlight,
-    ),
+    press: _pdfTools.press,
+    cursor: _pdfTools.cursor,
+    pen: _pdfTools.pen,
+    tool: _pdfTools.chosen,
+    chooseTool: _pdfTools.choose,
     saveFailed: _troubles.saveFailed,
     find: _troubles.find,
     cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
@@ -187,18 +191,6 @@ class CanvasEmbeds {
     _windows.askAgain();
     await savePdfs();
     return !_troubles.asking && !_windows.unsaved;
-  }
-
-  PdfPress _pressOnPdf(PointerDownEvent event) {
-    if (!accepts(event)) return PdfPress.ignore;
-    if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0 || _host.controller.handSelected) {
-      return PdfPress.scroll;
-    }
-    return switch (_host.controller.tool) {
-      CanvasTool.select => PdfPress.select,
-      CanvasTool.draw || CanvasTool.highlight => PdfPress.draw,
-      _ => PdfPress.erase,
-    };
   }
 
   bool _copyText(PdfReading? reading) {
@@ -225,7 +217,9 @@ class CanvasEmbeds {
           windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
           copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
           onCopy: () => _copyText(reading),
-          highlight: () => _host.settings.highlighterColor,
+          highlight: _host.settings.pdfHighlightColor ?? _host.settings.highlighterColor,
+          highlights: _host.settings.highlighterPresets.colors,
+          onHighlight: (color) => unawaited(_host.keep(_host.settings.copyWith(pdfHighlightColor: color))),
           speaker: _windows.speaker,
           keepsNote: (press) => _keepsNote(reading, press),
         ))),
@@ -282,13 +276,14 @@ class CanvasEmbeds {
   EmbedFrame? _pageAt(Offset at) {
     if (canvasHeld() || onHandle(at)) return null;
     final top = _pinned.where((embed) => embed.card(_host.feed.viewport!).contains(at)).lastOrNull;
-    return top != null && _inUse.takesPresses(top) && top.pictureRect.contains(at) ? top : null;
+    return top != null && top.pictureRect.contains(at) ? top : null;
   }
 
-  late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, used: () => _inUse.id, onPress: _inUse.use);
+  late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, inUse: _inUse);
 
   Future<void> settleBeforeClose() async {
     _windows.keepNotes();
+    _pdfTools.forgetDeleted();
     _inUse.release();
     await renewPictures();
   }
@@ -371,6 +366,7 @@ class CanvasEmbeds {
     child: PinnedEmbeds(
       embeds: _pinned,
       inUse: _inUse,
+      presses: presses,
       cornersOn: cornersOn,
       chrome: chrome,
       marks: marks,
