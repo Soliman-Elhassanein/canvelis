@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -14,6 +13,7 @@ import 'canvas/adapters/rust_engine.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
+import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
@@ -46,10 +46,12 @@ Future<void> main(List<String> args) async {
     return;
   }
   await locateAppDirectories();
+  startFailureLog();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
   if (failUpdateTestStart) exit(1);
   await RustLib.init();
+  logRustPanics();
   final path = launchCanvasPath(args);
   if (path != null) {
     await openCanvasAtPath(path);
@@ -76,8 +78,8 @@ const _openNotFoundMessage =
 Future<void> openLocalCanvas(LocalStore store) async {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   late final CanvasStartup startup;
-  startup = await CanvasStartup.open(store, onSaveFailure: (error) {
-    _showSaveFailure(messenger, error, () => startup.autosave?.flush());
+  startup = await CanvasStartup.open(store, onSaveFailure: (error, stack) {
+    _showSaveFailure(messenger, error, stack, () => startup.autosave?.flush());
   });
   _runCanvasApp(
     autosave: startup.autosave,
@@ -97,8 +99,8 @@ Future<FileStore> openCanvasAtPath(
   session = FileStore(
     journalDirectory: journalDirectory,
     onSaveOutcome: onSaveOutcome,
-    onSaveFailure: (error) {
-      _showSaveFailure(messenger, error, () => session.flush());
+    onSaveFailure: (error, stack) {
+      _showSaveFailure(messenger, error, stack, () => session.flush());
     },
   );
   final result = await session.openPath(path);
@@ -125,9 +127,10 @@ Future<FileStore> openCanvasAtPath(
 void _showSaveFailure(
   GlobalKey<ScaffoldMessengerState> messenger,
   Object error,
+  StackTrace stack,
   Future<void>? Function() retry,
 ) {
-  developer.log('Saving the canvas failed', error: error);
+  logFailure('Saving the canvas failed', error, stack);
   messenger.currentState
     ?..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(
@@ -167,7 +170,7 @@ class CanvasStartup {
   final bool openFailed;
 
   static Future<CanvasStartup> open(LocalStore store,
-      {void Function(Object error)? onSaveFailure}) async {
+      {void Function(Object error, StackTrace stack)? onSaveFailure}) async {
     if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
       final session = FileStore(
         journalDirectory: '${store.directory}/journal',
@@ -187,8 +190,7 @@ class CanvasStartup {
     try {
       saved = await store.read();
     } catch (error, stack) {
-      developer.log('Reading the saved canvas failed; it is kept and this session stays in memory',
-        error: error, stackTrace: stack);
+      logFailure('Reading the saved canvas failed; it is kept and this session stays in memory', error, stack);
       return const CanvasStartup._(null, openFailed: true);
     }
     if (saved == null) {
@@ -198,8 +200,7 @@ class CanvasStartup {
       await store.open(saved);
       return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
     } catch (error, stack) {
-      developer.log('Opening the saved canvas failed; it is kept and this session stays in memory',
-        error: error, stackTrace: stack);
+      logFailure('Opening the saved canvas failed; it is kept and this session stays in memory', error, stack);
       return const CanvasStartup._(null, openFailed: true);
     }
   }
@@ -400,7 +401,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<DeviceSettings> _updateSettings(DeviceSettings updated, {bool optimistic = false}) async {
+  Future<DeviceSettings> _updateSettings(DeviceSettings updated) async {
     if (updated.canvasFolder != _settings.canvasFolder && updated.canvasFolder != null) {
       if (!_isFolderReadable(updated.canvasFolder!)) {
         throw const SettingsSaveException("Can't access that folder.");
@@ -410,7 +411,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       }
     }
     final seq = ++_settingsSeq;
-    if (optimistic && updated.canvasFolder == _settings.canvasFolder) _settings = updated;
+    if (updated.canvasFolder == _settings.canvasFolder) _settings = updated;
     try {
       await widget.settingsStore.save(updated);
       _lastSavedSettings = updated;
@@ -440,7 +441,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     late final FileStore session;
     session = FileStore(
       journalDirectory: widget.journalDirectory,
-      onSaveFailure: (error) => _showSaveFailure(_messenger, error, () => session.flush()),
+      onSaveFailure: (error, stack) => _showSaveFailure(_messenger, error, stack, () => session.flush()),
     );
     return session;
   }
@@ -525,7 +526,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     try {
       await _updateSettings(_settings.copyWith(setupDefaults: result.updatedDefaults));
     } catch (error, stack) {
-      developer.log('Saving setup defaults failed', error: error, stackTrace: stack);
+      logFailure('Saving setup defaults failed', error, stack);
     }
     if (!mounted) return;
     await _createConfiguredCanvas(
@@ -641,7 +642,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         settings: _settings,
         onBack: _closeActiveCanvas,
         onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
-        onEnqueueSettings: (next) => _updateSettings(next, optimistic: true),
+        onEnqueueSettings: _updateSettings,
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
         onRegisterQuitFlush: (flush) {
@@ -689,7 +690,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (relative.isEmpty) return;
     final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
     unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {
-      developer.log('Saving the recent list failed', error: error, stackTrace: stack);
+      logFailure('Saving the recent list failed', error, stack);
     }));
   }
 

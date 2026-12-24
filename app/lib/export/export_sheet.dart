@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:developer' show log;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
+import '../canvas/adapters/failure_log.dart';
 import '../screens/canvas_toast.dart';
 import '../screens/instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -153,7 +153,7 @@ Future<void> _tryAgain(
   try {
     path = await pick(job.suggestedName, job.format, initialDirectory: initialDirectory);
   } catch (error, stack) {
-    log('Opening the export picker failed', error: error, stackTrace: stack);
+    logFailure('Opening the export picker failed', error, stack);
     showExportResult(
       messenger,
       (_pickerFailed(job), job),
@@ -315,7 +315,7 @@ class _ExportSheetState extends State<ExportSheet> {
     try {
       summary = await widget.summary(choice);
     } catch (error, stack) {
-      log('Surveying the export failed', error: error, stackTrace: stack);
+      logFailure('Surveying the export failed', error, stack);
       summary = const ExportSummary(hasInk: true);
     }
     if (mounted && choice == _choice) setState(() => _summary = summary);
@@ -391,7 +391,7 @@ class _ExportSheetState extends State<ExportSheet> {
         initialDirectory: widget.initialDirectory,
       );
     } catch (error, stack) {
-      log('Opening the export picker failed', error: error, stackTrace: stack);
+      logFailure('Opening the export picker failed', error, stack);
       if (mounted) Navigator.of(context).pop<ExportEnded>((_pickerFailed(job), job));
       return;
     }

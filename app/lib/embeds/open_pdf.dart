@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:developer' show log;
 
 import 'package:flutter/foundation.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
@@ -96,7 +96,7 @@ class OpenPdf extends ChangeNotifier {
     } on PdfMissing {
       trouble = PdfTrouble.missing;
     } catch (error, stack) {
-      log('Opening a PDF failed', error: error, stackTrace: stack);
+      logFailure('Opening a PDF failed', error, stack);
       trouble = PdfTrouble.damaged;
     }
     if (_disposed) return;
@@ -126,7 +126,7 @@ class OpenPdf extends ChangeNotifier {
     } on PdfJobDropped {
       return;
     } catch (error, stack) {
-      log('Reading the marks of a PDF failed', error: error, stackTrace: stack);
+      logFailure('Reading the marks of a PDF failed', error, stack);
     }
   }
 
@@ -150,7 +150,7 @@ class OpenPdf extends ChangeNotifier {
     try {
       await changePdf(path, changes);
     } catch (error, stack) {
-      log('Marking a PDF failed', error: error, stackTrace: stack);
+      logFailure('Marking a PDF failed', error, stack);
     }
     if (_disposed) return;
     _asked.removeAll(unread);
@@ -187,7 +187,7 @@ class OpenPdf extends ChangeNotifier {
       await savePdf(path, changes);
       askedToSave = false;
     } catch (error, stack) {
-      log('Saving marks into a PDF failed', error: error, stackTrace: stack);
+      logFailure('Saving marks into a PDF failed', error, stack);
       _unsaved.insertAll(0, changes);
       _shelf.saveFailed(this, error);
     }

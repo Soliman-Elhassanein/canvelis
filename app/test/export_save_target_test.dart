@@ -8,6 +8,8 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/failure_log.dart';
+
 void _drawStroke(int id, double y) {
   core.setTool(tool: core.Tool.draw);
   core.pointerDown(id: BigInt.from(id), x: 200, y: y, pressure: 0.5, tUs: BigInt.from(0));
@@ -31,6 +33,13 @@ void main() {
       await root.delete(recursive: true);
     });
   });
+
+  late Directory logs;
+  void startLog() {
+    logs = Directory.systemTemp.createTempSync('canvelis-log-');
+    addTearDown(() => logs.deleteSync(recursive: true));
+    startTestLog(logs.path);
+  }
 
   List<String> names(Directory dir) =>
       dir.listSync().map((e) => e.uri.pathSegments.lastWhere((s) => s.isNotEmpty)).toList()..sort();
@@ -67,7 +76,8 @@ void main() {
     expect(names(root), isEmpty);
   });
 
-  test('a failed final move removes the temporary file', () async {
+  test('a failed final move removes the temporary file and is logged', () async {
+    startLog();
     final target = '${root.path}/Diagram.png';
     Directory(target).createSync();
     File('$target/inside').writeAsBytesSync([1]);
@@ -75,6 +85,7 @@ void main() {
     expect(await saveExport(target, Uint8List.fromList([1, 2])), ExportFailReason.other);
     expect(names(root), ['Diagram.png']);
     expect(FileSystemEntity.isDirectorySync(target), isTrue);
+    expect(await logged(logs.path), ['Writing the export failed: FileSystemException 21']);
   });
 
   test('plain reasons follow the error number', () {
@@ -107,6 +118,7 @@ void main() {
   test('cancelling saveExportCancellable before commit deletes any temporary file', () async {
     final target = '${root.path}/Big.bin';
     final payload = Uint8List(600 * 1024);
+    startLog();
 
     final immediate = await saveExportCancellable(target, payload, isCancelled: () => true);
     expect(immediate.cancelled, isTrue);
@@ -122,6 +134,7 @@ void main() {
     expect(midWrite.cancelled, isTrue);
     expect(midWrite.fail, isNull);
     expect(names(root), isEmpty);
+    expect(await logged(logs.path), isEmpty);
   });
 
   group('the open canvas', () {

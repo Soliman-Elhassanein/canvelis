@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
+import 'canvas/adapters/failure_log.dart';
 import 'settings.dart';
 
 typedef SettingsWriter = Future<void> Function(DeviceSettings next);
@@ -43,7 +43,7 @@ class CanvasPrefs {
       try {
         await writer(next);
       } catch (error, stack) {
-        developer.log('Persisting canvas settings failed', error: error, stackTrace: stack);
+        logFailure('Persisting canvas settings failed', error, stack);
       }
     }
     if (enqueue != null) return write();
