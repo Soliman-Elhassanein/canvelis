@@ -22,7 +22,6 @@ abstract interface class PdfMarkStore {
   bool changeCanvasMarks(List<PdfChange> changes);
   void recordPdfChanges(List<PdfChange> changes);
   bool get marksStay;
-  set marksStay(bool stay);
 }
 
 class PdfMarking {
@@ -40,10 +39,6 @@ class PdfMarking {
   PdfNote? get note => _note;
 
   bool get stay => _store.marksStay;
-  set stay(bool stay) {
-    _store.marksStay = stay;
-    _reading.chrome.changed();
-  }
 
   Map<int, List<PdfMark>> _byPage() {
     final pages = <int, List<PdfMark>>{};

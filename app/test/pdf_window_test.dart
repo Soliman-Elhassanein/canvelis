@@ -125,12 +125,12 @@ void main() {
     expect((await marksIn(tester, 2)).map((mark) => mark.runtimeType), [PdfTextMark]);
   });
 
-  testWidgets('Canvelis marks stay in the canvas and never touch the PDF', (tester) async {
+  testWidgets('marks kept in the canvas never touch the PDF, and the bar has no switch for it', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     final original = file().readAsBytesSync();
+    core.keepPdfMarksInCanvas(id: id, stay: true);
     await open(tester);
-    await tester.tap(find.text('Canvelis'));
-    await wait(tester, 3);
+    expect(find.byTooltip('Where marks are saved'), findsNothing);
     final page = tester.getRect(find.byType(PdfPagesView));
     await tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);

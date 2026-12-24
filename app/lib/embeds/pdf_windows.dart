@@ -408,7 +408,4 @@ class _MarkStore implements PdfMarkStore {
 
   @override
   bool get marksStay => _windows.engine.pdfEmbed(_id)?.marksStay ?? false;
-
-  @override
-  set marksStay(bool stay) => _windows.controller.keepPdfMarksInCanvas(_id, stay: stay);
 }

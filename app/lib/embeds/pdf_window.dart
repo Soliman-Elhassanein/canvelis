@@ -9,7 +9,6 @@ import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
-import 'pdf_segments.dart';
 import 'pdf_speaker.dart';
 import 'pdf_trouble_view.dart';
 
@@ -28,8 +27,6 @@ class PdfWindow extends StatelessWidget {
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
-  static const _roomForSegments = 460.0;
-  static const _roomForSmallest = 200.0;
 
   Map<ShortcutActivator, VoidCallback> get _keys {
     void page(int by) => reading.scrollBy(0, by * 0.9 * (reading.scroll?.height ?? 0));
@@ -65,7 +62,7 @@ class PdfWindow extends StatelessWidget {
             if (pinned?.barShown ?? true)
               EmbedBar(title: title, named: reading.finder == null, pinned: pinned, children: switch (reading.finder) {
                 final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
-                null => _header(constraints.maxWidth, segments: pinned == null || constraints.maxWidth >= _roomForSegments),
+                null => _header(short: narrow),
               }),
             Expanded(child: _body(t, narrow)),
             if (speaker case final speaker? when speaker.speaksIn(reading)) PdfPlayer(speaker: speaker),
@@ -75,32 +72,13 @@ class PdfWindow extends StatelessWidget {
     );
   }
 
-  List<Widget> _header(double width, {required bool segments}) {
+  List<Widget> _header({required bool short}) {
     final ready = reading.pdf.contents != null;
     return [
       PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
           ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-      _PageButton(reading: reading, short: width < _narrow),
+      _PageButton(reading: reading, short: short),
       PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-      if (segments) ...[
-        Tooltip(
-          message: 'Where marks are saved',
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width - _roomForSmallest),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: PdfSegments(
-                compact: true,
-                values: const [false, true],
-                selected: reading.marking.stay,
-                name: (stay) => stay ? 'Canvelis' : 'PDF',
-                onChanged: (stay) => reading.marking.stay = stay,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-      ],
     ];
   }
 
