@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/local_store_web.dart' if (dart.library.io) '../canvas/adapters/local_store_io.dart' as platform;
 import 'install_kind.dart';
 import 'update_installer.dart';
@@ -27,7 +28,16 @@ class AppUpdates {
   UpdateStateStore get stateStore => service.stateStore;
 
   static Future<(AppUpdates?, StartAction)> start() async {
-    final androidInstaller = Platform.isAndroid
+    try {
+      return await _start();
+    } catch (error, stack) {
+      logFailure('Starting updates failed', error, stack);
+      return (null, StartAction.carryOn);
+    }
+  }
+
+  static Future<(AppUpdates?, StartAction)> _start() async {
+    final androidInstaller = defaultTargetPlatform == TargetPlatform.android
         ? await androidUpdates.invokeMethod<String>('installSource')
         : null;
     final data = platform.dataDirectory();
@@ -86,6 +96,7 @@ class AppUpdates {
     _firstCheck?.cancel();
     _hourly?.cancel();
     await installer.onCleanExit();
+    await failuresWritten();
   }
 
   Future<void> checkManually() async {
@@ -110,15 +121,13 @@ class AppUpdates {
   String? takeUpdatedVersion() {
     final state = stateStore.loadSync();
     if (state.justUpdatedTo == null) return null;
-    stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true));
-    return state.justUpdatedTo;
+    return stateStore.saveSync(state.copyWith(clearJustUpdatedTo: true)) ? state.justUpdatedTo : null;
   }
 
   bool takeAvailabilityNotice(UpdateAvailable available) {
     if (autoUpdate || !kind.selfUpdating || available.skippedAfterFailure) return false;
     final state = stateStore.loadSync();
     if (state.noticeShownFor == available.version) return false;
-    stateStore.saveSync(state.copyWith(noticeShownFor: available.version));
-    return true;
+    return stateStore.saveSync(state.copyWith(noticeShownFor: available.version));
   }
 }

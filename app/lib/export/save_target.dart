@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 
+import '../canvas/adapters/failure_log.dart';
+
 enum ExportFailReason { noSpace, noPermission, placeGone, tooLarge, isOpenCanvas, other }
 
 const androidExportChannel = MethodChannel('canvelis/export');
@@ -37,7 +39,8 @@ Future<({bool cancelled, ExportFailReason? fail})> saveExportCancellable(
   final temporary = File('$target.canvelis-export-${_randomSuffix()}');
   try {
     await temporary.create(exclusive: true);
-  } on FileSystemException catch (error) {
+  } on FileSystemException catch (error, stack) {
+    logFailure('Writing the export failed', error, stack);
     return (cancelled: false, fail: exportFailReason(error));
   }
   RandomAccessFile? handle;
@@ -64,7 +67,8 @@ Future<({bool cancelled, ExportFailReason? fail})> saveExportCancellable(
     if (isCancelled?.call() == true) return await abort();
     await temporary.rename(target);
     return (cancelled: false, fail: null);
-  } on FileSystemException catch (error) {
+  } on FileSystemException catch (error, stack) {
+    logFailure('Writing the export failed', error, stack);
     await abort();
     return (cancelled: false, fail: exportFailReason(error));
   }
@@ -93,6 +97,7 @@ Future<({bool cancelled, ExportFailReason? fail})> _saveContentUri(
     if (fail == null) await deleteAndroidExport(uri);
     return (cancelled: true, fail: null);
   }
+  if (fail != null) logFailure('Writing the export failed', fail);
   return (cancelled: false, fail: fail);
 }
 

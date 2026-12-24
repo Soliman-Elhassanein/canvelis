@@ -83,6 +83,7 @@ class ScreenUpload {
       _failed = request;
       _failedAttempts = 1;
     }
+    if (_failedAttempts < 4) onReady();
   }
 
   static Future<Composed?> _render(VelloCompositor compositor, ScreenUploadRequest request) async {

@@ -273,6 +273,7 @@ Future<void> main() async {
       await canvas.show(paged: paged);
       if (paged) {
         core.jumpToPage(index: 0, fitMode: 2);
+        tester.binding.scheduleFrame();
         await tester.pump();
       }
       await canvas.pin('low.example', _place);

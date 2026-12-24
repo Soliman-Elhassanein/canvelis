@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../canvas/adapters/failure_log.dart';
 import 'install_kind.dart';
 import 'update_source.dart' as source;
 import 'update_state.dart';
@@ -44,7 +45,13 @@ class UpdateInstaller {
 
   static const failedStartsBeforeRollback = 2;
 
-  String get _previousFolder => '${stateStore.folder}/previous';
+  String get _installed => kind == InstallKind.linuxAppImage ? paths.appImage! : paths.appFolder;
+
+  String? get _previousPath => switch (kind) {
+        InstallKind.linuxAppImage || InstallKind.linuxFolder => '$_installed.prev',
+        InstallKind.windowsUser => '${stateStore.folder}/previous',
+        _ => null,
+      };
 
   Future<StartAction> onStart() async {
     if (!kind.selfUpdating) return StartAction.carryOn;
@@ -52,127 +59,176 @@ class UpdateInstaller {
     final pending = state.pending;
     if (pending != null && pending.version == runningVersion) {
       if (state.launchAttempts >= failedStartsBeforeRollback) {
-        await _rollBack(pending);
-        return StartAction.exitNow;
+        final rolledBack = await _attempt('Bringing back the version before an update failed', () => _rollBack(pending));
+        return rolledBack ? StartAction.exitNow : StartAction.carryOn;
       }
       stateStore.saveSync(state.copyWith(launchAttempts: state.launchAttempts + 1));
       return StartAction.carryOn;
     }
-    if (pending != null) {
-      state = state.copyWith(clearPending: true, launchAttempts: 0);
-      stateStore.saveSync(state);
+    if (pending != null && pending.previousVersion == runningVersion) {
+      _skip(pending.version);
+    } else if (pending != null) {
+      stateStore.saveSync(state.copyWith(clearPending: true, launchAttempts: 0));
     }
-    final ready = state.ready;
-    if (ready != null && ready.version != runningVersion && !_otherCopiesRunning()) {
-      if (await _apply(ready, relaunch: true)) return StartAction.exitNow;
-    }
-    return StartAction.carryOn;
+    return await _installReady(relaunch: true) ? StartAction.exitNow : StartAction.carryOn;
   }
 
   void markHealthy() {
     final state = stateStore.loadSync();
     final pending = state.pending;
     if (pending == null || pending.version != runningVersion) return;
-    _delete(pending.previousPath);
-    stateStore.saveSync(state.copyWith(clearPending: true, launchAttempts: 0, justUpdatedTo: pending.version));
+    final saved = stateStore.saveSync(
+        state.copyWith(clearPending: true, launchAttempts: 0, justUpdatedTo: pending.version));
+    if (saved) _clearAway(pending.previousPath);
   }
 
   Future<void> onCleanExit() async {
-    var state = stateStore.loadSync();
-    if (state.launchAttempts != 0) {
-      state = state.copyWith(launchAttempts: 0);
-      stateStore.saveSync(state);
-    }
-    final ready = state.ready;
-    if (!kind.selfUpdating || ready == null || ready.version == runningVersion) return;
-    if (_otherCopiesRunning()) return;
-    await _apply(ready, relaunch: false);
+    final state = stateStore.loadSync();
+    if (state.launchAttempts != 0) stateStore.saveSync(state.copyWith(launchAttempts: 0));
+    await _installReady(relaunch: false);
   }
 
-  Future<bool> _apply(ReadyUpdate ready, {required bool relaunch}) async {
-    if (ready.package != kind.package?.wireName) return false;
+  Future<bool> _installReady({required bool relaunch}) => _attempt('Installing an update failed', () async {
+        final ready = stateStore.loadSync().ready;
+        if (!kind.selfUpdating || ready == null || ready.version == runningVersion) return false;
+        return !_otherCopiesRunning() && await _install(ready, relaunch: relaunch);
+      });
+
+  static Future<bool> _attempt(String failure, Future<bool> Function() step) async {
+    try {
+      return await step();
+    } catch (error, stack) {
+      logFailure(failure, error, stack);
+      return false;
+    }
+  }
+
+  void _skip(String version) {
+    final state = stateStore.loadSync();
+    stateStore.saveSync(state.copyWith(
+      clearReady: state.ready?.version == version,
+      clearPending: true,
+      launchAttempts: 0,
+      rolledBack: [...state.rolledBack, version],
+      rolledBackFrom: version,
+    ));
+  }
+
+  Future<bool> _install(ReadyUpdate ready, {required bool relaunch}) async {
+    final previousPath = _previousPath;
+    if (ready.package != kind.package?.wireName || previousPath == null) return false;
     if (!File(ready.path).existsSync() && !Directory(ready.path).existsSync()) {
+      logFailure('Installing an update failed; the download is gone');
       stateStore.saveSync(stateStore.loadSync().copyWith(clearReady: true));
       return false;
     }
-    final String previousPath;
-    switch (kind) {
-      case InstallKind.linuxAppImage:
-        final current = paths.appImage!;
-        previousPath = '$current.prev';
-        _delete(previousPath);
-        Process.runSync('chmod', ['755', ready.path]);
-        File(current).renameSync(previousPath);
-        File(ready.path).renameSync(current);
-      case InstallKind.linuxFolder:
-        final folder = paths.appFolder;
-        final staged = '$folder.new';
-        previousPath = '$folder.prev';
-        _delete(staged);
-        Directory(staged).createSync();
-        final tar = Process.runSync('tar', ['-xzf', ready.path, '-C', staged]);
-        if (tar.exitCode != 0) {
-          _delete(staged);
-          return false;
-        }
-        _delete(previousPath);
-        Directory(folder).renameSync(previousPath);
-        Directory(staged).renameSync(folder);
-        _delete(ready.path);
-      case InstallKind.windowsUser:
-        previousPath = _previousFolder;
-        _delete(previousPath);
-        _copyFolder(paths.appFolder, previousPath);
-        await _startDetached(ready.path, [
-          '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER',
-          if (relaunch) '/RELAUNCH',
-        ]);
-      default:
-        return false;
-    }
-    stateStore.saveSync(stateStore.loadSync().copyWith(
+    final recorded = stateStore.saveSync(stateStore.loadSync().copyWith(
       clearReady: true,
       pending: PendingUpdate(version: ready.version, previousVersion: runningVersion, previousPath: previousPath),
       launchAttempts: 0,
     ));
-    if (relaunch && kind != InstallKind.windowsUser) await _relaunch();
+    if (!recorded) return false;
+    final installed = await _attempt('Installing an update failed',
+        () => _putInPlace(ready.path, previousPath, relaunch: relaunch));
+    if (!installed) _skip(ready.version);
+    if (!installed || kind != InstallKind.windowsUser) _clearAway(ready.path);
+    return installed;
+  }
+
+  Future<bool> _putInPlace(String download, String previousPath, {required bool relaunch}) async {
+    if (kind == InstallKind.windowsUser) {
+      _delete(previousPath);
+      _copyFolder(paths.appFolder, previousPath);
+      await _startDetached(download, [
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER',
+        if (relaunch) '/RELAUNCH',
+      ]);
+      return true;
+    }
+    if (kind == InstallKind.linuxAppImage) {
+      Process.runSync('chmod', ['755', download]);
+      if (FileStat.statSync(download).mode & 64 == 0) throw FileSystemException('Not runnable', download);
+      _replace(_installed, download, previousPath);
+    } else {
+      final staged = '$_installed.new';
+      try {
+        _delete(staged);
+        Directory(staged).createSync();
+        final tar = Process.runSync('tar', ['-xzf', download, '-C', staged]);
+        if (tar.exitCode != 0) {
+          logFailure('Unpacking an update failed', tar.exitCode);
+          return false;
+        }
+        _replace(_installed, staged, previousPath);
+      } finally {
+        _clearAway(staged);
+      }
+    }
+    if (!relaunch) return true;
+    try {
+      await _relaunch();
+    } catch (_) {
+      _replace(_installed, previousPath, '$_installed.failed');
+      _clearAway('$_installed.failed');
+      rethrow;
+    }
     return true;
   }
 
-  Future<void> _rollBack(PendingUpdate pending) async {
-    switch (kind) {
-      case InstallKind.linuxAppImage:
-        final current = paths.appImage!;
-        if (File(pending.previousPath).existsSync()) {
-          File(current).deleteSync();
-          File(pending.previousPath).renameSync(current);
-        }
-      case InstallKind.linuxFolder:
-        final folder = paths.appFolder;
-        if (Directory(pending.previousPath).existsSync()) {
-          Directory(folder).renameSync('$folder.failed');
-          Directory(pending.previousPath).renameSync(folder);
-          _delete('$folder.failed');
-        }
-      case InstallKind.windowsUser:
-        final script = 'Start-Sleep -Seconds 2; '
-            "robocopy '${pending.previousPath}' '${paths.appFolder}' /MIR /NFL /NDL /NJH /NJS; "
-            "Start-Process '${paths.executable}'";
-        await _startDetached('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script]);
-      default:
-        return;
+  Future<bool> _rollBack(PendingUpdate pending) async {
+    final previousPath = pending.previousPath;
+    if (FileSystemEntity.typeSync(previousPath) == FileSystemEntityType.notFound) {
+      logFailure('Bringing back the version before an update failed; it is gone');
+      _skip(pending.version);
+      return false;
     }
-    final state = stateStore.loadSync();
-    stateStore.saveSync(state.copyWith(
-      clearPending: true,
-      launchAttempts: 0,
-      rolledBack: [...state.rolledBack, pending.version],
-      rolledBackFrom: pending.version,
-    ));
-    if (kind != InstallKind.windowsUser) await _relaunch();
+    if (kind == InstallKind.windowsUser) {
+      final script = 'Start-Sleep -Seconds 2; '
+          "robocopy '$previousPath' '${paths.appFolder}' /MIR /NFL /NDL /NJH /NJS; "
+          "Start-Process '${paths.executable}'";
+      await _startDetached('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script]);
+      _skip(pending.version);
+      return true;
+    }
+    final before = stateStore.loadSync();
+    final failed = '$_installed.failed';
+    _replace(_installed, previousPath, failed);
+    _skip(pending.version);
+    try {
+      await _relaunch();
+    } catch (_) {
+      _replace(_installed, failed, previousPath);
+      stateStore.saveSync(before);
+      rethrow;
+    }
+    _clearAway(failed);
+    return true;
   }
 
   Future<void> _relaunch() => _startDetached(paths.appImage ?? paths.executable, const []);
+
+  static void _replace(String installed, String next, String aside) {
+    _delete(aside);
+    _move(installed, aside);
+    try {
+      _move(next, installed);
+    } catch (_) {
+      _move(aside, installed);
+      rethrow;
+    }
+  }
+
+  static void _move(String from, String to) {
+    FileSystemEntity.isDirectorySync(from) ? Directory(from).renameSync(to) : File(from).renameSync(to);
+  }
+
+  static void _clearAway(String path) {
+    try {
+      _delete(path);
+    } on FileSystemException catch (error, stack) {
+      logFailure('Deleting old update files failed', error, stack);
+    }
+  }
 
   static void _delete(String path) {
     final type = FileSystemEntity.typeSync(path, followLinks: false);
