@@ -24,6 +24,18 @@ class CanvasTopBar extends StatelessWidget {
   });
 
   static const actionSize = 48.0;
+  static const optionsWidth = actionSize + 2 * 2;
+
+  static TextStyle titleStyle(BuildContext context) => Theme.of(context).textTheme.bodyMedium!.copyWith(
+    fontSize: 15,
+    fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : FontWeight.w600,
+    color: BrandTokens.of(context).ink,
+  );
+
+  static double titleWidth(double text, {required bool back}) =>
+      math.min(_maxTitleWidth, 2 * 2 + (back ? actionSize + 2 : 16) + text + 16);
+
+  static const _maxTitleWidth = 420.0;
 
   final String title;
   final VoidCallback? onBack;
@@ -50,7 +62,7 @@ class CanvasTopBar extends StatelessWidget {
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: t.ink),
+      style: titleStyle(context),
     );
     Widget revealable(Widget child, VoidCallback? onReveal, String label) {
       if (onReveal == null) return child;
@@ -76,7 +88,7 @@ class CanvasTopBar extends StatelessWidget {
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: _maxTitleWidth),
             child: revealable(chip(
               key: cardKey,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
