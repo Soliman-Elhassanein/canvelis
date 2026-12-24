@@ -22,7 +22,11 @@ class PinnedInUse {
     EmbedKind.web => true,
   };
 
-  bool scrolls(EmbedFrame embed) => embed.pageWidth != null && (embed.pdf ? pdfs.scrolls(embed.id) : websites.scrolls(embed.id));
+  bool scrolls(EmbedFrame embed) => switch (embed.kind) {
+    EmbedKind.image => false,
+    EmbedKind.pdf => pdfs.scrolls(embed.id),
+    EmbedKind.web => websites.scrolls(embed.id),
+  };
 
   void keepAwake(EmbedFrame embed) {
     if (!embed.pdf) websites.keepAwake(embed.id);
