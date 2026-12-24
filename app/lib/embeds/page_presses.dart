@@ -5,39 +5,88 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../src/rust/api.dart' show EmbedFrame;
+import 'pinned_in_use.dart';
 
 class PagePresses {
-  PagePresses({required this.pageAt, required this.accepts, required this.used, required this.onPress});
+  PagePresses({required this.pageAt, required this.accepts, required this.inUse});
 
   final EmbedFrame? Function(Offset at) pageAt;
   final bool Function(PointerDownEvent event) accepts;
-  final int? Function() used;
-  final void Function(EmbedFrame page) onPress;
+  final PinnedInUse inUse;
+
+  static const _scrollPause = Duration(milliseconds: 500);
+  static const _scrollSlop = 5.0;
+  static const _pinchSlop = 0.02;
 
   final _held = <int, ({_PageHit hit, PointerEvent last})>{};
+  ({void Function(PointerSignalEvent event)? to, bool zooms, Duration time, Offset at})? _scroll;
+  bool _maybePinch = false;
 
   bool owns(PointerEvent event) => _held.containsKey(event.pointer);
 
-  bool covers(PointerEvent event) => owns(event) || pageAt(event.localPosition) != null;
+  EmbedFrame? _pressedAt(Offset at) => switch (pageAt(at)) {
+    final page? when inUse.takesPresses(page) => page,
+    _ => null,
+  };
+
+  bool covers(PointerEvent event) => owns(event) || _pressedAt(event.localPosition) != null;
+
+  static bool _zooms(PointerSignalEvent event) =>
+      event is PointerScaleEvent || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+
+  bool takesSignal(PointerSignalEvent event, void Function(PointerSignalEvent event)? under) {
+    final last = _scroll;
+    final zooms = _zooms(event);
+    final goesOn = last != null && last.zooms == zooms && event.timeStamp - last.time < _scrollPause &&
+        (event.localPosition - last.at).distance <= _scrollSlop;
+    final to = goesOn ? last.to : under;
+    _scroll = (to: to, zooms: zooms, time: event.timeStamp, at: goesOn ? last.at : event.localPosition);
+    if (to == null) return false;
+    to(event);
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+    return true;
+  }
+
+  bool _scrolls(EmbedFrame? page) => page != null && (inUse.id == page.id || inUse.scrolls(page));
+
+  void _scrollPage(EmbedFrame page, _PageHit hit, PointerEvent event) {
+    if (!hit.shown) return;
+    if (inUse.id != page.id) inUse.keepAwake(page);
+    hit.send(event);
+  }
 
   MapEntry<int, ({_PageHit hit, PointerEvent last})>? get _touch =>
       _held.entries.where((held) => held.value.last.kind == PointerDeviceKind.touch).firstOrNull;
 
   void _handle(PointerEvent event, _PageHit hit) {
+    final page = hit.page;
     switch (event) {
       case PointerDownEvent():
+        _scroll = null;
         final middle = event.kind == PointerDeviceKind.mouse && event.buttons & kMiddleMouseButton != 0;
-        if (middle || !accepts(event) || event.kind == PointerDeviceKind.touch && _touch != null) return;
-        onPress(hit.page);
+        if (page == null || !inUse.takesPresses(page) || middle || !accepts(event) ||
+            event.kind == PointerDeviceKind.touch && _touch != null) {
+          return;
+        }
+        inUse.use(page);
       case PointerPanZoomStartEvent():
-        if (used() != hit.page.id) return;
+        if (!_scrolls(page)) return;
+        _maybePinch = inUse.id != page!.id;
+      case PointerPanZoomUpdateEvent():
+        if (!owns(event)) return;
+        if (_maybePinch) {
+          if ((event.scale - 1).abs() > _pinchSlop) _held.remove(event.pointer);
+          if (event.localPan.distance < _scrollSlop || !owns(event)) return;
+          _maybePinch = false;
+        }
+        _scrollPage(page!, hit, inUse.id == page.id ? event : event.copyWith(scale: 1));
+        return;
       case PointerHoverEvent():
-        hit.send(event);
+        if (page != null && inUse.takesPresses(page)) hit.send(event);
         return;
       case PointerSignalEvent():
-        if (used() != hit.page.id) return;
-        hit.send(event);
-        GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+        final scrolls = _scrolls(page) && (inUse.id == page!.id || !_zooms(event));
+        takesSignal(event, scrolls ? (event) => _scrollPage(page, hit, event) : null);
         return;
       default:
         if (!owns(event)) return;
@@ -91,9 +140,8 @@ class RenderPageGate extends RenderProxyBox {
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     final page = presses.pageAt(position);
     final inside = BoxHitTestResult();
-    if (page == null || !child!.hitTest(inside, position: position)) return false;
-    final path = inside.path.toList();
-    for (final entry in path) {
+    final path = page != null && child!.hitTest(inside, position: position) ? inside.path.toList() : const <HitTestEntry>[];
+    for (final entry in page != null && presses.inUse.takesPresses(page) ? path : const <HitTestEntry>[]) {
       final HitTestEntry? seen = switch (entry.target) {
         final RenderTapRegion region => BoxHitTestEntry(region, position),
         final MouseTrackerAnnotation mouse => HitTestEntry(_PageMouse(mouse)),
@@ -105,7 +153,7 @@ class RenderPageGate extends RenderProxyBox {
         return true;
       });
     }
-    result.add(_PageHit(this, position, page, path));
+    result.add(_PageHit(this, position, path.isEmpty ? null : page, path));
     return false;
   }
 
@@ -116,8 +164,10 @@ class RenderPageGate extends RenderProxyBox {
 class _PageHit extends BoxHitTestEntry {
   _PageHit(super.target, super.localPosition, this.page, this.path);
 
-  final EmbedFrame page;
+  final EmbedFrame? page;
   final List<HitTestEntry> path;
+
+  bool get shown => (path.first.target as RenderObject).attached;
 
   void send(PointerEvent event) {
     for (final entry in path) {

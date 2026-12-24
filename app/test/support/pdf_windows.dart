@@ -55,10 +55,18 @@ Future<void> wait(WidgetTester tester, [int turns = 20]) async {
   }
 }
 
+Future<void> pumpWork(WidgetTester tester, bool Function() done) async {
+  for (var turns = 0; turns < 500 && !done(); turns++) {
+    await wait(tester, 1);
+  }
+  expect(done(), isTrue, reason: 'it never came');
+}
+
 int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) => core.addPdf(
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
-Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack}) async {
+Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool,
+    DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -66,7 +74,16 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
   await tester.pumpWidget(MaterialApp(
     theme: CanvelisTheme.light(),
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
-    home: CanvasScreen(inkLayer: false, onBack: onBack, settings: DeviceSettings(canvasFolder: folder.path)),
+    home: CanvasScreen(
+      inkLayer: false,
+      onBack: onBack,
+      canvasIdHex: 'c1',
+      settings: settings ?? DeviceSettings(canvasFolder: folder.path, defaultPdfTool: pdfTool ?? PdfTool.select),
+      onUpdateSettings: onSettings == null ? null : (next) async {
+        onSettings(next);
+        return next;
+      },
+    ),
   ));
   await wait(tester);
 }
@@ -82,6 +99,19 @@ Future<void> wheel(WidgetTester tester, Offset at, double by) async {
   final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(at);
   await tester.sendEventToBinding(mouse.scroll(Offset(0, by)));
   await wait(tester);
+}
+
+Duration _clock = Duration.zero;
+
+Future<void> click(WidgetTester tester, Offset at, {int times = 1, PointerDeviceKind kind = PointerDeviceKind.mouse}) async {
+  _clock += const Duration(seconds: 1);
+  for (var press = 0; press < times; press++) {
+    final pointer = TestPointer(20 + press, kind);
+    await tester.sendEventToBinding(pointer.down(at, timeStamp: _clock += const Duration(milliseconds: 90)));
+    await tester.sendEventToBinding(pointer.up(timeStamp: _clock += const Duration(milliseconds: 60)));
+    await tester.pump();
+  }
+  await wait(tester, 5);
 }
 
 File file([String name = 'reading']) => File('${folder.path}/PDFs/$name.pdf');

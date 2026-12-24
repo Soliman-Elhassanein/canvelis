@@ -4,6 +4,7 @@ import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_panel.dart';
+import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -20,10 +21,10 @@ core.EmbedFrame _card(int id, {double uiScale = 1}) => core
     .pinned.firstWhere((embed) => embed.id == id);
 
 Future<int> _pinned(WidgetTester tester, {String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)],
-    double uiScale = 1, VoidCallback? onBack}) async {
+    double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool}) async {
   final id = add(link: link, pages: pages);
   expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
-  await open(tester, uiScale: uiScale, onBack: onBack);
+  await open(tester, uiScale: uiScale, onBack: onBack, pdfTool: pdfTool);
   return id;
 }
 
@@ -105,7 +106,7 @@ void main() {
   });
 
   testWidgets('text in a pinned PDF is selected and highlighted at any zoom, with the buttons beside it', (tester) async {
-    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], pdfTool: PdfTool.canvas);
     await _use(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await wait(tester, 3);
@@ -155,7 +156,7 @@ void main() {
 
   for (final scale in [1.0, 0.75]) {
     testWidgets('a PDF stays in use, as it was left, while the canvas is drawn on, moved and undone at a UI scale of $scale', (tester) async {
-      final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], uiScale: scale);
+      final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], uiScale: scale, pdfTool: PdfTool.canvas);
       final page = _card(id, uiScale: scale).pictureRect;
       int strokes() => core.debugSessionStats().strokeCount.toInt();
       Future<void> stroke(Offset from, Offset by) async {
@@ -212,7 +213,7 @@ void main() {
   }
 
   testWidgets('ink and a picture over a PDF in use show above it while drawn and after', (tester) async {
-    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], pdfTool: PdfTool.canvas);
     final page = _card(id).pictureRect;
     final on = page.centerRight - const Offset(60, 0);
     final rect = [on.dx - 40, on.dy - 60, 200.0, 200.0];
@@ -283,7 +284,7 @@ void main() {
   });
 
   testWidgets('leaving the canvas writes the marks and the open note of a PDF in use', (tester) async {
-    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], onBack: () {});
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], onBack: () {}, pdfTool: PdfTool.canvas);
     await _use(tester);
     await tester.tap(find.byTooltip('Select'));
     await wait(tester, 3);
@@ -362,6 +363,62 @@ void main() {
     expect(_card(id).pictureRect, rectMoreOrLessEquals(before.pictureRect, epsilon: .01));
     await close(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  for (final scale in [1.0, 0.75]) {
+    testWidgets('a PDF at rest scrolls under the wheel and the touchpad without being used, at a UI scale of $scale', (tester) async {
+      final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], uiScale: scale);
+      final card = _card(id, uiScale: scale).pictureRect;
+      final place = Rect.fromLTRB(card.left * scale, card.top * scale, card.right * scale, card.bottom * scale);
+      final inner = Rect.fromLTRB(place.left + 20, place.top + 20, place.right - 60, place.bottom - 60);
+      final first = await _pixels(tester, inner);
+      final focus = FocusManager.instance.primaryFocus;
+      final state = (core.zoomReadout(), core.canUndo());
+      expect(core.pdfEmbed(id: id)!.down, 0);
+      final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(place.center);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 690)));
+      await tester.pump();
+      expect(await _pixels(tester, inner), first, reason: 'the picture stays until the pages are drawn');
+      await pumpWork(tester, () => find.text('Page 4').evaluate().isNotEmpty);
+      expect((core.zoomReadout(), core.canUndo()), state);
+      expect(_card(id, uiScale: scale).pictureRect, card, reason: 'the canvas stays still');
+      expect(find.text('Use'), findsOneWidget);
+      expect(_ring, findsNothing);
+      expect(FocusManager.instance.primaryFocus, focus);
+      final scrolled = await _pixels(tester, inner);
+      expect(_difference(scrolled, first), greaterThan(5));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.dragFrom(place.center, const Offset(80, 40), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount.toInt(), 1, reason: 'the pen still draws on the canvas');
+      core.undo();
+      await pumpWork(tester, () => find.byType(PdfPagesView).evaluate().isEmpty);
+      final saved = core.pdfEmbed(id: id)!;
+      expect((saved.page, saved.down > 0), (2, true));
+      expect(find.text('Page 4'), findsOneWidget);
+      final rested = await _pixels(tester, inner);
+      expect(_difference(rested, scrolled), lessThan(_difference(rested, first) / 2), reason: 'the new picture is there at once');
+
+      final pad = TestPointer(7, PointerDeviceKind.trackpad);
+      await tester.sendEventToBinding(pad.panZoomStart(place.center));
+      await tester.sendEventToBinding(pad.panZoomUpdate(place.center, pan: Offset(0, 1500 * scale)));
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await pumpWork(tester, () => core.pdfEmbed(id: id)!.down == 0);
+      await tester.tap(find.text('Use'));
+      await wait(tester);
+      expect(find.text('Done'), findsOneWidget);
+      await wait(tester, 150);
+      expect(find.text('Done'), findsOneWidget, reason: 'the end of the scroll takes nothing out of use');
+      await close(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
+  testWidgets('a pinned PDF that cannot be shown leaves the wheel to the canvas', (tester) async {
+    final id = await _pinned(tester, link: 'gone.pdf');
+    final place = _card(id).pictureRect;
+    await wheel(tester, place.center, 40);
+    expect(_card(id).pictureRect.width, lessThan(place.width));
+    await close(tester);
+  });
 
   testWidgets('two fingers on a touchpad scroll a PDF in use', (tester) async {
     final id = await _pinned(tester);

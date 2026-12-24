@@ -90,14 +90,19 @@ class PdfPicker {
     if (!_picking && !isEmpty) picked(text);
   }
 
-  Future<void> _load(int index, Object run) async {
-    PdfPageText text;
+  Future<bool> hasTextAt(PdfAt at) async => (await _read(at.index)).holdsTextAt(at.x, at.y);
+
+  Future<PdfPageText> _read(int index) async {
     try {
-      text = await read(index);
+      return await read(index);
     } catch (error, stack) {
       log('Reading the text of a PDF page failed', error: error, stackTrace: stack);
-      text = PdfPageText(Uint32List(0), Float32List(0));
+      return PdfPageText(Uint32List(0), Float32List(0));
     }
+  }
+
+  Future<void> _load(int index, Object run) async {
+    final text = await _read(index);
     if (run != _run) return;
     _texts[index] = text;
     _update();

@@ -87,6 +87,16 @@ class PdfPageText {
     return best;
   }
 
+  bool holdsTextAt(double x, double y) {
+    for (var i = 0; i < length; i++) {
+      if (!_hasBox(i)) continue;
+      final (:left, :top, :right, :bottom) = box(i);
+      final (besides, above) = ((right - left) / 2, (bottom - top) / 2);
+      if (x >= left - besides && x <= right + besides && y >= top - above && y <= bottom + above) return true;
+    }
+    return false;
+  }
+
   static bool _isSpace(int char) =>
       char <= 0x20 && char != _hyphen || char == 0xA0 || char == 0x3000 || char >= 0x2000 && char <= 0x200B;
 

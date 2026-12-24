@@ -41,9 +41,10 @@ Widget scaledWindow(BuildContext context, {
 }
 
 class EmbedBar extends StatelessWidget {
-  const EmbedBar({super.key, required this.title, this.named = true, this.pinned, this.children = const []});
+  const EmbedBar({super.key, required this.title, this.leading, this.named = true, this.pinned, this.children = const []});
 
   final EmbedTitle title;
+  final Widget? leading;
   final bool named;
   final PinnedUse? pinned;
   final List<Widget> children;
@@ -54,7 +55,7 @@ class EmbedBar extends StatelessWidget {
     return Container(
       height: embedBarHeight,
       color: t.surface,
-      child: Row(children: [if (named) Expanded(child: title), ...children, if (pinned case final pinned?) _useButton(t, pinned)]),
+      child: Row(children: [if (named) ...[?leading, Expanded(child: title)], ...children, if (pinned case final pinned?) _useButton(t, pinned)]),
     );
   }
 

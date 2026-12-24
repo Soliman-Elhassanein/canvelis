@@ -87,11 +87,10 @@ class _CanvasState extends State<_Canvas> {
   late final presses = PagePresses(
     pageAt: (at) {
       final top = _frame().pinned.where((embed) => embed.card(_view).contains(at)).lastOrNull;
-      return top != null && widget.inUse.takesPresses(top) && top.pictureRect.contains(at) ? top : null;
+      return top != null && top.pictureRect.contains(at) ? top : null;
     },
     accepts: (_) => true,
-    used: () => widget.inUse.id,
-    onPress: widget.inUse.use,
+    inUse: widget.inUse,
   );
 
   @override
@@ -108,7 +107,7 @@ class _CanvasState extends State<_Canvas> {
       Positioned.fill(child: LivePages(embeds: frame.pinned, inUse: widget.inUse, presses: presses, presenter: null,
           viewport: _view, pixelRatio: 1)),
       Positioned.fill(child: PinnedEmbeds(
-        embeds: frame.pinned, inUse: widget.inUse, cornersOn: cornersOn, viewport: _view, pixelRatio: 1,
+        embeds: frame.pinned, inUse: widget.inUse, presses: presses, cornersOn: cornersOn, viewport: _view, pixelRatio: 1,
         accepts: (_) => true, controls: (child) => child,
         onResize: (embed, rect, {required width, required commit}) {
           widget.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
@@ -179,8 +178,8 @@ void main() {
     );
     final pdfs = PdfWindows(
       engine: engine, controller: controller, images: images, folder: () => null, refresh: refresh,
-      press: (_) => PdfPress.ignore, cursor: () => MouseCursor.defer, pen: () => (color: 0, width: 1, highlighter: false),
-      saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
+      press: (_, _) => PdfPress.ignore, cursor: (_) => MouseCursor.defer, pen: (_) => (color: 0, width: 1, highlighter: false),
+      tool: (_) => PdfTool.select, chooseTool: (_, _) {}, saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
     );
     await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(),
         builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!), home: _Canvas(key: key, inUse = PinnedInUse(websites: windows, pdfs: pdfs, focusCanvas: () {}), controller)));

@@ -89,22 +89,34 @@ class _PdfSearchBarState extends State<PdfSearchBar> {
 }
 
 class PdfHeaderButton extends StatelessWidget {
-  const PdfHeaderButton(this.icon, this.label, this.onPressed, {super.key, this.selected = false});
+  PdfHeaderButton(IconData icon, this.label, this.onPressed, {super.key, this.width = 48, this.selected = false})
+      : picture = Icon(icon), lit = false;
 
-  final IconData icon;
+  const PdfHeaderButton.picture(this.picture, this.label, this.onPressed,
+      {super.key, this.width = 48, this.selected = false, this.lit = false});
+
+  final Widget picture;
   final String label;
   final VoidCallback? onPressed;
+  final double width;
   final bool selected;
+  final bool lit;
 
   @override
   Widget build(BuildContext context) => IconButton(
-    icon: Icon(icon),
+    icon: picture,
     tooltip: label,
     isSelected: selected,
-    color: BrandTokens.of(context).ink,
+    color: lit ? Colors.white : BrandTokens.of(context).ink,
+    style: lit
+        ? IconButton.styleFrom(
+            backgroundColor: selectionColor,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(embedRadius)),
+          )
+        : null,
     visualDensity: VisualDensity.standard,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+    constraints: BoxConstraints.tightFor(width: width, height: 48),
     onPressed: onPressed,
   );
 }

@@ -4,7 +4,7 @@ import '../canvas/app/web_address.dart';
 import '../canvas/render/embed_images.dart' show PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
-import '../src/rust/api.dart' show EmbedFrame;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'embed_bar.dart';
 import 'page_presses.dart';
 import 'pinned_in_use.dart';
@@ -65,7 +65,7 @@ class LivePages extends StatelessWidget {
       onTapOutside: (_) => inUse.release(),
       child: Stack(children: [
         for (final (index, embed) in embeds.indexed)
-          if (inUse.takesPresses(embed)) ...[
+          if (embed.kind != EmbedKind.image) ...[
             _page(context, embed),
             if (presenter case final presenter? when inUse.shown(embed.id) && _covered(index))
               Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _OverPage(presenter, embeds, embed.id)))),

@@ -55,6 +55,17 @@ void main() {
     expect(text.linesOf(text.wordAt(16)), hasLength(2));
   });
 
+  test('text holds the space between its letters and lines, not the paper around it', () {
+    final text = _typed('some words\nmore');
+    final (:left, :top, :right, :bottom) = text.box(4);
+    expect(text.holdsTextAt((left + right) / 2, (top + bottom) / 2), isTrue);
+    final (last, below) = (text.box(9), text.box(11));
+    expect(text.holdsTextAt(last.right + (last.right - last.left) * .4, last.top), isTrue);
+    expect(text.holdsTextAt(last.right + (last.right - last.left) * .6, last.top), isFalse);
+    expect(text.holdsTextAt(below.left, below.bottom + (below.bottom - below.top) * .6), isFalse);
+    expect(_typed('').holdsTextAt(0, 0), isFalse);
+  });
+
   test('the nearest letter is on the line under the pointer', () {
     final text = _typed('abcdef\nghi');
     expect(text.nearest(0.05, 0.12), 2);

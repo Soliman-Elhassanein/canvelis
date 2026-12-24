@@ -84,11 +84,10 @@ class CanvasPointerInput {
   bool _touchpadOnPage = false;
 
   void touchpad(PointerEvent event) {
-    if (event is PointerPanZoomStartEvent) _touchpadOnPage = pages.owns(event);
+    if (event is PointerPanZoomStartEvent) _pinched = 1;
+    if (event is! PointerPanZoomEndEvent) _touchpadOnPage = pages.owns(event);
     if (_touchpadOnPage) return;
     switch (event) {
-      case PointerPanZoomStartEvent():
-        _pinched = 1;
       case PointerPanZoomUpdateEvent():
         final pinched = event.scale > 0 ? event.scale : _pinched;
         _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
