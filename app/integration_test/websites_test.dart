@@ -214,10 +214,10 @@ void main() {
     await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.tapAt(card().pictureRect.bottomRight + const Offset(20, 20), kind: kind);
-    await until(tester, 'a fresh picture', () => card().assetId != asset);
     expect((fromMiddle() - place).distance, lessThan(1));
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 500));
+    expect(card().assetId, asset, reason: 'leaving the page takes no picture');
     core.selectEmbeds(ids: [id]);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Float on screen'));

@@ -473,6 +473,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (_openingCanvas) return;
     _openingCanvas = true;
     try {
+      await _activeCanvasFlush?.call();
       await _activeSession?.flush();
       if (_activeSession?.hasUnsavedChanges ?? false) return;
       final session = _newSession();
@@ -643,7 +644,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
         onEnqueueSettings: (next) => _updateSettings(next, optimistic: true),
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
-        onRegisterQuitFlush: (flush) => _activeCanvasFlush = flush,
+        onRegisterQuitFlush: (flush) {
+          if (flush != null || (_activeSession ?? activeSession) == activeSession) _activeCanvasFlush = flush;
+        },
       );
     }
     if (_rootMissing) {

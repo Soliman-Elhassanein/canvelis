@@ -167,6 +167,43 @@ void main() {
     });
   });
 
+  testWidgets('opening another canvas first lets the open one finish as on quitting, and quitting then saves the new one', (tester) async {
+    await _withPlatform(TargetPlatform.linux, () async {
+      final (root, folder, canvasPath, initialBytes) = await createWorkspace(tester);
+      final other = '${folder.path}/Other.cnvl';
+      File(other).writeAsBytesSync(initialBytes, flush: true);
+      await pumpDeskApp(tester, root: root, folder: folder);
+      await tester.tap(find.text('Notes').first);
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
+
+      String? openPath() => tester.widgetList<CanvasScreen>(find.byType(CanvasScreen)).last.canvasPath;
+      final first = tester.widget<CanvasScreen>(find.byType(CanvasScreen));
+      final finished = <String?>[];
+      first.onRegisterQuitFlush!(() async => finished.add(openPath()));
+      unawaited(first.onOpenPath!(other));
+      await pumpUntil(tester, () => openPath() == other);
+      expect(finished, [canvasPath]);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CanvasScreen), findsOneWidget);
+
+      final gesture = await tester.startGesture(const Offset(300, 320), kind: PointerDeviceKind.mouse);
+      await gesture.moveTo(const Offset(420, 380));
+      await gesture.up();
+      expect(File(other).readAsBytesSync(), initialBytes);
+      ui.AppExitResponse? response;
+      unawaited(tester.binding.handleRequestAppExit().then((value) => response = value));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('exit-confirm-button')));
+      await pumpUntil(tester, () => response != null);
+      expect(File(other).readAsBytesSync(), isNot(initialBytes));
+      expect(finished, [canvasPath]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
   testWidgets('non-desktop platform exits immediately without showing a confirmation dialog', (tester) async {
     await _withPlatform(TargetPlatform.android, () async {
       final (root, folder, _, _) = await createWorkspace(tester);

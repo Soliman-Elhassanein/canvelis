@@ -137,8 +137,7 @@ class WebTab extends ChangeNotifier {
     }
     if (!page.loading && page.trouble == null) {
       _settled = true;
-      _address = page.address;
-      onSettled(_address);
+      if (_address != page.address) onSettled(_address = page.address);
     }
     notifyListeners();
   }

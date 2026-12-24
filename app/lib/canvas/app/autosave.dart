@@ -10,10 +10,10 @@ class Autosave {
   final CanvasStore _store;
   final bool _supported;
   final void Function(Object error)? onFailure;
-  Future<void> Function()? beforeSave;
+  void Function()? beforeSave;
   Timer? _timer;
   bool _dirty = false;
-  Future<void>? _saving;
+  Future<bool>? _saving;
 
   bool get dirty => _dirty;
 
@@ -21,39 +21,27 @@ class Autosave {
     if (!_supported) return;
     _dirty = true;
     _timer?.cancel();
-    _timer = Timer(delay, () {
-      _timer = null;
-      _save();
-    });
+    _timer = Timer(delay, () => _saving == null ? _save() : edited());
   }
 
-  Future<void> flush() {
-    _timer?.cancel();
-    _timer = null;
-    if (!_supported) return Future.value();
-    return _save();
+  Future<void> flush() async {
+    do {
+      _timer?.cancel();
+    } while ((_dirty || _saving != null) && await _save());
   }
 
-  Future<void> _save() {
-    final active = _saving;
-    if (active != null) return active;
-    if (!_dirty) return Future.value();
-    final running = _run().whenComplete(() => _saving = null);
-    _saving = running;
-    return running;
-  }
+  Future<bool> _save() => _saving ??= _run().whenComplete(() => _saving = null);
 
-  Future<void> _run() async {
-    while (_dirty) {
-      _dirty = false;
-      try {
-        if (beforeSave case final prepare?) await prepare();
-        await _store.save();
-      } catch (error) {
-        _dirty = true;
-        onFailure?.call(error);
-        return;
-      }
+  Future<bool> _run() async {
+    _dirty = false;
+    try {
+      beforeSave?.call();
+      await _store.save();
+      return true;
+    } catch (error) {
+      _dirty = true;
+      onFailure?.call(error);
+      return false;
     }
   }
 }
