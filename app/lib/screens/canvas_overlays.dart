@@ -6,7 +6,6 @@ import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
 import '../embeds/embed_corner.dart' show inWindow;
 import '../embeds/floating_layer.dart' show floatingActionsGroup;
 import '../settings.dart';
-import 'canvas_controls.dart' show CanvasTopBar;
 import 'canvas_layout.dart';
 import 'pages_panel.dart' show PullToAddPageIndicator;
 
@@ -20,11 +19,11 @@ class DockSlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = layout;
     return switch (l.toolPosition) {
-      ToolPosition.left => Positioned(left: l.leftSafe, top: l.topDockTop, bottom: l.bottomSafe,
+      ToolPosition.left => Positioned(left: l.leftSafe, top: l.dockTop, bottom: l.bottomSafe,
           child: Align(alignment: Alignment.topLeft, child: child)),
-      ToolPosition.right => Positioned(right: l.rightSafe, top: l.topDockTop, bottom: l.bottomSafe,
+      ToolPosition.right => Positioned(right: l.rightSafe, top: l.dockTop, bottom: l.bottomSafe,
           child: Align(alignment: Alignment.topRight, child: child)),
-      ToolPosition.top => Positioned(top: l.topDockTop, left: l.leftSafe, right: l.rightSafe,
+      ToolPosition.top => Positioned(top: l.dockTop, left: l.leftSafe, right: l.rightSafe,
           child: Align(alignment: Alignment.topCenter, child: child)),
       ToolPosition.bottom => Positioned(bottom: l.bottomSafe, left: l.leftSafe, right: l.rightSafe,
           child: Align(alignment: Alignment.bottomCenter, child: child)),
@@ -42,7 +41,10 @@ class ToolControlsSlot extends StatelessWidget {
   Widget build(BuildContext context) => Positioned(
     left: layout.clearLeft,
     right: layout.clearRight,
-    top: layout.clearTop,
+    top: switch (layout.toolPosition) {
+      ToolPosition.left || ToolPosition.right => layout.dockTop,
+      ToolPosition.top || ToolPosition.bottom => layout.clearTop,
+    },
     bottom: layout.clearBottom,
     child: Align(
       alignment: switch (layout.toolPosition) {
@@ -140,7 +142,7 @@ class CanvasToastSlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = layout;
     return PositionedDirectional(
-      top: l.toolPosition == ToolPosition.top ? l.zoomTop : l.topSafe + CanvasTopBar.actionSize + 8,
+      top: l.toolPosition == ToolPosition.top ? l.clearTop : l.titleBottom + 8,
       start: l.rtl ? l.clearRight : l.clearLeft,
       end: l.rtl ? l.clearLeft : l.clearRight,
       child: Align(alignment: AlignmentDirectional.topStart, child: child),
@@ -264,7 +266,7 @@ class ViewLockSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Positioned(
-    top: layout.zoomTop,
+    top: layout.clearTop,
     left: layout.clearLeft,
     right: layout.clearRight,
     child: Align(
@@ -312,5 +314,5 @@ class HintSlot extends StatelessWidget {
               (layout.toolPosition == ToolPosition.bottom ? CanvasChromeLayout.dockReach + 18 : 16),
           child: Align(alignment: Alignment.bottomCenter, child: child),
         )
-      : Positioned(top: layout.topDockTop + 8, left: 0, right: 0, child: Center(child: child));
+      : Positioned(top: layout.clearTop + 8, left: 0, right: 0, child: Center(child: child));
 }

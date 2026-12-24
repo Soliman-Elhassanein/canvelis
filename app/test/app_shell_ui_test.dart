@@ -439,7 +439,7 @@ void main() {
     await tester.tap(find.text('CanvasB'));
     await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
-    expect(tester.getCenter(find.byType(CanvasDock)).dy, lessThan(450));
+    expect(tester.getCenter(find.byType(CanvasDock)).dy, 450);
 
     await tester.tap(find.byTooltip('Back'));
     await pumpUntilFound(tester, find.text('CanvasA'));
@@ -535,6 +535,7 @@ void main() {
     final updated = await loadSettings(tester, store);
     expect(updated.penPopupShown, isTrue);
     expect(updated.fingerToPan, isFalse);
+    expect(updated.recent.single.path, 'Notes.cnvl');
 
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 12);
     await _pumpRealIo(tester);
@@ -543,7 +544,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(buildApp(updated, store));
     await pumpUntilFound(tester, find.text('Notes'));
-    await tester.tap(find.text('Notes'));
+    await tester.tap(find.text('Notes').first);
     await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 13);
     await _pumpRealIo(tester);

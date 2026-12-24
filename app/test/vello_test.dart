@@ -7,12 +7,12 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
-import 'package:canvelis/src/rust/api.dart' show FrameOut;
+import 'package:canvelis/src/rust/api.dart' show FrameOut, Stretch;
 import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'render_contract_test.dart' show infinite, selected, square, styled, tile, triangles;
+import 'render_contract_test.dart' show infinite, page, paged, selected, spread, square, styled, tile, triangles, wide;
 
 class _Surface implements VelloSurface {
   _Surface(this.width, this.height, this.color);
@@ -225,6 +225,46 @@ void main() {
     expect(presenter.screenFrame, same(released));
     expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
   });
+
+  test('ink being stretched shows its new shape without the direct texture', () async {
+    final presenter = TilePictures(
+      vello: VelloTiles(() {}, rasterizer: _Fake(hold: true)),
+      screenUpload: ScreenUpload(_DelayedCompositor(), () {}),
+    )..viewport = const ui.Size(200, 100);
+    addTearDown(presenter.dispose);
+    final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
+        stretch: const Stretch(drag: 1, x: 4, y: 1)));
+    presenter.update(frame);
+    expect(await _pixel(presenter, frame, 100, 50), isNot(_white));
+    expect(await _pixel(presenter, frame, 50, 80), _white);
+  });
+
+  final tooMuch = [
+    tile(1, mesh: spread(10, 10, right: 1900, bottom: 1100)),
+    tile(2, mesh: spread(10, 40, right: 1900, bottom: 1070), highlighter: true),
+    tile(3, mesh: spread(10, 70, right: 1900, bottom: 1040)),
+  ];
+  for (final (name, frame) in [
+    ('an infinite canvas', infinite(tooMuch)),
+    ('pages', paged([page(1, [0, 0, 1950, 1150], tooMuch)])),
+    ('an infinite canvas with ink in hand', infinite([
+      tooMuch.first,
+    ], selection: selected(mesh: spread(10, 40, right: 1900, bottom: 1070), bounds: [10, 40, 1900, 1070], pivot: [0, 0]))),
+  ]) {
+    test('$name on a screen too large to draw sharp at once shows its first frame without the direct texture', () async {
+      final presenter = TilePictures(
+        vello: VelloTiles(() {}, rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor(), () {}),
+      )..viewport = wide;
+      addTearDown(presenter.dispose);
+      presenter.update(frame);
+      expect(await _pixel(presenter, frame, 1000, 600), _white);
+      for (final (x, y) in [(15, 15), (15, 45), (1895, 1095), (1895, 1065)]) {
+        expect(await _pixel(presenter, frame, x, y), isNot(_white), reason: 'ink at $x, $y');
+      }
+      expect(presenter.screenFrame, same(frame));
+    });
+  }
 
   test('unchanged screen upload retries a transient composition failure', () async {
     final compositor = _FailOnceCompositor();
