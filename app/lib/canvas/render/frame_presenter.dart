@@ -1,7 +1,7 @@
 import 'dart:ui' as ui;
 
 import '../../settings.dart' show HighlighterOverlap;
-import '../../src/rust/api.dart' show FrameOut;
+import '../../src/rust/api.dart' show EmbedFrame, FrameOut;
 
 enum InkPresentationPath {
   gpuDirect,
@@ -31,6 +31,14 @@ abstract interface class FramePresenter {
 }
 
 abstract interface class LayeredPresenter {
+  set livePages(Set<int> ids);
+
+  void paintOnPage(ui.Canvas canvas, List<EmbedFrame> pinned, int page);
+
+  bool get leftOver;
+
+  void paintOver(ui.Canvas canvas);
+
   bool get leftBetween;
 
   void paintBetween(ui.Canvas canvas);

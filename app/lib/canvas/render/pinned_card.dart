@@ -17,6 +17,9 @@ Rect? embedBar(Rect picture, double zoom, Size screen) {
   return Rect.fromLTWH(picture.left, picture.top - height, picture.width, height);
 }
 
+Rect pinnedOnPixels(Rect rect, double ratio) =>
+    Offset((rect.left * ratio).roundToDouble() / ratio, (rect.top * ratio).roundToDouble() / ratio) & rect.size;
+
 RRect embedCard(Rect whole) => RRect.fromRectAndRadius(whole, Radius.circular(math.min(embedRadius, whole.shortestSide / 8)));
 
 void paintCardShadow(Canvas canvas, RRect card, Size viewport) {

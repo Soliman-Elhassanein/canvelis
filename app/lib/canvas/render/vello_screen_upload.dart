@@ -27,7 +27,7 @@ class ScreenUpload {
   Composed? _pixels;
   ScreenUploadRequest? _failed;
   int _failedAttempts = 0;
-  ({FrameOut frame, ui.Picture picture, InkPresentationPath ink, CompositionPresentationPath composition})? held;
+  ({FrameOut frame, ui.Picture picture, ui.Picture? over, InkPresentationPath ink, CompositionPresentationPath composition})? held;
 
   bool show(ui.Canvas canvas) {
     if (held case final cached?) {
@@ -125,6 +125,7 @@ class ScreenUpload {
   void hold(
     FrameOut frame,
     ui.Picture picture, {
+    ui.Picture? over,
     required InkPresentationPath ink,
     required CompositionPresentationPath composition,
     bool retire = true,
@@ -134,11 +135,12 @@ class ScreenUpload {
     } else {
       releaseHeld();
     }
-    held = (frame: frame, picture: picture, ink: ink, composition: composition);
+    held = (frame: frame, picture: picture, over: over, ink: ink, composition: composition);
   }
 
   void releaseHeld() {
     held?.picture.dispose();
+    held?.over?.dispose();
     held = null;
   }
 

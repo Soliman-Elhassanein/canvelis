@@ -7,13 +7,11 @@ import 'embed_title.dart';
 const pinnedEmbedGroup = #pinnedEmbed;
 
 class PinnedUse {
-  const PinnedUse({required this.on, required this.start, required this.leave, this.zoom = 1, this.barShown = true});
+  const PinnedUse({required this.on, required this.start, required this.leave});
 
   final bool on;
-  final Future<void> Function([String? address]) start;
+  final VoidCallback start;
   final VoidCallback leave;
-  final double zoom;
-  final bool barShown;
 }
 
 Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(

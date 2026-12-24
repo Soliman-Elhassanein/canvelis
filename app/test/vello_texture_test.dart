@@ -737,38 +737,42 @@ void main() {
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
       presenter.paint(canvas, frame, pixelRatio: 1);
+      if (presenter.leftOver) presenter.paintOver(canvas);
       final image = await recorder.endRecording().toImage(wide.width.toInt(), wide.height.toInt());
       final bytes = (await image.toByteData())!;
       image.dispose();
       return [for (final ui.Offset(:dx, :dy) in at) bytes.getUint32((dy.toInt() * image.width + dx.toInt()) * 4)];
     }
 
-    test('a zoom past the last image shows paper, pictures and all ink at once', () async {
-      final picture = [pinned(1, 5, [900, 300, 200, 200])];
-      await colors(infinite([
-        tile(1, mesh: spread(10, 10)),
-        tile(2, mesh: spread(10, 40), highlighter: true),
-        tile(3, mesh: spread(10, 70)),
-      ], images: picture), const []);
-      await pumpEventQueue();
-      final still = infinite([tile(1), tile(2), tile(3)], images: picture);
-      await colors(still, const []);
-      expect(texture.covering, isTrue);
+    for (final live in [false, true]) {
+      test('a zoom past the last image shows paper, pictures and all ink at once${live ? ' with a live page' : ''}', () async {
+        if (live) presenter.livePages = {1};
+        final picture = [pinned(1, 5, [900, 300, 200, 200])];
+        await colors(infinite([
+          tile(1, mesh: spread(10, 10)),
+          tile(2, mesh: spread(10, 40), highlighter: true),
+          tile(3, mesh: spread(10, 70)),
+        ], images: picture), const []);
+        await pumpEventQueue();
+        final still = infinite([tile(1), tile(2), tile(3)], images: picture);
+        await colors(still, const []);
+        expect(texture.covering, isTrue);
 
-      core.answer = null;
-      final zoomed = infinite([for (var id = 1; id <= 3; id++) tile(id, scale: 3)], images: picture);
-      const at = [ui.Offset(600, 600), ui.Offset(1000, 400), ui.Offset(45, 45), ui.Offset(45, 135), ui.Offset(45, 225),
-        ui.Offset(1845, 1045), ui.Offset(1845, 955), ui.Offset(1845, 865)];
-      final shown = await colors(zoomed, at);
-      expect(texture.covering, isFalse, reason: 'the last image is too small for this zoom');
-      final [paper, blue, pen, marker, other, penFar, markerFar, otherFar] = shown;
-      expect((paper, blue), (0xffffffff, 0x3366ccff));
-      expect({pen, marker, other}, hasLength(3));
-      expect({pen, marker, other}, isNot(contains(paper)));
-      expect((penFar, markerFar, otherFar), (pen, marker, other));
-      expect(presenter.screenFrame, same(zoomed));
-      expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
-    });
+        core.answer = null;
+        final zoomed = infinite([for (var id = 1; id <= 3; id++) tile(id, scale: 3)], images: picture);
+        const at = [ui.Offset(600, 600), ui.Offset(1000, 400), ui.Offset(45, 45), ui.Offset(45, 135), ui.Offset(45, 225),
+          ui.Offset(1845, 1045), ui.Offset(1845, 955), ui.Offset(1845, 865)];
+        final shown = await colors(zoomed, at);
+        expect(texture.covering, isFalse, reason: 'the last image is too small for this zoom');
+        final [paper, blue, pen, marker, other, penFar, markerFar, otherFar] = shown;
+        expect((paper, blue), (0xffffffff, 0x3366ccff));
+        expect({pen, marker, other}, hasLength(3));
+        expect({pen, marker, other}, isNot(contains(paper)));
+        expect((penFar, markerFar, otherFar), (pen, marker, other));
+        expect(presenter.screenFrame, same(zoomed));
+        expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+      });
+    }
 
     test('a strip coming into view keeps its ink when there is too much to draw sharp', () async {
       const pairs = 140;

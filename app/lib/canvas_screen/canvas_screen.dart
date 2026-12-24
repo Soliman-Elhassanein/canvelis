@@ -9,6 +9,8 @@ import 'package:flutter/scheduler.dart';
 
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/ports.dart';
@@ -68,6 +70,7 @@ class CanvasScreen extends StatefulWidget {
     this.onOpenPath,
     this.pickImageFile,
     this.pickExportLocation = pickSaveLocation,
+    this.startPage = openWebPage,
     this.onRegisterQuitFlush,
   });
 
@@ -91,6 +94,7 @@ class CanvasScreen extends StatefulWidget {
   final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
   final PickSaveLocation pickExportLocation;
+  final WebPage Function(String address) startPage;
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
   @override
@@ -133,6 +137,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     clearPopovers: _drawing.clearPopovers,
     openList: () => _openInspector(InspectorSection.embeds),
     closeInspector: _closeInspector,
+    startPage: widget.startPage,
+    canvasHeld: () => _pointers.held,
+    onHandle: (at) => _selection.onHandle(at),
+    holdOnCanvas: (event, {required select}) => _pointers.hold(event, select: select),
   );
   late final CanvasMinimap _minimap = CanvasMinimap(_host);
   late final CanvasNavigation _navigation = CanvasNavigation(
@@ -155,6 +163,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
     pressTaken: _pressTaken,
+    pages: _embeds.presses,
   );
   late final CanvasSelection _selection = CanvasSelection(
     _host,
@@ -271,6 +280,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       frameOf: _rust.frame,
       onStrokeStart: _view.strokeStarted,
     );
+    widget.autosave?.beforeSave = _embeds.beforeSave;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
     SchedulerBinding.instance.addTimingsCallback(records.timings);
@@ -342,7 +352,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.drain();
       _embeds.settlePdfs();
       _host.ink.clear();
-      await _embeds.leaveUsed();
+      await _embeds.settleBeforeClose();
       if (!mounted) return;
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
@@ -405,7 +415,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     ),
   };
 
-  void _openExport() {
+  Future<void> _openExport() async {
+    unawaited(_embeds.savePdfs());
+    await _embeds.renewPictures();
+    if (!mounted) return;
     final frame = _feed.lastFrame;
     final viewport = _feed.viewport;
     if (frame == null || viewport == null) return;
@@ -566,7 +579,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _pointers.drain();
     _embeds.settlePdfs();
     try {
-      await _embeds.leaveUsed();
+      await _embeds.settleBeforeClose();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
       logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
@@ -584,6 +597,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
+    if (widget.autosave case final autosave? when autosave.beforeSave == _embeds.beforeSave) autosave.beforeSave = null;
     _pointers.cancelHold();
     _embeds.cancelIntake();
     _pointers.dispose();
@@ -631,6 +645,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         if (_host.space.follow(frame)) _feed.invalidatePresentation();
         _pages.follow(frame);
         _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
+        _embeds.layer(frame);
         _feed
           ..present(frame, viewport, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
           ..record(frame, taken, refreshHz: refreshRate, prediction: _prefs.prediction);
@@ -677,6 +692,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onGoToEmbed: _embeds.actions.goTo, textDirection: Directionality.of(context),
             )),
           ),
+          _embeds.livePages(viewport),
+          if (_feed.recordingOver case final over?)
+            Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(over)))),
           if (_direct case final direct? when direct.usedInLastPaint) ...[
             if (direct.texture?.layer case final layer?) Positioned.fill(child: layer),
             if (_feed.recordingBetween case final between?)
@@ -753,7 +771,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                 ),
               ),
             ),
-          ?_embeds.pdfPopup(),
+          ..._embeds.pdfPopups(),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),

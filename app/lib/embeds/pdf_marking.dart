@@ -8,11 +8,12 @@ import 'pdf_reading.dart';
 typedef PdfPen = ({int color, double width, bool highlighter});
 
 class PdfNote {
-  const PdfNote({required this.at, required this.inCanvas, this.existing});
+  PdfNote({required this.at, required this.inCanvas, this.existing});
 
   final PdfAt at;
   final bool inCanvas;
   final PdfNoteMark? existing;
+  late String typed = existing?.text ?? '';
 
   bool get readOnly => existing != null && !inCanvas && !existing!.ours;
 }
@@ -218,6 +219,10 @@ class PdfMarking {
     }
     picker.clear();
     _openNote(PdfNote(at: (index: index, x: x, y: y), inCanvas: stay));
+  }
+
+  void keepNote() {
+    if (_note case final note?) closeNote(note.typed);
   }
 
   void closeNote(String typed) {

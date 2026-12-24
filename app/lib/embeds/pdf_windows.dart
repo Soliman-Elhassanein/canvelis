@@ -66,7 +66,7 @@ class PdfWindows {
     final reading = _windows[id] ??= _start(id);
     final built = _built[id];
     if (built != null && built.reading == reading && built.title.name == title.name) return built;
-    return _built[id] = _windowOf(id, reading, title);
+    return _built[id] = PdfWindow(reading: reading, title: title, pages: _pagesOf(id, reading));
   }
 
   PdfReading _start(int id) {
@@ -84,87 +84,114 @@ class PdfWindows {
     );
   }
 
-  PdfWindow _windowOf(int id, PdfReading reading, EmbedTitle title, {PinnedUse? pinned}) => PdfWindow(key: ObjectKey(reading), reading: reading, press: press,
-      cursor: cursor, pen: pen, speaker: speaker, onFind: () => find(id, _pathOf(engine.pdfEmbed(id)!)), title: title, pinned: pinned);
+  VoidCallback _findOf(int id) => () => find(id, _pathOf(engine.pdfEmbed(id)!));
 
-  Widget windowInUse(int id, EmbedTitle title, PinnedUse pinned) => _windowOf(id, _windows[id] ??= _start(id), title, pinned: pinned);
+  Widget page(int id) => _pagesOf(id, _windows[id] ??= _start(id));
 
-  Widget restingBar(int id, EmbedTitle title, PinnedUse pinned) =>
-      PdfRestingBar(title: title, page: _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned, reading: () => readingOf(id));
+  PdfPagesArea _pagesOf(int id, PdfReading reading) =>
+      PdfPagesArea(key: ObjectKey(reading), reading: reading, press: press, cursor: cursor, pen: pen, speaker: speaker, onFind: _findOf(id));
+
+  Widget bar(int id, EmbedTitle title, PinnedUse pinned) => pinned.on
+      ? PdfBar(reading: _windows[id] ??= _start(id), title: title, pinned: pinned)
+      : PdfRestingBar(title: title, page: _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned, reading: () => readingOf(id));
 
   final _pictured = <int, int>{};
 
-  int? _used;
-  Future<void>? _leaving;
-  bool _outdated = false;
+  final _used = <int>{};
+  final _outdated = <int>{};
+  final _leaving = <int>{};
+  int? _focused;
   bool _disposed = false;
 
-  int? get used => _used;
+  int? get focused => _focused;
+
+  bool inUse(int id) => _used.contains(id);
 
   void redrawLater(int id) {
-    if (id == _used) {
-      _outdated = true;
+    if (inUse(id)) {
+      _outdated.add(id);
     } else {
       images.forgetPdf(id);
     }
   }
 
-  Future<void> use(int id) async {
-    if (_used == id && _leaving == null) return;
-    await leave();
+  void use(int id) {
     if (_disposed || engine.pdfEmbed(id) == null) return;
-    _used = id;
-    controller.clearSelection();
-    final reading = _windows[id] ??= _start(id);
+    _used.add(id);
+    if (_focused != id) controller.clearSelection();
+    _focused = id;
+    (_windows[id] ??= _start(id)).focus.requestFocus();
     refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_used == id) reading.focus.requestFocus();
+      if (_focused == id) _windows[id]?.focus.requestFocus();
     });
   }
 
-  Future<void> leave() => _leaving ??= _leave().whenComplete(() => _leaving = null);
+  void release() {
+    final focus = _windows[_focused]?.focus;
+    if (_focused == null) return;
+    _focused = null;
+    if (focus != null && focus.hasFocus) focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
+    refresh();
+  }
 
-  Future<void> _leave() async {
-    final id = _used;
-    if (id == null) return;
-    final focus = readingOf(id)?.focus;
-    readingOf(id)?.settleNow();
-    if (_outdated) {
-      _outdated = false;
+  Future<void> leave(int id) async {
+    if (!inUse(id) || !_leaving.add(id)) return;
+    readingOf(id)
+      ?..marking.keepNote()
+      ..settleNow();
+    if (_outdated.remove(id)) {
       images.forgetPdf(id);
       for (var frames = 0; frames < _pictureFrames && !_disposed && !images.has(~id) && !images.failed(~id); frames++) {
         refresh();
         await WidgetsBinding.instance.endOfFrame;
       }
     }
-    if (_disposed || _used != id) return;
-    if (focus != null && focus.hasFocus) focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
+    _leaving.remove(id);
+    if (_disposed || !inUse(id)) return;
+    if (_focused == id) release();
     _rest(id);
     refresh();
   }
 
   void _rest(int id) {
-    _used = null;
-    if (_outdated) images.forgetPdf(id);
-    _outdated = false;
+    _used.remove(id);
+    if (_focused == id) _focused = null;
+    if (_outdated.remove(id)) images.forgetPdf(id);
+  }
+
+  void keepNotes() {
+    for (final reading in _windows.values.toList()) {
+      reading.marking.keepNote();
+    }
   }
 
   static const _pictureFrames = 60;
 
   PdfReading? _picked;
 
+  Iterable<int> get _away => _used.where((id) => id != _focused);
+
+  Iterable<PdfReading> get _pickedAway => [for (final id in _away) ?_windows[id]];
+
+  static bool _hasPick(PdfReading reading) => !reading.picker.isEmpty || reading.marking.note != null;
+
   PdfReading? get picked => switch (_picked) {
-    final reading? when !reading.picker.isEmpty || reading.marking.note != null => reading,
+    final reading? when _hasPick(reading) && !_pickedAway.contains(reading) => reading,
     _ => null,
   };
 
+  Iterable<PdfReading> get popups => {?picked, ..._pickedAway.where(_hasPick)};
+
+  int? pinnedAs(PdfReading reading) => _used.where((id) => _windows[id] == reading).firstOrNull;
+
   void _pickIn(PdfReading reading) {
-    if (_picked != reading) _picked?.picker.clear();
+    if (_picked case final last? when last != reading && pinnedAs(last) == null) last.picker.clear();
     _picked = reading;
   }
 
   bool unpick() {
-    if (_picked case final reading? when !reading.picker.isEmpty) {
+    if (picked case final reading? when !reading.picker.isEmpty) {
       reading.picker.clear();
       return true;
     }
@@ -277,10 +304,12 @@ class PdfWindows {
   }
 
   void follow(List<FloatingEmbedOut> embeds) {
-    if (_used case final id? when embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
+    for (final id in _used.toList()) {
+      if (embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
+    }
     _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (_windows.isEmpty) return;
-    final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ?_used};
+    final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used};
     final gone = [for (final id in _windows.keys) if (!open.contains(id)) id];
     if (gone.isEmpty) return;
     final readings = [for (final id in gone) _windows.remove(id)!];

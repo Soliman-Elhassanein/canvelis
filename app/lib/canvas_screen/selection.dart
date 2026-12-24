@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
 import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
 import '../screens/canvas_controls.dart' show SelectionActionBar;
@@ -48,6 +49,16 @@ class CanvasSelection {
     ];
     _onePicture = count == 1 && pictures.length == 1 ? pictures.first : null;
     windowCornersOn = frame.selection?.windowCorners ?? false ? _onePicture?.id : null;
+  }
+
+  bool onHandle(Offset at) {
+    final box = _box;
+    if (box == null || _host.controller.handSelected) return false;
+    return [
+      box.center,
+      if (windowCornersOn == null) ...[box.topLeft, box.topRight, box.bottomLeft, box.bottomRight],
+      if (!_hasEmbed) box.topCenter.translate(0, -selectionRotateHandle),
+    ].any((handle) => Rect.fromCenter(center: handle, width: 48, height: 48).contains(at));
   }
 
   void _changed(bool changed) {
