@@ -9,7 +9,9 @@
         android:label="Canvelis"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:requestLegacyExternalStorage="true">
+        android:requestLegacyExternalStorage="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules">
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

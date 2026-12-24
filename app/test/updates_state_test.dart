@@ -48,7 +48,7 @@ void main() {
   test('a write that fails leaves the old state in place', () {
     store.saveSync(const UpdateState(checkCount: 7));
     Directory('${store.folder}/state.json.tmp').createSync();
-    expect(() => store.saveSync(const UpdateState(checkCount: 8)), throwsA(isA<FileSystemException>()));
+    expect(store.saveSync(const UpdateState(checkCount: 8)), isFalse);
     expect(store.loadSync().checkCount, 7);
   });
 

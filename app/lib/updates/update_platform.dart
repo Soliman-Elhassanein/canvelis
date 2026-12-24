@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../canvas/adapters/failure_log.dart';
 import 'install_kind.dart';
 
 const androidUpdates = MethodChannel('canvelis/updates');
@@ -43,14 +44,17 @@ Future<bool> openDownloadedUpdate(InstallKind kind, String path) async {
       }
       await androidUpdates.invokeMethod<void>('installApk', path);
       return true;
-    } on PlatformException {
+    } on PlatformException catch (error, stack) {
+      logFailure('Opening a downloaded update failed', error, stack);
       return false;
     }
   }
-  return switch (kind) {
+  final opened = await switch (kind) {
     InstallKind.windowsMachine => openUpdateTarget(path, runInstaller: true),
     InstallKind.windowsPortable || InstallKind.linuxReadOnly =>
       openUpdateTarget(File(path).parent.path),
     _ => openUpdateTarget(path),
   };
+  if (!opened) logFailure('Opening a downloaded update failed', kind);
+  return opened;
 }

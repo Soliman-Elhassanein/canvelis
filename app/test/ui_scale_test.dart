@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,12 +13,12 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
-import 'package:canvelis/theme/zoom_route.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
 import 'support/settings.dart';
 
 Future<void> _onLinux(Future<void> Function() body) async {
@@ -27,14 +28,6 @@ Future<void> _onLinux(Future<void> Function() body) async {
   } finally {
     debugDefaultTargetPlatformOverride = null;
   }
-}
-
-Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> _writeBlankCanvas(String path) async {
@@ -280,7 +273,7 @@ void main() {
           inkLayer: false,
         ),
       );
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
       expect(tester.takeException(), isNull);
 
       final ctx = tester.element(find.byType(CanvasesScreen));
@@ -289,24 +282,24 @@ void main() {
 
       if (size.width == 375 && (requestedScale - 1.50).abs() < 1e-4) {
         await tester.tap(find.byTooltip('More options'));
-        await _pumpUntilFound(tester, find.text('Settings'));
+        await pumpUntilFound(tester, find.text('Settings'));
         await tester.tap(find.text('Settings'));
-        await _pumpUntilFound(tester, find.text('General'));
+        await pumpUntilFound(tester, find.text('General'));
         await tester.tap(find.text('General'));
-        await _pumpUntilFound(tester, find.byKey(const ValueKey('settings-ui-scale-slider')));
+        await pumpUntilFound(tester, find.byKey(const ValueKey('settings-ui-scale-slider')));
         expect(find.text('150% (max 125% here)'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         await tester.tap(find.byTooltip('Back'));
-        await _pumpUntilFound(tester, find.byTooltip('Close'));
+        await pumpUntilFound(tester, find.byTooltip('Close'));
         await tester.tap(find.byTooltip('Close'));
-        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        await pumpUntilFound(tester, find.byType(CanvasesScreen));
         expect(tester.takeException(), isNull);
       }
 
-      await _pumpUntilFound(tester, find.text('Scaled Canvas'));
+      await pumpUntilFound(tester, find.text('Scaled Canvas'));
       await tester.tap(find.text('Scaled Canvas'));
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
       expect(tester.takeException(), isNull);
 
       final hover = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -366,39 +359,79 @@ void main() {
           inkLayer: false,
         ),
       );
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
 
       await tester.tap(find.byTooltip('Settings'));
-      await _pumpUntilFound(tester, find.byKey(const ValueKey('settings-ui-scale-slider')));
+      await pumpUntilFound(tester, find.byKey(const ValueKey('settings-ui-scale-slider')));
 
       final sliderFinder = find.byKey(const ValueKey('settings-ui-scale-slider'));
       await tester.ensureVisible(sliderFinder);
       final rect = tester.getRect(sliderFinder);
       await tester.tapAt(Offset(rect.right - 8, rect.center.dy));
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      double scale() => AppScale.of(tester.element(find.byType(CanvasesScreen)));
+      await pumpUntil(tester, () => scale() > 1);
       expect(tester.takeException(), isNull);
 
-      final ctx = tester.element(find.byType(CanvasesScreen));
-      expect(AppScale.of(ctx), greaterThan(1.0));
       expect((await loadSettings(tester, store)).uiScale, greaterThan(1.0));
 
       final resetFinder = find.byKey(const ValueKey('settings-ui-scale-reset'));
       await tester.ensureVisible(resetFinder);
       await tester.tap(resetFinder);
-      for (var i = 0; i < 6; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await pumpUntil(tester, () => scale() == 1);
       expect(tester.takeException(), isNull);
 
-      expect(AppScale.of(tester.element(find.byType(CanvasesScreen))), 1.0);
       expect((await loadSettings(tester, store)).uiScale, 1.0);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }
   }));
+
+  testWidgets('a setting still being saved is kept when a canvas is opened', (tester) => _onLinux(() async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.runAsync(() => _writeBlankCanvas('${folder.path}/Scaled Canvas.cnvl'));
+    final store = _HeldStore(directory: settingsDir.path);
+    await tester.pumpWidget(CanvelisApp(
+      initialSettings: DeviceSettings(
+        canvasFolder: folder.path,
+        penPopupShown: true,
+        seenHints: const {'inkRing', 'pinchExit', 'penMenuHint', 'highlighterMenuHint'},
+      ),
+      settingsStore: store,
+      previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+      journalDirectory: journalDir.path,
+      inkLayer: false,
+    ));
+    await pumpUntilFound(tester, find.text('Scaled Canvas'));
+    await tester.tap(find.byTooltip('Settings'));
+    final slider = find.byKey(const ValueKey('settings-ui-scale-slider'));
+    await pumpUntilFound(tester, slider);
+    await tester.ensureVisible(slider);
+    await tester.tapAt(tester.getRect(slider).centerRight - const Offset(8, 0));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await pumpUntilGone(tester, slider);
+    await tester.tap(find.text('Scaled Canvas'));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
+    store.release.complete();
+    await pumpUntil(tester, () => store.saved.length == 2);
+    expect(store.saved.last.recent, isNotEmpty);
+    expect(store.saved.last.uiScale, 1.5);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
+}
+
+class _HeldStore extends SettingsStore {
+  _HeldStore({super.directory});
+
+  final release = Completer<void>();
+  final saved = <DeviceSettings>[];
+
+  @override
+  Future<void> save(DeviceSettings settings) async {
+    await release.future;
+    saved.add(settings);
+  }
 }

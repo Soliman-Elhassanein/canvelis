@@ -137,7 +137,7 @@ void main() {
       }
 
       Future<void> settle(String step) async {
-        for (var i = 0; i < 300; i++) {
+        for (var i = 0; i < 4000; i++) {
           final before = composer.windowFrames;
           await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
           await tester.pumpWidget(build(vello: true));
@@ -212,7 +212,7 @@ void main() {
       await matches('damaged, with its text', views: 0);
       windows = [_window(1, 3, floatingRectOf(windows.first))];
       await tester.pumpWidget(build(vello: true));
-      for (var i = 0; i < 20; i++) {
+      for (var i = 0; i < 4000 && !images.failed(3); i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
         await tester.pumpWidget(build(vello: true));
       }

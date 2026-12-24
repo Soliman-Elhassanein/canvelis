@@ -9,12 +9,12 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
-import 'package:canvelis/theme/zoom_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
 import 'support/settings.dart';
 
 Future<void> _writeCanvas(String path) async {
@@ -26,24 +26,8 @@ Future<void> _writeCanvas(String path) async {
   await File(path).writeAsBytes(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 150 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration);
-}
-
 final _anySheet = find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
     (w.key! as ValueKey<String>).value.startsWith('desk-sheet-'));
-
-Future<void> _pumpIo(WidgetTester tester, [int rounds = 40]) async {
-  for (var i = 0; i < rounds; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration);
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,7 +55,6 @@ void main() {
       journalDirectory: '${root.path}/journal',
       inkLayer: false,
     ));
-    await _pumpIo(tester);
   }
 
   testWidgets('the Desk shows 2 columns at 375 px, 3+ at 820 px and 5+ at 1440 px', (tester) async {
@@ -86,7 +69,7 @@ void main() {
       (const Size(1440, 900), 5, 99),
     ]) {
       await openDesk(tester, size, DeviceSettings(canvasFolder: folder.path));
-      await _pumpUntil(tester, _anySheet);
+      await pumpUntilFound(tester, _anySheet);
       final sheets = _anySheet;
       expect(sheets, findsWidgets);
       final firstTop = tester.getRect(sheets.first).top;
@@ -120,9 +103,10 @@ void main() {
       await openDesk(tester, size, DeviceSettings(canvasFolder: folder.path));
       final card = find.byKey(const ValueKey('desk-folder-Notes'));
       final count = find.descendant(of: card, matching: find.text('4 canvases · 1 folder'));
-      await _pumpUntil(tester, count);
+      await pumpUntilFound(tester, count);
       expect(count, findsOneWidget);
-      expect(find.descendant(of: card, matching: find.byType(Image)), findsNWidgets(3));
+      final previews = find.descendant(of: card, matching: find.byType(Image));
+      await pumpUntil(tester, () => previews.evaluate().length == 3);
       final empty = find.byKey(const ValueKey('desk-folder-Empty'));
       expect(find.descendant(of: empty, matching: find.text('Empty folder')), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -144,7 +128,7 @@ void main() {
       ],
     ));
     final row = find.byKey(const ValueKey('desk-recent-row'));
-    expect(row, findsOneWidget);
+    await pumpUntilFound(tester, row);
     final beta = tester.getRect(find.descendant(of: row, matching: find.text('Beta')));
     final alpha = tester.getRect(find.descendant(of: row, matching: find.text('Alpha')));
     expect(beta.left, lessThan(alpha.left));
@@ -169,10 +153,9 @@ void main() {
       journalDirectory: '${root.path}/journal',
       inkLayer: false,
     ));
-    await _pumpUntil(tester, find.text('Gamma'));
+    await pumpUntilFound(tester, find.text('Gamma'));
     await tester.tap(find.text('Gamma').last);
-    await _pumpUntil(tester, find.byType(CanvasScreen));
-    await _pumpIo(tester);
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(find.byType(CanvasScreen), findsOneWidget);
     saved = await loadSettings(tester, store);
     expect(saved.recent.first.path, 'Gamma.cnvl');

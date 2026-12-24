@@ -516,7 +516,7 @@ void main() {
       expect(host.toasts.single.$1, 'Exported Diagram.png');
       expect(host.toasts.single.$2, 'Show in folder');
       host.toasts.single.$3!();
-      await finish(tester);
+      await finish(tester, until: () => revealedPaths.isNotEmpty);
       expect(revealedPaths, ['${sub.path}/Diagram.png']);
       expect(expectedFolderAction, Platform.isLinux || Platform.isWindows || Platform.isMacOS ? 'Show in folder' : null);
 
