@@ -316,7 +316,7 @@ void main() {
     final ticket = core.beginAddImages(at: (1000, 400));
     final intake = await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket)));
     expect(core.addImages(ticket: ticket, items: [intake!.item!]).added, hasLength(1));
-    await finish(tester);
+    await pumpUntil(tester, () => find.byType(EmbedTitle).evaluate().length == 2, waitingFor: 'both titles');
     expect(find.text('Use'), findsOneWidget);
     expect(find.byType(EmbedTitle), findsNWidgets(2));
     await openSheet(tester);

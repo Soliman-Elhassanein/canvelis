@@ -40,6 +40,7 @@ Future<void> _settle(WidgetTester tester) async {
 
 Future<void> _redraw(WidgetTester tester) async {
   await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+  tester.binding.scheduleFrame();
   await _settle(tester);
 }
 

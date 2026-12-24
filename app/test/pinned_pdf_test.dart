@@ -184,6 +184,7 @@ void main() {
     expect(find.byKey(ValueKey('pinned-scale-$id')), findsNothing, reason: 'nothing is selected');
     core.setTool(tool: core.Tool.select);
     core.selectEmbeds(ids: [id]);
+    tester.binding.scheduleFrame();
     await wait(tester, 3);
     expect(find.bySemanticsLabel('Resize from bottom right corner'), findsNothing, reason: 'one set of corners');
     await tester.drag(find.byKey(ValueKey('pinned-scale-$id')), const Offset(-108, 0), kind: PointerDeviceKind.mouse);
@@ -195,6 +196,7 @@ void main() {
     expect(scaled.pictureRect.width, greaterThan(before.pictureRect.width + 40));
     expect(scaled.pictureRect.size.aspectRatio, closeTo(before.pictureRect.size.aspectRatio, .001));
     core.selectEmbeds(ids: [id]);
+    tester.binding.scheduleFrame();
     await wait(tester, 3);
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(120, -60), kind: PointerDeviceKind.mouse);
     await wait(tester);
