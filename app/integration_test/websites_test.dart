@@ -101,11 +101,11 @@ void main() {
       home: const CanvasScreen(inkLayer: false, settings: DeviceSettings()),
     ));
     await tester.pump(const Duration(milliseconds: 500));
-    final size = tester.view.physicalSize / tester.view.devicePixelRatio;
+    Size size() => tester.view.physicalSize / tester.view.devicePixelRatio;
     String view() => [
       core.zoomReadout(),
-      for (final tile in core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero).tiles)
-        (tile.id, tile.transform.scale, tile.transform.translateX, tile.transform.translateY),
+      for (final tile in core.frame(width: size().width, height: size().height, frameIntervalUs: BigInt.zero).tiles)
+        (tile.id, tile.transform.scale, (tile.transform.translateX - size().width / 2).round(), (tile.transform.translateY - size().height / 2).round()),
     ].toString();
     final before = view();
     await tester.tap(find.byKey(const ValueKey('dock-more-options')));
@@ -179,14 +179,17 @@ void main() {
     expect(pixels.toSet().length, greaterThan(2), reason: 'the heading of the page is in the picture');
     await tester.pump(const Duration(milliseconds: 500));
 
-    core.EmbedFrame card() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
+    core.EmbedFrame card() => core.frame(width: size().width, height: size().height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
     Future<void> pressOnPage(double x, double y) async {
       final core.EmbedFrame(:pictureRect, :pageZoom) = card();
       await tester.tapAt(pictureRect.topLeft + Offset(x, y) * pageZoom, kind: kind);
       await tester.pump(const Duration(milliseconds: 300));
     }
 
+    Offset fromMiddle() => card().pictureRect.topLeft - size().center(Offset.zero);
+
     final still = card();
+    final place = fromMiddle();
     final asset = still.assetId;
     await pressOnPage(90, 244);
     await until(tester, 'a press on the page in place', () => said.contains('press 1 at 0'));
@@ -195,9 +198,9 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await until(tester, 'a letter typed in place', () => said.contains('typed a'));
     }
-    final center = Offset(still.pictureRect.center.dx, still.pictureRect.center.dy);
     final presses = [2, 3, 4];
     for (final (index, zoom) in [.5, 2.0, 1.0].indexed) {
+      final center = card().pictureRect.center;
       core.zoomAt(x: center.dx, y: center.dy, factor: zoom / card().pageZoom);
       await tester.pump(const Duration(milliseconds: 500));
       await pressOnPage(90, 244);
@@ -210,9 +213,9 @@ void main() {
     core.undo();
     await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
-    await tester.tapAt(still.pictureRect.bottomRight + const Offset(20, 20), kind: kind);
+    await tester.tapAt(card().pictureRect.bottomRight + const Offset(20, 20), kind: kind);
     await until(tester, 'a fresh picture', () => card().assetId != asset);
-    expect((card().pictureRect.topLeft - still.pictureRect.topLeft).distance, lessThan(1));
+    expect((fromMiddle() - place).distance, lessThan(1));
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 500));
     core.selectEmbeds(ids: [id]);
