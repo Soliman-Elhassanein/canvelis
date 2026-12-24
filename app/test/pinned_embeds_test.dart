@@ -101,7 +101,7 @@ class _CanvasState extends State<_Canvas> {
         onTouchpad: touchpad.add,
       )),
       for (final embed in frame.floatingEmbeds)
-        Positioned(width: 400, height: 300, child: websites.window(embed.id, _title(embed.id, embed.name))),
+        Positioned(width: 400, height: 300, child: websites.window(embed.id, _title(embed.id, embed.name), 1)),
     ]);
   }
 }

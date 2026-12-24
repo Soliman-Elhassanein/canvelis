@@ -30,10 +30,10 @@ impl Session {
         embed.damaged = damaged;
     }
 
-    pub fn pin_web(&mut self, id: u32, shown: [f64; 4], picture: &IntakeItem) -> bool {
+    pub fn pin_web(&mut self, id: u32, shown: [f64; 4], width: Option<f64>, picture: &IntakeItem) -> bool {
         if !valid_picture(picture) { return false; }
         let Ok(picture) = self.register_asset_internal(picture, false) else { return false; };
-        self.pin(id, shown, Some(picture))
+        self.pin(id, shown, width, Some(picture))
     }
 
     pub fn renew_web(&mut self, id: u32, address: &str, picture: &IntakeItem) -> bool {
@@ -62,7 +62,7 @@ impl Session {
         self.next_embed_id += 1;
         let embed = Embed {
             id, name: embed_name("Website", name, id), content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect, state: FloatingState::Open }, damaged: false,
+            place: EmbedPlace::Floating { rect, window: Some(rect[2]), state: FloatingState::Open }, damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
         let added = EmbedChange::Added(None, floating.len(), embed.clone());
@@ -116,7 +116,7 @@ mod tests {
         assert!(session.rename_embed(id, "  Lecture  "));
         assert_eq!((name(&session), session.snapshot().floating_embeds[0].name.clone()), ("Lecture".into(), "Lecture".into()));
         assert!(session.set_web_address(id, "https://example.com/next"));
-        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.pin_web(id, RECT, None, &picture(1)));
         assert!(session.renew_web(id, "https://example.com/last", &picture(2)));
         assert_eq!(name(&session), "Lecture");
         for _ in 0..2 { session.undo(); }
@@ -138,7 +138,7 @@ mod tests {
         assert!(!session.set_web_address(id, "https://chatgpt.com/c/1"));
         assert!(!session.set_web_address(id, "javascript:alert(1)"));
         assert_eq!(session.web_address(id), Some("https://chatgpt.com/c/1"));
-        assert!(!session.pin_embed(id, RECT));
+        assert!(!session.pin_embed(id, RECT, None));
         assert!(!session.copy_floating_embed(id, true));
         let copy = session.clone_embed(id).unwrap();
         assert_eq!(session.web_address(copy), Some("https://chatgpt.com/c/1"));
@@ -164,7 +164,7 @@ mod tests {
             let item = &session.list_embeds()[0];
             (item.floating, session.snapshot().assets.iter().find(|a| a.id == item.asset_id).map(|a| a.bytes[8]))
         };
-        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.pin_web(id, RECT, None, &picture(1)));
         assert_eq!(shown(&session), (false, Some(1)));
         assert_eq!(session.infinite_scene().embeds[0].place, EmbedPlace::Pinned {
             origin: session.view.camera.screen_to_canvas(10.0, 69.0, 1000.0, 800.0).at_level(session.view.camera.view_level),
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(shown(&session), (true, None));
         assert!(session.snapshot().assets.is_empty());
         assert_eq!(session.web_address(id), Some("https://a.example/"));
-        assert!(session.pin_web(id, RECT, &picture(2)));
+        assert!(session.pin_web(id, RECT, None, &picture(2)));
         session.undo();
         assert_eq!(shown(&session), (true, None));
         session.undo();
@@ -194,7 +194,7 @@ mod tests {
         let mut session = Session::default();
         session.view.viewport = [1000.0, 800.0];
         let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
-        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.pin_web(id, RECT, None, &picture(1)));
         session.select_embeds(&[id]);
         session.cut_selection();
         assert!(session.list_embeds().is_empty());
@@ -220,7 +220,7 @@ mod tests {
         session.view.camera.zoom = 2.0;
         let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
         assert!(!session.renew_web(id, "https://a.example/b", &picture(2)), "a floating website has no picture");
-        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.pin_web(id, RECT, None, &picture(1)));
         assert_eq!(page_width(&session, id), 400.0, "the page keeps the width it was laid out at, whatever the zoom");
         let place = session.infinite_scene().embeds[0].place.clone();
         let shown = |session: &Session| {
@@ -243,7 +243,7 @@ mod tests {
         session.view.viewport = [1000.0, 800.0];
         session.view.camera.zoom = 2.0;
         let id = session.add_web("a.example", address, RECT).unwrap();
-        assert!(session.pin_web(id, RECT, &picture(1)));
+        assert!(session.pin_web(id, RECT, None, &picture(1)));
         (session, id)
     }
 
@@ -309,6 +309,71 @@ mod tests {
         assert_eq!(session.history.undo.len(), steps + 1);
         session.undo();
         assert_eq!((rect(&session, id), page_width(&session, id)), ([10.0, 69.0, 400.0, 251.0], 400.0));
+    }
+
+    fn floating(session: &Session, id: u32) -> ([f64; 4], f64) {
+        match session.document.floating_embeds.iter().find(|e| e.id == id).unwrap().place {
+            EmbedPlace::Floating { rect, window: Some(width), .. } => (rect, width),
+            _ => panic!("a floating website"),
+        }
+    }
+
+    #[test]
+    fn a_scaled_floating_website_keeps_its_scale_when_it_is_pinned_floated_cloned_minimized_and_undone() {
+        let scaled = [170.0, 20.0, 240.0, 180.0];
+        for zoom in [1.0, 1.37, 0.3] {
+            let mut session = Session::default();
+            session.view.viewport = [1000.0, 800.0];
+            session.view.camera.zoom = zoom;
+            let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
+            assert_eq!(floating(&session, id), (RECT, 400.0));
+            assert!(session.move_floating_embed(id, [100.0, 20.0, 310.0, 232.5], Some(400.0), false));
+            assert!(session.move_floating_embed(id, scaled, Some(400.0), true));
+            session.undo();
+            assert_eq!(floating(&session, id), (RECT, 400.0));
+            session.redo();
+            assert_eq!(floating(&session, id), (scaled, 400.0));
+            let copy = session.clone_embed(id).unwrap();
+            assert_eq!(floating(&session, copy), ([194.0, 44.0, 240.0, 180.0], 400.0));
+            for state in [FloatingState::Minimized, FloatingState::Closed, FloatingState::Open] {
+                assert!(session.set_floating_embed_state(id, state));
+                assert_eq!(floating(&session, id), (scaled, 400.0));
+            }
+            assert!(session.pin_web(id, scaled, Some(400.0), &picture(1)));
+            let bar = 49.0 * 0.6;
+            let shown = session.infinite_scene().embed_rects(&session.view.camera, session.view.viewport).next().unwrap().1;
+            assert!(shown.iter().zip([170.0, 20.0 + bar, 240.0, 180.0 - bar]).all(|(a, b)| (a - b).abs() < 1e-6), "{shown:?}");
+            assert_eq!(page_width(&session, id), 400.0);
+            assert!(session.float_embed(id));
+            let (rect, width) = floating(&session, id);
+            assert_eq!(width, 400.0);
+            assert!(rect.iter().zip(scaled).all(|(a, b)| (a - b).abs() < 1e-6), "{rect:?}");
+            session.undo();
+            assert_eq!(page_width(&session, id), 400.0);
+            session.redo();
+            assert_eq!(floating(&session, id), (rect, width));
+        }
+    }
+
+    #[test]
+    fn a_floating_website_at_its_own_size_is_not_scaled_by_rounding_and_wrong_page_widths_are_refused() {
+        for zoom in [1.0, 1.37, 0.3, 0.7] {
+            let mut session = Session::default();
+            session.view.viewport = [1000.0, 800.0];
+            session.view.camera.zoom = zoom;
+            let id = session.add_web("a.example", "https://a.example/", RECT).unwrap();
+            assert!(session.pin_web(id, RECT, None, &picture(1)));
+            assert!(session.float_embed(id));
+            let (rect, width) = floating(&session, id);
+            assert_eq!(rect[2], width, "{zoom}");
+            assert!(session.move_floating_embed(id, RECT, Some(RECT[2] + 1e-12), true));
+            assert_eq!(floating(&session, id), (RECT, RECT[2]));
+            assert!(session.move_floating_embed(id, rect, Some(width), true));
+            for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e9] {
+                assert!(!session.move_floating_embed(id, RECT, Some(bad), true), "{bad}");
+            }
+            assert_eq!(floating(&session, id), (rect, width));
+        }
     }
 
     #[test]

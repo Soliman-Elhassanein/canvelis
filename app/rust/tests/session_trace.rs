@@ -163,7 +163,7 @@ impl Session {
             "pin" => {
                 if let Some(e) = self.pick_embed(true) {
                     let [x, y] = self.rng.point();
-                    pin_embed(e.id, vec![x, y, self.rng.range(40.0, 300.0), self.rng.range(40.0, 300.0)]);
+                    pin_embed(e.id, vec![x, y, self.rng.range(40.0, 300.0), self.rng.range(40.0, 300.0)], None);
                 }
             }
             "reorder" => {

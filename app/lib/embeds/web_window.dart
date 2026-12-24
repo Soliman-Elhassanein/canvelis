@@ -19,12 +19,13 @@ import 'web_address_field.dart';
 import 'web_tab.dart';
 
 class WebWindow extends StatelessWidget {
-  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.pinned});
+  const WebWindow({super.key, required this.tab, required this.accepts, required this.title, this.pinned, this.zoom = 1});
 
   final WebTab tab;
   final bool Function(PointerDownEvent event) accepts;
   final EmbedTitle title;
   final PinnedUse? pinned;
+  final double zoom;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +88,7 @@ class WebWindow extends StatelessWidget {
 
   Widget _pageView(WebPage page) => switch (page) {
     HelperPage() => HelperPageView(key: ObjectKey(page), page: page, focus: tab.focus, accepts: accepts,
-        zoom: pinned?.zoom, onEscape: pinned?.leave),
+        zoom: zoom, onEscape: pinned?.leave),
     SystemWebPage(:final controller) => WebViewWidget(
       key: ObjectKey(page),
       controller: controller,

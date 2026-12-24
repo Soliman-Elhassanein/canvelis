@@ -150,11 +150,46 @@ void main() {
 
     test('a PDF window keeps its own width and height inside the screen', () {
       const chosen = Rect.fromLTWH(300, 200, 900, 300);
-      expect(fitFloating(chosen, area, phone: false, window: true).rect, chosen);
-      expect(fitFloating(chosen, area, phone: true, window: true).rect, chosen);
-      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, window: true).rect;
+      expect(fitFloating(chosen, area, phone: false, pageWidth: chosen.width).rect, chosen);
+      expect(fitFloating(chosen, area, phone: true, pageWidth: chosen.width).rect, chosen);
+      final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, pageWidth: 5000).rect;
       expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
-      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, window: true).rect.size, embedWindowMin);
+      expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, pageWidth: 10).rect.size, embedWindowMin);
+    });
+
+    test('a scaled window keeps its scale on a smaller screen until its least page no longer fits, and never goes off screen', () {
+      const full = Rect.fromLTWH(200, 150, 560, 620);
+      for (final zoom in const [.2, .3, .6, .95, 1.5, 2.5]) {
+        final chosen = full.topLeft & full.size * zoom;
+        final wide = fitFloating(chosen, const Rect.fromLTWH(0, 0, 4000, 4000), phone: false, pageWidth: 560);
+        expect((wide.rect, wide.width), (chosen, 560));
+        for (final space in const [Rect.fromLTWH(8, 60, 359, 600), Rect.fromLTWH(8, 60, 284, 480), Rect.fromLTWH(8, 60, 650, 260)]) {
+          final fit = fitFloating(chosen, space, phone: true, pageWidth: 560);
+          final room = Rect.fromLTRB(space.left, space.top + floatingGripHeight, space.right, space.bottom).inflate(1e-6);
+          expect(room.contains(fit.rect.topLeft) && room.contains(fit.rect.bottomRight), isTrue, reason: '$zoom in $space');
+          final most = math.min(space.width / embedWindowMin.width, (space.height - floatingGripHeight) / embedWindowMin.height);
+          expect(fit.zoom, closeTo(math.min(zoom, most), 1e-9), reason: '$zoom in $space');
+          expect(fit.rect.height / fit.zoom, greaterThanOrEqualTo(embedWindowMin.height - 1e-6));
+          final again = fitFloating(fit.rect, space, phone: true, pageWidth: fit.width);
+          expect(again.rect, rectMoreOrLessEquals(fit.rect, epsilon: 1e-9));
+          expect(again.width, closeTo(fit.width!, 1e-9));
+        }
+      }
+    });
+
+    test('a window at its own size stays unscaled wherever it is moved', () {
+      for (var step = 0; step < 200; step++) {
+        final width = 350 + step * .37;
+        final fit = fitFloating(Rect.fromLTWH(100 + step * 1.1, 90.7, width, 420.3), area, phone: false, pageWidth: width);
+        expect(fit.zoom, 1.0);
+      }
+    });
+
+    test('a window floated from a tiny card is scaled up until it can be held', () {
+      final fit = fitFloating(const Rect.fromLTWH(300, 300, 28, 31), area, phone: false, pageWidth: 560);
+      expect(fit.rect.shortestSide, closeTo(floatingMinSide, 1e-9));
+      expect(fit.width, 560);
+      expect(fit.rect.size.aspectRatio, closeTo(28 / 31, 1e-9));
     });
 
     test('the chosen rectangle returns when it fits again', () {

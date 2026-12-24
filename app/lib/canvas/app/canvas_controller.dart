@@ -232,9 +232,10 @@ class CanvasController {
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
 
-  bool pinImage(int id, List<double> shown) => _pinned(id, _engine.pinEmbed(id, shown));
+  bool pinImage(int id, List<double> shown, {double? width}) => _pinned(id, _engine.pinEmbed(id, shown, width: width));
 
-  bool pinWeb(int id, List<double> shown, Uint8List png) => _pinned(id, _engine.pinWeb(id, shown, png));
+  bool pinWeb(int id, List<double> shown, Uint8List png, {double? width}) =>
+      _pinned(id, _engine.pinWeb(id, shown, png, width: width));
 
   bool _pinned(int id, bool pinned) {
     if (!pinned) return false;
@@ -290,8 +291,8 @@ class CanvasController {
     return copied;
   }
 
-  void moveImage(int id, List<double> rect, {required bool commit}) {
-    _engine.moveFloatingEmbed(id, rect, commit: commit);
+  void moveImage(int id, List<double> rect, {double? width, required bool commit}) {
+    _engine.moveFloatingEmbed(id, rect, width: width, commit: commit);
     if (commit) edited();
   }
 

@@ -682,7 +682,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ),
           [
             for (final embed in frame.floatingEmbeds)
-              (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.rect.join(',')),
+              (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
             for (final embed in frame.pinned) (embed.id, embed.picture, embed.selected),
           ],
         ),

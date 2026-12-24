@@ -586,6 +586,7 @@ pub struct FloatingEmbedOut {
     pub asset_id: u32,
     pub kind: EmbedKind,
     pub name: String,
+    pub page_width: Option<f64>,
     pub rect: Vec<f64>,
     pub state: FloatingState,
     pub damaged: bool,
@@ -620,16 +621,16 @@ pub fn set_web_address(id: u32, address: String) -> bool { session().set_web_add
 pub fn float_embed(id: u32) -> bool { session().float_embed(id) }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn pin_embed(id: u32, shown: Vec<f64>) -> bool {
+pub fn pin_embed(id: u32, shown: Vec<f64>, width: Option<f64>) -> bool {
     let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
-    session().pin_embed(id, shown)
+    session().pin_embed(id, shown, width)
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn pin_web(id: u32, shown: Vec<f64>, png: Vec<u8>) -> bool {
+pub fn pin_web(id: u32, shown: Vec<f64>, width: Option<f64>, png: Vec<u8>) -> bool {
     let Ok(shown) = <[f64; 4]>::try_from(shown) else { return false; };
     let Some(picture) = web_picture(png) else { return false; };
-    session().pin_web(id, shown, &picture)
+    session().pin_web(id, shown, width, &picture)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -643,9 +644,9 @@ fn web_picture(png: Vec<u8>) -> Option<images::IntakeItem> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn move_floating_embed(id: u32, rect: Vec<f64>, commit: bool) -> bool {
+pub fn move_floating_embed(id: u32, rect: Vec<f64>, width: Option<f64>, commit: bool) -> bool {
     let Ok(rect) = <[f64; 4]>::try_from(rect) else { return false; };
-    session().move_floating_embed(id, rect, commit)
+    session().move_floating_embed(id, rect, width, commit)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1677,7 +1678,7 @@ mod tests {
             assert_eq!(core.clone_embed(id), Some(id + 1));
         }
         let rect = [468.0, 376.0, 64.0, 48.0];
-        assert!(core.pin_embed(1, rect));
+        assert!(core.pin_embed(1, rect, None));
         core.clear_selection();
         select_picture_and_ink(&mut core);
         let history = core.history.undo.len();
@@ -1700,7 +1701,7 @@ mod tests {
         assert_ne!(copy, original.id);
         assert_eq!(core.document.floating_embeds[0], original);
         assert_eq!(core.document.floating_embeds[1].place,
-            EmbedPlace::Floating { rect: [492.0, 400.0, 64.0, 48.0], state: FloatingState::Open });
+            EmbedPlace::Floating { rect: [492.0, 400.0, 64.0, 48.0], window: None, state: FloatingState::Open });
         assert_eq!(core.history.undo.len(), history + 1);
         assert!(core.set_floating_embed_state(copy, FloatingState::Minimized));
         let removed = core.document.floating_embeds[1].clone();
@@ -4177,7 +4178,7 @@ mod pages_paper_tests {
         add_centered(&mut core, &[sized_item(5 * 1024 * 1024)]);
         let mut closed = core.infinite_scene_mut().embeds.pop().unwrap();
         closed.place = EmbedPlace::Floating {
-            rect: [10.0, 15.0, 64.0, 48.0], state: canvas_model::embed::FloatingState::Closed,
+            rect: [10.0, 15.0, 64.0, 48.0], window: None, state: canvas_model::embed::FloatingState::Closed,
         };
         core.document.floating_embeds.push(closed.clone());
         core.publish();
@@ -4232,7 +4233,7 @@ mod pages_paper_tests {
         assert_eq!(added.added.len(), 2);
         let mut closed = core.embed_list_mut(Some(pid)).pop().unwrap();
         closed.place = EmbedPlace::Floating {
-            rect: [10.0, 15.0, 64.0, 48.0], state: canvas_model::embed::FloatingState::Closed,
+            rect: [10.0, 15.0, 64.0, 48.0], window: None, state: canvas_model::embed::FloatingState::Closed,
         };
         core.document.floating_embeds.push(closed.clone());
         core.publish();
@@ -4428,7 +4429,7 @@ mod pages_paper_tests {
                 assert!(!core.float_embed(id));
 
                 let shown = [floated[0] + 3.5, floated[1] + 2.25, floated[2], floated[3]];
-                assert!(core.pin_embed(id, shown));
+                assert!(core.pin_embed(id, shown, None));
                 assert_eq!(core.history.undo.len(), steps + 2);
                 assert_eq!(floating_rect(&mut core, id), None);
                 let back = pinned_rect(&mut core, id).unwrap();
@@ -4466,7 +4467,7 @@ mod pages_paper_tests {
         let left = f64::from(page[0]);
         assert!(left > 120.0);
         let shown = [left - 110.0, 300.0, 80.0, 60.0];
-        assert!(core.pin_embed(id, shown));
+        assert!(core.pin_embed(id, shown, None));
         let [x, y, w, h] = pinned_rect(&mut core, id).unwrap();
         assert!((x + w / 2.0 - left).abs() <= 1.0, "{x} {w} {left}");
         assert!((y - 300.0).abs() <= 1.0 && (w - 80.0).abs() <= 1.0 && (h - 60.0).abs() <= 1.0);
@@ -4479,28 +4480,28 @@ mod pages_paper_tests {
         assert!(core.float_embed(id));
         let start = floating_rect(&mut core, id).unwrap();
         let steps = core.history.undo.len();
-        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], false));
-        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], false));
+        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], None, false));
+        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], None, false));
         assert_eq!(core.history.undo.len(), steps);
         assert!(!core.can_undo());
         core.undo();
         assert_eq!(floating_rect(&mut core, id), Some([30.0, 40.0, 64.0, 48.0]));
-        assert!(!core.pin_embed(id, [30.0, 40.0, 64.0, 48.0]));
+        assert!(!core.pin_embed(id, [30.0, 40.0, 64.0, 48.0], None));
         core.pointer_down(9, 500.0, 400.0, None, 0);
         core.pointer_move(9, 540.0, 420.0, None, 4000);
         core.pointer_up(9, 8000);
         assert!(core.infinite_scene().has_ink());
         let steps = core.history.undo.len();
-        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], true));
+        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], None, true));
         assert_eq!(core.history.undo.len(), steps + 1);
         core.undo();
         assert_eq!(floating_rect(&mut core, id), Some(start));
         core.redo();
         assert_eq!(floating_rect(&mut core, id), Some([50.0, 60.0, 128.0, 96.0]));
-        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], true));
+        assert!(core.move_floating_embed(id, [50.0, 60.0, 128.0, 96.0], None, true));
         assert_eq!(core.history.undo.len(), steps + 1);
         for bad in [[f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, -1.0]] {
-            assert!(!core.move_floating_embed(id, bad, true));
+            assert!(!core.move_floating_embed(id, bad, None, true));
         }
     }
 
@@ -4513,7 +4514,7 @@ mod pages_paper_tests {
             core.document.infinite_zoom = true;
             core.set_zoom_log10(zoom, false);
             let id = core.add_web("a.example", "https://a.example/", [10.0, 20.0, 400.0, 300.0]).unwrap();
-            assert!(core.pin_web(id, [10.0, 20.0, 400.0, 300.0], &picture(1)), "{zoom}");
+            assert!(core.pin_web(id, [10.0, 20.0, 400.0, 300.0], None, &picture(1)), "{zoom}");
             assert!(core.resize_pinned_embed(id, [10.0, 69.0, 700.0, 500.0], 700.0, true), "{zoom}");
             assert!(core.renew_web(id, "https://a.example/b", &picture(2)), "{zoom}");
             let bytes = core.save_document(&[7; 16]).unwrap();
@@ -4588,7 +4589,7 @@ mod pages_paper_tests {
         core.frame(W, H, 0);
         let ids = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), sized_item(100)]).added;
         for &id in &ids[..3] { assert!(core.float_embed(id)); }
-        assert!(core.move_floating_embed(ids[0], [12.5, 80.25, 64.0, 48.0], true));
+        assert!(core.move_floating_embed(ids[0], [12.5, 80.25, 64.0, 48.0], None, true));
         core.undo();
         let (undo, redo) = (core.history.undo.len(), core.history.redo.len());
         assert!(core.set_floating_embed_state(ids[1], FloatingState::Minimized));
@@ -4614,7 +4615,7 @@ mod pages_paper_tests {
         let (mut core, id) = zoomed_canvas(false, 1.0);
         assert!(core.float_embed(id));
         let start = floating_rect(&mut core, id).unwrap();
-        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], true));
+        assert!(core.move_floating_embed(id, [10.0, 20.0, 64.0, 48.0], None, true));
         assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
         core.undo();
         assert_eq!(floating_state(&mut core, id), Some(FloatingState::Minimized));
@@ -4622,7 +4623,7 @@ mod pages_paper_tests {
         core.redo();
         assert_eq!(floating_state(&mut core, id), Some(FloatingState::Minimized));
         assert!(core.set_floating_embed_state(id, FloatingState::Open));
-        assert!(core.pin_embed(id, [10.0, 20.0, 64.0, 48.0]));
+        assert!(core.pin_embed(id, [10.0, 20.0, 64.0, 48.0], None));
         core.undo();
         assert_eq!(floating_state(&mut core, id), Some(FloatingState::Open));
         assert!(core.set_floating_embed_state(id, FloatingState::Closed));
@@ -4638,13 +4639,13 @@ mod pages_paper_tests {
         assert!(core.float_embed(id));
         let start = floating_rect(&mut core, id).unwrap();
         let steps = core.history.undo.len();
-        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], false));
+        assert!(core.move_floating_embed(id, [30.0, 40.0, 64.0, 48.0], None, false));
         assert!(!core.can_undo());
         assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
         assert!(core.can_undo());
         assert_eq!(core.history.undo.len(), steps + 1);
-        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], false));
-        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], true));
+        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], None, false));
+        assert!(!core.move_floating_embed(id, [50.0, 60.0, 64.0, 48.0], None, true));
         assert!(core.can_undo());
         assert_eq!(floating_rect(&mut core, id), Some([30.0, 40.0, 64.0, 48.0]));
         core.undo();
@@ -4661,7 +4662,7 @@ mod pages_paper_tests {
         let pinned = add_centered(&mut core, &[clean_item(), clean_item(), clean_item()]).added;
         let floats = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), clean_item()]).added;
         for &id in &floats { assert!(core.float_embed(id)); }
-        core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], state: FloatingState::Minimized };
+        core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], window: None, state: FloatingState::Minimized };
         core.publish();
         let hidden = floats[1];
         let open = [floats[0], floats[2], floats[3]];
@@ -4750,12 +4751,12 @@ mod pages_paper_tests {
         run(&mut core, "reorder", &|c| assert!(c.reorder_embed(id, LayerStep::Top)));
         run(&mut core, "drag floating", &|c| {
             let EmbedPlace::Floating { rect, .. } = c.document.floating_embeds[0].place else { panic!() };
-            assert!(c.move_floating_embed(id, [rect[0] + 9.0, rect[1], rect[2], rect[3]], false));
-            assert!(c.move_floating_embed(id, [rect[0] + 9.0, rect[1], rect[2], rect[3]], true));
+            assert!(c.move_floating_embed(id, [rect[0] + 9.0, rect[1], rect[2], rect[3]], None, false));
+            assert!(c.move_floating_embed(id, [rect[0] + 9.0, rect[1], rect[2], rect[3]], None, true));
         });
         run(&mut core, "minimize", &|c| assert!(c.set_floating_embed_state(id, canvas_model::embed::FloatingState::Minimized)));
         run(&mut core, "reopen", &|c| assert!(c.set_floating_embed_state(id, canvas_model::embed::FloatingState::Open)));
-        run(&mut core, "pin", &|c| assert!(c.pin_embed(id, [100.0, 100.0, 64.0, 48.0])));
+        run(&mut core, "pin", &|c| assert!(c.pin_embed(id, [100.0, 100.0, 64.0, 48.0], None)));
         run(&mut core, "delete image", &|c| assert!(c.delete_embed(id)));
         run(&mut core, "select", &|c| { c.set_tool(Tool::Select); lasso(c, 250.0, 250.0, 550.0, 350.0); });
         assert!(core.selection_count() > 0);

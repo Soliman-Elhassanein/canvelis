@@ -59,8 +59,8 @@ abstract interface class CanvasEngine {
   bool setFloatingEmbedState(int id, FloatingImageState state);
   bool floatEmbed(int id);
 
-  bool pinEmbed(int id, List<double> shown);
-  bool pinWeb(int id, List<double> shown, Uint8List png);
+  bool pinEmbed(int id, List<double> shown, {double? width});
+  bool pinWeb(int id, List<double> shown, Uint8List png, {double? width});
   int? cloneEmbed(int id);
   int? addPdf(String name, {required String link, required bool original, required List<PdfPages> pages,
       required List<double> rect});
@@ -77,7 +77,7 @@ abstract interface class CanvasEngine {
   bool renameEmbed(int id, String name);
   bool copyFloatingEmbed(int id, {required bool cut});
 
-  bool moveFloatingEmbed(int id, List<double> rect, {required bool commit});
+  bool moveFloatingEmbed(int id, List<double> rect, {double? width, required bool commit});
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit});
   bool reorderEmbed(int id, ImageLayerStep step);
 

@@ -17,6 +17,11 @@ Rect? embedBar(Rect picture, double zoom, Size screen) {
   return Rect.fromLTWH(picture.left, picture.top - height, picture.width, height);
 }
 
+double pageZoomOf(double shown, double pageWidth) {
+  final zoom = shown / pageWidth;
+  return (zoom - 1).abs() < 1e-9 ? 1 : zoom;
+}
+
 RRect embedCard(Rect whole) => RRect.fromRectAndRadius(whole, Radius.circular(math.min(embedRadius, whole.shortestSide / 8)));
 
 void paintCardShadow(Canvas canvas, RRect card, Size viewport) {
@@ -54,7 +59,7 @@ extension PinnedCard on EmbedFrame {
   Rect get pictureRect => Rect.fromLTWH(rect[0], rect[1], rect[2], rect[3]);
 
   double get pageZoom => switch (pageWidth) {
-    final width? => rect[2] / width,
+    final width? => pageZoomOf(rect[2], width),
     null => imageBarZoom(rect[2]),
   };
 

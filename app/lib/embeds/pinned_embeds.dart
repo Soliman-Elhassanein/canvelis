@@ -15,7 +15,6 @@ import 'web_window.dart';
 
 const _ringWidth = 3.0;
 const _ringGap = 2.0;
-const _mostWindowSide = 16000.0;
 const _pullSlop = 2.0;
 
 typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
@@ -70,9 +69,8 @@ class _Pull {
       resize(embed, scaledFromLeft(from, next, least: floatingMinSide / from.shortestSide), width: embed.pageWidth!, commit: commit);
       return;
     }
-    final width = (from.width + next.dx).clamp(embedWindowMin.width * zoom, _mostWindowSide * zoom);
-    final height = (from.height + next.dy).clamp((embedWindowMin.height - embedBarHeight) * zoom, _mostWindowSide * zoom);
-    resize(embed, Rect.fromLTWH(from.left, from.top, width, height), width: width / zoom, commit: commit);
+    final rect = resizedWindow(from, next, zoom: zoom, least: Size(embedWindowMin.width, embedWindowMin.height - embedBarHeight));
+    resize(embed, rect, width: rect.width / zoom, commit: commit);
   }
 }
 
@@ -152,8 +150,8 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     return Offset((rect.left * ratio).roundToDouble() / ratio, (rect.top * ratio).roundToDouble() / ratio) & rect.size;
   }
 
-  PinnedUse _use(EmbedFrame embed, {required bool on, double zoom = 1, bool barShown = true}) =>
-      PinnedUse(on: on, start: ([address]) => _inUse.use(embed, address), leave: _inUse.leave, zoom: zoom, barShown: barShown);
+  PinnedUse _use(EmbedFrame embed, {required bool on, bool barShown = true}) =>
+      PinnedUse(on: on, start: ([address]) => _inUse.use(embed, address), leave: _inUse.leave, barShown: barShown);
 
   EmbedTitle _title(EmbedFrame embed) => widget.titleOf(embed.id, embed.name);
 
@@ -178,9 +176,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     final bar = embed.bar(widget.viewport);
     final shape = embed.card(widget.viewport);
     final card = onScreen ? _onPixels(shape.outerRect) : widget.viewport.bottomRight(Offset.zero) & shape.outerRect.size;
-    final width = embed.pageWidth!;
-    final height = width * embed.rect[3] / embed.rect[2] + (bar == null ? 0 : embedBarHeight);
-    final use = _use(embed, on: true, zoom: embed.pageZoom, barShown: bar != null);
+    final use = _use(embed, on: true, barShown: bar != null);
     return [
       Positioned.fromRect(
         rect: card.inflate(_ringGap + _ringWidth),
@@ -199,12 +195,9 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
             onPointerSignal: (event) => GestureBinding.instance.pointerSignalResolver.register(event, (_) {}),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(shape.tlRadiusX),
-              child: FittedBox(fit: BoxFit.fill, child: SizedBox(width: width, height: height, child: embed.pdf
-                  ? MediaQuery(
-                      data: MediaQuery.of(context).copyWith(devicePixelRatio: widget.pixelRatio * embed.pageZoom),
-                      child: _inUse.pdfs.windowInUse(embed.id, _title(embed), use),
-                    )
-                  : WebWindow(tab: _inUse.websites.tab(embed.id), accepts: _inUse.websites.accepts, title: _title(embed), pinned: use))),
+              child: scaledWindow(context, shown: card.size, width: embed.pageWidth!, pixelRatio: widget.pixelRatio, pdf: embed.pdf, child: embed.pdf
+                  ? _inUse.pdfs.windowInUse(embed.id, _title(embed), use)
+                  : WebWindow(tab: _inUse.websites.tab(embed.id), accepts: _inUse.websites.accepts, title: _title(embed), pinned: use, zoom: embed.pageZoom)),
             ),
           ),
         ),

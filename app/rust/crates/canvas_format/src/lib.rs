@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{valid_address, valid_window, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
+use canvas_model::embed::{valid_address, valid_floating_window, valid_window, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, valid_size};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -31,7 +31,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 10;
+pub const FORMAT_VERSION: u16 = 11;
+const FORMAT_WITHOUT_FLOATING_WINDOW: u16 = 10;
 const FORMAT_WITHOUT_PDF_WINDOW: u16 = 9;
 const FORMAT_WITHOUT_WEB_WINDOW: u16 = 8;
 const UNKNOWN_PAGE_SIDE: f64 = 1024.0;
@@ -132,8 +133,9 @@ fn validate_embeds(
                     && window.is_some() == e.content.has_window() && window.is_none_or(|width| valid_window(width, *size))
                     && (-MAX_LEVEL..=MAX_LEVEL).contains(&origin.level)
                     && origin.offset.iter().all(|x| x.is_finite()),
-                EmbedPlace::Floating { rect, .. } => floating && rect[0].is_finite()
-                    && rect[1].is_finite() && valid_size([rect[2], rect[3]]),
+                EmbedPlace::Floating { rect, window, .. } => floating && rect[0].is_finite()
+                    && rect[1].is_finite() && valid_size([rect[2], rect[3]])
+                    && window.is_some() == e.content.has_window() && window.is_none_or(|width| valid_floating_window(width, rect[2])),
             };
             if !valid || ids.len() >= MAX_EMBEDS || e.id == 0 || !ids.insert(e.id)
                 || !content_valid || e.name.is_empty() || e.name.trim() != e.name || e.name.len() > MAX_NAME_BYTES
@@ -249,7 +251,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn embeds(&mut self, list: &[Embed]) {
+    fn embeds(&mut self, list: &[Embed], version: u16) {
         self.u32(list.len() as u32);
         for e in list {
             self.u32(e.id);
@@ -276,7 +278,8 @@ impl Writer {
                     self.f64(size[0]);
                     self.f64(size[1]);
                 }
-                EmbedPlace::Floating { rect, state } => {
+                EmbedPlace::Floating { rect, window, state } => {
+                    if let Some(width) = window.filter(|_| version > FORMAT_WITHOUT_FLOATING_WINDOW) { self.f64(width); }
                     for v in rect { self.f64(*v); }
                     self.u8(match state {
                         FloatingState::Open => 0,
@@ -498,6 +501,9 @@ impl Reader<'_> {
                 _ => return Err("Unknown embed type".into()),
             };
             let place = if floating {
+                let has_window = content.has_window();
+                let saved = has_window && version > FORMAT_WITHOUT_FLOATING_WINDOW;
+                let window = if saved { Some(self.f64()?) } else { None };
                 let rect = [self.f64()?, self.f64()?, self.f64()?, self.f64()?];
                 let state = match self.u8()? {
                     0 => FloatingState::Open,
@@ -505,7 +511,7 @@ impl Reader<'_> {
                     2 => FloatingState::Closed,
                     _ => return Err("Unknown floating state".into()),
                 };
-                EmbedPlace::Floating { rect, state }
+                EmbedPlace::Floating { rect, window: window.or(has_window.then_some(rect[2])), state }
             } else {
                 let saved = match content.kind() {
                     EmbedKind::Image => false,
@@ -804,9 +810,10 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
     let version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, _) => FORMAT_WITHOUT_PDF,
+        (_, EmbedPlace::Floating { rect, window: Some(width), .. }) if *width != rect[2] => FORMAT_VERSION,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
-        (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_VERSION,
+        (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
@@ -860,11 +867,11 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
             writer.tiles(page.scene.tiles(), version)?;
         }
     }
-    writer.embeds(&scene.embeds);
+    writer.embeds(&scene.embeds, version);
     for page in pages {
-        writer.embeds(&page.scene.embeds);
+        writer.embeds(&page.scene.embeds, version);
     }
-    writer.embeds(&document.floating_embeds);
+    writer.embeds(&document.floating_embeds, version);
     Ok(writer.bytes)
 }
 
@@ -1780,7 +1787,7 @@ mod tests {
             list[3].damaged = true;
             for (id, state) in [(5, FloatingState::Open), (6, FloatingState::Minimized), (7, FloatingState::Closed)] {
                 let mut e = pinned(id, if id == 7 { 4 } else { 3 }, 0);
-                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], state };
+                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], window: None, state };
                 meta.floating_embeds.push(e);
             }
             let bytes = encoded(&meta).unwrap();
@@ -1825,7 +1832,7 @@ mod tests {
             list.extend([with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() })), pinned(2, 99, 0)]);
             list[1].damaged = true;
             let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Open };
+            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Open };
             meta.floating_embeds.push(floating);
             let bytes = encoded(&meta).unwrap();
             assert_eq!(bytes[4], 10);
@@ -1848,7 +1855,7 @@ mod tests {
             assert_eq!(classify(&older), DocumentClass::Corrupt);
         }
         let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-        floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Open };
+        floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Open };
         let mut meta = DocumentMeta::infinite_default();
         meta.floating_embeds.push(floating);
         assert_eq!(encoded(&meta).unwrap()[4], 7, "an older app can still open a floating PDF");
@@ -1859,7 +1866,7 @@ mod tests {
         let mut meta = DocumentMeta::infinite_default();
         let web = |address: &str| Embed {
             content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], state: FloatingState::Closed }, ..pinned(4, 1, 0)
+            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: Some(300.0), state: FloatingState::Closed }, ..pinned(4, 1, 0)
         };
         meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
         let bytes = encoded(&meta).unwrap();
@@ -1903,6 +1910,74 @@ mod tests {
         assert!(parse(&other).is_err());
         meta.floating_embeds[0] = web("file:///etc/passwd");
         assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
+    fn only_a_scaled_floating_window_needs_the_newest_format_and_it_keeps_its_page_width() {
+        let web = |width: Option<f64>| Embed {
+            content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
+            place: EmbedPlace::Floating { rect: [1.0, 2.0, 336.0, 372.0], window: width, state: FloatingState::Minimized }, ..pinned(4, 1, 0)
+        };
+        let book = |width: Option<f64>| Embed {
+            content: EmbedContent::Pdf(Arc::new(pdf(PdfLink::Copy { file_name: "a.pdf".into() }))), id: 5, ..web(width)
+        };
+        let mut meta = DocumentMeta::infinite_default();
+        meta.floating_embeds = vec![book(Some(336.0))];
+        assert_eq!(encoded(&meta).unwrap()[4], 7);
+        meta.floating_embeds.push(web(Some(336.0)));
+        let unscaled = encoded(&meta).unwrap();
+        assert_eq!(unscaled[4], 9);
+        assert_eq!(parse(&unscaled).unwrap().meta.floating_embeds, meta.floating_embeds);
+        meta.assets.push(sample_asset(1, ImageMime::Png, 10, 10, tiny_png()));
+        let mut picture = pinned(6, 1, 0);
+        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: None, state: FloatingState::Open };
+        for scaled in [web(Some(560.0)), book(Some(560.0)), web(Some(210.0))] {
+            meta.floating_embeds = vec![book(Some(336.0)), picture.clone(), scaled];
+            meta.floating_embeds[0].id = 7;
+            let bytes = encoded(&meta).unwrap();
+            assert_eq!(bytes[4], 11);
+            let loaded = parse(&bytes).unwrap().meta;
+            assert_eq!(loaded.floating_embeds, meta.floating_embeds);
+            assert_eq!(encoded(&loaded).unwrap(), bytes);
+            for end in unscaled.len() - 300..bytes.len() {
+                assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
+            }
+        }
+        meta.floating_embeds = vec![web(Some(560.0))];
+        let bytes = encoded(&meta).unwrap();
+        let width = bytes.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
+        for bad in [0.0, -560.0, 0.5, 1e9, f64::NAN, f64::INFINITY] {
+            let mut damaged = bytes.clone();
+            damaged[width..width + 8].copy_from_slice(&bad.to_le_bytes());
+            assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
+            meta.floating_embeds = vec![web(Some(bad))];
+            assert!(encoded(&meta).is_err(), "{bad}");
+        }
+        meta.floating_embeds = vec![web(None)];
+        assert!(encoded(&meta).is_err());
+        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: Some(30.0), state: FloatingState::Open };
+        meta.floating_embeds = vec![picture];
+        assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
+    fn an_older_floating_window_of_any_size_opens_unscaled_and_is_written_back_unchanged() {
+        let mut meta = DocumentMeta::infinite_default();
+        for (id, side) in [(1, 0.25), (2, 560.0), (3, 90000.0)] {
+            meta.floating_embeds.push(Embed {
+                content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
+                place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window: Some(side), state: FloatingState::Open }, ..pinned(id, 1, 0)
+            });
+        }
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 9);
+        for version in [8, 9, 10] {
+            let mut older = bytes.clone();
+            older[4] = version;
+            let loaded = parse(&older).unwrap().meta;
+            assert_eq!(loaded.floating_embeds, meta.floating_embeds);
+            assert_eq!(encoded(&loaded).unwrap(), bytes);
+        }
     }
 
     #[test]
@@ -1971,7 +2046,7 @@ mod tests {
         let mut bytes = encoded(&meta).unwrap();
         assert_eq!(parse(&bytes).unwrap().meta.assets.len(), 264);
         let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds);
+        section.embeds(&meta.embeds, FORMAT_VERSION);
         let start = bytes.len() - section.bytes.len() - 4;
         bytes.truncate(start);
         bytes.extend_from_slice(&[0; 8]);
@@ -2034,7 +2109,7 @@ mod tests {
         meta.embeds.push(pinned(1, 9, 0));
         let mut bytes = encoded(&meta).unwrap();
         let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds);
+        section.embeds(&meta.embeds, FORMAT_VERSION);
         bytes.truncate(bytes.len() - section.bytes.len() - 4);
         bytes.extend_from_slice(&[0; 8]);
         assert!(parse(&bytes).unwrap_err().contains("Paper images exceed limit"));
