@@ -9,7 +9,6 @@ import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/first_run.dart';
-import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -22,26 +21,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+import 'support/pump.dart';
 import 'support/settings.dart';
 
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('chmod', [mode, path]);
   expect(result.exitCode, 0);
-}
-
-Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
-}
-
-Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
-  for (var i = 0; i < 60 && finder.evaluate().isNotEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump(const Duration(milliseconds: 20));
-  }
 }
 
 Future<void> _onLinux(Future<void> Function() body) async {
@@ -166,7 +151,7 @@ void main() {
     expect(find.byType(FirstRunScreen), findsOneWidget);
 
     await tester.tap(find.byTooltip('Choose canvas folder'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
     final saved = await loadSettings(tester, store);
     expect(saved.canvasFolder, folder.path);
@@ -183,7 +168,7 @@ void main() {
     expect(find.text(folder.path), findsOneWidget);
 
     await tester.tap(find.text('Choose another folder'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(find.byType(CanvasesScreen), findsOneWidget);
     expect((await loadSettings(tester, store)).canvasFolder, backupFolder.path);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -201,7 +186,7 @@ void main() {
     await tester.pump();
 
     await tester.tap(find.byTooltip('Choose canvas folder'));
-    await _pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
+    await pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
 
     expect(find.byType(FirstRunScreen), findsOneWidget);
     expect((await loadSettings(tester, store)).canvasFolder, isNull);
@@ -222,18 +207,18 @@ void main() {
     await tester.pump();
 
     await tester.tap(find.byTooltip('Choose canvas folder'));
-    await _pumpUntilFound(tester, find.text('Continue'));
+    await pumpUntilFound(tester, find.text('Continue'));
     expect(calls, ['hasAccess']);
     await tester.tap(find.text('Continue'));
-    await _pumpRealIo(tester);
+    await pumpUntil(tester, () => calls.contains('pick'));
     expect(calls, ['hasAccess', 'requestAccess', 'pick']);
 
     calls.clear();
-    await _pumpUntilGone(tester, find.text('Not now'));
+    await pumpUntilGone(tester, find.text('Not now'));
     await tester.tap(find.byTooltip('Choose canvas folder'));
-    await _pumpUntilFound(tester, find.text('Not now'));
+    await pumpUntilFound(tester, find.text('Not now'));
     await tester.tap(find.text('Not now'));
-    await _pumpRealIo(tester);
+    await pumpUntil(tester, () => calls.contains('pick'));
     expect(calls, ['hasAccess', 'pick']);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
@@ -247,19 +232,19 @@ void main() {
       return false;
     });
     await tester.pumpWidget(buildApp(settings, store));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
 
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.text('Not now'));
+    await pumpUntilFound(tester, find.text('Not now'));
     await tester.tap(find.text('Not now'));
-    await _pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
+    await pumpUntilFound(tester, find.text(CanvasFolder.cannotSaveMessage));
     expect(folder.listSync(), isEmpty);
 
-    await _pumpUntilGone(tester, find.byKey(const ValueKey('storage-access-dialog')));
+    await pumpUntilGone(tester, find.byKey(const ValueKey('storage-access-dialog')));
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.text('Continue'));
+    await pumpUntilFound(tester, find.text('Continue'));
     await tester.tap(find.text('Continue'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(folder.listSync().map((file) => file.path), ['${folder.path}/Untitled canvas.cnvl']);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
@@ -298,8 +283,10 @@ void main() {
       store,
       pickCanvasFile: () async => '${outsideFolder.path}/External.cnvl',
     ));
-    await _pumpUntilFound(tester, find.text('Physics'));
-    await _pumpRealIo(tester, 8);
+    await pumpUntilFound(tester, find.text('Physics'));
+    for (final state in ['Corrupt', "Can't access", 'Newer version']) {
+      await pumpUntilFound(tester, find.text(state));
+    }
 
     expect(
       tester.getTopLeft(find.text('Physics')).dy,
@@ -311,7 +298,7 @@ void main() {
 
     final brokenBefore = File('${folder.path}/Broken.cnvl').readAsBytesSync();
     await tester.tap(find.text('Broken'));
-    await _pumpRealIo(tester);
+    await pumpUntilFound(tester, find.text('Corrupt canvas'));
     expect(find.text('Corrupt canvas'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await _pumpRealIo(tester);
@@ -321,68 +308,68 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.enterText(find.byType(TextField), 'Chemistry');
     await tester.tap(find.text('Create'));
-    await _pumpUntilGone(tester, find.byType(AlertDialog));
-    await _pumpUntilFound(tester, find.text('Chemistry'));
+    await pumpUntilGone(tester, find.byType(AlertDialog));
+    await pumpUntilFound(tester, find.text('Chemistry'));
     expect(Directory('${folder.path}/Chemistry').existsSync(), isTrue);
 
     expect(find.byTooltip('Back'), findsNothing);
 
     await tester.tap(find.text('Physics'));
-    await _pumpUntilFound(tester, find.text('Waves'));
+    await pumpUntilFound(tester, find.text('Waves'));
     expect(find.byTooltip('Back'), findsOneWidget);
 
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
 
     final title = find.text('Untitled canvas');
     await tester.tap(title, kind: PointerDeviceKind.mouse);
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tap(title, kind: PointerDeviceKind.mouse);
-    await _pumpUntilFound(tester, find.byType(TextField));
+    await pumpUntilFound(tester, find.byType(TextField));
     await tester.pump(const Duration(milliseconds: 250));
     await tester.enterText(find.byType(TextField), 'Mechanics');
     await tester.tap(find.text('Rename'));
-    await _pumpUntilGone(tester, find.byType(AlertDialog));
-    await _pumpUntilFound(tester, find.text('Mechanics'));
+    await pumpUntilGone(tester, find.byType(AlertDialog));
+    await pumpUntilFound(tester, find.text('Mechanics'));
 
     await _drawOnScreen(tester);
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-    await _pumpUntilFound(tester, find.text('Mechanics'));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.text('Mechanics'));
     expect(File('${folder.path}/Physics/Mechanics.cnvl').existsSync(), isTrue);
     expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isFalse);
 
     await tester.tap(find.text('New canvas'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(File('${folder.path}/Physics/Untitled canvas.cnvl').existsSync(), isTrue);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-    await _pumpUntilFound(tester, find.text('Untitled canvas'));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.text('Untitled canvas'));
 
     await tester.tap(find.byTooltip('More actions for Untitled canvas'));
-    await _pumpUntilFound(tester, find.text('Rename canvas'));
+    await pumpUntilFound(tester, find.text('Rename canvas'));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Rename canvas'));
-    await _pumpUntilFound(tester, find.byType(TextField));
+    await pumpUntilFound(tester, find.byType(TextField));
     await tester.pump(const Duration(milliseconds: 250));
     await tester.enterText(find.byType(TextField), 'Optics');
     await tester.tap(find.text('Rename'));
-    await _pumpUntilGone(tester, find.byType(AlertDialog));
-    await _pumpUntilFound(tester, find.text('Optics'));
+    await pumpUntilGone(tester, find.byType(AlertDialog));
+    await pumpUntilFound(tester, find.text('Optics'));
     expect(File('${folder.path}/Physics/Optics.cnvl').existsSync(), isTrue);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.text('Notes'));
+    await pumpUntilFound(tester, find.text('Notes'));
     final extPath = '${outsideFolder.path}/External.cnvl';
     final extBefore = File(extPath).readAsBytesSync();
     await tester.tap(find.byTooltip('Open file'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(find.text('External'), findsOneWidget);
     await _drawOnScreen(tester);
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(File(extPath).readAsBytesSync(), isNot(equals(extBefore)));
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -406,7 +393,7 @@ void main() {
     await tester.runAsync(() => store.save(initial));
 
     await tester.pumpWidget(buildApp(initial, store));
-    await _pumpUntilFound(tester, find.text('CanvasA'));
+    await pumpUntilFound(tester, find.text('CanvasA'));
 
     await tester.tap(find.byTooltip('Settings'));
     await _pumpRealIo(tester);
@@ -428,10 +415,10 @@ void main() {
     expect(reloaded.fingerToPan, isFalse);
 
     await tester.pumpWidget(buildApp(reloaded, store));
-    await _pumpUntilFound(tester, find.text('CanvasA'));
+    await pumpUntilFound(tester, find.text('CanvasA'));
 
     await tester.tap(find.text('CanvasA'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
 
     await tester.tap(find.byTooltip('More'));
@@ -446,16 +433,16 @@ void main() {
     expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.text('CanvasB'));
+    await pumpUntilFound(tester, find.text('CanvasB'));
     await tester.tap(find.text('CanvasB'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dx, greaterThan(720));
     expect(tester.getCenter(find.byType(CanvasDock)).dy, lessThan(450));
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.text('CanvasA'));
+    await pumpUntilFound(tester, find.text('CanvasA'));
     await tester.tap(find.text('CanvasA').last);
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     expect(tester.getCenter(find.byType(CanvasDock)).dy, greaterThan(450));
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -524,9 +511,9 @@ void main() {
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(buildApp(settings, store));
-    await _pumpUntilFound(tester, find.text('Notes'));
+    await pumpUntilFound(tester, find.text('Notes'));
     await tester.tap(find.text('Notes'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
 
     await _drawOnScreen(tester, kind: PointerDeviceKind.touch, pointer: 10);
     await tester.pump();
@@ -534,14 +521,13 @@ void main() {
 
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 11);
-    await _pumpRealIo(tester);
+    await pumpUntilFound(tester, find.text('Pen detected'));
     expect(core.canUndo(), isTrue);
-    expect(find.text('Pen detected'), findsOneWidget);
 
     await tester.tap(find.text('Finger to pan'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Done'));
-    await _pumpUntilGone(tester, find.text('Pen detected'));
+    await pumpUntilGone(tester, find.text('Pen detected'));
     expect(find.text('Pen detected'), findsNothing);
 
     final updated = await loadSettings(tester, store);
@@ -554,9 +540,9 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(buildApp(updated, store));
-    await _pumpUntilFound(tester, find.text('Notes'));
+    await pumpUntilFound(tester, find.text('Notes'));
     await tester.tap(find.text('Notes'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 13);
     await _pumpRealIo(tester);
     expect(find.text('Pen detected'), findsNothing);
@@ -715,14 +701,14 @@ void main() {
       });
 
       await tester.pumpWidget(buildApp(settings, store));
-      await _pumpUntilFound(tester, find.text('Notes'));
+      await pumpUntilFound(tester, find.text('Notes'));
       await tester.tap(find.text('Notes'));
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
 
       await tester.runAsync(() => _chmod(path, '444'));
       await _drawOnScreen(tester);
       await tester.tap(find.byTooltip('Back'));
-      await _pumpUntilFound(tester, find.text('Unsaved ink'));
+      await pumpUntilFound(tester, find.text('Unsaved ink'));
 
       expect(tester.takeException(), isNull, reason: 'size=$size');
       expect(find.byType(CanvasScreen), findsOneWidget);
@@ -734,22 +720,22 @@ void main() {
       expect(tester.getSize(leaveButton).height, greaterThanOrEqualTo(48));
 
       await tester.tapAt(const Offset(5, 5));
-      await _pumpUntilGone(tester, find.text('Unsaved ink'));
+      await pumpUntilGone(tester, find.text('Unsaved ink'));
       expect(find.byType(CanvasScreen), findsOneWidget);
 
       await tester.tap(find.byTooltip('Back'));
-      await _pumpUntilFound(tester, find.text('Unsaved ink'));
+      await pumpUntilFound(tester, find.text('Unsaved ink'));
 
       if (size == const Size(1440, 900)) {
         final bytesBeforeRetry = File(path).readAsBytesSync();
         await tester.runAsync(() => _chmod(path, '600'));
         await tester.tap(retryButton);
-        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        await pumpUntilFound(tester, find.byType(CanvasesScreen));
         expect(find.byType(CanvasScreen), findsNothing);
         expect(File(path).readAsBytesSync(), isNot(equals(bytesBeforeRetry)));
       } else {
         await tester.tap(leaveButton);
-        await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+        await pumpUntilFound(tester, find.byType(CanvasesScreen));
         expect(find.byType(CanvasScreen), findsNothing);
         await tester.runAsync(() => _chmod(path, '600'));
       }
@@ -772,9 +758,9 @@ void main() {
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(buildApp(settings, store));
-    await _pumpUntilFound(tester, find.text('Notes'));
+    await pumpUntilFound(tester, find.text('Notes'));
     await tester.tap(find.text('Notes'));
-    await _pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
 
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 21);
     await tester.pump();
@@ -782,16 +768,16 @@ void main() {
     await tester.tap(find.text('Palm rejection'));
     await _pumpRealIo(tester, 8);
     await tester.tap(find.text('Done'));
-    await _pumpUntilGone(tester, find.text('Pen detected'));
+    await pumpUntilGone(tester, find.text('Pen detected'));
 
     var saved = await loadSettings(tester, store);
     expect(saved.penPopupShown, isTrue);
     expect(saved.palmRejection, isFalse);
 
     await tester.tap(find.byTooltip('Back'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     await tester.tap(find.byTooltip('Settings'));
-    await _pumpUntilFound(tester, find.byType(SettingsSheetContent));
+    await pumpUntilFound(tester, find.byType(SettingsSheetContent));
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await tester.pump();
 
@@ -831,25 +817,25 @@ void main() {
       });
 
       await tester.pumpWidget(buildApp(settings, store));
-      await _pumpUntilFound(tester, find.text('Math'));
+      await pumpUntilFound(tester, find.text('Math'));
 
       await tester.tap(find.text('Math'));
-      await _pumpUntilFound(tester, find.text('Calculus'));
+      await pumpUntilFound(tester, find.text('Calculus'));
       expect(tester.takeException(), isNull, reason: 'size=$size');
       expect(find.byTooltip('Back'), findsOneWidget, reason: 'size=$size');
       expect(find.text('Math'), findsWidgets);
 
       await tester.tap(find.text('Calculus'));
-      await _pumpUntilFound(tester, find.byType(CanvasScreen));
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
       await tester.tap(find.byTooltip('Back'));
-      await _pumpUntilFound(tester, find.byType(CanvasesScreen));
-      await _pumpUntilFound(tester, find.text('Calculus'));
+      await pumpUntilFound(tester, find.byType(CanvasesScreen));
+      await pumpUntilFound(tester, find.text('Calculus'));
       expect(find.byTooltip('Back'), findsOneWidget, reason: 'size=$size');
       expect(find.text('Math'), findsWidgets, reason: 'size=$size');
 
       await tester.tap(find.byTooltip('Back'));
       await tester.pump();
-      await _pumpUntilFound(tester, find.text('Math'));
+      await pumpUntilFound(tester, find.text('Math'));
       expect(find.byTooltip('Back'), findsNothing, reason: 'size=$size');
       await tester.pumpWidget(const SizedBox.shrink());
     }
@@ -878,7 +864,7 @@ void main() {
         return readable && Directory(path).existsSync();
       },
     ));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(checks, 1);
 
     await tester.tap(find.byTooltip('Settings'));
@@ -910,7 +896,7 @@ void main() {
 
     readable = true;
     await tester.tap(find.text('Try again'));
-    await _pumpUntilFound(tester, find.byType(CanvasesScreen));
+    await pumpUntilFound(tester, find.byType(CanvasesScreen));
     expect(checks, 2);
 
     await tester.runAsync(() => _chmod(folder.path, '000'));
@@ -930,9 +916,7 @@ void main() {
         onRootMissing: () => rootMissingCalls++,
       ),
     ));
-    for (var i = 0; i < 40 && rootMissingCalls == 0; i++) {
-      await _pumpRealIo(tester, 1);
-    }
+    await pumpUntil(tester, () => rootMissingCalls > 0);
     expect(rootMissingCalls, 1);
     await tester.runAsync(() => _chmod(folder.path, '700'));
     await tester.pumpWidget(const SizedBox.shrink());

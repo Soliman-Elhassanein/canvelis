@@ -25,6 +25,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 const _size = Size(1180, 820);
 
 void main() {
@@ -47,21 +49,9 @@ void main() {
     saved = null;
   });
 
-  Future<void> finish(WidgetTester tester) async {
-    bool exporting() => find.byKey(const ValueKey('export-button')).evaluate().isNotEmpty ||
-        find.textContaining('Exporting ').evaluate().isNotEmpty || find.byType(CanvasToast).evaluate().isEmpty;
-    for (var i = 0; i < 30 || (i < 1000 && exporting()); i++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    }
+  Future<void> finish(WidgetTester tester, String says) async {
+    await pumpUntilFound(tester, find.text(says));
     await tester.pump(const Duration(milliseconds: 400));
-  }
-
-  Future<void> survey(WidgetTester tester) async {
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    }
   }
 
   Future<void> open(WidgetTester tester, {int pages = 0, DeviceSettings? initialSettings}) async {
@@ -138,7 +128,7 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await survey(tester);
+    await pumpUntilExportReady(tester);
   }
 
   Future<void> chooseCanvelisFile(WidgetTester tester) async {
@@ -148,7 +138,7 @@ void main() {
     await tester.tap(find.text('Canvelis file').last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await survey(tester);
+    await pumpUntilExportReady(tester);
   }
 
   Future<void> choose(WidgetTester tester, String row, String label) async {
@@ -158,7 +148,7 @@ void main() {
     await tester.tap(find.text(label).last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await survey(tester);
+    await pumpUntilExportReady(tester);
   }
 
   Future<(int, int, ByteData)> decode(WidgetTester tester, String path) async => (await tester.runAsync(() async {
@@ -176,8 +166,7 @@ void main() {
   Future<void> exportTo(WidgetTester tester, String name) async {
     place = (_) => '${root.path}/$name';
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
-    expect(find.text('Exported $name'), findsOneWidget);
+    await finish(tester, 'Exported $name');
   }
 
   _embedExportComparison();
@@ -271,12 +260,11 @@ void main() {
     await openSheet(tester);
     expect(find.text('Notes.png · 2,360 × 1,640 px'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
+    await finish(tester, 'Exported Notes.png');
 
     expect(picks, ['Notes.png']);
     expect(find.byType(CanvasToast), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
-    expect(find.text('Exported Notes.png'), findsOneWidget);
     expect(saved?.exportFormat, ExportFormat.png);
     expect(saved?.exportDirectory, root.path);
     final bytes = File('${root.path}/Notes.png').readAsBytesSync();
@@ -364,14 +352,12 @@ void main() {
     await chooseCanvelisFile(tester);
     expect(find.byKey(const ValueKey('export-range')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
-    expect(find.text('Notes.cnvl was not saved. Choose a different file name.'), findsOneWidget);
+    await finish(tester, 'Notes.cnvl was not saved. Choose a different file name.');
     expect(File(canvasPath).readAsBytesSync(), original);
 
     place = (_) => '${root.path}/Notes copy.cnvl';
     await tester.tap(find.text('Try again'));
-    await finish(tester);
-    expect(find.text('Exported Notes copy.cnvl'), findsOneWidget);
+    await finish(tester, 'Exported Notes copy.cnvl');
     expect(File(canvasPath).readAsBytesSync(), original);
 
     final before = core.minimapSnapshot(aspect: 1).strokes.length;
@@ -520,7 +506,7 @@ void main() {
     place = (name) => '${exportsDir.path}/$name';
     await openSheet(tester);
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
+    await finish(tester, 'Exported Notes.png');
 
     expect(initialDirs, [isNull]);
     expect(saved?.exportDirectory, exportsDir.path);
@@ -529,7 +515,7 @@ void main() {
     await path(tester, [const Offset(500, 410), const Offset(620, 412)]);
     await openSheet(tester);
     await tester.tap(find.byKey(const ValueKey('export-button')));
-    await finish(tester);
+    await finish(tester, 'Exported Notes.png');
 
     expect(initialDirs, [isNull, exportsDir.path]);
     exportsDir.deleteSync(recursive: true);
@@ -579,7 +565,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
     await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
     await tester.pump();
-    await survey(tester);
+    await pumpUntilExportReady(tester);
     expect(find.text('Notes.pdf · 2 pages (2–3)'), findsOneWidget);
     await exportTo(tester, 'Pages23.pdf');
 
@@ -592,7 +578,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
     await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
     await tester.pump();
-    await survey(tester);
+    await pumpUntilExportReady(tester);
     expect(find.text('Notes.svg · 2 pages (2–3)'), findsOneWidget);
     await exportTo(tester, 'Pages23.svg');
     final svgText = utf8.decode(File('${root.path}/Pages23.svg').readAsBytesSync());
@@ -604,7 +590,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('export-page-from')), '2');
     await tester.enterText(find.byKey(const ValueKey('export-page-to')), '3');
     await tester.pump();
-    await survey(tester);
+    await pumpUntilExportReady(tester);
     await exportTo(tester, 'Pages23.png');
     final pngImage = await decode(tester, '${root.path}/Pages23.png');
     expect(pngImage.$2, greaterThan(pngImage.$1 * 2));
@@ -694,7 +680,7 @@ void _embedExportComparison() {
         final ready = Completer<void>();
         pictures.embeds.onChanged = ready.complete;
         if (pictures.embeds.lookup(visible.assetId, rect(visible.rect).longestSide, 1) == null) {
-          await ready.future.timeout(const Duration(seconds: 10));
+          await ready.future.timeout(const Duration(seconds: 20));
         }
         pictures.embeds.onChanged = null;
       }

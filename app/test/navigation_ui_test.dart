@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 
+import 'support/pump.dart';
 import 'support/settings.dart';
 
 class _RecordingSink implements InputSink {
@@ -570,11 +571,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Off').last);
     await tester.pump(const Duration(milliseconds: 250));
-    for (var i = 0; i < 100 && !saveDone; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(saveDone, isTrue);
+    await pumpUntil(tester, () => saveDone);
     final gaugeSetting = find.byKey(const ValueKey('Zoom gauge'));
     await tester.ensureVisible(gaugeSetting);
     await tester.tap(gaugeSetting);
@@ -584,11 +581,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.getRect(find.byKey(const ValueKey('inspector'))).right, 1440,
         reason: 'the open panel stays put when the gauge moves');
-    for (var i = 0; i < 100 && !saveDone; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(saveDone, isTrue);
+    await pumpUntil(tester, () => saveDone);
     await tester.pump();
     await tester.tap(find.byTooltip('Close'));
     await tester.pump();
