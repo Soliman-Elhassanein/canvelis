@@ -1136,7 +1136,7 @@ void main() {
 
     FrameOut embedDrag({Mesh? mesh, double dx = 20, double angle = 0, double scale = 1}) {
       final at = drag(dx: dx, angle: angle, scale: scale).selection!;
-      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false,
+      return infinite([tile(1), tile(2, x: 40, y: 10)], selection: SelectionOut(hasEmbed: true, hasInk: false, windowCorners: false,
           outline: at.outline, bounds: at.bounds, mesh: mesh, styles: mesh == null ? null : const [], pivot: at.pivot,
           scale: at.scale, angle: at.angle, moved: at.moved));
     }

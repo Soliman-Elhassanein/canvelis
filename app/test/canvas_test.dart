@@ -393,6 +393,7 @@ void main() {
       outline: Float32List.fromList(outline),
       bounds: Float32List.fromList(bounds),
       pivot: Float32List.fromList(pivot),
+      windowCorners: false,
       scale: scale,
       angle: angle,
       moved: Float32List(2),
