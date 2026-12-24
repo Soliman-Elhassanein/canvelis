@@ -163,6 +163,34 @@ void main() {
     expect(sink.zooms.single.last, greaterThan(1));
   });
 
+  test('two fingers on a touchpad pan and pinch, unless locked or in the middle of a stroke', () {
+    final sink = RecordingSink();
+    var ended = 0;
+    final input = CanvasInput(sink, onPanEnd: () => ended++);
+    const both = InputSample(id: 1, kind: InputKind.touchpad, device: InputDevice.mouse, x: 20, y: 30, panX: 4, panY: -9, scale: 1.5);
+    const end = InputSample(id: 2, kind: InputKind.touchpadEnd, device: InputDevice.mouse);
+    input.consume(both);
+    input.consume(end);
+    expect(sink.pans.single, [4, -9]);
+    expect(sink.zooms.single, [20, 30, 1.5]);
+    expect(ended, 1);
+    input.lockZoom = true;
+    expect(input.gestureFor(both), 'pan');
+    input.consume(both);
+    expect((sink.pans.length, sink.zooms.length), (2, 1));
+    input
+      ..lockPan = true
+      ..lockZoom = false;
+    expect(input.gestureFor(both), 'zoom');
+    input.consume(both);
+    expect((sink.pans.length, sink.zooms.length), (2, 2));
+    input.lockPan = false;
+    input.consume(sample(3, InputKind.down, device: InputDevice.pen));
+    expect(input.gestureFor(both), 'ignored');
+    input.consume(both);
+    expect((sink.pans.length, sink.zooms.length), (2, 2));
+  });
+
   test('background cutoff drains real samples before finish, then ignores stale moves', () {
     final queue = InputQueue();
     final sink = RecordingSink();

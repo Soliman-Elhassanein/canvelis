@@ -715,6 +715,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onFitAll: _navigation.fitAll,
               onHome: _navigation.home,
               onJumpBookmark: _bookmarks.jump,
+              onSignal: _pointers.zoomFromMinimap,
             ),
           _drawing.palette(layout),
           ?_drawing.popover(layout, onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onEmbeds: _embeds.openList),

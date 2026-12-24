@@ -73,8 +73,16 @@ class CanvasPointerInput {
     _host.feed.cancel();
   }
 
-  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs) => _host.feed.enqueue(event, kind, arrivalUs,
-      refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand);
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1}) => _host.feed.enqueue(event, kind, arrivalUs,
+      refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
+
+  double _pinched = 1;
+
+  void _touchpad(PointerPanZoomUpdateEvent event) {
+    final pinched = event.scale > 0 ? event.scale : _pinched;
+    _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+    _pinched = pinched;
+  }
 
   void _down(PointerDownEvent event) {
     if (pressTaken(event)) return;
@@ -125,6 +133,19 @@ class CanvasPointerInput {
     _hold.start(at);
   }
 
+  void zoomFromMinimap(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final arrival = _host.records.nowUs();
+    final wheel = PointerScrollEvent(
+      timeStamp: event.timeStamp,
+      kind: event.kind,
+      position: _host.feed.viewport!.center(Offset.zero),
+      scrollDelta: event.scrollDelta,
+    );
+    GestureBinding.instance.pointerSignalResolver.register(
+      event, (_) => _enqueue(wheel, InputKind.wheel, arrival));
+  }
+
   void restoreQuickSelectTool() {
     bool waiting(Tool tool) => _pointers.quickSelectTool == tool && _pointers.quickSelect == null &&
         _host.controller.selectionCount == 0;
@@ -148,6 +169,9 @@ class CanvasPointerInput {
           event, (event) => _enqueue(event, InputKind.wheel, arrival));
       }
     },
+    onTouchpadStart: (_) => _pinched = 1,
+    onTouchpad: _touchpad,
+    onTouchpadEnd: (event) => _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs()),
     child: child,
   ));
 

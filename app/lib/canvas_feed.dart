@@ -81,7 +81,8 @@ class CanvasFeed {
   }
 
   void enqueue(PointerEvent event, InputKind kind, int arrivalUs,
-      {required double refreshHz, required bool prediction, required bool hand}) {
+      {required double refreshHz, required bool prediction, required bool hand, double scale = 1}) {
+    final pan = event is PointerPanZoomUpdateEvent ? event.localPanDelta : Offset.zero;
     final device = inputDeviceOf(event.kind);
     final id = _nextId++;
     final middleButton = device == InputDevice.mouse && event.buttons & kMiddleMouseButton != 0;
@@ -100,6 +101,7 @@ class CanvasFeed {
       middleButton: middleButton,
       handPan: hand && !middleButton,
       scrollDy: event is PointerScrollEvent ? event.scrollDelta.dy : 0,
+      panX: pan.dx, panY: pan.dy, scale: scale,
     ));
   }
 

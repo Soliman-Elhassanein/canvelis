@@ -15,6 +15,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/settings.dart';
+
 Future<void> _writeCanvas(String path) async {
   core.loadScene(seed: BigInt.zero, strokes: 0);
   core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
@@ -172,7 +174,7 @@ void main() {
     await _pumpUntil(tester, find.byType(CanvasScreen));
     await _pumpIo(tester);
     expect(find.byType(CanvasScreen), findsOneWidget);
-    saved = (await tester.runAsync(store.load))!;
+    saved = await loadSettings(tester, store);
     expect(saved.recent.first.path, 'Gamma.cnvl');
     await tester.pumpWidget(const SizedBox.shrink());
     } finally {

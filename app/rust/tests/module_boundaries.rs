@@ -268,6 +268,21 @@ fn inner_crates_keep_files_threads_bridge_and_locks_out() {
 }
 
 #[test]
+fn only_the_shared_start_makes_gpu_instances() {
+    let mut files = Vec::new();
+    rust_files(Path::new("crates/canvas_vello/src"), &mut files);
+    let making: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            let source = fs::read_to_string(file).unwrap();
+            source.contains("Instance::new(") || source.contains("Instance::default(")
+        })
+        .map(|file| file.file_name().unwrap())
+        .collect();
+    assert_eq!(making, ["instance.rs"], "start the GPU through `instance::start`; two starts at once crash the Vulkan loader");
+}
+
+#[test]
 fn a_forbidden_edge_fails_naming_both_crates_and_the_home() {
     let manifest = "[package]\nname = \"canvas_editor\"\n\n[dependencies]\ncanvas_model = { path = \"../canvas_model\" }\ncanvas_mesh = { path = \"../canvas_mesh\" }\n";
     let errors = edge_errors("canvas_editor", "crates/canvas_editor/Cargo.toml", manifest);

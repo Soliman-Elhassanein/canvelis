@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerSignalEvent;
 import 'package:flutter/widgets.dart';
 
 import '../screens/canvas_layout.dart';
@@ -68,6 +69,7 @@ class CanvasMinimap {
     required VoidCallback onFitAll,
     required VoidCallback onHome,
     required ValueChanged<int> onJumpBookmark,
+    required ValueChanged<PointerSignalEvent> onSignal,
   }) => CanvasMinimapOverlay(
     viewportWidth: layout.viewport.width,
     viewportHeight: layout.viewport.height,
@@ -96,5 +98,6 @@ class CanvasMinimap {
     onFitAll: onFitAll,
     onHome: onHome,
     onJumpBookmark: onJumpBookmark,
+    onSignal: onSignal,
   );
 }
