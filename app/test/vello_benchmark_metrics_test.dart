@@ -9,6 +9,7 @@ import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/vello_benchmark_metrics.dart';
+import 'support/frames.dart';
 
 class _FakeSurface implements VelloSurface {
   _FakeSurface({required this.gpu});
@@ -227,6 +228,53 @@ void main() {
     expect(missingAction['eligibility_errors'], contains('missing_action_frames'));
   });
 
+  group('drawing paths', () {
+    Map<String, Object?> frame(Map<String, Object?> path, {String timing = 'matched'}) =>
+        {'timing_status': timing, 'cutoff_to_handoff_us': timing == 'matched' ? 4000 : null, ...path};
+
+    Map<String, Object?> score(List<Map<String, Object?>> frames) =>
+        scoreVelloOperation(frames, rendererMode: 'native_default', timingSource: 'FrameTiming');
+
+    test('names each path the app can take today', () {
+      final result = score([
+        for (final path in ['gpuDirect', 'gpuReadback', 'gpuReadback', 'cpuReadback', 'mixed', 'unknown', 'unavailable'])
+          frame({'actual_ink_path': path, 'direct_used': path == 'gpuDirect'}),
+      ]);
+      expect(result['actual_ink_paths'], {'gpuDirect': 1, 'gpuReadback': 2, 'cpuReadback': 1, 'mixed': 1, 'unavailable': 2});
+      expect(result['direct_frames'], 1);
+      expect(result['gpu_readback_frames'], 2);
+      expect(result['cpu_readback_frames'], 1);
+      expect(result['mixed_frames'], 1);
+      expect(result['unavailable_frames'], 2);
+      expect(result['vector_fallback_frames'], 0);
+    });
+
+    test('reads the names older logs used', () {
+      final result = score([
+        frame({'actual_renderer': 'vectorFallback'}),
+        frame({'ink_path': 'cpuReadback'}),
+      ]);
+      expect(result['actual_ink_paths'], {'vectorFallback': 1, 'cpuReadback': 1});
+      expect(result['vector_fallback_frames'], 1);
+      expect(result['unavailable_frames'], 0);
+    });
+
+    test('never counts a missing sample as a path', () {
+      final result = score([
+        frame({'actual_ink_path': 'gpuDirect', 'composition_path': 'flutterPaper', 'direct_used': true}),
+        frame({}),
+        frame({'actual_ink_path': 'gpuDirect', 'composition_path': 'flutterPaper', 'direct_used': true}, timing: 'unmatched'),
+        frame({'actual_ink_path': 'mixed'}, timing: 'ambiguous'),
+      ]);
+      expect(result['actual_ink_paths'], {'gpuDirect': 1});
+      expect(result['composition_paths'], {'flutterPaper': 1});
+      expect(result['direct_frames'], 1);
+      expect(result['unavailable_frames'], 0);
+      expect(result['frames_without_path'], 1);
+      expect(result['missing_samples'], 2);
+    });
+  });
+
   test('fnv1a64Hex produces deterministic digests', () {
     expect(fnv1a64Hex([1, 2, 3, 4]), fnv1a64Hex([1, 2, 3, 4]));
     expect(fnv1a64Hex([1, 2, 3, 4]), isNot(fnv1a64Hex([1, 2, 3, 5])));
@@ -248,7 +296,7 @@ void main() {
   });
 
   test('VelloTiles.activePath tracks cpuReadback, mixed, and unavailable accurately', () async {
-    final tiles = VelloTiles(() {}, preferGpu: false, rasterizer: _FakeRasterizer(gpu: false));
+    final tiles = VelloTiles(Frames(), preferGpu: false, rasterizer: _FakeRasterizer(gpu: false));
     tiles.viewport = const ui.Size(200, 200);
     final t1 = _squareTile(1);
     final t2 = _squareTile(2);
@@ -276,7 +324,7 @@ void main() {
 
   test('VelloTexture records adapter name from DirectCore.open', () async {
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: _AdapterCore('Intel(R) Graphics (ARL)'),
       transport: _FakeTransport(),
     );

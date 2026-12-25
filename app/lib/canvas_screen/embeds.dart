@@ -7,7 +7,8 @@ import 'package:flutter/widgets.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/values.dart';
-import '../canvas/render/embed_images.dart' show PinnedPicture;
+import '../canvas/render/embed_images.dart' show FloatingPicture, ListedPicture, PinnedPicture;
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
@@ -93,7 +94,7 @@ class CanvasEmbeds {
         _host.closePopovers();
       },
     ),
-    busyChanged: _host.refresh,
+    busyChanged: () => _host.frames.changed(FrameReason.tools),
   );
 
   late final actions = CanvasImageActions(
@@ -110,7 +111,7 @@ class CanvasEmbeds {
     viewport: () => _host.feed.viewport,
     openWebsite: (id) => _websites.open(id),
     websitePicture: _websites.picture,
-  )..addListener(_host.refresh);
+  )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   bool get external => _intake.external;
 
@@ -118,7 +119,7 @@ class CanvasEmbeds {
     final available = await EmbedClipboard.systemAvailable();
     if (!_host.mounted() || !available) return;
     _intake.external = true;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   bool get mayPaste => external || _host.controller.canPaste;
@@ -161,7 +162,7 @@ class CanvasEmbeds {
     prefs: _host.prefs,
     canvasIdHex: canvasIdHex,
     accepts: accepts,
-    refresh: _host.refresh,
+    frames: _host.frames,
   );
 
   late final PdfWindows _windows = PdfWindows(
@@ -169,7 +170,7 @@ class CanvasEmbeds {
     controller: _host.controller,
     images: _host.images,
     folder: _pdfFolder,
-    refresh: _host.refresh,
+    frames: _host.frames,
     press: _pdfTools.press,
     cursor: _pdfTools.cursor,
     pen: _pdfTools.pen,
@@ -249,6 +250,7 @@ class CanvasEmbeds {
     area: () => actions.area,
     phone: () => actions.phone,
     remember: _windows.remember,
+    added: () => _host.frames.changed(FrameReason.pdfPage),
   );
 
   VoidCallback? get addPdf => switch (_host.settings.canvasFolder) {
@@ -265,9 +267,7 @@ class CanvasEmbeds {
     start: startPage,
     sites: _DeviceMicrophoneSites(_host),
     accepts: accepts,
-    refresh: () {
-      if (_host.mounted()) _host.refresh();
-    },
+    frames: _host.frames,
   );
 
   static const _doublePressTime = Duration(milliseconds: 400);
@@ -331,7 +331,7 @@ class CanvasEmbeds {
   void _holdPinned(int id, PointerEvent event) => holdOnCanvas(event, select: () {
     actions.unfocus();
     _host.controller.selectImages([id]);
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
   });
 
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
@@ -342,7 +342,7 @@ class CanvasEmbeds {
     if (embed.kind != EmbedKind.image && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
-    _host.refresh();
+    _host.frames.changed(FrameReason.image);
   }
 
   void _resizeText(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
@@ -357,12 +357,12 @@ class CanvasEmbeds {
       if (commit) {
         _host.controller.changeText(embed.id, (text: content.text, color: content.color, size: content.size, wrap: 0),
             width: width, height: box.height);
-        _host.refresh();
+        _host.frames.changed(FrameReason.text);
         return;
       }
     }
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, height], width: width, commit: commit);
-    _host.refresh();
+    _host.frames.changed(FrameReason.text);
   }
 
   LayeredPresenter? get _layers => switch (_host.presenter) {
@@ -474,8 +474,17 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
-  void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected}) {
+  void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
     _windows.follow(frame.floatingEmbeds);
+    _host.images.follow({
+      for (final embed in [...frame.pinned, ...?_host.feed.visibleFrame?.pinned]) embed.picture,
+      for (final embed in frame.floatingEmbeds)
+        if (embed.state == FloatingState.open) embed.picture,
+    }, listed: {
+      for (final embed in minimizedIn(frame)) embed.picture,
+      if (listOpen)
+        for (final item in _host.engine.listEmbeds()) item.picture,
+    });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)

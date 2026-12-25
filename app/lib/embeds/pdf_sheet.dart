@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../canvas/app/pdf_pages.dart';
+import '../screens/page_number_field.dart';
+import '../screens/sheet_dialog.dart';
 import '../theme/brand.dart';
 import 'pdf_segments.dart';
 
@@ -24,28 +25,11 @@ Future<void> showPdfSheet({
     phone: phone,
     onAdd: onAdd,
   );
-  if (phone) {
-    return Navigator.of(context).push<void>(MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (context) => Scaffold(
-        backgroundColor: BrandTokens.of(context).surface,
-        body: SafeArea(
-          child: CustomScrollView(slivers: [SliverFillRemaining(hasScrollBody: false, child: sheet)]),
-        ),
-      ),
-    ));
-  }
-  return showDialog<void>(
+  return showSheetOrDialog<void>(
     context: context,
-    builder: (context) => Dialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 430),
-        child: SingleChildScrollView(child: sheet),
-      ),
-    ),
+    phone: phone,
+    maxWidth: 430,
+    builder: (context) => sheet,
   );
 }
 
@@ -216,9 +200,9 @@ class _PdfSheetState extends State<PdfSheet> {
               ),
               _Show.chapters => _chapterList(t),
               _Show.range => Row(children: [
-                Expanded(child: _pageField(t, 'From', _from, valid: pages.isNotEmpty)),
+                Expanded(child: _pageField('From', _from, valid: pages.isNotEmpty)),
                 const SizedBox(width: 8),
-                Expanded(child: _pageField(t, 'To', _to, valid: pages.isNotEmpty)),
+                Expanded(child: _pageField('To', _to, valid: pages.isNotEmpty)),
               ]),
             },
             const SizedBox(height: 14),
@@ -244,41 +228,13 @@ class _PdfSheetState extends State<PdfSheet> {
     );
   }
 
-  Widget _pageField(BrandTokens t, String label, TextEditingController controller, {required bool valid}) => Semantics(
-    label: '$label page',
-    child: Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: t.desk,
-        border: Border.all(color: valid ? t.line : t.danger),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Row(children: [
-        ExcludeSemantics(child: Text(label, style: TextStyle(fontSize: 13, color: t.graphite))),
-        const SizedBox(width: 8),
-        Expanded(
-          child: TextField(
-            key: ValueKey('pdf-page-${label.toLowerCase()}'),
-            controller: controller,
-            enabled: !_adding,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 15, color: t.ink),
-            decoration: const InputDecoration(
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              disabledBorder: InputBorder.none,
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(vertical: 12),
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-        ),
-      ]),
-    ),
+  Widget _pageField(String label, TextEditingController controller, {required bool valid}) => PageNumberField(
+    fieldKey: ValueKey('pdf-page-${label.toLowerCase()}'),
+    label: label,
+    controller: controller,
+    enabled: !_adding,
+    valid: valid,
+    onChanged: (_) => setState(() {}),
   );
 
   Widget _chapterList(BrandTokens t) {

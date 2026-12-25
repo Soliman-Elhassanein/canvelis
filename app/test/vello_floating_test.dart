@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
 const _area = Size(480, 360);
 const _ratio = 2.0;
@@ -91,7 +93,7 @@ void main() {
       final images = EmbedImages((id) => assets[id]);
       addTearDown(images.dispose);
       var ready = 0;
-      final composer = VelloComposer(() => ready++, preferGpu: gpu);
+      final composer = VelloComposer(Frames(() => ready++), preferGpu: gpu);
       addTearDown(composer.dispose);
       final boundary = GlobalKey();
       var windows = [_window(1, 1, const Rect.fromLTWH(40, 60, 160, 120))];

@@ -1,10 +1,11 @@
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, VoidCallback, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 import '../../src/rust/api.dart' show RetainedTileAck;
 import 'embed_images.dart';
 import 'flutter_presenter.dart';
+import 'frame_owner.dart';
 import 'vello_compose.dart';
 import 'vello_screen_upload.dart';
 import 'vello_texture.dart';
@@ -100,16 +101,16 @@ class RendererPolicy {
   }
 
   TilePictures createPresenter({
-    required VoidCallback onChange,
+    required FrameOwner frames,
     EmbedImages? embeds,
     void Function(List<RetainedTileAck>)? onRetainedAcks,
   }) {
-    final readback = VelloTiles(onChange, preferGpu: readbackPreferGpu);
+    final readback = VelloTiles(frames, preferGpu: readbackPreferGpu);
     final tiles = directMode == DirectMode.off
         ? readback
-        : (DirectVelloTiles(onChange, fallback: readback)
-          ..texture = VelloTexture(onChange: onChange, mode: directMode));
-    final composer = composeEnabled ? VelloComposer(onChange, preferGpu: composePreferGpu) : null;
+        : (DirectVelloTiles(frames, fallback: readback)
+          ..texture = VelloTexture(frames: frames, mode: directMode));
+    final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu) : null;
     return TilePictures(
       embeds: embeds,
       vello: tiles,
@@ -117,7 +118,7 @@ class RendererPolicy {
       screenRasterOnMiss: true,
       screenUpload: ScreenUpload(
         composer?.compositor ?? const BridgeCompositor(preferGpu: false),
-        onChange,
+        frames: frames,
         infiniteCompositor: readbackPreferGpu ? null : const BridgeCompositor(preferGpu: false),
       ),
       onRetainedAcks: onRetainedAcks,

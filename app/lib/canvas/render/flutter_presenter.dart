@@ -38,7 +38,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     this.screenRasterOnMiss = true,
   }) : _ownsEmbeds = embeds == null,
        embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id)),
-       screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), () {}) {
+       screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false)) {
     this.embeds.addListener(invalidateScreen);
     if (onRetainedAcks != null) {
       vello?.onRetainedLost = _onVelloRetainedLost;

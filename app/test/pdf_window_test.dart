@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdf_windows.dart';
+import 'support/pump.dart';
 
 double _zoom(WidgetTester tester, int id) => tester.getRect(window(id)).width / tester.getSize(find.byType(PdfWindow)).width;
 
@@ -599,7 +600,7 @@ void main() {
     layer.step(id, resize: -10);
     await wait(tester, 3);
     core.undo();
-    tester.binding.scheduleFrame();
+    coreChanged(tester);
     await wait(tester, 3);
     expect(undo, isTrue);
     expect(tester.getRect(window(id)).height, greaterThan(smallest.height), reason: 'a step that changes nothing is not a step to undo');

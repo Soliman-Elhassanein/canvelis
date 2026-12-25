@@ -10,6 +10,8 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 const _size = ui.Size(140, 140);
 const _id = Transform(scale: 1, translateX: 0, translateY: 0);
 final _lightPaper = PaperSpecOut(
@@ -157,7 +159,7 @@ void main() {
   });
 
   test('duplicate-of-duplicate, source edit/reload, highlighter order, lifted subset, relieve, and dispose stay exact', () async {
-    final fallback = VelloTiles(() {}, preferGpu: false);
+    final fallback = VelloTiles(Frames(), preferGpu: false);
     final ackLog = <List<RetainedTileAck>>[];
     final presenter = TilePictures(vello: fallback, onRetainedAcks: ackLog.add)..viewport = _size;
 

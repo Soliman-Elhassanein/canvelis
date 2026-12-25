@@ -18,6 +18,7 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/analytic_presenter.dart';
+import 'support/frames.dart';
 
 const _inks = [0xFF4E342E, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFF0277BD];
 const _liveColor = 0xFF00897B;
@@ -213,10 +214,10 @@ class _FlutterProbe extends Probe {
 }
 
 class _VelloProbe extends _FlutterProbe {
-  _VelloProbe({required bool gpu}) : this._(gpu, VelloTiles(() {}, preferGpu: gpu), VelloComposer(() {}, preferGpu: gpu));
+  _VelloProbe({required bool gpu}) : this._(gpu, VelloTiles(Frames(), preferGpu: gpu), VelloComposer(Frames(), preferGpu: gpu));
 
   _VelloProbe._(this.gpu, this.tiles, this.composer) : super(TilePictures(vello: tiles, composer: composer,
-      screenUpload: ScreenUpload(composer.compositor, () {}))..roundEmbeds = false);
+      screenUpload: ScreenUpload(composer.compositor))..roundEmbeds = false);
 
   final bool gpu;
   final VelloTiles tiles;

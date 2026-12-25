@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart' show PointerSignalEvent;
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/frame_owner.dart';
 import '../screens/canvas_layout.dart';
 import '../screens/minimap.dart';
 import '../settings.dart';
@@ -18,7 +19,7 @@ class CanvasMinimap {
   bool collapse() {
     if (!_expanded) return false;
     _expanded = false;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
     return true;
   }
 
@@ -45,12 +46,12 @@ class CanvasMinimap {
 
   void _jump(double nx, double ny) {
     _host.controller.jumpMinimap(nx, ny);
-    _host.refresh();
+    _host.frames.changed(FrameReason.view);
   }
 
   void _end() {
     _host.controller.endMinimap();
-    _host.refresh();
+    _host.frames.changed(FrameReason.view);
   }
 
   MinimapSnapshot? take(Size viewport) {
@@ -81,7 +82,7 @@ class CanvasMinimap {
     inkDy: _snapshots.inkDy,
     onRefineInk: () {
       _snapshots.invalidateInk();
-      _host.refresh();
+      _host.frames.changed(FrameReason.tools);
     },
     infinitePaperColor: infinitePaperColor,
     highlighterOverlap: _host.settings.highlighterOverlap,
@@ -92,7 +93,7 @@ class CanvasMinimap {
     onExpand: () {
       _host.closePopovers();
       _expanded = true;
-      _host.refresh();
+      _host.frames.changed(FrameReason.tools);
     },
     onCollapse: collapse,
     onFitAll: onFitAll,

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/app/values.dart';
 import '../canvas/render/flutter_presenter.dart' show TilePictures, moveHandle, rotateHandle;
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_corner.dart';
@@ -114,13 +115,13 @@ class CanvasSelection {
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     _pulling = event.pointer;
     _host.controller.startPull(_sample(event), corner);
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
   }
 
   void _pullMove(PointerMoveEvent event) {
     if (_pulling != event.pointer) return;
     _host.controller.pointerMove(_sample(event));
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
   }
 
   void _pullEnd(PointerEvent event) {
@@ -131,7 +132,7 @@ class CanvasSelection {
     } else {
       _host.controller.cancelStroke();
     }
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
   }
 
   bool onHandle(Offset at) {
@@ -142,14 +143,14 @@ class CanvasSelection {
 
   void _changed(bool changed) {
     if (!changed) return;
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
     _host.closePopovers();
   }
 
   void clear() {
     _host.controller.clearSelection();
     _host.feed.invalidatePresentation();
-    _host.refresh();
+    _host.frames.changed(FrameReason.selection);
   }
 
   void delete() {
@@ -222,6 +223,7 @@ class CanvasSelection {
         onCopy: copy,
         onDelete: delete,
         hasEmbed: _hasEmbed,
+        embedKind: picture?.kind,
         onFloat: !floats ? null : () => onFloat(picture.id),
         onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
         onRename: picture == null ? null : () => onRename(picture.id),

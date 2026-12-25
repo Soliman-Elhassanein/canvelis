@@ -13,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as f
 import '../../settings.dart' show HighlighterOverlap;
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' show VisibleTile;
+import 'frame_owner.dart';
 import 'vello_tiles.dart';
 
 export 'vello_tiles.dart' show VelloPresentationPath;
@@ -323,7 +324,7 @@ class _Lane {
 
 class VelloTexture {
   VelloTexture({
-    required this._onChange,
+    required this._frames,
     this.mode = DirectMode.on,
     this._core = const RustDirectCore(),
     this._transport,
@@ -376,7 +377,7 @@ class VelloTexture {
   int _laneBytes(int width, int height) => width * height * 4 * (_slots + 1);
   bool _floatFits((int, int) size) => _laneBytes(size.$1, size.$2) * 2 <= _effectiveBudgetBytes;
 
-  final VoidCallback _onChange;
+  final FrameOwner _frames;
   final DirectMode mode;
   final DirectCore _core;
   InkTextureTransport? _transport;
@@ -397,7 +398,7 @@ class VelloTexture {
       if (mode == DirectMode.off) throw const DirectUnavailable('direct presentation is off');
       final transport = _transport ??= _platformHasTransport ? ChannelInkTransport.shared : null;
       if (transport == null) throw const DirectUnavailable('no transport for this platform');
-      if (await _openLane(_main, transport)) _onChange();
+      if (await _openLane(_main, transport)) _frames.changed(FrameReason.texture);
     } catch (error) {
       if (_closed || _relieved) return;
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
@@ -432,7 +433,7 @@ class VelloTexture {
     try {
       if (!await _openLane(_main, transport)) return;
       failure = null;
-      _onChange();
+      _frames.changed(FrameReason.texture);
     } catch (error) {
       if (_closed || _relieved) return;
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
@@ -443,7 +444,7 @@ class VelloTexture {
       } else {
         _permanentFailure = true;
       }
-      _onChange();
+      _frames.changed(FrameReason.texture);
     }
   }
 
@@ -463,7 +464,7 @@ class VelloTexture {
     if (!_permanentFailure && (failure == null || recoveries < maxRecoveries)) {
       _pressureTimer = Timer(pressureCooldown * (1 << (_pressureStreak - 1)), _recoverFromPressure);
     }
-    _onChange();
+    _frames.changed(FrameReason.texture);
   }
 
   Future<void> _recoverFromPressure() async {
@@ -488,7 +489,7 @@ class VelloTexture {
       if (!await _openLane(_main, transport)) return;
       failure = null;
       _relieved = false;
-      _onChange();
+      _frames.changed(FrameReason.texture);
     } catch (error) {
       if (_closed || !_relieved) return;
       _relieved = false;
@@ -500,7 +501,7 @@ class VelloTexture {
       } else {
         _permanentFailure = true;
       }
-      _onChange();
+      _frames.changed(FrameReason.texture);
     }
   }
 
@@ -586,7 +587,7 @@ class VelloTexture {
       if (size == null || !_floatFits(size)) return;
     }
     unawaited(_openLane(_float, transport).then((ok) {
-      if (ok) _onChange();
+      if (ok) _frames.changed(FrameReason.texture);
     }, onError: (Object error) {
       if (!_closed && opened && !_relieved) {
         _failFloating(error is DirectUnavailable ? error.reason : '$error');
@@ -1280,7 +1281,7 @@ class VelloTexture {
           final shown = _Shown(frame.slot, generation, key);
           lane.bound.add(shown);
           lane.shown = shown;
-          _onChange();
+          _frames.changed(FrameReason.texture);
         case VelloDirectStatus.busy:
           _rememberSent(lane, key, versions);
           if (lane.shown case final unused? when !unused.used) {
@@ -1295,7 +1296,7 @@ class VelloTexture {
             lane.retry = Timer(const Duration(milliseconds: 16), () {
               lane.retry = null;
               _pump(lane);
-              _onChange();
+              _frames.changed(FrameReason.texture);
             });
           }
         case VelloDirectStatus.stale:
@@ -1341,7 +1342,7 @@ class VelloTexture {
     } else {
       _scheduleRecovery();
     }
-    _onChange();
+    _frames.changed(FrameReason.texture);
   }
 
   void _report(DirectUnavailable refusal, String library) {
@@ -1373,7 +1374,7 @@ class VelloTexture {
     _report(DirectUnavailable(reason), 'vello floating texture');
     final (transport, target) = (_transport, lane.target);
     if (transport != null && target != null) unawaited(_trackClose(_closeLane(transport, target)));
-    _onChange();
+    _frames.changed(FrameReason.texture);
   }
 
   Future<void> _trackClose(Future<void> work) {
@@ -1521,7 +1522,7 @@ class _RenderTextureCollectorBox extends RenderProxyBox {
 }
 
 class DirectVelloTiles extends VelloTiles {
-  DirectVelloTiles(super.onReady, {this.fallback}) : super(preferGpu: false);
+  DirectVelloTiles(super.frames, {this.fallback}) : super(preferGpu: false);
 
   final VelloTiles? fallback;
   VelloTexture? texture;

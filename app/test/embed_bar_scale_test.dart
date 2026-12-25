@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
 import 'support/web_pages.dart';
 
 const _viewport = Size(1440, 900);
@@ -22,7 +23,7 @@ void main() {
   late WebCanvas canvas;
 
   Future<void> redraw(WidgetTester tester) async {
-    tester.binding.scheduleFrame();
+    coreChanged(tester);
     await tester.pump();
     await tester.pump();
   }

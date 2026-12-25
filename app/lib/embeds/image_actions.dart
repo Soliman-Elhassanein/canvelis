@@ -397,8 +397,8 @@ class CanvasImageActions extends ChangeNotifier {
         : _shown(floatingImage.id);
     return [
       if (selected != null && !_selected!.text)
-        CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected picture',
-          keywords: const ['image', 'picture', 'embed'], run: () => float(selected)),
+        CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected ${_selected!.kind.noun}',
+          keywords: const ['image', 'picture', 'pdf', 'website', 'embed'], run: () => float(selected)),
       if (floatingImage != null && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
           keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),

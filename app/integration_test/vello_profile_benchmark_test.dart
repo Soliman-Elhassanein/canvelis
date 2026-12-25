@@ -22,6 +22,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'canvas_core_benchmark.dart';
+import 'heavy_benchmark.dart';
+import 'heavy_metrics.dart';
+import 'heavy_scene.dart';
 import 'stroke_replay.dart';
 import 'vello_benchmark_metrics.dart';
 import 'vello_mixed_benchmark.dart';
@@ -31,6 +34,8 @@ final _rendererPolicy = RendererPolicy.fromEnvironment();
 const _velloDirectDefine = String.fromEnvironment('CANVELIS_VELLO_DIRECT');
 const _velloGpu = bool.fromEnvironment('CANVELIS_VELLO_GPU', defaultValue: true);
 const _velloCompose = bool.fromEnvironment('CANVELIS_VELLO_COMPOSE', defaultValue: true);
+
+String? _setting(String name, String defined) => Platform.environment[name] ?? (defined.isEmpty ? null : defined);
 
 String _rendererMode() => _rendererPolicy.modeName;
 
@@ -273,10 +278,10 @@ void main() {
     ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   setUpAll(() => RustLib.init());
 
-  final suite = Platform.environment['CANVELIS_BENCH_SUITE'] ?? 'full';
-  final outPath = Platform.environment['CANVELIS_BENCH_OUT'];
-  final rawLogPath = Platform.environment['CANVELIS_BENCH_LOG'];
-  final exitWhenDone = Platform.environment['CANVELIS_BENCH_EXIT'] == '1';
+  final suite = _setting('CANVELIS_BENCH_SUITE', const String.fromEnvironment('CANVELIS_BENCH_SUITE')) ?? 'full';
+  final outPath = _setting('CANVELIS_BENCH_OUT', const String.fromEnvironment('CANVELIS_BENCH_OUT'));
+  final rawLogPath = _setting('CANVELIS_BENCH_LOG', const String.fromEnvironment('CANVELIS_BENCH_LOG'));
+  final exitWhenDone = _setting('CANVELIS_BENCH_EXIT', const String.fromEnvironment('CANVELIS_BENCH_EXIT')) == '1';
   final soakMinutes = int.tryParse(Platform.environment['CANVELIS_SOAK_MINUTES'] ?? '') ?? 30;
 
   final report = <String, Object?>{
@@ -312,6 +317,38 @@ void main() {
       exit(0);
     }
   });
+
+  if (suite == 'heavy' || suite == 'heavy_check') {
+    testWidgets('a heavy canvas is written on, moved and left alone', (tester) async {
+      binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
+      final check = suite == 'heavy_check';
+      final folder = await Directory(outPath == null ? Directory.systemTemp.path : File(outPath).parent.path).createTemp('heavy-');
+      final log = rawLogPath == null ? null : File(rawLogPath).openWrite();
+      final bench = HeavyBenchmark(tester, size: check ? HeavySize.small : HeavySize.full, folder: folder, log: log, watchPixels: check);
+      report['hardware'] = bench.hardware;
+      final workloads = report['workloads']! as Map<String, Object?>;
+      try {
+        final heavy = workloads['heavy'] = await bench.run(
+          whole: check ? HeavyAmounts.check : HeavyAmounts.all,
+          leftOut: check ? null : HeavyAmounts.compared,
+          onProgress: (soFar) {
+            workloads['heavy'] = soFar;
+            writeReport();
+          },
+        );
+        heavy['completed'] = true;
+        if (check) expect(heavyTroubles(heavy), isEmpty);
+      } catch (error, stack) {
+        bench.problems.add('$error');
+        report['error'] = '$error\n$stack';
+        rethrow;
+      } finally {
+        bench.hardware['software_adapter'] = isSoftwareAdapter(bench.hardware['adapter'] as String?);
+        await log?.close();
+        await folder.delete(recursive: true);
+      }
+    }, timeout: const Timeout(Duration(hours: 2)));
+  }
 
   if (suite == 'full') {
     testWidgets('vello profile comparison across seeded workloads', (tester) async {
@@ -922,6 +959,7 @@ void main() {
             core.pointerMove(id: id, x: 260, y: 200 + n * 3.0, tUs: BigInt.from(t + 4000));
             core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
           }
+          window._rebuild();
           await tester.pump(const Duration(milliseconds: 20));
           final duringLossPath = window.actualInkPath;
 
@@ -1088,9 +1126,10 @@ void main() {
           } else {
             intervalLatencies.add(frame['cutoff_to_handoff_us'] as int);
           }
-          final p = (frame['ink_path'] as String?) ?? 'unknown';
-          intervalPaths[p] = (intervalPaths[p] ?? 0) + 1;
-          totalPaths[p] = (totalPaths[p] ?? 0) + 1;
+          if (inkPathOf(frame) case final path?) {
+            intervalPaths[path] = (intervalPaths[path] ?? 0) + 1;
+            totalPaths[path] = (totalPaths[path] ?? 0) + 1;
+          }
         },
         onAmbiguousFrame: (frame) {
           final fid = frame['frame_id'] as int;
@@ -1243,9 +1282,11 @@ void main() {
               y: y0 + (s.isEven ? 6.0 : -6.0),
               tUs: BigInt.from(tBase + s * 4000),
             );
+            window._rebuild();
             await tester.pump(window.cadence);
           }
           core.pointerUp(id: id, tUs: BigInt.from(tBase + 28000));
+          window._rebuild();
           await tester.pump(window.cadence);
           if (balanced && (!core.canUndo() || core.canRedo())) {
             throw StateError('Balanced soak must commit a fresh stroke each cycle');
@@ -1253,25 +1294,31 @@ void main() {
 
           for (var i = 0; i < 6; i++) {
             core.pan(dx: i < 3 ? 18.0 : -18.0, dy: i < 3 ? 9.0 : -9.0);
+            window._rebuild();
             await tester.pump(window.cadence);
           }
 
           core.zoomAt(x: center.dx, y: center.dy, factor: 1.25);
+          window._rebuild();
           await tester.pump(window.cadence);
           core.zoomAt(x: center.dx, y: center.dy, factor: 0.8);
+          window._rebuild();
           await tester.pump(window.cadence);
 
           if (balanced || cycle % 10 == 0) {
             core.undo();
+            window._rebuild();
             await tester.pump(window.cadence);
           }
           if (balanced || cycle % 40 == 0) {
             core.redo();
+            window._rebuild();
             await tester.pump(window.cadence);
           }
 
           if (balanced) {
             core.undo();
+            window._rebuild();
             await tester.pump(window.cadence);
             if (core.canUndo() || !core.canRedo()) {
               throw StateError('Balanced soak must end each cycle with one redoable edit');
@@ -1371,6 +1418,7 @@ void main() {
         final afterPressureMem = _linuxMemory();
         final platformStats = platformStatsBeforeRelieve;
         core.newCanvas();
+        window._rebuild();
         await tester.pump(window.cadence);
         await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
         final afterCloseMem = _linuxMemory();

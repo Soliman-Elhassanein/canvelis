@@ -18,6 +18,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 const _shotDir = String.fromEnvironment('SHOT_DIR');
 
 Future<void> _settle(WidgetTester tester, [int frames = 8]) async {
@@ -141,6 +143,7 @@ void main() {
         for (var i = 0; i < 4; i++) {
           core.zoomAt(x: c.dx, y: c.dy, factor: 2);
         }
+        coreChanged(tester);
         await _settle(tester);
         expect(find.byType(DepthGauge), findsOneWidget);
         await _shot(tester, '${tag}_09_gauge');

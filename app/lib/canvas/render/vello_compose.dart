@@ -9,6 +9,7 @@ import 'package:flutter/painting.dart' show BoxShadow;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 
 import '../../src/rust/api.dart' show velloCompose, velloImageDrop, velloImagePut, velloTrim;
+import 'frame_owner.dart';
 import 'vello_tiles.dart' show VelloInk;
 
 class VelloScene {
@@ -495,7 +496,7 @@ class _Screen {
 }
 
 class VelloComposer {
-  VelloComposer(this.onReady, {VelloCompositor? compositor, bool preferGpu = true,
+  VelloComposer(this.frames, {VelloCompositor? compositor, bool preferGpu = true,
       this.keepFor = 120, int? imageBudget})
       : imageBudget = imageBudget ?? defaultImageBudget,
         compositor = compositor ?? BridgeCompositor(preferGpu: preferGpu);
@@ -504,7 +505,7 @@ class VelloComposer {
 
   static const Object screen = _Screen();
 
-  final void Function() onReady;
+  final FrameOwner frames;
   final VelloCompositor compositor;
   final int keepFor;
   final int imageBudget;
@@ -679,7 +680,7 @@ class VelloComposer {
         ..shown = result.image
         ..shownGpu = result.gpu
         ..shownScene = scene;
-      onReady();
+      frames.changed(FrameReason.texture);
     } else {
       stale++;
       result.image.dispose();
@@ -706,7 +707,7 @@ class VelloComposer {
     final keep = {...?_views[screen]?.wanted?.images.keys, if (_busy case (_, final scene)) ...scene.images.keys};
     _forget(keep: keep, limit: 0);
     unawaited(compositor.trim().catchError((Object _) {}));
-    onReady();
+    frames.changed(FrameReason.texture);
   }
 
   void dispose() {

@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/src/rust/api.dart' as core;
 
+import 'stroke_feeder.dart';
+
 class MixedSceneStats {
   const MixedSceneStats({
     required this.seed,
@@ -35,8 +37,7 @@ MixedSceneStats buildSyntheticMixedScene({
   required ui.Size viewport,
 }) {
   final rng = math.Random(seed);
-  var seq = seed * 10000;
-  var tUs = seed * 1000000;
+  final feeder = StrokeFeeder(seed);
   final perScaleStrokes = <String, int>{};
   final perScalePoints = <String, int>{};
   var totalStrokes = 0;
@@ -52,24 +53,7 @@ MixedSceneStats buildSyntheticMixedScene({
 
   void drawCurve(List<(double, double, double)> pts, String scaleKey) {
     if (pts.length < 2) return;
-    final id = BigInt.from(++seq);
-    core.pointerDown(
-      id: id,
-      x: pts.first.$1,
-      y: pts.first.$2,
-      pressure: pts.first.$3,
-      tUs: BigInt.from(tUs += 50000),
-    );
-    for (final p in pts.skip(1)) {
-      core.pointerMove(
-        id: id,
-        x: p.$1,
-        y: p.$2,
-        pressure: p.$3,
-        tUs: BigInt.from(tUs += 4000),
-      );
-    }
-    core.pointerUp(id: id, tUs: BigInt.from(tUs += 4000));
+    feeder.draw(pts);
     totalStrokes++;
     totalPoints += pts.length;
     perScaleStrokes[scaleKey] = (perScaleStrokes[scaleKey] ?? 0) + 1;

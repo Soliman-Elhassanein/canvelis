@@ -153,16 +153,18 @@ class PdfPagesArea extends StatelessWidget {
 }
 
 class PdfRestingBar extends StatelessWidget {
-  const PdfRestingBar({super.key, required this.title, required this.page, required this.pinned, required this.reading});
+  const PdfRestingBar({super.key, required this.title, required this.page, required this.pinned, required this.reading,
+      required this.drawn});
 
   final EmbedTitle title;
   final int page;
   final PinnedUse pinned;
   final PdfReading? Function() reading;
+  final Future<void> Function() drawn;
 
   VoidCallback _inUse(void Function(PdfReading reading) act) => () async {
     pinned.start();
-    await WidgetsBinding.instance.endOfFrame;
+    await drawn();
     final opened = reading();
     await opened?.pdf.ready;
     if (opened != null && opened == reading()) act(opened);

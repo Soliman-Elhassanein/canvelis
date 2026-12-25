@@ -12,6 +12,8 @@ import 'package:canvelis/src/rust/scene.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 class _NeverReadyRasterizer implements VelloRasterizer {
   @override
   Future<VelloResult?> raster(VelloRequest request) => Completer<VelloResult?>().future;
@@ -188,8 +190,8 @@ void main() {
     'composed backdrop preserves CPU Vello pixels when a Vello tile is not ready',
     () async {
     final compRaster = _AlwaysReadyCompositor();
-    final composer = VelloComposer(() {}, compositor: compRaster);
-    final vello = VelloTiles(() {}, preferGpu: false, rasterizer: _NeverReadyRasterizer());
+    final composer = VelloComposer(Frames(), compositor: compRaster);
+    final vello = VelloTiles(Frames(), preferGpu: false, rasterizer: _NeverReadyRasterizer());
     final pictures = TilePictures(vello: vello, composer: composer)
       ..viewport = const ui.Size(600, 500)
       ..pixelRatio = 1.0;
@@ -226,14 +228,14 @@ void main() {
     final coreDirect = _CountingDirectCore();
     final transport = _NoopTransport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: coreDirect,
       transport: transport,
     )
       ..viewport = const ui.Size(600, 500)
       ..orderAllows = true;
     await texture.open();
-    final direct = DirectVelloTiles(() {})..texture = texture;
+    final direct = DirectVelloTiles(Frames())..texture = texture;
     final pictures = TilePictures(vello: direct)
       ..viewport = const ui.Size(600, 500)
       ..pixelRatio = 1.0;
@@ -277,7 +279,7 @@ void main() {
     final coreDirect = _CountingDirectCore();
     final transport = _NoopTransport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: coreDirect,
       transport: transport,
       motionSettleDelay: const Duration(milliseconds: 40),
@@ -315,8 +317,8 @@ void main() {
       const height = 400.0;
       final size = ui.Size(width, height);
       final comp = _AlwaysReadyCompositor();
-      final composer = VelloComposer(() {}, compositor: comp);
-      final vello = VelloTiles(() {}, preferGpu: false, rasterizer: _NeverReadyRasterizer());
+      final composer = VelloComposer(Frames(), compositor: comp);
+      final vello = VelloTiles(Frames(), preferGpu: false, rasterizer: _NeverReadyRasterizer());
       final withCompose = TilePictures(vello: vello, composer: composer)
         ..viewport = size
         ..pixelRatio = 1.0;
@@ -377,7 +379,7 @@ void main() {
     final transport = _NoopTransport();
     var changes = 0;
     final texture = VelloTexture(
-      onChange: () => changes++,
+      frames: Frames(() => changes++),
       core: core,
       transport: transport,
     )
@@ -436,7 +438,7 @@ void main() {
     final coreDirect = _CountingDirectCore();
     final transport = _NoopTransport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: coreDirect,
       transport: transport,
       motionSettleDelay: const Duration(milliseconds: 50),
@@ -473,7 +475,7 @@ void main() {
     final coreDirect = _CountingDirectCore();
     final transport = _NoopTransport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: coreDirect,
       transport: transport,
     )
@@ -513,7 +515,7 @@ void main() {
         _densePenTile(id, contours: 40, scale: scale, tx: x, ty: y, span: 100, includeMesh: includeMesh);
 
     Future<void> settled(List<core.VisibleTile> Function({bool includeMesh}) tiles) async {
-      texture = VelloTexture(onChange: () {}, core: _CountingDirectCore(), transport: _NoopTransport())
+      texture = VelloTexture(frames: Frames(), core: _CountingDirectCore(), transport: _NoopTransport())
         ..viewport = const ui.Size(800, 600)
         ..orderAllows = true;
       addTearDown(() => texture.dispose());

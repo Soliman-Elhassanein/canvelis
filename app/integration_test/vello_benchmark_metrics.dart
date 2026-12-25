@@ -52,6 +52,13 @@ Map<String, Object?> summarizeMicros(List<int> values) {
   };
 }
 
+String? inkPathOf(Map<String, Object?> frame) =>
+    switch (frame['actual_ink_path'] ?? frame['ink_path'] ?? frame['actual_renderer']) {
+      'unknown' => 'unavailable',
+      final String path => path,
+      _ => null,
+    };
+
 Map<String, Object?> scoreVelloOperation(
   List<Map<String, Object?>> frames, {
   required String rendererMode,
@@ -75,20 +82,11 @@ Map<String, Object?> scoreVelloOperation(
   final inkPaths = <String, int>{};
   final compositionPaths = <String, int>{};
   var directFrames = 0;
+  var withoutPath = 0;
   var unmatched = 0;
   var ambiguous = 0;
 
   for (final frame in frames) {
-    final ink =
-        (frame['actual_ink_path'] as String?) ??
-        (frame['actual_renderer'] as String?) ??
-        'unknown';
-    inkPaths[ink] = (inkPaths[ink] ?? 0) + 1;
-    final comp = (frame['composition_path'] as String?) ?? 'unknown';
-    compositionPaths[comp] = (compositionPaths[comp] ?? 0) + 1;
-    if (frame['direct_used'] == true) {
-      directFrames++;
-    }
     if (frame['visible_tiles'] case final int tc when tc >= 0) {
       tileCounts.add(tc);
     }
@@ -99,6 +97,15 @@ Map<String, Object?> scoreVelloOperation(
       ambiguous++;
     } else if (status == 'matched' && e2e is int && e2e >= 0) {
       endToEnd.add(e2e);
+      if (inkPathOf(frame) case final ink?) {
+        inkPaths[ink] = (inkPaths[ink] ?? 0) + 1;
+      } else {
+        withoutPath++;
+      }
+      if (frame['composition_path'] case final String comp) {
+        compositionPaths[comp] = (compositionPaths[comp] ?? 0) + 1;
+      }
+      if (frame['direct_used'] == true) directFrames++;
       if (frame['build_us'] case final int b when b >= 0) build.add(b);
       if (frame['raster_us'] case final int r when r >= 0) raster.add(r);
       if (frame['total_us'] case final int t when t >= 0) total.add(t);
@@ -188,10 +195,12 @@ Map<String, Object?> scoreVelloOperation(
     'actual_ink_paths': inkPaths,
     'composition_paths': compositionPaths,
     'direct_frames': directFrames,
+    'gpu_readback_frames': inkPaths['gpuReadback'] ?? 0,
     'cpu_readback_frames': inkPaths['cpuReadback'] ?? 0,
     'mixed_frames': inkPaths['mixed'] ?? 0,
-    'fallback_frames': inkPaths['vectorFallback'] ?? 0,
-    'unknown_frames': inkPaths['unknown'] ?? 0,
+    'unavailable_frames': inkPaths['unavailable'] ?? 0,
+    'vector_fallback_frames': inkPaths['vectorFallback'] ?? 0,
+    'frames_without_path': withoutPath,
     'end_to_end': e2eStats,
     'build': buildStats,
     'core': coreStats,
