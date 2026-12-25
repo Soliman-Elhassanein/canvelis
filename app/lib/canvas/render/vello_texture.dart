@@ -399,7 +399,7 @@ class VelloTexture implements PictureHolder {
     this.maxSideLimit,
     this.budgetBytesLimit,
   }) : memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onWarning: _warn, onResume: _resume);
   }
 
   static const maxRecoveries = 3;
@@ -422,6 +422,7 @@ class VelloTexture implements PictureHolder {
   Timer? _recovery;
   Timer? _holding;
   Timer? _pressureTimer;
+  Timer? _firstWarning;
   Timer? _floatIdle;
   Timer? _mainSettle;
   Timer? _staleSince;
@@ -555,9 +556,24 @@ class VelloTexture implements PictureHolder {
     }
   }
 
+  void _warn() {
+    if (!memory.hidden && _firstWarning == null) {
+      _firstWarning = Timer(pressureCooldown, () => _firstWarning = null);
+      return;
+    }
+    _firstWarning?.cancel();
+    _firstWarning = null;
+    relieve();
+  }
+
+  void _resume() {
+    if (_relieved && _pressureTimer == null) unawaited(_recoverFromPressure());
+  }
+
   void relieve() {
     if (_closed) return;
     _relieved = true;
+    memory.gpuShare = 0;
     _pressureStreak = (_pressureStreak + 1).clamp(1, 4);
     _recovery?.cancel();
     _recovery = null;
@@ -568,7 +584,7 @@ class VelloTexture implements PictureHolder {
     _pressureTimer?.cancel();
     _pressureTimer = null;
     _shut();
-    if (!_permanentFailure && (failure == null || recoveries < maxRecoveries)) {
+    if (!memory.hidden && !_permanentFailure && (failure == null || recoveries < maxRecoveries)) {
       _pressureTimer = Timer(pressureCooldown * (1 << (_pressureStreak - 1)), _recoverFromPressure);
     }
     _frames.changed(FrameReason.texture);
@@ -577,7 +593,7 @@ class VelloTexture implements PictureHolder {
   Future<void> _recoverFromPressure() async {
     _pressureTimer = null;
     final transport = _transport;
-    if (_closed || !_relieved || _permanentFailure || transport == null || _main.target != null) return;
+    if (_closed || memory.hidden || !_relieved || _permanentFailure || transport == null || _main.target != null) return;
     final hadFailure = failure != null;
     if (hadFailure && recoveries >= maxRecoveries) {
       _relieved = false;
@@ -1708,6 +1724,7 @@ class VelloTexture implements PictureHolder {
       return;
     }
     _closed = true;
+    _firstWarning?.cancel();
     memory
       ..gpuShare = 0
       ..leave(this);

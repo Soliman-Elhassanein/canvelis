@@ -1486,7 +1486,7 @@ class VelloTiles implements PictureHolder {
     return ui.Rect.fromLTWH(c * size, r * size, size, size);
   }
 
-  bool _fresh(_Job job) => !_disposed && _inks[job.tile]?.version == job.version;
+  bool _fresh(_Job job) => !_disposed && !memory.hidden && _inks[job.tile]?.version == job.version;
 
   Future<void> _run(_Job job) async {
     final ink = _inks[job.tile];

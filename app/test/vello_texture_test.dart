@@ -2749,6 +2749,34 @@ void main() {
     await texture.dispose();
   });
 
+  testWidgets('shared pictures keep the main texture until a second warning inside the cooldown', (tester) async {
+    final texture = await opened();
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isTrue);
+    await tester.pump(texture.pressureCooldown);
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isTrue);
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isFalse);
+    await texture.dispose();
+  });
+
+  testWidgets('shared pictures stay gone after a hidden warning until shown', (tester) async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    texture.memory.relieve(hidden: true);
+    expect(texture.bytes, 0);
+    await tester.pump(texture.pressureCooldown * 2);
+    expect(core.opens, 1);
+    texture.memory.resume();
+    await tester.pump();
+    expect(core.opens, 2);
+  });
+
   test('a large card reserves at most half the picture limit', () async {
     final memory = PictureMemory();
     final texture = VelloTexture(frames: Frames(), core: _Core(budgetBytes: (24576 << 20) ~/ 16),

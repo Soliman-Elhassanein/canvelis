@@ -7,13 +7,17 @@ import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/picture_memory.dart';
 import '../canvas/render/vello_scheduler.dart';
 import 'pdf_rasters.dart';
 
 enum PdfTrouble { missing, locked, damaged }
 
 class PdfShelf {
-  PdfShelf(this.work, {required this.saveFailed, required this.opened});
+  PdfShelf(this.work, {required this.saveFailed, required this.opened, PictureMemory? memory})
+      : memory = memory ?? PictureMemory();
+
+  final PictureMemory memory;
 
   final WorkOrder work;
 
@@ -104,7 +108,8 @@ class OpenPdf extends ChangeNotifier {
       if (_disposed) return;
       if (read.book.pageCount < 1) throw const FormatException('no pages');
       contents = read;
-      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes, _shelf.work)..addListener(_drawn);
+      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes, _shelf.work,
+          memory: _shelf.memory)..addListener(_drawn);
     } on PdfNeedsPassword {
       trouble = PdfTrouble.locked;
       wrongPassword = typed != null;
