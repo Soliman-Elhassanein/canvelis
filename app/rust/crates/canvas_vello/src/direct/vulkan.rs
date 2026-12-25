@@ -5,7 +5,7 @@ use ash::vk;
 use vello_gpu::{RenderSize, RenderTargetConfig, Renderer, Resources};
 use wgpu::hal::api::Vulkan;
 
-use super::ink::Tiles;
+use super::ink::{draw_scenes, Tiles};
 use super::ring::{Owed, Ring};
 use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
 
@@ -236,11 +236,11 @@ impl Target {
             gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
         }
         gpu.tiles.keep(frame.keep);
-        let scene = gpu.tiles.fill_scene(frame.width, frame.height, frame.placements)?;
+        let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.placements)?;
         let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
             Ok(pair) => pair,
             Err(refusal) => {
-                gpu.tiles.recycle_scene(scene);
+                gpu.tiles.recycle_scenes(scenes);
                 return Err(refusal);
             }
         };
@@ -261,13 +261,13 @@ impl Target {
             )
         };
         if let Err(refusal) = reserved {
-            gpu.tiles.recycle_scene(scene);
+            gpu.tiles.recycle_scenes(scenes);
             self.shares.lock().map_err(|_| Refusal::Lost)?.ring.finish(slot, frame.generation, Err(owed));
             return Err(refusal);
         }
         self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
-        let done = self.draw(&mut gpu, slot, owed, frame, &scene);
-        gpu.tiles.recycle_scene(scene);
+        let done = self.draw(&mut gpu, slot, owed, frame, &scenes);
+        gpu.tiles.recycle_scenes(scenes);
         {
             let (live_slots, live_depth) = gpu.live_bytes();
             if let Ok(mut global) = residency().lock() {
@@ -292,7 +292,7 @@ impl Target {
         }
     }
 
-    fn draw(&self, gpu: &mut Gpu, slot: usize, owed: Owed, frame: &Frame, scene: &vello_gpu::Scene)
+    fn draw(&self, gpu: &mut Gpu, slot: usize, owed: Owed, frame: &Frame, scenes: &[vello_gpu::Scene])
         -> Result<Handles, (Refusal, Owed)> {
         let size = (frame.width, frame.height);
         let old = gpu.images[slot].take_if(|image| (image.texture.width(), image.texture.height()) != size);
@@ -319,15 +319,8 @@ impl Target {
         let handles = image.handles;
         let draw = gpu.draw.as_mut().expect("made above");
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        draw.renderer
-            .render(
-                scene,
-                &mut draw.resources,
-                &mut encoder,
-                vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) },
-                &vello_gpu::TextureBindings::new(),
-                Default::default(),
-            )
+        let onto = vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) };
+        draw_scenes(&mut draw.renderer, &mut draw.resources, &mut encoder, onto, scenes)
             .map_err(|_| (Refusal::Lost, owed))?;
         let mut take = (!fresh).then(|| self.device.create_command_encoder(&Default::default()));
         let mut give = self.device.create_command_encoder(&Default::default());
@@ -735,6 +728,111 @@ mod tests {
                 assert_eq!(px(sx as u32, sy as u32), cpu.pixels[i..i + 4], "GPU and CPU agree at {sx},{sy}");
             }
         }
+    }
+
+    #[test]
+    fn thin_strokes_stay_whole_above_thousands_of_others() {
+        let _gpu = crate::gpu::testing::shared();
+        let Some(target) = open() else { return };
+        const SIZE: (u32, u32) = (4096, 1024);
+        const LINES: u32 = 1000;
+        let run = |argb, n: u32| InkRun { argb, tint: None, outline_start: n, outline_count: 1, point_start: n * 8 };
+        let slanted = |id: u64, count: u32, argb| TileInk {
+            id,
+            points: (0..count)
+                .flat_map(|n| {
+                    let top = (n * 37 % 700) as f32;
+                    [0., top, 4096., top + 300., 4096., top + 301.5, 0., top + 1.5]
+                })
+                .collect(),
+            counts: vec![4; count as usize],
+            runs: (0..count).map(|n| run(argb, n)).collect(),
+        };
+        let cover = TileInk {
+            id: 8,
+            points: vec![0., 0., 4096., 0., 4096., 1024., 0., 1024.],
+            counts: vec![4],
+            runs: vec![run(0xffffffff, 0)],
+        };
+        let mut tiles: Vec<TileInk> = (1..=3).map(|id| slanted(id, LINES, 0xffd93025)).collect();
+        tiles.extend([cover, slanted(9, 20, 0xff1e64e8)]);
+        let draw = |generation, ids: &[u64]| {
+            let at: Vec<Placement> =
+                ids.iter().map(|&tile| Placement { tile, scale: 1., angle: 0., dx: 0., dy: 0. }).collect();
+            let done = target.render(&frame(generation, SIZE, &tiles, ids, &at)).unwrap();
+            target.take(done.slot, generation, 0);
+            target.consume(done.slot, generation)
+        };
+        let (above, alone) = (draw(1, &[1, 2, 3, 8, 9]), draw(2, &[8, 9]));
+        let off = above.as_chunks::<4>().0.iter().zip(alone.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+        assert_eq!(off, 0, "pixels changed by the strokes hidden below");
+    }
+
+    #[test]
+    fn a_split_frame_keeps_every_pen_stroke_with_its_highlighters() {
+        let _gpu = crate::gpu::testing::shared();
+        let Some(target) = open() else { return };
+        const SIZE: (u32, u32) = (1000, 1000);
+        const LINES: u32 = 340;
+        const PEN: u32 = 0xff409020;
+        const BAR: usize = 250;
+        let bars = [
+            (Tint::Darken, 0xff80ff40, 0xff409020),
+            (Tint::Multiply, 0xffc08040, 0xff304808),
+            (Tint::Normal, 0x80ffffff, 0xffa0c890),
+        ];
+        let run = |argb, tint, n: u32| InkRun { argb, tint, outline_start: n, outline_count: 1, point_start: n * 8 };
+        let pens = TileInk {
+            id: 1,
+            points: (0..LINES)
+                .flat_map(|n| {
+                    let top = n as f32 * 2.5;
+                    [0., top, 1000., top + 145., 1000., top + 146., 0., top + 1.]
+                })
+                .collect(),
+            counts: vec![4; LINES as usize],
+            runs: (0..LINES).map(|n| run(PEN, None, n)).collect(),
+        };
+        let glow = TileInk {
+            id: 2,
+            points: (1..=bars.len())
+                .flat_map(|n| {
+                    let (left, right) = ((n * BAR) as f32, ((n + 1) * BAR) as f32);
+                    [left, 0., right, 0., right, 1000., left, 1000.]
+                })
+                .collect(),
+            counts: vec![4; bars.len()],
+            runs: (0..).zip(&bars).map(|(n, &(tint, argb, _))| run(argb, Some(tint), n)).collect(),
+        };
+        let wants: Vec<_> = [PEN].into_iter().chain(bars.map(|(.., want)| want))
+            .map(|argb| crate::rasterize(&pens.points, &pens.counts, argb, 1., false).unwrap())
+            .collect();
+        let at = [1, 2].map(|tile| Placement { tile, scale: 1., angle: 0., dx: 0., dy: 0. });
+        let tiles = [pens, glow];
+        let mut split = super::super::ink::Tiles::default();
+        for tile in &tiles {
+            split.set(tile.id, &tile.points, &tile.counts, &tile.runs).unwrap();
+        }
+        let scenes = split.fill_scenes(SIZE.0, SIZE.1, &at).unwrap().len();
+        assert!(scenes > 1, "the frame must be split to prove anything");
+
+        let done = target.render(&frame(1, SIZE, &tiles, &[1, 2], &at)).unwrap();
+        target.take(done.slot, 1, 0);
+        let data = target.consume(done.slot, 1);
+        let mut off = [0; 4];
+        for (i, got) in data.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % SIZE.0 as usize, i / SIZE.0 as usize);
+            let want = &wants[x / BAR];
+            let (column, row) = (x as i64 - want.left as i64, y as i64 - want.top as i64);
+            let inside = (0..i64::from(want.width)).contains(&column) && (0..i64::from(want.height)).contains(&row);
+            let expect = if inside {
+                want.pixels.as_chunks::<4>().0[row as usize * usize::from(want.width) + column as usize]
+            } else {
+                [0; 4]
+            };
+            off[x / BAR] += usize::from(got.iter().zip(expect).any(|(a, b)| a.abs_diff(b) > 2));
+        }
+        assert_eq!(off, [0; 4], "wrong pixels with no highlighter, darken, multiply and see-through, {scenes} scenes");
     }
 
     #[test]
