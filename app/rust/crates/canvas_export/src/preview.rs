@@ -333,6 +333,7 @@ mod tests {
                 size: [20.0, 10.0],
                 window: 340.0,
             },
+            order: canvas_model::order::OrderKey::default(),
             damaged: false,
         }
     }

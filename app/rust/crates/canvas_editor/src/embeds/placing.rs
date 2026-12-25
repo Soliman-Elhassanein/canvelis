@@ -1,6 +1,7 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
 use canvas_model::embed::{valid_size, EmbedPlace, FloatingState};
+use canvas_model::order::{self, OrderKey};
 
 use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
 use crate::history::{EmbedChange, UndoAction};
@@ -50,23 +51,26 @@ impl Session {
                     list.remove(*index);
                 }
             }
-            EmbedChange::Placed { id, before, after, before_scene, after_scene, before_index, after_index } => {
-                let (src, dst, index, place) = if forward {
-                    (*before_scene, *after_scene, *after_index, after)
+            EmbedChange::Placed { id, before, after, before_order, after_order, before_scene, after_scene, before_index, after_index } => {
+                let (src, dst, index, place, order) = if forward {
+                    (*before_scene, *after_scene, *after_index, after, after_order)
                 } else {
-                    (*after_scene, *before_scene, *before_index, before)
+                    (*after_scene, *before_scene, *before_index, before, before_order)
                 };
                 let list = self.embed_list_mut(src);
                 let old = list.iter().position(|e| e.id == *id).unwrap();
                 let mut e = list.remove(old);
                 let kept = match e.place { EmbedPlace::Floating { state, .. } => state, _ => FloatingState::Open };
                 e.place = place.clone();
+                e.order = order.clone();
                 if let EmbedPlace::Floating { state, .. } = &mut e.place { *state = kept; }
                 self.embed_list_mut(dst).insert(index, e);
             }
-            EmbedChange::Reordered { scene, from, to, .. } => {
+            EmbedChange::Reordered { scene, from, to, before_order, after_order, .. } => {
+                let (src, dst, order) = if forward { (*from, *to, after_order) } else { (*to, *from, before_order) };
                 let list = self.embed_list_mut(*scene);
-                if forward { move_slot(list, *from, *to); } else { move_slot(list, *to, *from); }
+                if src != dst { move_slot(list, src, dst); }
+                list[dst].order = order.clone();
             }
         }
     }
@@ -76,13 +80,21 @@ impl Session {
     ) {
         let mut embed = self.embed_list_mut(from).remove(index);
         let before = std::mem::replace(&mut embed.place, place.clone());
+        let order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
-        let list = self.embed_list_mut(to);
-        let after_index = list.len();
-        list.push(embed);
+        let after_index = match to {
+            Some(pid) => self.scene_by_id_mut(pid).unwrap().place_embed(embed),
+            None => {
+                let list = &mut self.document.floating_embeds;
+                let after_index = list.len();
+                list.push(embed);
+                after_index
+            }
+        };
         self.deselect_embed(id);
         changes.push(EmbedChange::Placed {
-            id, before, after: place, before_scene: from, after_scene: to, before_index: index, after_index,
+            id, before, after: place, before_order: order.clone(), after_order: order,
+            before_scene: from, after_scene: to, before_index: index, after_index,
         });
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });
     }
@@ -156,8 +168,10 @@ impl Session {
             }
             if let Some(after) = moved_place((origin, *size, *window), cam, viewport, pivot, k, d) {
                 let before = std::mem::replace(&mut e.place, after.clone());
+                let order = e.order.clone();
                 placed.push(EmbedChange::Placed {
-                    id: e.id, before, after, before_scene: Some(page_id), after_scene: Some(page_id),
+                    id: e.id, before, after, before_order: order.clone(), after_order: order,
+                    before_scene: Some(page_id), after_scene: Some(page_id),
                     before_index: index, after_index: index,
                 });
             }
@@ -196,8 +210,10 @@ impl Session {
         if !commit {
             self.interaction.embeds.drag = Some((id, before));
         } else if before != after {
+            let order = self.embed_list_mut(scene)[index].order.clone();
             self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Placed {
-                id, before, after, before_scene: scene, after_scene: scene, before_index: index, after_index: index,
+                id, before, after, before_order: order.clone(), after_order: order,
+                before_scene: scene, after_scene: scene, before_index: index, after_index: index,
             }] });
         }
         self.bump_nav();
@@ -220,20 +236,63 @@ impl Session {
     pub fn reorder_embed(&mut self, id: u32, step: LayerStep) -> bool {
         if !self.embeds_idle() { return false; }
         let Some((scene, index)) = self.find_embed(id) else { return false; };
-        let list = self.embed_list_mut(scene);
-        let group: Vec<usize> = (0..list.len()).filter(|&i| scene.is_some()
-            || matches!(list[i].place, EmbedPlace::Floating { state: FloatingState::Open, .. })).collect();
-        let Some(pos) = group.iter().position(|&i| i == index) else { return false; };
-        let target = match step {
-            LayerStep::Up => pos + 1,
-            LayerStep::Down => pos.wrapping_sub(1),
-            LayerStep::Top => group.len() - 1,
-            LayerStep::Bottom => 0,
+        let (to, before_order, after_order) = match scene {
+            Some(pid) => {
+                let Some(scene_ref) = self.scene_by_id(pid) else { return false; };
+                let before_order = scene_ref.embeds[index].order.clone();
+                let (to, after_order) = match step {
+                    LayerStep::Up => {
+                        let to = index + 1;
+                        let Some(next) = scene_ref.embeds.get(to) else { return false; };
+                        (to, next.order.clone())
+                    }
+                    LayerStep::Down => {
+                        let Some(to) = index.checked_sub(1) else { return false; };
+                        (to, scene_ref.embeds[to].order.clone())
+                    }
+                    LayerStep::Top => {
+                        if index + 1 == scene_ref.embeds.len() && !scene_ref.has_ink_at_or_above(&before_order) {
+                            return false;
+                        }
+                        let last = &scene_ref.embeds.last().unwrap().order;
+                        let after_order = if scene_ref.has_ink_at_or_above(last) {
+                            let Some(next) = order::after(&scene_ref.highest_key()) else { return false; };
+                            next
+                        } else {
+                            last.clone()
+                        };
+                        (scene_ref.embeds.len() - 1, after_order)
+                    }
+                    LayerStep::Bottom => {
+                        let after_order = scene_ref.lowest_key().min(OrderKey::default());
+                        if index == 0 && before_order == after_order { return false; }
+                        (0, after_order)
+                    }
+                };
+                (to, before_order, after_order)
+            }
+            None => {
+                let list = &self.document.floating_embeds;
+                let group: Vec<usize> = (0..list.len())
+                    .filter(|&i| matches!(list[i].place, EmbedPlace::Floating { state: FloatingState::Open, .. }))
+                    .collect();
+                let Some(pos) = group.iter().position(|&i| i == index) else { return false; };
+                let target = match step {
+                    LayerStep::Up => pos + 1,
+                    LayerStep::Down => pos.wrapping_sub(1),
+                    LayerStep::Top => group.len() - 1,
+                    LayerStep::Bottom => 0,
+                };
+                let Some(&to) = group.get(target).filter(|_| target != pos) else { return false; };
+                let order = list[index].order.clone();
+                (to, order.clone(), order)
+            }
         };
-        let Some(&to) = group.get(target).filter(|_| target != pos) else { return false; };
-        move_slot(list, index, to);
+        let list = self.embed_list_mut(scene);
+        if index != to { move_slot(list, index, to); }
+        list[to].order = after_order.clone();
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Reordered {
-            id, scene, from: index, to,
+            id, scene, from: index, to, before_order, after_order,
         }] });
         true
     }

@@ -378,6 +378,13 @@ impl Session {
         self.scene_events.push(SceneEvent::Replaced);
     }
 
+    pub fn scene_by_id(&self, page_id: u64) -> Option<&Scene> {
+        match &self.document.space {
+            Space::Infinite { scene, .. } => (page_id == 0).then_some(scene),
+            Space::Pages { pages, .. } => pages.iter().find(|p| p.id == page_id).map(|p| &p.scene),
+        }
+    }
+
     pub fn scene_by_id_mut(&mut self, page_id: u64) -> Option<&mut Scene> {
         match &mut self.document.space {
             Space::Infinite { scene, .. } => (page_id == 0).then_some(scene),

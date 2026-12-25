@@ -6,6 +6,7 @@ pub mod erase;
 pub mod exact;
 pub mod figure;
 pub mod interaction;
+pub mod order;
 pub mod paper;
 pub mod pdf;
 pub mod predictor;

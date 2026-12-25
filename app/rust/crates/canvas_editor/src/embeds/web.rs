@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use canvas_model::asset::validate_image_params;
 use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
+use canvas_model::order::OrderKey;
 
 use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
@@ -74,7 +75,8 @@ impl Session {
         self.next_embed_id += 1;
         let embed = Embed {
             id, name: embed_name("Website", name, id), content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
+            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open },
+            order: OrderKey::default(), damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
         let added = EmbedChange::Added(None, floating.len(), embed.clone());

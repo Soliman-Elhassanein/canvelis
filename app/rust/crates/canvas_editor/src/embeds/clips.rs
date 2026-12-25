@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use canvas_model::coords::Camera;
 use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
+use canvas_model::order::OrderKey;
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
 
@@ -14,7 +15,7 @@ pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
 pub enum Clip {
     Ink(ScreenInstance),
-    Embed { source_id: u32, name: String, rect: [f64; 4], window: f64, content: ClipContent },
+    Embed { source_id: u32, name: String, rect: [f64; 4], window: f64, content: ClipContent, raised: bool },
 }
 
 pub enum ClipContent {
@@ -37,7 +38,7 @@ impl ClipContent {
 
 pub(crate) struct PlacedClip<'a> {
     name: &'a str,
-    place: EmbedPlace,
+    pub(crate) place: EmbedPlace,
     content: &'a ClipContent,
 }
 
@@ -52,7 +53,8 @@ impl Session {
         let EmbedPlace::Floating { rect: [_, _, width, height], state: FloatingState::Open, .. } = embed.place else {
             return false;
         };
-        let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height]) else { return false; };
+        let raised = embed.order > OrderKey::default();
+        let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height], raised) else { return false; };
         if cut && !self.delete_embed(id) {
             return false;
         }
@@ -60,7 +62,7 @@ impl Session {
         true
     }
 
-    pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4]) -> Option<Clip> {
+    pub(crate) fn embed_clip(&self, embed: &Embed, rect: [f64; 4], raised: bool) -> Option<Clip> {
         let picture = |asset_id: u32| self.document.assets.iter().find(|a| a.id == asset_id && !embed.damaged).map(|a| IntakeItem {
             bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
             name: embed.name.clone(), sha256: a.sha256,
@@ -73,7 +75,7 @@ impl Session {
             EmbedContent::Web { picture: None, .. } => return None,
         };
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
-        Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content })
+        Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content, raised })
     }
 
     pub(crate) fn place_embed_clips<'a>(&self, clips: &'a [Clip], at: [f64; 2], cam: &Camera) -> Option<Vec<PlacedClip<'a>>> {
@@ -111,26 +113,21 @@ impl Session {
         asset_id
     }
 
-    pub(crate) fn add_embed_clips(&mut self, page_id: u64, places: Vec<PlacedClip>) -> Vec<EmbedChange> {
-        let mut added = Vec::new();
-        for PlacedClip { name, place, content } in places {
-            let damaged = matches!(content, ClipContent::Image(None) | ClipContent::Web { picture: None, .. });
-            let content = match content {
-                ClipContent::Image(picture) => EmbedContent::Image { asset_id: self.clip_asset(picture.as_ref()) },
-                ClipContent::Web { address, picture } => EmbedContent::Web {
-                    address: Arc::clone(address),
-                    picture: Some(self.clip_asset(picture.as_ref())),
-                },
-                ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
-                ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),
-            };
-            let id = self.next_embed_id as u32;
-            self.next_embed_id += 1;
-            let embed = Embed { id, name: name.to_string(), place, content, damaged };
-            let list = self.embed_list_mut(Some(page_id));
-            added.push(EmbedChange::Added(Some(page_id), list.len(), embed.clone()));
-            list.push(embed);
-        }
-        added
+    pub(crate) fn add_embed_clip(&mut self, page_id: u64, PlacedClip { name, place, content }: PlacedClip, order: OrderKey) -> EmbedChange {
+        let damaged = matches!(content, ClipContent::Image(None) | ClipContent::Web { picture: None, .. });
+        let content = match content {
+            ClipContent::Image(picture) => EmbedContent::Image { asset_id: self.clip_asset(picture.as_ref()) },
+            ClipContent::Web { address, picture } => EmbedContent::Web {
+                address: Arc::clone(address),
+                picture: Some(self.clip_asset(picture.as_ref())),
+            },
+            ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
+            ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),
+        };
+        let id = self.next_embed_id as u32;
+        self.next_embed_id += 1;
+        let embed = Embed { id, name: name.to_string(), place, content, order, damaged };
+        let index = self.scene_by_id_mut(page_id).unwrap().place_embed(embed.clone());
+        EmbedChange::Added(Some(page_id), index, embed)
     }
 }

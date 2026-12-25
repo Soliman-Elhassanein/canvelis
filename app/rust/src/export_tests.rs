@@ -95,6 +95,7 @@ fn pinned_image(id: u32, at: [f64; 2], size: [f64; 2]) -> Embed {
             size,
             window: 340.0,
         },
+        order: canvas_model::order::OrderKey::default(),
         damaged: false,
     }
 }

@@ -1738,7 +1738,7 @@ mod tests {
         let frame = core.frame(1000.0, 800.0, 0);
         assert!(frame.floating_embeds.is_empty());
         assert_eq!(frame.pinned_embeds[0].rect, [200.0, 300.0, 64.0, 48.0]);
-        let Clip::Embed { content: ClipContent::Image(Some(item)), .. } = &core.clipboard[1] else { panic!("image clipboard"); };
+        let Clip::Embed { content: ClipContent::Image(Some(item)), .. } = &core.clipboard[0] else { panic!("image clipboard"); };
         assert!(std::sync::Arc::ptr_eq(&core.document.assets[0].bytes, &item.bytes));
         assert_eq!(core.history.undo.len(), 1);
         core.delete_selection();
