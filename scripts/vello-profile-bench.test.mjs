@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { MODES, validateSoakRun } from './vello-profile-bench.mjs';
+import { heavyRows, heavyTable, MODES, parseArgs, screenIsUsable, validateHeavyRun, validateSoakRun } from './vello-profile-bench.mjs';
 
 function validSoakData() {
   return {
@@ -100,6 +100,10 @@ test('validateSoakRun rejects partial, short, wrong-workload, mismatched, or tru
   assert.ok(errs.includes('soak_ink_path_count_mismatch'));
   assert.ok(errs.includes('soak_unknown_ink_path'));
 
+  const unavailable = validSoakData();
+  unavailable.workloads.soak.total_ink_paths = { gpuDirect: 599, unavailable: 1 };
+  assert.deepEqual(validateSoakRun(unavailable, opts), ['soak_unknown_ink_path']);
+
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soak-trunc-'));
   const rawLog = path.join(dir, 'soak.jsonl');
   fs.writeFileSync(rawLog, '{"i":0}\n{"i":1}\n');
@@ -122,4 +126,79 @@ test('benchmark MODES contain only Vello modes and no legacy CANVELIS_VELLO roll
       );
     }
   }
+});
+
+function heavyData(p95, score = {}) {
+  const time = { p50_us: 2000, p95_us: p95, p99_us: p95 + 1000, max_us: 90000 };
+  return {
+    workloads: {
+      heavy: {
+        completed: true,
+        problems: [],
+        spaces: {
+          endless: {
+            all: {
+              actions: {
+                pan_slow: {
+                  frames: 600, frame_time: time, late_frames: 3, memory_peak_bytes: 512 * 1048576, blank_frames: 0, missing_samples: 1,
+                  ink_paths: { gpuDirect: 598, mixed: 2 }, recorded_reasons: { tile_version_mismatch: 1 }, worked_out_reasons: { live_stroke: 1 },
+                  ...score,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+test('the heavy suites run the app as released and any suite can be repeated', () => {
+  const heavy = parseArgs(['--out', 'x', '--suite', 'heavy', '--repeat', '3', '--device', 'tablet']);
+  assert.deepEqual([heavy.modes, heavy.repeat, heavy.device], [['native_default'], 3, 'tablet']);
+  assert.deepEqual(parseArgs(['--out', 'x']).modes, ['vello_direct', 'vello_cpu']);
+  assert.throws(() => parseArgs(['--out', 'x', '--suite', 'mixed', '--device', 'tablet']), /--device/);
+  assert.throws(() => parseArgs(['--out', 'x', '--repeat', '0']), /--repeat/);
+});
+
+test('heavyRows takes the middle run, the worst blank count and the spread at the 95th percentile', () => {
+  const [row] = heavyRows([heavyData(8000), heavyData(10000, { blank_frames: 4 }), heavyData(9000)]);
+  assert.equal(row.p95_us, 9000);
+  assert.equal(row.blank_frames, 4);
+  assert.equal(row.p95_spread, 0.25);
+  assert.equal(row.runs, 3);
+  assert.deepEqual(row.ink_paths, { gpuDirect: 1794, mixed: 6 });
+  assert.deepEqual(row.reasons, { tile_version_mismatch: 3, live_stroke: 3 });
+  assert.equal(heavyRows([heavyData(8000)])[0].p95_spread, null);
+});
+
+test('heavyTable shows times, paths and reasons, and marks what was not measured', () => {
+  const still = heavyData(null, {
+    frames: 0, frame_time: { p50_us: null, p95_us: null, p99_us: null, max_us: null }, memory_peak_bytes: null,
+    ink_paths: {}, recorded_reasons: {}, worked_out_reasons: {},
+  });
+  const [, , moving] = heavyTable(heavyRows([heavyData(8000)])).split('\n');
+  assert.match(moving, /\| endless \| all \| pan_slow \| 600 \| 2\.0 \| 8\.0 \| 9\.0 \| 90\.0 \| 3 \| 512 \| 0 \| gpuDirect 99%, mixed 1% \|/);
+  assert.match(moving, /tile_version_mismatch 50%, live_stroke 50%/);
+  const [, , resting] = heavyTable(heavyRows([still])).split('\n');
+  assert.match(resting, /\| 0 \| – \| – \| – \| – \|/);
+});
+
+test('validateHeavyRun reports a run that stopped early and each problem once', () => {
+  assert.deepEqual(validateHeavyRun(heavyData(8000)), []);
+  assert.deepEqual(validateHeavyRun(null), ['heavy_not_completed']);
+  const stopped = heavyData(8000);
+  stopped.error = 'Bad state: no frame came\n#0 main';
+  stopped.workloads.heavy.completed = false;
+  stopped.workloads.heavy.problems = ['endless all: the test video did not play', 'Bad state: no frame came'];
+  assert.deepEqual(validateHeavyRun(stopped), [
+    'heavy_failed: Bad state: no frame came', 'heavy_not_completed', 'endless all: the test video did not play',
+  ]);
+});
+
+test('a device with its screen off or locked is not used', () => {
+  const awake = 'mWakefulness=Awake', open = 'mDreamingLockscreen=false isKeyguardShowing=false';
+  assert.equal(screenIsUsable(awake, open), true);
+  assert.equal(screenIsUsable('mWakefulness=Asleep', open), false);
+  assert.equal(screenIsUsable(awake, 'mDreamingLockscreen=true'), false);
 });
