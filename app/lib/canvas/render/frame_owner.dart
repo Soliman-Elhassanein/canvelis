@@ -22,6 +22,8 @@ enum FrameReason {
   awake;
 
   bool get _changed => this != measured && this != awake;
+
+  bool get leavesCanvas => this == tools || this == pointer || !_changed;
 }
 
 class FrameOwner {
