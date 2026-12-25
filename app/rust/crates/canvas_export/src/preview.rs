@@ -2,6 +2,7 @@ use canvas_format::{DocumentClass, DocumentStroke, DocumentTile, ParsedDocument}
 use canvas_model::asset::ImageAsset;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::embed::{pinned_rects, Embed, EmbedPlace, TextEmbed};
+use canvas_model::order::OrderKey;
 use canvas_model::paper::{CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::stroke::BrushKind;
 
@@ -17,7 +18,8 @@ pub struct PreviewStroke {
     pub group: u32,
 }
 
-struct Candidate {
+struct Candidate<'a> {
+    order: &'a OrderKey,
     points: Vec<[f32; 2]>,
     color: u32,
     is_highlighter: bool,
@@ -25,7 +27,7 @@ struct Candidate {
     group: u32,
 }
 
-impl Candidate {
+impl Candidate<'_> {
     fn preview(&self, points: Vec<f32>) -> PreviewStroke {
         PreviewStroke {
             points,
@@ -46,6 +48,7 @@ pub struct PreviewEmbed {
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
     pub page_width: f64,
+    pub ink_from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +98,7 @@ fn preview_embeds(
     assets: &[ImageAsset],
     camera: &Camera,
     [w, h]: [f64; 2],
+    stroke_orders: &[&OrderKey],
 ) -> (Vec<PreviewEmbed>, Vec<Vec<u8>>) {
     const MAX_IMAGES: usize = 16;
     const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -106,6 +110,7 @@ fn preview_embeds(
                 && right.is_finite() && bottom.is_finite()).then_some((embed, PreviewEmbed {
                 left: x / w, top: y / h, right: right / w, bottom: bottom / h, image: None,
                 text: embed.content.text().cloned(), page_width: window,
+                ink_from: stroke_orders.partition_point(|&order| order < &embed.order) as u32,
             }))
         }).collect();
     let mut image_ids = Vec::new();
@@ -132,12 +137,14 @@ fn preview_embeds(
     (visible.into_iter().map(|(_, preview)| preview).collect(), images)
 }
 
-fn collect_candidates(
-    tiles: &[DocumentTile],
+fn collect_candidates<'a>(
+    tiles: &'a [DocumentTile],
     ref_w: f64,
     ref_h: f64,
     project_tile: impl Fn(&DocumentTile) -> (f64, [f64; 2]),
-) -> Vec<Candidate> {
+) -> Vec<Candidate<'a>> {
+    let mut tiles: Vec<_> = tiles.iter().collect();
+    tiles.sort_by(|a, b| a.order.cmp(&b.order));
     let mut candidates = Vec::new();
     for tile in tiles {
         let (scale, origin) = project_tile(tile);
@@ -171,6 +178,7 @@ fn collect_candidates(
             if max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05 {
                 let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
                 candidates.push(Candidate {
+                    order: &tile.order,
                     points: mapped,
                     color: style.color,
                     is_highlighter: style.kind == BrushKind::Highlight,
@@ -183,19 +191,21 @@ fn collect_candidates(
     candidates
 }
 
-fn decimate_candidates(candidates: Vec<Candidate>, budget: usize) -> Vec<PreviewStroke> {
+fn decimate_candidates<'a>(candidates: Vec<Candidate<'a>>, budget: usize) -> (Vec<PreviewStroke>, Vec<&'a OrderKey>) {
     if budget == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let total: usize = candidates.iter().map(|c| c.points.len()).sum();
     let mut strokes = Vec::new();
+    let mut orders = Vec::new();
     let mut used = 0usize;
     if total <= budget {
         for candidate in candidates {
             let flat = candidate.points.iter().flatten().copied().collect();
+            orders.push(candidate.order);
             strokes.push(candidate.preview(flat));
         }
-        return strokes;
+        return (strokes, orders);
     }
     for candidate in candidates {
         let pts = &candidate.points;
@@ -220,9 +230,10 @@ fn decimate_candidates(candidates: Vec<Candidate>, budget: usize) -> Vec<Preview
             }
         }
         used += flat.len() / 2;
+        orders.push(candidate.order);
         strokes.push(candidate.preview(flat));
     }
-    strokes
+    (strokes, orders)
 }
 
 pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
@@ -249,12 +260,13 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                     )
                 })
             };
+            let (strokes, stroke_orders) = decimate_candidates(candidates, budget);
             let (embeds, embed_images) =
-                preview_embeds(&meta.embeds, &meta.assets, &camera, [REF_WIDTH, REF_HEIGHT]);
+                preview_embeds(&meta.embeds, &meta.assets, &camera, [REF_WIDTH, REF_HEIGHT], &stroke_orders);
             PreviewOut {
                 ok: true,
                 newer_version: false,
-                strokes: decimate_candidates(candidates, budget),
+                strokes,
                 embeds,
                 embed_images,
                 message: None,
@@ -294,15 +306,16 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                 view_level: 0,
                 zoom: 1.0,
             };
+            let (strokes, stroke_orders) = decimate_candidates(candidates, budget);
             let (embeds, embed_images) = if meta.cover == CoverKind::None {
-                preview_embeds(&first.embeds, &meta.assets, &page_camera, [page_w_px, page_h_px])
+                preview_embeds(&first.embeds, &meta.assets, &page_camera, [page_w_px, page_h_px], &stroke_orders)
             } else {
                 (Vec::new(), Vec::new())
             };
             PreviewOut {
                 ok: true,
                 newer_version: false,
-                strokes: decimate_candidates(candidates, budget),
+                strokes,
                 embeds,
                 embed_images,
                 message: None,
@@ -371,7 +384,7 @@ mod tests {
     fn preview_image_caps_favor_the_front_and_keep_boxes_for_the_rest() {
         let embeds: Vec<_> = (1..=17).map(|id| pinned_preview(id, id, f64::from(id))).collect();
         let assets: Vec<_> = (1..=17).map(|id| preview_asset(id, vec![id as u8].into())).collect();
-        let (rects, images) = preview_embeds(&embeds, &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT]);
+        let (rects, images) = preview_embeds(&embeds, &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
         assert_eq!(images.len(), 16);
         assert_eq!(images[0], [17]);
         assert_eq!(rects[0].image, None);
@@ -379,7 +392,7 @@ mod tests {
 
         let large: std::sync::Arc<[u8]> = vec![0; 16 * 1024 * 1024].into();
         let assets: Vec<_> = (1..=3).map(|id| preview_asset(id, large.clone())).collect();
-        let (rects, images) = preview_embeds(&embeds[..3], &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT]);
+        let (rects, images) = preview_embeds(&embeds[..3], &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
         assert_eq!(images.iter().map(Vec::len).sum::<usize>(), 32 * 1024 * 1024);
         assert_eq!(rects.iter().map(|r| r.image).collect::<Vec<_>>(), [None, Some(1), Some(0)]);
     }

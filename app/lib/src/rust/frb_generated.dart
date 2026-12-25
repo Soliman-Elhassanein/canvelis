@@ -5834,8 +5834,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportEmbed dco_decode_export_embed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return ExportEmbed(
       assetId: dco_decode_u_32(arr[0]),
       pdf: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5848,6 +5848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sheet: dco_decode_opt_box_autoadd_u_32(arr[8]),
       overflow: dco_decode_bool(arr[9]),
       damaged: dco_decode_bool(arr[10]),
+      inkFrom: dco_decode_u_32(arr[11]),
     );
   }
 
@@ -6951,8 +6952,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PreviewEmbed dco_decode_preview_embed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PreviewEmbed(
       left: dco_decode_f_64(arr[0]),
       top: dco_decode_f_64(arr[1]),
@@ -6961,6 +6962,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       image: dco_decode_opt_box_autoadd_u_32(arr[4]),
       text: dco_decode_opt_box_autoadd_text_embed(arr[5]),
       pageWidth: dco_decode_f_64(arr[6]),
+      inkFrom: dco_decode_u_32(arr[7]),
     );
   }
 
@@ -8083,6 +8085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sheet = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_overflow = sse_decode_bool(deserializer);
     var var_damaged = sse_decode_bool(deserializer);
+    var var_inkFrom = sse_decode_u_32(deserializer);
     return ExportEmbed(
       assetId: var_assetId,
       pdf: var_pdf,
@@ -8095,6 +8098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sheet: var_sheet,
       overflow: var_overflow,
       damaged: var_damaged,
+      inkFrom: var_inkFrom,
     );
   }
 
@@ -9787,6 +9791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_image = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_text = sse_decode_opt_box_autoadd_text_embed(deserializer);
     var var_pageWidth = sse_decode_f_64(deserializer);
+    var var_inkFrom = sse_decode_u_32(deserializer);
     return PreviewEmbed(
       left: var_left,
       top: var_top,
@@ -9795,6 +9800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       image: var_image,
       text: var_text,
       pageWidth: var_pageWidth,
+      inkFrom: var_inkFrom,
     );
   }
 
@@ -10931,6 +10937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.sheet, serializer);
     sse_encode_bool(self.overflow, serializer);
     sse_encode_bool(self.damaged, serializer);
+    sse_encode_u_32(self.inkFrom, serializer);
   }
 
   @protected
@@ -12374,6 +12381,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.image, serializer);
     sse_encode_opt_box_autoadd_text_embed(self.text, serializer);
     sse_encode_f_64(self.pageWidth, serializer);
+    sse_encode_u_32(self.inkFrom, serializer);
   }
 
   @protected

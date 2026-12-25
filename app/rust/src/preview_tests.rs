@@ -120,3 +120,151 @@ fn paged_preview_extracts_page1_strokes_paper_cover_and_page_count() {
     assert!(!out.strokes.is_empty());
     assert!((out.strokes[0].points[0] - 0.5).abs() < 0.05);
 }
+
+fn add_preview_image(core: &mut Canvas, at: [f64; 2]) -> u32 {
+    let bytes = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+    let ticket = core.begin_add_images(canvas_editor::embeds::images::AddAt::Point(at[0], at[1]));
+    let item = canvas_editor::embeds::images::intake::parse(bytes, None, String::new(), Some(&core.add_budget()))
+        .unwrap()
+        .item
+        .unwrap();
+    core.add_images(&ticket, &[item.into()]).added[0]
+}
+
+fn preview_doc_tile(order: canvas_model::order::OrderKey, color: u32, y: f32) -> canvas_format::DocumentTile {
+    use canvas_format::{DocumentStroke, DocumentTile};
+    use canvas_model::coords::CanvasPos;
+    use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
+    let points: std::sync::Arc<[Point]> = (0..10)
+        .map(|i| Point { x: -100.0 + i as f32 * 20.0, y, width: 10.0 })
+        .collect::<Vec<_>>()
+        .into();
+    DocumentTile {
+        origin: CanvasPos::default(),
+        order,
+        strokes: vec![DocumentStroke {
+            style: StrokeStyle { color, kind: BrushKind::Pen },
+            group: 1,
+            offset: [0.0, 0.0],
+            drawn_zoom: 1.0,
+            points,
+        }],
+    }
+}
+
+#[test]
+fn preview_interleaves_raised_embed_between_old_and_new_ink_on_infinite_and_pages() {
+    use canvas_editor::embeds::LayerStep;
+    let red = 0xFFFF_0000;
+    let blue = 0xFF00_00FF;
+
+    let mut infinite = Canvas::default();
+    infinite.frame(1000.0, 1292.0, 16_667);
+    infinite.set_pen_style(red, 8.0);
+    infinite.pointer_down(1, 300.0, 600.0, None, 0);
+    infinite.pointer_move(1, 700.0, 600.0, None, 5_000);
+    infinite.pointer_up(1, 10_000);
+    let id = add_preview_image(&mut infinite, [500.0, 600.0]);
+    assert!(infinite.reorder_embed(id, LayerStep::Top));
+    infinite.set_pen_style(blue, 8.0);
+    infinite.pointer_down(2, 300.0, 620.0, None, 15_000);
+    infinite.pointer_move(2, 700.0, 620.0, None, 20_000);
+    infinite.pointer_up(2, 25_000);
+    let inf_out = preview_strokes(&infinite.save_document(&[3u8; 16]).unwrap(), 600);
+    assert!(inf_out.ok);
+    assert_eq!(inf_out.strokes.iter().map(|s| s.color).collect::<Vec<_>>(), vec![red, blue]);
+    assert_eq!(inf_out.embeds.len(), 1);
+    assert_eq!(inf_out.embeds[0].ink_from, 1);
+
+    let mut pages = Canvas::default();
+    pages.new_configured_canvas(NewCanvasConfig {
+        space_kind: SpaceKind::Pages,
+        page_width_mm: 210.0,
+        page_height_mm: 297.0,
+        infinite_zoom: false,
+        default_paper: PaperSpecOut::default(),
+        cover: CoverSpecOut::none(),
+        assets: Vec::new(),
+    });
+    let frame = pages.frame(1000.0, 1200.0, 16_667);
+    let r = &frame.pages[0].rect_screen;
+    let cx = f64::from((r[0] + r[2]) * 0.5);
+    let cy = f64::from((r[1] + r[3]) * 0.5);
+    pages.set_pen_style(red, 8.0);
+    pages.pointer_down(1, cx - 100.0, cy, None, 0);
+    pages.pointer_move(1, cx + 100.0, cy, None, 5_000);
+    pages.pointer_up(1, 10_000);
+    let id = add_preview_image(&mut pages, [cx, cy]);
+    assert!(pages.reorder_embed(id, LayerStep::Top));
+    pages.set_pen_style(blue, 8.0);
+    pages.pointer_down(2, cx - 100.0, cy + 20.0, None, 15_000);
+    pages.pointer_move(2, cx + 100.0, cy + 20.0, None, 20_000);
+    pages.pointer_up(2, 25_000);
+    let page_out = preview_strokes(&pages.save_document(&[4u8; 16]).unwrap(), 600);
+    assert!(page_out.ok);
+    assert_eq!(page_out.strokes.iter().map(|s| s.color).collect::<Vec<_>>(), vec![red, blue]);
+    assert_eq!(page_out.embeds.len(), 1);
+    assert_eq!(page_out.embeds[0].ink_from, 1);
+}
+
+#[test]
+fn preview_orders_out_of_order_tiles_and_tracks_ink_from_under_tight_decimation_budget() {
+    use canvas_model::asset::{ImageAsset, ImageMime};
+    use canvas_model::coords::{Camera, CanvasPos};
+    use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+    use canvas_model::order::OrderKey;
+    let key = |b: u8| OrderKey::from_bytes(&[b]).unwrap();
+    let (red, blue) = (0xFFFF_0000, 0xFF00_00FF);
+    let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+
+    let mut meta = canvas_format::DocumentMeta::infinite_default();
+    meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32] });
+    meta.embeds.push(Embed {
+        id: 1,
+        name: "Raised".into(),
+        content: EmbedContent::Image { asset_id: 1 },
+        place: EmbedPlace::Pinned { origin: CanvasPos::default().shifted([-20.0, -20.0]), size: [80.0, 80.0], window: 340.0 },
+        order: key(0x81),
+        damaged: false,
+    });
+    let tiles = vec![
+        preview_doc_tile(key(0x81), blue, 20.0),
+        preview_doc_tile(OrderKey::default(), red, 0.0),
+    ];
+    let doc = canvas_format::snapshot_of(tiles, vec![], meta);
+    let bytes = canvas_format::serialize(&doc, &Camera::default(), &[5u8; 16]).unwrap();
+
+    let full = preview_strokes(&bytes, 600);
+    assert!(full.ok);
+    assert_eq!(full.strokes.iter().map(|s| s.color).collect::<Vec<_>>(), vec![red, blue]);
+    assert_eq!(full.embeds[0].ink_from, 1);
+
+    let tight = preview_strokes(&bytes, 2);
+    assert!(tight.ok);
+    assert_eq!(tight.strokes.len(), 1);
+    assert_eq!(tight.embeds[0].ink_from, tight.strokes.len() as u32);
+
+    let empty = preview_strokes(&bytes, 0);
+    assert!(empty.ok);
+    assert_eq!(empty.embeds[0].ink_from, 0);
+
+    let mut unraised_meta = canvas_format::DocumentMeta::infinite_default();
+    unraised_meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32] });
+    unraised_meta.embeds.push(Embed {
+        id: 1,
+        name: "Flat".into(),
+        content: EmbedContent::Image { asset_id: 1 },
+        place: EmbedPlace::Pinned { origin: CanvasPos::default().shifted([-20.0, -20.0]), size: [80.0, 80.0], window: 340.0 },
+        order: OrderKey::default(),
+        damaged: false,
+    });
+    let unraised_doc = canvas_format::snapshot_of(
+        vec![preview_doc_tile(OrderKey::default(), red, 0.0), preview_doc_tile(OrderKey::default(), blue, 20.0)],
+        vec![],
+        unraised_meta,
+    );
+    let unraised_bytes = canvas_format::serialize(&unraised_doc, &Camera::default(), &[6u8; 16]).unwrap();
+    let unraised = preview_strokes(&unraised_bytes, 600);
+    assert!(unraised.ok);
+    assert_eq!(unraised.embeds[0].ink_from, 0);
+}

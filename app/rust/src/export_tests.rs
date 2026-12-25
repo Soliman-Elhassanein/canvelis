@@ -414,3 +414,144 @@ fn page_range_exports_only_the_chosen_pages_at_paper_size() {
     let clamped = export_geometry_of(&handle, ExportRange::PageRange, Some(10), Some(2), ExportUnit::Pt);
     assert_eq!(clamped.pages.len(), 1);
 }
+
+fn add_image(core: &mut Canvas, at: [f64; 2]) -> u32 {
+    let bytes = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+    let ticket = core.begin_add_images(canvas_editor::embeds::images::AddAt::Point(at[0], at[1]));
+    let item = canvas_editor::embeds::images::intake::parse(bytes, None, String::new(), Some(&core.add_budget()))
+        .unwrap()
+        .item
+        .unwrap();
+    core.add_images(&ticket, &[item.into()]).added[0]
+}
+
+fn solid_tile(order: canvas_model::order::OrderKey, color: u32, y: f32) -> (CanvasPos, canvas_model::order::OrderKey, Vec<canvas_model::scene::TileStroke>) {
+    use canvas_model::scene::TileStroke;
+    use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
+    let points: std::sync::Arc<[Point]> = [
+        Point { x: 100.0, y, width: 10.0 },
+        Point { x: 300.0, y, width: 10.0 },
+    ].into();
+    let style = StrokeStyle { color, kind: BrushKind::Pen };
+    (CanvasPos::default(), order, vec![TileStroke::new(style, 1, points, [0.0, 0.0], 1.0)])
+}
+
+#[test]
+fn raised_card_splits_same_color_runs_and_sets_ink_from_on_infinite_and_pages() {
+    use canvas_editor::embeds::LayerStep;
+    let red = 0xFFFF_0000;
+    let blue = 0xFF00_00FF;
+
+    let mut infinite = Canvas::default();
+    infinite.frame(VIEW[0], VIEW[1], 16_667);
+    pen(&mut infinite, red);
+    draw(&mut infinite, 1, &[[400.0, 400.0], [520.0, 400.0]]);
+    let id = add_image(&mut infinite, [500.0, 400.0]);
+    assert!(infinite.reorder_embed(id, LayerStep::Top));
+    draw(&mut infinite, 2, &[[480.0, 400.0], [600.0, 400.0]]);
+    pen(&mut infinite, blue);
+    draw(&mut infinite, 3, &[[480.0, 420.0], [600.0, 420.0]]);
+
+    let handle = snapshot(&infinite);
+    for range in [ExportRange::Screen, ExportRange::WholeCanvas] {
+        let g = export_geometry_of(&handle, range, None, None, ExportUnit::Px);
+        let page = &g.pages[0];
+        assert_eq!(page.embeds.len(), 1, "{range:?}");
+        assert_eq!(page.embeds[0].ink_from, 1, "{range:?}");
+        assert_eq!(
+            page.strokes.iter().map(|s| s.color).collect::<Vec<_>>(),
+            vec![red, red, blue],
+            "{range:?}"
+        );
+    }
+
+    let mut pages = pages_core(1);
+    pages.jump_to_page(0, 1);
+    let r = first_sheet(&mut pages);
+    let mid_y = (r[1] + r[3]) * 0.5;
+    pen(&mut pages, red);
+    draw(&mut pages, 1, &[[r[2] - 80.0, mid_y - 20.0], [r[2] + 80.0, mid_y - 20.0]]);
+    let id = add_image(&mut pages, [r[2] - 40.0, mid_y]);
+    assert!(pages.resize_pinned_embed(id, [r[2] - 32.0, mid_y - 24.0, 64.0, 48.0], None, true));
+    assert!(pages.reorder_embed(id, LayerStep::Top));
+    draw(&mut pages, 2, &[[r[2] - 80.0, mid_y + 20.0], [r[2] + 80.0, mid_y + 20.0]]);
+
+    let handle = snapshot(&pages);
+    for range in [ExportRange::Screen, ExportRange::WholeCanvas, ExportRange::AllPages] {
+        let g = export_geometry_of(&handle, range, None, None, ExportUnit::Px);
+        let page = &g.pages[0];
+        assert_eq!(page.embeds.len(), 1, "{range:?}");
+        assert!(page.embeds[0].overflow, "{range:?}");
+        assert_eq!(page.embeds[0].ink_from, 1, "{range:?}");
+        assert_eq!(
+            page.strokes.iter().map(|s| (s.color, s.overflow)).collect::<Vec<_>>(),
+            vec![(red, true), (red, true)],
+            "{range:?}"
+        );
+    }
+}
+
+#[test]
+fn export_orders_multiple_raised_cards_out_of_order_tiles_and_ink_under_default_embed() {
+    use canvas_model::order::OrderKey;
+    use canvas_model::scene::Scene;
+    let key = |b: u8| OrderKey::from_bytes(&[b]).unwrap();
+    let (blue, red, green) = (0xFF00_00FF, 0xFFFF_0000, 0xFF00_FF00);
+
+    let mut e1 = pinned_image(1, [100.0, 100.0], [80.0, 80.0]);
+    e1.order = OrderKey::default();
+    let mut e2 = pinned_image(2, [100.0, 100.0], [80.0, 80.0]);
+    e2.order = key(0x81);
+    let mut e3 = pinned_image(3, [100.0, 100.0], [80.0, 80.0]);
+    e3.order = key(0x82);
+
+    let mut document = canvas_format::snapshot_of(vec![], vec![], DocumentMeta::infinite_default());
+    document.scene = Scene::from_tiles(
+        vec![
+            solid_tile(key(0x82), green, 130.0),
+            solid_tile(key(0x7F), blue, 100.0),
+            solid_tile(OrderKey::default(), red, 110.0),
+            solid_tile(key(0x81), red, 120.0),
+        ],
+        vec![e1, e2, e3],
+    );
+    let snap = ExportSnapshot {
+        document: document.into(),
+        camera: Camera { pos: CanvasPos::default().shifted([200.0, 120.0]), view_level: 0, zoom: 1.0 },
+        viewport: VIEW,
+    };
+    let out = geometry(&snap, ExportRange::Screen, None, None, ExportUnit::Px);
+    let page = &out.pages[0];
+    assert_eq!(
+        page.strokes.iter().map(|s| s.color).collect::<Vec<_>>(),
+        vec![blue, red, red, green]
+    );
+    assert_eq!(page.embeds.iter().map(|e| (e.asset_id, e.ink_from)).collect::<Vec<_>>(), vec![(1, 1), (2, 2), (3, 3)]);
+
+    let mut unraised = canvas_format::snapshot_of(vec![], vec![], DocumentMeta::infinite_default());
+    unraised.scene = Scene::from_tiles(
+        vec![
+            solid_tile(OrderKey::default(), red, 100.0),
+            solid_tile(OrderKey::default(), red, 120.0),
+        ],
+        vec![pinned_image(1, [100.0, 100.0], [80.0, 80.0]), pinned_image(2, [120.0, 120.0], [80.0, 80.0])],
+    );
+    let unraised_out = geometry(&ExportSnapshot {
+        document: unraised.into(),
+        camera: Camera { pos: CanvasPos::default().shifted([200.0, 120.0]), view_level: 0, zoom: 1.0 },
+        viewport: VIEW,
+    }, ExportRange::Screen, None, None, ExportUnit::Px);
+    assert_eq!(unraised_out.pages[0].embeds.iter().map(|e| e.ink_from).collect::<Vec<_>>(), vec![0, 0]);
+    assert_eq!(unraised_out.pages[0].strokes.len(), 1);
+
+    let mut top_only = canvas_format::snapshot_of(vec![], vec![], DocumentMeta::infinite_default());
+    let mut above = pinned_image(1, [100.0, 100.0], [80.0, 80.0]);
+    above.order = key(0x85);
+    top_only.scene = Scene::from_tiles(vec![solid_tile(OrderKey::default(), red, 100.0)], vec![above]);
+    let top_out = geometry(&ExportSnapshot {
+        document: top_only.into(),
+        camera: Camera { pos: CanvasPos::default().shifted([200.0, 120.0]), view_level: 0, zoom: 1.0 },
+        viewport: VIEW,
+    }, ExportRange::Screen, None, None, ExportUnit::Px);
+    assert_eq!(top_out.pages[0].embeds[0].ink_from, top_out.pages[0].strokes.len() as u32);
+}

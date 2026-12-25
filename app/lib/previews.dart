@@ -224,42 +224,51 @@ class PreviewCache {
             ),
           );
         }
+        void paintInk(int from, int to) {
+          if (from >= to) return;
+          paintPreviewInk(
+            canvas,
+            rect.size,
+            preview.strokes.getRange(from, to).map((stroke) => (
+              points: stroke.points,
+              width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
+              color: stroke.color,
+              highlighter: stroke.isHighlighter,
+              group: stroke.group,
+            )),
+            ratio: 1,
+            overlap: overlap,
+            darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
+          );
+        }
+
+        var next = 0;
         for (final embed in preview.embeds) {
-          final rect = ui.Rect.fromLTRB(
+          final stop = embed.inkFrom.clamp(next, preview.strokes.length);
+          paintInk(next, stop);
+          next = stop;
+          final box = ui.Rect.fromLTRB(
             embed.left * widthPx, embed.top * heightPx,
             embed.right * widthPx, embed.bottom * heightPx,
           );
           if (embed.text case final text?) {
-            paintTextEmbed(canvas, text, rect, embed.pageWidth);
+            paintTextEmbed(canvas, text, box, embed.pageWidth);
             continue;
           }
           final index = embed.image;
           final image = index == null ? null : await decodeUiImage(preview.embedImages[index], targetWidth: 256);
           if (image == null) {
-            canvas.drawRect(rect, ui.Paint()..color = Colors.grey.shade400);
+            canvas.drawRect(box, ui.Paint()..color = Colors.grey.shade400);
           } else {
             try {
               canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-                rect, ui.Paint()..filterQuality = ui.FilterQuality.medium);
+                box, ui.Paint()..filterQuality = ui.FilterQuality.medium);
             } finally {
               image.dispose();
             }
           }
         }
-        paintPreviewInk(
-          canvas,
-          rect.size,
-          preview.strokes.map((stroke) => (
-            points: stroke.points,
-            width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
-            color: stroke.color,
-            highlighter: stroke.isHighlighter,
-            group: stroke.group,
-          )),
-          ratio: 1,
-          overlap: overlap,
-          darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
-        );
+        paintInk(next, preview.strokes.length);
       } finally {
         paperImg?.dispose();
       }

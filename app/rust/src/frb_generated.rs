@@ -5340,6 +5340,7 @@ const _: fn() = || {
         let _: Option<u32> = ExportEmbed.sheet;
         let _: bool = ExportEmbed.overflow;
         let _: bool = ExportEmbed.damaged;
+        let _: u32 = ExportEmbed.ink_from;
     }
     {
         let ExportStroke = None::<crate::export::ExportStroke>.unwrap();
@@ -5448,6 +5449,7 @@ const _: fn() = || {
         let _: Option<u32> = PreviewEmbed.image;
         let _: Option<crate::api::TextEmbed> = PreviewEmbed.text;
         let _: f64 = PreviewEmbed.page_width;
+        let _: u32 = PreviewEmbed.ink_from;
     }
     {
         let PreviewStroke = None::<crate::preview::PreviewStroke>.unwrap();
@@ -5908,6 +5910,7 @@ impl SseDecode for crate::export::ExportEmbed {
         let mut var_sheet = <Option<u32>>::sse_decode(deserializer);
         let mut var_overflow = <bool>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
+        let mut var_inkFrom = <u32>::sse_decode(deserializer);
         return crate::export::ExportEmbed {
             asset_id: var_assetId,
             pdf: var_pdf,
@@ -5920,6 +5923,7 @@ impl SseDecode for crate::export::ExportEmbed {
             sheet: var_sheet,
             overflow: var_overflow,
             damaged: var_damaged,
+            ink_from: var_inkFrom,
         };
     }
 }
@@ -7629,6 +7633,7 @@ impl SseDecode for crate::preview::PreviewEmbed {
         let mut var_image = <Option<u32>>::sse_decode(deserializer);
         let mut var_text = <Option<crate::api::TextEmbed>>::sse_decode(deserializer);
         let mut var_pageWidth = <f64>::sse_decode(deserializer);
+        let mut var_inkFrom = <u32>::sse_decode(deserializer);
         return crate::preview::PreviewEmbed {
             left: var_left,
             top: var_top,
@@ -7637,6 +7642,7 @@ impl SseDecode for crate::preview::PreviewEmbed {
             image: var_image,
             text: var_text,
             page_width: var_pageWidth,
+            ink_from: var_inkFrom,
         };
     }
 }
@@ -8911,6 +8917,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportEmbed> {
             self.0.sheet.into_into_dart().into_dart(),
             self.0.overflow.into_into_dart().into_dart(),
             self.0.damaged.into_into_dart().into_dart(),
+            self.0.ink_from.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9852,6 +9859,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::preview::PreviewEmbed> 
             self.0.image.into_into_dart().into_dart(),
             self.0.text.into_into_dart().into_dart(),
             self.0.page_width.into_into_dart().into_dart(),
+            self.0.ink_from.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -10874,6 +10882,7 @@ impl SseEncode for crate::export::ExportEmbed {
         <Option<u32>>::sse_encode(self.sheet, serializer);
         <bool>::sse_encode(self.overflow, serializer);
         <bool>::sse_encode(self.damaged, serializer);
+        <u32>::sse_encode(self.ink_from, serializer);
     }
 }
 
@@ -12244,6 +12253,7 @@ impl SseEncode for crate::preview::PreviewEmbed {
         <Option<u32>>::sse_encode(self.image, serializer);
         <Option<crate::api::TextEmbed>>::sse_encode(self.text, serializer);
         <f64>::sse_encode(self.page_width, serializer);
+        <u32>::sse_encode(self.ink_from, serializer);
     }
 }
 
