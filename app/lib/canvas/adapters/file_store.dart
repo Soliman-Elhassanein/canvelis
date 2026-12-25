@@ -84,19 +84,7 @@ class FileStore implements CanvasStore {
       case core.OpenStatus.ok:
         break;
     }
-    try {
-      final id = await core.openDocument(bytes: opened.bytes);
-      _handle = opened.handle;
-      _path = opened.handle!.path;
-      _pendingCreatePath = null;
-      _createParentDirectory = false;
-      _canvasId = id;
-      _autosave = Autosave(this, onFailure: onSaveFailure);
-      return CanvasOpenResult.opened;
-    } catch (error, stack) {
-      logFailure('Parsing canvas failed; keeping file untouched', error, stack);
-      return CanvasOpenResult.unreadable;
-    }
+    return _openDocument(opened.bytes, path: opened.handle!.path, handle: opened.handle);
   }
 
   Future<CanvasOpenResult> _openFallback(String path) async {
@@ -108,9 +96,17 @@ class FileStore implements CanvasStore {
       return CanvasOpenResult.unreadable;
     }
     if (saved == null) return CanvasOpenResult.notFound;
+    return _openDocument(saved, path: path);
+  }
+
+  Future<CanvasOpenResult> _openDocument(
+    Uint8List bytes, {
+    required String path,
+    CanvasHandle? handle,
+  }) async {
     try {
-      final id = await core.openDocument(bytes: saved);
-      _handle = null;
+      final id = await core.openDocument(bytes: bytes);
+      _handle = handle;
       _path = path;
       _pendingCreatePath = null;
       _createParentDirectory = false;
