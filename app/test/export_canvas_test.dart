@@ -630,7 +630,6 @@ void _embedExportComparison() {
       core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: kind).toNewCanvasConfig());
       final pictures = TilePictures(
         screenUpload: ScreenUpload(const BridgeCompositor(preferGpu: false)),
-        screenRasterOnMiss: true,
       )..viewport = size;
       addTearDown(pictures.dispose);
       core.FrameOut frame() {
