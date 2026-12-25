@@ -1323,7 +1323,7 @@ void main() {
     Future<ByteData> screen(TilePictures from, FrameOut frame, {Set<int> live = const {}}) async {
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder)..clipRect(ui.Offset.zero & size);
-      from.paint(canvas, frame, pixelRatio: 1);
+      from.vello == null ? from.paintExportScreen(canvas, frame, pixelRatio: 1) : from.paint(canvas, frame, pixelRatio: 1);
       for (final id in live) {
         canvas
           ..save()
@@ -1572,7 +1572,7 @@ void main() {
         rust.home();
         rust.zoomAt(x: 400, y: 300, factor: 0.9);
         show();
-        expect(sheets.covering, stays, reason: '$what');
+        expect(sheets.covering, stays, reason: what);
         core.finish(late);
         await pumpEventQueue();
         show();
