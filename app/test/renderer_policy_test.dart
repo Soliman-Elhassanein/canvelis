@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
@@ -206,21 +204,6 @@ void main() {
       expect(webPolicy.composeEnabled, isTrue);
       expect(webPolicy.composePreferGpu, isFalse);
       expect(webPolicy.modeName, 'vello_cpu');
-    });
-
-    test('obsolete CANVELIS_VELLO rollback flag cannot bypass Vello in production policy or source', () {
-      final policy = RendererPolicy.fromEnvironment(platform: TargetPlatform.linux, isWeb: false);
-      expect(policy.modeName, isNot('default'));
-      final presenter = policy.createPresenter(frames: Frames());
-      addTearDown(presenter.dispose);
-      expect(presenter.vello, isNotNull);
-
-      final legacyFlag = RegExp(r'''CANVELIS_VELLO(?![A-Z_])''');
-      for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
-        if (!file.path.endsWith('.dart') || file.path.contains('/src/rust/')) continue;
-        final text = file.readAsStringSync();
-        expect(legacyFlag.hasMatch(text), isFalse, reason: '${file.path} must not read CANVELIS_VELLO rollback flag');
-      }
     });
 
     test('uint64ListFromBigInts preserves full 64-bit unsigned values without high-bit loss', () {

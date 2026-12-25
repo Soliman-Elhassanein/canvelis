@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
@@ -149,7 +150,6 @@ class _Rig {
       composer: composer,
       embeds: embeds,
       screenUpload: ScreenUpload(composer.compositor, frames: frames),
-      screenRasterOnMiss: false,
     );
   }
 
@@ -524,7 +524,7 @@ void main() {
     test('floating slots share one image budget: held pixels never pass it and every view still renders',
         () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(Frames(), compositor: fake, imageBudget: 2 * 4 * 4 * 4);
+      final composer = VelloComposer(Frames(), compositor: fake, memory: PictureMemory(limit: 2 * 4 * 4 * 4));
       final canvas = ui.Canvas(ui.PictureRecorder());
       final images = [for (var i = 0; i < 6; i++) await _image(4, 4, (_) {})];
       VelloScene pair(int i) => _record(idOf: composer.idOf, (c) {
@@ -537,9 +537,9 @@ void main() {
         for (final (i, slot) in slots.indexed) {
           if (composer.show(canvas, pair(i), 1, slot: slot)) continue;
           await Future<void>.delayed(Duration.zero);
-          expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget));
+          expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit));
           await fake.finish(job++);
-          expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget), reason: 'round $round slot $slot');
+          expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit), reason: 'round $round slot $slot');
           expect(composer.show(canvas, pair(i), 1, slot: slot), isTrue, reason: 'round $round slot $slot');
         }
       }
@@ -554,7 +554,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(fake.put_, hasLength(sent), reason: 'a view over the budget alone is left to Flutter, sending nothing');
       expect(fake.jobs, hasLength(job));
-      expect(composer.heldBytes, lessThanOrEqualTo(composer.imageBudget));
+      expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit));
       composer.dispose();
       expect(composer.heldBytes, 0);
       for (final image in images) {
@@ -739,7 +739,7 @@ void main() {
         expect(rig.composer.refusal, 'text', reason: 'the placeholder label is text');
         expect(rig.composer.jobs, 0);
 
-        final embeds = EmbedImages((id) => imageAssetBytes(assetId: id), budget: 0);
+        final embeds = EmbedImages((id) => imageAssetBytes(assetId: id), memory: PictureMemory(limit: 0));
         final never = _Rig(gpu: gpu, embeds: embeds);
         addTearDown(() {
           never.presenter.dispose();

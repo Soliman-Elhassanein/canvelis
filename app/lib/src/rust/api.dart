@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -748,20 +748,6 @@ Future<PreviewOut> previewStrokes({
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
 
-Future<VelloRaster?> rasterizeInk({
-  required List<double> points,
-  required List<int> counts,
-  required int color,
-  required double scale,
-  required bool preferGpu,
-}) => RustLib.instance.api.crateApiRasterizeInk(
-  points: points,
-  counts: counts,
-  color: color,
-  scale: scale,
-  preferGpu: preferGpu,
-);
-
 Future<VelloRaster?> rasterizeInkFills({
   required List<double> points,
   required List<int> counts,
@@ -838,19 +824,15 @@ Future<void> velloDirectClose({required PlatformInt64 target}) =>
 Future<VelloDirectFrame> velloDirectRender({
   required PlatformInt64 target,
   required PlatformInt64 generation,
-  required int width,
-  required int height,
   required List<VelloInkTile> changed,
   required Uint64List keep,
-  required List<VelloPlacement> placements,
+  required VelloPicture picture,
 }) => RustLib.instance.api.crateApiVelloDirectRender(
   target: target,
   generation: generation,
-  width: width,
-  height: height,
   changed: changed,
   keep: keep,
-  placements: placements,
+  picture: picture,
 );
 
 VelloDirectStatus velloDirectDiscard({
@@ -1334,6 +1316,7 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final InkMark? mark;
   final BigInt? presentationEpoch;
   final int? viewRevision;
   final RestedInk? rested;
@@ -1355,6 +1338,7 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.mark,
     this.presentationEpoch,
     this.viewRevision,
     this.rested,
@@ -1378,6 +1362,7 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      mark.hashCode ^
       presentationEpoch.hashCode ^
       viewRevision.hashCode ^
       rested.hashCode ^
@@ -1403,6 +1388,7 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          mark == other.mark &&
           presentationEpoch == other.presentationEpoch &&
           viewRevision == other.viewRevision &&
           rested == other.rested &&
@@ -1457,6 +1443,33 @@ class ImageAssetIn {
           widthPx == other.widthPx &&
           heightPx == other.heightPx &&
           bytes == other.bytes;
+}
+
+class InkMark {
+  final BigInt id;
+  final double scale;
+  final double x;
+  final double y;
+
+  const InkMark({
+    required this.id,
+    required this.scale,
+    required this.x,
+    required this.y,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ scale.hashCode ^ x.hashCode ^ y.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InkMark &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          scale == other.scale &&
+          x == other.x &&
+          y == other.y;
 }
 
 class IntakeResult {
@@ -2361,7 +2374,7 @@ class VelloDirectFrame {
           height == other.height;
 }
 
-enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid }
+enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid, full }
 
 class VelloDirectTarget {
   final PlatformInt64 id;
@@ -2473,8 +2486,65 @@ class VelloInkTile {
           runs == other.runs;
 }
 
+class VelloPage {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  const VelloPage({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^ top.hashCode ^ right.hashCode ^ bottom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloPage &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom;
+}
+
+class VelloPicture {
+  final int width;
+  final int height;
+  final List<VelloPage> pages;
+  final List<VelloPlacement> placements;
+
+  const VelloPicture({
+    required this.width,
+    required this.height,
+    required this.pages,
+    required this.placements,
+  });
+
+  @override
+  int get hashCode =>
+      width.hashCode ^ height.hashCode ^ pages.hashCode ^ placements.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloPicture &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          pages == other.pages &&
+          placements == other.placements;
+}
+
 class VelloPlacement {
   final BigInt tile;
+  final int? page;
   final double scale;
   final double angle;
   final double dx;
@@ -2482,6 +2552,7 @@ class VelloPlacement {
 
   const VelloPlacement({
     required this.tile,
+    this.page,
     required this.scale,
     required this.angle,
     required this.dx,
@@ -2491,6 +2562,7 @@ class VelloPlacement {
   @override
   int get hashCode =>
       tile.hashCode ^
+      page.hashCode ^
       scale.hashCode ^
       angle.hashCode ^
       dx.hashCode ^
@@ -2502,6 +2574,7 @@ class VelloPlacement {
       other is VelloPlacement &&
           runtimeType == other.runtimeType &&
           tile == other.tile &&
+          page == other.page &&
           scale == other.scale &&
           angle == other.angle &&
           dx == other.dx &&

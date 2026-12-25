@@ -3,13 +3,19 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show Matrix4;
+
 import '../../settings.dart' show DrawingPresets, HighlighterOverlap;
-import '../../src/rust/api.dart' show Stretch, VelloTint, rasterizeInkFills;
+import '../../src/rust/api.dart' show InkMark, Stretch, VelloTint, rasterizeInkFills;
 import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'frame_owner.dart';
 import 'highlighter.dart';
+import 'picture_memory.dart';
 import 'vello_scheduler.dart';
+
+typedef Glow = (Transform, List<(ui.Path, ui.Paint)>);
+typedef PageGlow = (ui.Rect? page, List<Glow> glow);
 
 enum VelloPresentationPath {
   gpuDirect,
@@ -170,6 +176,7 @@ class VelloInk {
     bool darkPaper = false,
     bool frame = false,
     int layerLimit = maxLayers,
+    int contourLimit = _maxContours,
   }) {
     final hasOutlines = mesh.outlineCounts.isNotEmpty;
     if (hasOutlines && (styles == null || styles.isEmpty || styles.every((r) => r.outlineCount > 0))) {
@@ -180,6 +187,7 @@ class VelloInk {
         darkPaper: darkPaper,
         frame: frame,
         layerLimit: layerLimit,
+        contourLimit: contourLimit,
       );
     }
     return _ofMixed(
@@ -189,6 +197,7 @@ class VelloInk {
       darkPaper: darkPaper,
       frame: frame,
       layerLimit: layerLimit,
+      contourLimit: contourLimit,
     );
   }
 
@@ -229,6 +238,7 @@ class VelloInk {
     required bool darkPaper,
     required bool frame,
     required int layerLimit,
+    required int contourLimit,
   }) {
     final source = mesh.outlinePoints, sourceCounts = mesh.outlineCounts;
     final colors = <int>[];
@@ -277,7 +287,7 @@ class VelloInk {
           layers.add(VelloLayer(layerBlend, layerFill, colors.length, layerContour, before));
           if (!frame &&
               (layers.length > layerLimit ||
-                  before - layerContour > _maxContours)) {
+                  before - layerContour > contourLimit)) {
             return false;
           }
         }
@@ -287,7 +297,7 @@ class VelloInk {
       }
       colors.add(color);
       fillCounts.add(totalContours - before);
-      if (!frame && totalContours - layerContour > _maxContours) return false;
+      if (!frame && totalContours - layerContour > contourLimit) return false;
       if (blend != ui.BlendMode.srcOver) {
         endLayer();
         if (!frame && layers.length > layerLimit) return false;
@@ -309,7 +319,7 @@ class VelloInk {
             (layers.length > layerLimit ||
                 totalFloats > _maxFloats ||
                 layers.any(
-                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                  (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
       return null;
     }
@@ -356,6 +366,7 @@ class VelloInk {
     required bool darkPaper,
     required bool frame,
     required int layerLimit,
+    required int contourLimit,
   }) {
     final points = <double>[];
     final counts = <int>[];
@@ -450,7 +461,7 @@ class VelloInk {
             (layers.length > layerLimit ||
                 points.length > _maxFloats ||
                 layers.any(
-                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                  (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
       return null;
     }
@@ -680,6 +691,10 @@ class VelloStyle {
   final Set<BigInt> darkPaper;
 }
 
+typedef InkPages = ({List<ui.Rect> rects, Map<BigInt, int> of});
+
+const InkPages noPages = (rects: [], of: {});
+
 typedef InkPose = (double x, double y, double xx, double xy, double yx, double yy);
 
 class VelloFloating {
@@ -702,22 +717,24 @@ class VelloFloating {
   }
 }
 
-class VelloTiles {
+class VelloTiles implements PictureHolder {
   VelloTiles(
     this.frames, {
     this.preferGpu = true,
     VelloRasterizer? rasterizer,
-    this.byteBudget = 64 << 20,
+    PictureMemory? memory,
     this.settleDelay = const Duration(milliseconds: 150),
     int maxActive = 2,
-  }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu) {
+  }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu),
+       memory = memory ?? PictureMemory() {
+    this.memory.join(this);
     _scheduler = VelloScheduler<_Job>(frames.work, _run, maxActive: maxActive);
   }
 
   final FrameOwner frames;
   final bool preferGpu;
   final VelloRasterizer rasterizer;
-  final int byteBudget;
+  final PictureMemory memory;
   final Duration settleDelay;
   late final VelloScheduler<_Job> _scheduler;
 
@@ -784,7 +801,26 @@ class VelloTiles {
 
   int get debugLastPlanUs => _lastPlanUs;
 
-  int get debugBytes => _bytes;
+  @override
+  int get bytes => _bytes;
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    final most = _bytes - bytes;
+    for (final ink in _inks.values) {
+      for (final MapEntry(key: level, value: cells) in ink.levels.entries.toList()) {
+        for (final MapEntry(key: cell, value: entry) in cells.entries.toList()) {
+          if (_bytes <= most) return;
+          final kept = switch (_ranks[entry.job]) {
+            null => Kept.spare,
+            _ahead => Kept.near,
+            _ => Kept.shown,
+          };
+          if (entry.bytes > 0 && kept == rank) _remove(ink, level, cell, entry);
+        }
+      }
+    }
+  }
 
   int get debugPending => _scheduler.running + _scheduler.waiting;
 
@@ -796,7 +832,7 @@ class VelloTiles {
     _floatingIds = value == null ? const {} : {for (final p in value.pieces) p.id};
   }
 
-  void showView(int? revision, {InkPose? rested}) {}
+  void showView(int? revision, {InkPose? rested, InkMark? mark, InkPages pages = noPages}) {}
 
   bool paintFloating() => false;
 
@@ -943,9 +979,17 @@ class VelloTiles {
 
   bool get coversCommittedWithTexture => false;
 
+  bool get textureOutdated => false;
+
   ui.Rect? get keptByTexture => null;
 
-  bool get holdsScreen => false;
+  Matrix4? get pictureMoved => null;
+
+  List<PageGlow> get glow => const [];
+
+  set glow(List<PageGlow> value) {}
+
+  List<VisibleTile> get addedInk => const [];
 
   bool get showsFloating => false;
 
@@ -1174,7 +1218,9 @@ class VelloTiles {
 
     final completeTiles = <_PlanTile>[];
     final incompleteTiles = <_PlanTile>[];
+    final byteBudget = memory.inkLimit;
     var bytes = 0;
+    var need = 0;
     var anyUnacceptedCandidateShown = false;
     var anyNonWholeAccepted = false;
     for (final tile in _visible) {
@@ -1222,7 +1268,9 @@ class VelloTiles {
 
       if (_whole(ink, target)) {
         final entry = ink.levels[target]?[null];
-        final cost = entry != null ? entry.bytes : _estimateWhole(ink, target);
+        final estimate = _estimateWhole(ink, target);
+        final cost = entry?.bytes ?? estimate;
+        need += estimate;
         final planTile = _PlanTile(
           distSq: distSq,
           covered: shown != null,
@@ -1259,12 +1307,14 @@ class VelloTiles {
         final missing = <_Job>[];
         var cost = 0;
         for (final cell in onScreen) {
+          final estimate = _estimate(ink, target, cell);
+          need += estimate;
           if (known?[cell] case final entry?) {
             kept.add(entry);
             cost += entry.bytes;
           } else {
             missing.add((tile: tile.id, version: ink.version, scale: target, cell: cell));
-            cost += _estimate(ink, target, cell);
+            cost += estimate;
           }
         }
         final planTile = _PlanTile(
@@ -1381,6 +1431,7 @@ class VelloTiles {
       }
     }
 
+    var aheadBytes = 0;
     if (anyNonWholeAccepted && bytes < byteBudget) {
       for (final t in accepted) {
         if (bytes >= byteBudget) break;
@@ -1394,17 +1445,25 @@ class VelloTiles {
           final entry = t.ink.levels[job.scale]?[job.cell];
           final size = entry?.bytes ?? _estimate(t.ink, job.scale, job.cell);
           if (bytes + size > byteBudget) continue;
-          bytes += size;
           if (entry != null) {
+            bytes += size;
             rank(entry, _ahead);
           } else if (wanted.length + ahead.length < maxWanted) {
+            bytes += size;
             ranks[job] = _ahead;
             ahead.add(job);
+            aheadBytes += size;
           }
         }
       }
     }
     _ranks = ranks;
+    if (!_moving) memory.inkNeed = need;
+    _trim();
+    if (ahead.isNotEmpty && !memory.room(aheadBytes, Kept.near)) {
+      ranks.removeWhere((job, _) => ahead.contains(job));
+      ahead.clear();
+    }
     _scheduler.want(wanted, near: ahead);
     planWatch.stop();
     _lastPlanUs = planWatch.elapsedMicroseconds;
@@ -1486,13 +1545,14 @@ class VelloTiles {
       entry = pieces.isEmpty ? _Entry.empty() : _Entry(pieces);
     }
     entry.job = job;
-    if (entry.bytes > byteBudget) {
+    if (entry.bytes > memory.inkLimit) {
       entry.dispose();
       _insert(ink, _Entry.failed()..job = job);
       return;
     }
     _insert(ink, entry);
     _trim(ink, entry);
+    memory.room(0, _ranks[job] == _ahead ? Kept.near : Kept.shown);
     if (!entry.failed && _inks[job.tile]?.levels[scale]?[cell] == entry) _notify();
   }
 
@@ -1558,7 +1618,8 @@ class VelloTiles {
         colors: Uint32List.fromList(colors), fillCounts: Uint32List.fromList(fillCounts));
   }
 
-  void _trim(_Ink owner, _Entry added) {
+  void _trim([_Ink? owner, _Entry? added]) {
+    final byteBudget = memory.inkLimit;
     while (_bytes > byteBudget || _entries > _maxEntries) {
       final pixels = _bytes > byteBudget;
       (_Ink, _Entry, int)? lowest;
@@ -1581,8 +1642,8 @@ class VelloTiles {
       final (ink, entry, _) = lowest;
       _evictions++;
       _remove(ink, entry.job.scale, entry.job.cell, entry);
-      if (entry == added) {
-        if (_ranks.containsKey(added.job)) _insert(owner, _Entry.failed()..job = added.job);
+      if (owner != null && entry == added) {
+        if (_ranks.containsKey(entry.job)) _insert(owner, _Entry.failed()..job = entry.job);
         return;
       }
     }
@@ -1662,6 +1723,9 @@ class VelloTiles {
 
   void dispose() {
     _disposed = true;
+    memory
+      ..inkNeed = 0
+      ..leave(this);
     onRetainedLost = null;
     _floatingIds = const {};
     _settle?.cancel();

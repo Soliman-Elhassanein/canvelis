@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use num_bigint::BigInt;
@@ -133,7 +134,13 @@ impl PointMap {
 const MAX_MAPS: usize = 4;
 
 #[derive(Clone, Debug)]
-pub struct SharedPoints(Shared);
+pub struct SharedPoints(Shared, u64);
+
+static NEXT_POINTS: AtomicU64 = AtomicU64::new(1);
+
+impl From<Shared> for SharedPoints {
+    fn from(points: Shared) -> Self { Self(points, NEXT_POINTS.fetch_add(1, Ordering::Relaxed)) }
+}
 
 #[derive(Clone, Debug)]
 enum Shared {
@@ -150,7 +157,7 @@ struct MappedPoints {
 }
 
 impl From<Arc<[Point]>> for SharedPoints {
-    fn from(points: Arc<[Point]>) -> Self { Self(Shared::Own(points)) }
+    fn from(points: Arc<[Point]>) -> Self { Self::from(Shared::Own(points)) }
 }
 
 impl SharedPoints {
@@ -169,7 +176,7 @@ impl SharedPoints {
                         if combined.is_identity() {
                             return prev.source.clone();
                         }
-                        return Self(Shared::Mapped(Arc::new(MappedPoints {
+                        return Self::from(Shared::Mapped(Arc::new(MappedPoints {
                             source: prev.source.clone(),
                             map: PointMap::Affine(Box::new(combined)),
                             maps: prev.maps,
@@ -179,7 +186,7 @@ impl SharedPoints {
                 }
                 let source = if self.maps() >= MAX_MAPS { Self::from(self.points().clone()) } else { self.clone() };
                 let maps = source.maps() + 1;
-                Self(Shared::Mapped(Arc::new(MappedPoints {
+                Self::from(Shared::Mapped(Arc::new(MappedPoints {
                     source,
                     map: PointMap::Affine(next),
                     maps,
@@ -192,7 +199,7 @@ impl SharedPoints {
                 }
                 let source = if self.maps() >= MAX_MAPS { Self::from(self.points().clone()) } else { self.clone() };
                 let maps = source.maps() + 1;
-                Self(Shared::Mapped(Arc::new(MappedPoints { source, map, maps, own: OnceLock::new() })))
+                Self::from(Shared::Mapped(Arc::new(MappedPoints { source, map, maps, own: OnceLock::new() })))
             }
         }
     }
@@ -440,6 +447,10 @@ impl TileRevision {
     pub fn latest() -> Self {
         Self(TILE_REVISIONS.load(Ordering::Relaxed))
     }
+
+    pub fn number(self) -> u64 {
+        self.0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -453,6 +464,18 @@ pub struct TileData {
     pub revision: TileRevision,
     pub geometry_revision: TileRevision,
     pub clone_source: Option<(usize, TileRevision)>,
+}
+
+impl TileData {
+    pub fn fingerprint(&self, strokes: usize) -> Option<u64> {
+        let mut hash = DefaultHasher::new();
+        (self.origin.level, &self.origin.cell, self.origin.offset.map(f32::to_bits), &self.order).hash(&mut hash);
+        for TileStroke { style, group, points, offset, bounds, .. } in self.strokes.get(..strokes)? {
+            (style.color, style.kind == BrushKind::Highlight, group).hash(&mut hash);
+            (points.1, points.len(), offset.map(f32::to_bits), bounds.map(f32::to_bits)).hash(&mut hash);
+        }
+        Some(hash.finish())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

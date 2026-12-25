@@ -346,3 +346,168 @@ fn offscreen_revisit_preserves_content_generation_unless_edited_or_invalidated()
     assert_ne!(gen2, 0);
     assert_ne!(gen2, gen1);
 }
+
+#[test]
+fn a_plan_names_the_strokes_added_since_the_last_one_and_keeps_the_base_of_a_tile_that_only_grew() {
+    let mut scheduler = Scheduler::new(Strokes);
+    let mut session = Session::default();
+    session.set_viewport(1000.0, 800.0);
+    let mut plan = |session: &mut Session, stepped: bool| {
+        if stepped {
+            scheduler.history_stepped();
+        }
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        let scenes = scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction }).scenes;
+        scenes.into_iter().flat_map(|scene| scene.tiles).map(|tile| (tile.id, tile.base, tile.added)).collect::<Vec<_>>()
+    };
+    let write = |session: &mut Session, x: f64| {
+        session.pointer_down(1, x, 400.0, None, 0);
+        session.pointer_move(1, x + 60.0, 400.0, None, 10_000);
+        session.pointer_up(1, 20_000);
+    };
+    assert_eq!(plan(&mut session, false), []);
+    write(&mut session, 300.0);
+    let [(0, base, Some(added))] = &plan(&mut session, false)[..] else { panic!("a new tile is all new ink") };
+    assert_eq!(added, &[0]);
+    assert_eq!(plan(&mut session, false), [(0, *base, None)]);
+    write(&mut session, 320.0);
+    write(&mut session, 340.0);
+    assert_eq!(plan(&mut session, false), [(0, *base, Some(vec![1, 2]))]);
+    session.pan(50.0, 0.0);
+    session.zoom_at(500.0, 400.0, 0.5);
+    assert_eq!(plan(&mut session, false), [(0, *base, None)]);
+    session.zoom_at(500.0, 400.0, 2.0);
+    session.pan(-50.0, 0.0);
+    session.undo();
+    let [(0, undone, None)] = plan(&mut session, true)[..] else { panic!("undo adds nothing") };
+    assert_ne!(undone, *base);
+    session.redo();
+    let [(0, redone, None)] = plan(&mut session, true)[..] else { panic!("the old picture may still hold what redo brings back") };
+    assert_ne!(redone, undone);
+    write(&mut session, 360.0);
+    assert_eq!(plan(&mut session, false), [(0, redone, Some(vec![3]))]);
+    write(&mut session, 380.0);
+    session.pan(5_000.0, 0.0);
+    assert_eq!(plan(&mut session, false), []);
+    session.pan(-5_000.0, 0.0);
+    let [(0, unseen, None)] = plan(&mut session, false)[..] else { panic!("this ink was never sent as added") };
+    assert_ne!(unseen, redone);
+}
+
+#[test]
+fn undone_ink_gets_back_the_content_number_it_had_and_added_ink_says_what_came_before_it() {
+    let mut scheduler = Scheduler::new(Strokes);
+    let mut session = Session::default();
+    session.set_viewport(1000.0, 800.0);
+    let mut plan = |session: &mut Session| {
+        let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+        let mut scenes = scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction }).scenes;
+        let tile = scenes[0].tiles.remove(0);
+        (tile.content_generation, tile.added_after)
+    };
+    let write = |session: &mut Session, x: f64| {
+        session.pointer_down(1, x, 400.0, None, 0);
+        session.pointer_move(1, x + 60.0, 400.0, None, 10_000);
+        session.pointer_up(1, 20_000);
+    };
+    write(&mut session, 300.0);
+    let (one, _) = plan(&mut session);
+    write(&mut session, 320.0);
+    let (two, after) = plan(&mut session);
+    assert_eq!(after, Some(1));
+    session.undo();
+    assert_eq!(plan(&mut session).0, one);
+    session.redo();
+    assert_eq!(plan(&mut session).0, two);
+    session.undo();
+    write(&mut session, 340.0);
+    assert!(![one, two].contains(&plan(&mut session).0));
+}
+
+#[test]
+fn a_content_number_never_stands_for_other_ink_after_erases_called_off_or_undone() {
+    for undo in [false, true] {
+        let mut scheduler = Scheduler::new(Strokes);
+        let mut session = Session::default();
+        session.set_viewport(1000.0, 800.0);
+        session.set_tool(canvas_editor::Tool::Shape);
+        session.pointer_down(1, 200.0, 200.0, None, 0);
+        session.pointer_move(1, 700.0, 600.0, None, 10_000);
+        session.pointer_up(1, 20_000);
+        session.set_tool(canvas_editor::Tool::ErasePart);
+        let mut numbers = HashMap::new();
+        let mut look = |session: &Session| {
+            let (document, view, interaction) = (session.live_snapshot(), session.view(), session.interaction());
+            let scenes = scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction }).scenes;
+            for tile in scenes.into_iter().flat_map(|scene| scene.tiles) {
+                let ink: Vec<Vec<_>> = document.scene.tiles()[tile.id as usize].strokes.iter()
+                    .map(|s| s.iter_points().map(|p| [p.x, p.y, p.width].map(f32::to_bits)).collect()).collect();
+                let known = numbers.entry((tile.id, tile.content_generation)).or_insert_with(|| ink.clone());
+                assert!(*known == ink, "number {} stands for other ink, undo {undo}", tile.content_generation);
+            }
+        };
+        look(&session);
+        for n in 0..10u64 {
+            let (id, at) = (10 + n, (10 + n) * 100_000);
+            session.pointer_down(id, 200.0, 200.0, None, at);
+            session.pointer_move(id, 260.0 + n as f64 * 40.0, 200.0, None, at + 10_000);
+            if undo {
+                session.pointer_up(id, at + 20_000);
+            }
+            look(&session);
+            if undo {
+                session.undo();
+            } else {
+                session.cancel_stroke();
+            }
+            look(&session);
+        }
+    }
+}
+
+#[test]
+fn ink_gone_back_to_again_and_again_keeps_its_content_number() {
+    let mut cache = TileCache::default();
+    let mut output = Vec::new();
+    let mut scene = Scene::default();
+    scene.add(line(CanvasPos::default(), 20.0, 2.0));
+    let mut number = |scene: &Scene| {
+        frame(scene, &mut cache, &Camera::default(), 1000.0, 800.0, &mut output);
+        output[0].content_generation
+    };
+    let first = number(&scene);
+    for length in 0..=MAX_BUILT_IDENTITIES {
+        let mut other = scene.clone();
+        other.add(line(CanvasPos::default(), 30.0 + length as f32, 2.0));
+        assert_ne!(number(&other), first);
+        assert_eq!(number(&scene), first, "after {length} others");
+    }
+}
+
+#[test]
+fn too_many_added_strokes_and_changed_strokes_start_a_new_base() {
+    let mut cache = TileCache::default();
+    let mut scene = Scene::default();
+    let camera = Camera::default();
+    let mut output = Vec::new();
+    scene.add(line(CanvasPos::default(), 20.0, 2.0));
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    assert!(output[0].added.is_none(), "the first plan can't know what is new");
+    let first = output[0].base;
+    for _ in 0..MAX_ADDED_STROKES {
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+    }
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    assert_eq!((output[0].base, output[0].added.as_ref().map(Vec::len)), (first, Some(MAX_ADDED_STROKES)));
+    for _ in 0..=MAX_ADDED_STROKES {
+        scene.add(line(CanvasPos::default(), 20.0, 2.0));
+    }
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    let many = output[0].base;
+    assert!(many != first && output[0].added.is_none());
+    scene.edit(&camera, [1000.0, 800.0], &[(0, 0)], [0.0; 2], |s, _, _| StrokeEdit::Replace(
+        TileStroke::new(s.style, s.group, s.points().clone(), [s.offset[0] + 1.0, s.offset[1]], s.drawn_zoom)));
+    scene.add(line(CanvasPos::default(), 20.0, 2.0));
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    assert!(output[0].base != many && output[0].added.is_none());
+}

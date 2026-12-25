@@ -43,6 +43,24 @@ import '../screens/canvas_overlays.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
 import 'canvas_host.dart';
 
+Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut> floating, double pixelRatio) {
+  final sizes = <int, Size>{};
+  void add(int picture, Size size) {
+    final asked = size * pixelRatio;
+    if (asked.longestSide >= (sizes[picture]?.longestSide ?? 0)) sizes[picture] = asked;
+  }
+
+  for (final embed in pinned) {
+    if (!embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
+  }
+  for (final embed in floating) {
+    if (embed.state == FloatingState.open && embed.kind == EmbedKind.image && !embed.damaged) {
+      add(embed.picture, Size(embed.rect[2], embed.rect[3]));
+    }
+  }
+  return sizes;
+}
+
 class CanvasEmbeds {
   CanvasEmbeds(
     this._host, {
@@ -270,9 +288,6 @@ class CanvasEmbeds {
     frames: _host.frames,
   );
 
-  static const _doublePressTime = Duration(milliseconds: 400);
-  static const _doublePressSlop = 24.0;
-
   List<EmbedFrame> _pinned = const [];
   PointerDownEvent? _lastPress;
 
@@ -303,8 +318,8 @@ class CanvasEmbeds {
     _lastPress = null;
     final tool = _host.controller;
     if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < _doublePressTime &&
-        (event.position - last.position).distance < _doublePressSlop;
+    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
+        (event.position - last.position).distance < embedDoublePressSlop;
     if (!again) {
       _lastPress = event;
       return false;
@@ -476,12 +491,10 @@ class CanvasEmbeds {
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
     _windows.follow(frame.floatingEmbeds);
-    _host.images.follow({
-      for (final embed in [...frame.pinned, ...?_host.feed.visibleFrame?.pinned]) embed.picture,
+    _host.images.follow(
+        picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.state == FloatingState.open) embed.picture,
-    }, listed: {
-      for (final embed in minimizedIn(frame)) embed.picture,
+        if (embed.state == FloatingState.minimized || embed.kind != EmbedKind.image) embed.picture,
       if (listOpen)
         for (final item in _host.engine.listEmbeds()) item.picture,
     });

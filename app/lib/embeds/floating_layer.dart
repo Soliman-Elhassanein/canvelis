@@ -16,6 +16,8 @@ import 'embed_title.dart';
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
 const embedWindowMin = Size(340, 200);
+const embedDoublePressTime = Duration(milliseconds: 400);
+const embedDoublePressSlop = 24.0;
 const _barHeight = 48.0;
 const _barGap = 6.0;
 
@@ -245,8 +247,6 @@ class FloatingLayerState extends State<FloatingLayer> {
   _Drag? _drag;
   ({int id, Duration time, Offset at})? _lastTap;
 
-  static const _doubleTapTime = Duration(milliseconds: 400);
-  static const _doubleTapSlop = 24.0;
   static const _moveSlop = 2.0;
   static const _leastStep = 0.001;
 
@@ -322,8 +322,8 @@ class FloatingLayerState extends State<FloatingLayer> {
     }
     if (drag.pull != _Pull.move) return;
     final last = _lastTap;
-    if (last != null && last.id == drag.embed.id && event.timeStamp - last.time <= _doubleTapTime &&
-        (event.position - last.at).distance < _doubleTapSlop) {
+    if (last != null && last.id == drag.embed.id && event.timeStamp - last.time <= embedDoublePressTime &&
+        (event.position - last.at).distance < embedDoublePressSlop) {
       _lastTap = null;
       widget.onActions(widget.actionsFor == drag.embed.id ? null : drag.embed.id);
     } else {
@@ -550,11 +550,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: Semantics(
           container: true,
           label: '${embed.name} actions',
-          child: Material(
-            color: t.surface,
-            surfaceTintColor: Colors.transparent,
-            elevation: 6,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+          child: PopoverCard(
             child: SizedBox(
               width: width,
               height: height,

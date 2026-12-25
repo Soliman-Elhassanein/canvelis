@@ -22,7 +22,7 @@ class ImportedImageAsset {
 }
 
 const int _maxRawFileBytes = 25 * 1024 * 1024;
-const int _maxStoredAssetBytes = 4 * 1024 * 1024;
+const int maxStoredAssetBytes = 4 * 1024 * 1024;
 
 bool _isPng(Uint8List bytes) =>
     bytes.length >= 8 &&
@@ -137,7 +137,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
 
   final longest = math.max(widthPx, heightPx);
   final fileName = path.split(Platform.pathSeparator).last;
-  if (longest <= maxDimensionPx && rawBytes.length <= _maxStoredAssetBytes) {
+  if (longest <= maxDimensionPx && rawBytes.length <= maxStoredAssetBytes) {
     return (
       asset: ImportedImageAsset(
         bytes: rawBytes,
@@ -158,7 +158,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
     targetWidth: targetW,
     targetHeight: targetH,
   );
-  if (scaledBytes != null && scaledBytes.length > _maxStoredAssetBytes) {
+  if (scaledBytes != null && scaledBytes.length > maxStoredAssetBytes) {
     targetW = math.max(1, (targetW * 0.65).round());
     targetH = math.max(1, (targetH * 0.65).round());
     scaledBytes = await _encodeScaledPng(
@@ -168,7 +168,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
     );
   }
 
-  if (scaledBytes == null || scaledBytes.length > _maxStoredAssetBytes) {
+  if (scaledBytes == null || scaledBytes.length > maxStoredAssetBytes) {
     return (asset: null, error: 'That image is too large. Choose a smaller PNG or JPEG.');
   }
 

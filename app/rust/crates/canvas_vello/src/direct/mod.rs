@@ -41,6 +41,7 @@ pub struct Placement {
     pub angle: f64,
     pub dx: f64,
     pub dy: f64,
+    pub page: Option<u32>,
 }
 
 pub const SLOTS: usize = 3;
@@ -96,17 +97,21 @@ impl Residency {
         self.bytes
     }
 
-    pub fn reserve_add(&mut self, extra: u64, budget: u64) -> Result<(), Refusal> {
-        let next = self.bytes.checked_add(extra).ok_or(Refusal::Invalid)?;
-        if extra > 0 && next > budget {
-            return Err(Refusal::Invalid);
+    fn replace(&mut self, old: u64, new: u64, budget: u64) -> Result<(), Refusal> {
+        let next = self.bytes.saturating_sub(old).checked_add(new).ok_or(Refusal::Invalid)?;
+        if new > old && next > budget {
+            return Err(Refusal::Full);
         }
         self.bytes = next;
         Ok(())
     }
 
     pub fn release(&mut self, old: u64) {
-        self.bytes = self.bytes.saturating_sub(old);
+        self.settle(old, 0);
+    }
+
+    fn settle(&mut self, old: u64, new: u64) {
+        self.bytes = self.bytes.saturating_sub(old).saturating_add(new);
     }
 }
 
@@ -139,11 +144,12 @@ impl TargetResidency {
             return Err(Refusal::Invalid);
         }
         let img = image_bytes(size.0, size.1).ok_or(Refusal::Invalid)?;
-        let extra_slot = if slot_matches { 0 } else { img };
-        let extra_depth = if depth_matches { 0 } else { img };
-        let extra = extra_slot.checked_add(extra_depth).ok_or(Refusal::Invalid)?;
-        global.reserve_add(extra, budget)?;
-        self.reserved = self.reserved.checked_add(extra).ok_or(Refusal::Invalid)?;
+        let new_slot = if slot_matches { self.slots[slot] } else { img };
+        let new_depth = if depth_matches { self.depth } else { img };
+        let kept = self.actual() - self.slots[slot] - self.depth;
+        let next = kept.checked_add(new_slot).and_then(|sum| sum.checked_add(new_depth)).ok_or(Refusal::Invalid)?;
+        global.replace(self.reserved, next, budget)?;
+        self.reserved = next;
         Ok(())
     }
 
@@ -156,17 +162,13 @@ impl TargetResidency {
         self.slots = live_slots;
         self.depth = live_depth;
         let live = self.actual();
-        if self.reserved > live {
-            global.release(self.reserved - live);
-            self.reserved = live;
-        }
+        global.settle(self.reserved, live);
+        self.reserved = live;
     }
 
     pub fn release_all(&mut self, global: &mut Residency) {
-        if self.reserved > 0 {
-            global.release(self.reserved);
-            self.reserved = 0;
-        }
+        global.release(self.reserved);
+        self.reserved = 0;
         self.slots = [0; SLOTS];
         self.depth = 0;
     }
@@ -196,6 +198,7 @@ pub enum Refusal {
     Gone,
     Stale,
     Invalid,
+    Full,
 }
 
 #[derive(Clone, Debug)]
@@ -242,6 +245,7 @@ pub struct Frame<'a> {
     pub height: u32,
     pub changed: &'a [TileInk],
     pub keep: &'a [u64],
+    pub pages: &'a [[f64; 4]],
     pub placements: &'a [Placement],
 }
 
@@ -287,10 +291,10 @@ pub fn close(id: u64) {
 pub fn render_owned(
     id: u64,
     generation: u64,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     changed: Vec<TileInk>,
     keep: Vec<u64>,
+    pages: Vec<[f64; 4]>,
     placements: Vec<Placement>,
 ) -> Result<Rendered, Refusal> {
     DIRECT_WORKER.run(move || {
@@ -300,6 +304,7 @@ pub fn render_owned(
             height,
             changed: &changed,
             keep: &keep,
+            pages: &pages,
             placements: &placements,
         };
         render(id, &frame)
@@ -462,7 +467,7 @@ mod tests {
         }
         assert_eq!(global.bytes(), img * 4);
 
-        assert_eq!(selection.begin_draw(&mut global, 0, (1000, 1000), false, false, budget), Err(Refusal::Invalid));
+        assert_eq!(selection.begin_draw(&mut global, 0, (1000, 1000), false, false, budget), Err(Refusal::Full));
         assert_eq!(global.bytes(), img * 4);
 
         let small = image_bytes(500, 500).unwrap();
@@ -477,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn large_to_small_mixed_slot_shrink_accounts_for_held_slots_and_transient_peak() {
+    fn large_to_small_mixed_slot_shrink_accounts_for_held_slots() {
         let mut global = Residency::default();
         let mut main = TargetResidency::default();
         let mut selection = TargetResidency::default();
@@ -494,7 +499,7 @@ mod tests {
         assert_eq!(global.bytes(), large * 4);
 
         main.begin_draw(&mut global, 0, (100, 100), false, false, budget).unwrap();
-        assert_eq!(global.bytes(), large * 4 + small * 2);
+        assert_eq!(global.bytes(), large * 2 + small * 2);
 
         main.sync_after_draw(&mut global, [small, large, large], small);
         assert_eq!(main.reserved(), large * 2 + small * 2);
@@ -505,10 +510,42 @@ mod tests {
         sel_live[0] = large;
         selection.sync_after_draw(&mut global, sel_live, large);
         assert_eq!(global.bytes(), large * 4 + small * 2);
-        assert_eq!(selection.begin_draw(&mut global, 1, (1000, 1000), false, true, budget), Err(Refusal::Invalid));
+        assert_eq!(selection.begin_draw(&mut global, 1, (1000, 1000), false, true, budget), Err(Refusal::Full));
 
         main.begin_draw(&mut global, 0, (100, 100), true, true, budget).unwrap();
         main.sync_after_draw(&mut global, [small, large, large], small);
         assert_eq!(global.bytes(), large * 4 + small * 2);
+    }
+    #[test]
+    fn a_window_that_fills_the_budget_can_be_resized_step_by_step() {
+        let sizes = [(3456, 2234), (3455, 2234), (3456, 2235), (1200, 800), (3456, 2235)];
+        let budget = target_bytes(3456, 2235).unwrap();
+        let mut global = Residency::default();
+        let mut main = TargetResidency::default();
+        let mut slots = [(0, 0); SLOTS];
+        let mut depth = (0, 0);
+        let bytes = |(width, height)| image_bytes(width, height).unwrap();
+        for (step, slot) in (0..sizes.len() * 4).map(|draw| (draw / 4, draw % SLOTS)) {
+            let size = sizes[step];
+            let matches = (slots[slot] == size, depth == size);
+            assert_eq!(main.begin_draw(&mut global, slot, size, matches.0, matches.1, budget), Ok(()), "{size:?} on {slot}");
+            (slots[slot], depth) = (size, size);
+            main.sync_after_draw(&mut global, slots.map(bytes), bytes(depth));
+            assert_eq!(global.bytes(), slots.map(bytes).iter().sum::<u64>() + bytes(depth));
+            assert!(global.bytes() <= budget);
+        }
+    }
+
+    #[test]
+    fn a_draw_that_keeps_its_old_image_counts_that_image() {
+        let mut global = Residency::default();
+        let mut main = TargetResidency::default();
+        let (large, small) = (image_bytes(1000, 1000).unwrap(), image_bytes(100, 100).unwrap());
+        main.begin_draw(&mut global, 0, (1000, 1000), false, false, large * 4).unwrap();
+        main.sync_after_draw(&mut global, [large, 0, 0], large);
+        main.begin_draw(&mut global, 0, (100, 100), false, false, large * 4).unwrap();
+        assert_eq!(global.bytes(), small * 2);
+        main.sync_after_draw(&mut global, [large, 0, 0], 0);
+        assert_eq!((global.bytes(), main.reserved()), (large, large));
     }
 }

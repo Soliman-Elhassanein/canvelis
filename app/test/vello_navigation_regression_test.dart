@@ -63,16 +63,16 @@ class _CountingDirectCore implements DirectCore {
       );
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-      List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async {
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+      VelloPicture picture) async {
     renders++;
     renderedGenerations.add(generation);
     return VelloDirectFrame(
       status: VelloDirectStatus.ready,
       slot: renders % 3,
       generation: generation,
-      width: width,
-      height: height,
+      width: picture.width,
+      height: picture.height,
     );
   }
 
@@ -113,6 +113,7 @@ core.VisibleTile _densePenTile(
   double span = 200.0,
   int color = 0xff111111,
   bool includeMesh = true,
+  int base = 1,
 }) {
   final pts = <double>[];
   final counts = <int>[];
@@ -123,6 +124,7 @@ core.VisibleTile _densePenTile(
     counts.add(4);
   }
   return core.VisibleTile(
+    base: BigInt.from(base),
     id: BigInt.from(id),
     transform: core.Transform(scale: scale, translateX: tx, translateY: ty),
     bounds: Float32List.fromList([0, 0, span, span]),
@@ -151,7 +153,8 @@ core.VisibleTile _densePenTile(
   );
 }
 
-FrameOut _infiniteFrame(List<core.VisibleTile> tiles) => FrameOut(
+FrameOut _infiniteFrame(List<core.VisibleTile> tiles, {InkMark? mark}) => FrameOut(
+      mark: mark ?? markOf(tiles),
       spaceKind: SpaceKind.infinite,
       infinitePaper: const PaperSpecOut(
         pattern: PaperPattern.blank,
@@ -267,7 +270,7 @@ void main() {
 
     final fDeep = _infiniteFrame([
       _densePenTile(1, contours: 300, scale: 2.5, tx: 20, ty: 20, span: 120, includeMesh: false),
-    ]);
+    ], mark: mark(2.5, 20, 20, canvas: 2));
     pictures.update(fDeep);
     paintFrame(fDeep);
     expect(pictures.lastInkPath, isNot(InkPresentationPath.gpuDirect));
@@ -289,24 +292,24 @@ void main() {
     await texture.open();
 
     final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 150, span: 100);
-    texture.update([t0], 1.25);
+    texture.show([t0], 1.25);
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 150, span: 100, includeMesh: false)], 1.25);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 150, span: 100, includeMesh: false)], 1.25);
     expect(texture.exactCovering, isTrue);
 
     final rendersBefore = coreDirect.renders;
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
     expect(texture.covering, isTrue);
     expect(texture.exactCovering, isFalse);
     expect(coreDirect.renders, rendersBefore, reason: 'motion debounce avoids redundant immediate re-render');
 
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
     expect(coreDirect.renders, greaterThan(rendersBefore));
     expect(texture.exactCovering, isTrue);
 
     texture.orderAllows = false;
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 201, ty: 150, span: 100, includeMesh: false)], 1.25);
     expect(texture.covering, isFalse);
 
     await texture.dispose();
@@ -388,46 +391,48 @@ void main() {
     await texture.open();
 
     final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100);
-    texture.update([t0], 2.0);
+    texture.show([t0], 2.0);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(core.renders, 1);
 
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue);
 
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 212, ty: 206, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 212, ty: 206, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue, reason: 'safe pan should reuse current-content GPU texture');
     expect(texture.layer, isNotNull);
 
-    texture.update([_densePenTile(1, contours: 8, scale: 1.2, tx: 180, ty: 180, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.2, tx: 180, ty: 180, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue, reason: 'safe zoom should reuse current-content GPU texture');
 
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue);
 
-    texture.update([_densePenTile(1, contours: 8, scale: 2.5, tx: 50, ty: 50, span: 100, includeMesh: false)], 2.0);
-    expect(texture.covering, isFalse, reason: 'deep zoom beyond scale limit must not stretch old texture');
+    texture.show([_densePenTile(1, contours: 8, scale: 2.5, tx: 50, ty: 50, span: 100, includeMesh: false)], 2.0);
+    expect(texture.covering, isTrue, reason: 'a deep zoom stretches the old texture until the next is up');
 
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue);
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, color: 0xffd93025, includeMesh: true)], 2.0);
-    expect(texture.covering, isFalse, reason: 'mid-motion edit must invalidate GPU transform reuse');
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, color: 0xffd93025, base: 2)], 2.0);
+    expect((texture.covering, texture.exactCovering), (true, false), reason: 'an edit in the middle of a move keeps the old texture until the next is up');
 
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 205, ty: 205, span: 100, includeMesh: false, base: 2)], 2.0);
     expect(texture.covering, isTrue);
-    texture.update([
-      _densePenTile(1, contours: 8, scale: 1.0, tx: 210, ty: 205, span: 100, includeMesh: false),
+    texture.show([
+      _densePenTile(1, contours: 8, scale: 1.0, tx: 210, ty: 205, span: 100, includeMesh: false, base: 2),
       _densePenTile(2, contours: 4, scale: 1.0, tx: 400, ty: 205, span: 50, includeMesh: true),
     ], 2.0);
-    expect(texture.covering, isFalse, reason: 'newly exposed tile must not be omitted by reusing old texture');
+    expect((texture.covering, texture.exactCovering), (true, false), reason: 'a new tile without its added ink comes one image later');
 
     final edgeTile = _densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: true);
-    texture.update([edgeTile], 2.0);
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: false)], 2.0);
+    texture.show([edgeTile], 2.0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    texture.show([_densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: false)], 2.0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    texture.show([_densePenTile(3, contours: 8, scale: 1.0, tx: -30, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.covering, isTrue);
-    texture.update([_densePenTile(3, contours: 8, scale: 1.0, tx: 10, ty: 200, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(3, contours: 8, scale: 1.0, tx: 10, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.kept, const ui.Rect.fromLTRB(40.5, 0, 800, 700), reason: 'a pan that reveals clipped ink keeps only what was drawn');
 
     expect(changes, greaterThan(0));
@@ -448,20 +453,20 @@ void main() {
     await texture.open();
 
     final t0 = _densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100);
-    texture.update([t0], 2.0);
+    texture.show([t0], 2.0);
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    texture.update([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
+    texture.show([_densePenTile(1, contours: 8, scale: 1.0, tx: 200, ty: 200, span: 100, includeMesh: false)], 2.0);
     expect(texture.exactCovering, isTrue);
 
     final panned = [_densePenTile(1, contours: 8, scale: 1.0, tx: 215, ty: 208, span: 100, includeMesh: false)];
     final rendersBefore = coreDirect.renders;
-    texture.update(panned, 2.0);
+    texture.show(panned, 2.0);
     expect(texture.covering, isTrue);
     expect(texture.exactCovering, isFalse);
 
     for (var i = 0; i < 12; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 15));
-      texture.update(panned, 2.0);
+      texture.show(panned, 2.0);
     }
 
     expect(coreDirect.renders, greaterThan(rendersBefore),
@@ -485,15 +490,15 @@ void main() {
 
     final t1 = _densePenTile(1, contours: 4, scale: 1.0, tx: 100, ty: 100, span: 80);
     final t2 = _densePenTile(2, contours: 4, scale: 1.0, tx: 300, ty: 100, span: 80);
-    texture.update([t1, t2], 1.0);
+    texture.show([t1, t2], 1.0);
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    texture.update([
+    texture.show([
       _densePenTile(1, contours: 4, scale: 1.0, tx: 100, ty: 100, span: 80, includeMesh: false),
       _densePenTile(2, contours: 4, scale: 1.0, tx: 300, ty: 100, span: 80, includeMesh: false),
     ], 1.0);
     expect(texture.exactCovering, isTrue);
 
-    texture.update(
+    texture.show(
       [_densePenTile(1, contours: 4, scale: 1.0, tx: 110, ty: 100, span: 80, includeMesh: false)],
       1.0,
       floating: VelloFloating(
@@ -520,9 +525,9 @@ void main() {
         ..orderAllows = true;
       addTearDown(() => texture.dispose());
       await texture.open();
-      texture.update(tiles(includeMesh: true), 1);
+      texture.show(tiles(includeMesh: true), 1);
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      texture.update(tiles(includeMesh: false), 1);
+      texture.show(tiles(includeMesh: false), 1);
       expect(texture.exactCovering, isTrue);
     }
 
@@ -530,7 +535,7 @@ void main() {
       await settled(({includeMesh = false}) =>
           [tile(1, 5, includeMesh: includeMesh), tile(2, 400, includeMesh: includeMesh)]);
       for (final moved in [120.0, 130.0, 140.0]) {
-        texture.update([tile(2, 400 - moved)], 1);
+        texture.show([tile(2, 400 - moved)], 1);
         expect(texture.covering, isTrue, reason: 'panned by $moved');
       }
     });
@@ -539,7 +544,7 @@ void main() {
       await settled(({includeMesh = false}) =>
           [tile(1, -30, includeMesh: includeMesh), tile(2, 400, includeMesh: includeMesh)]);
       for (final s in [1.01, 1.2, 1.5]) {
-        texture.update([
+        texture.show([
           tile(1, 400 + (-30 - 400) * s, y: 300 + (200 - 300) * s, scale: s),
           tile(2, 400, y: 300 + (200 - 300) * s, scale: s),
         ], 1);
@@ -549,37 +554,40 @@ void main() {
 
     test('zooming out keeps only the part of the image it had drawn', () async {
       await settled(({includeMesh = false}) => [tile(1, -30, includeMesh: includeMesh)]);
-      texture.update([tile(1, 400 + (-30 - 400) * 0.95, y: 300 + (200 - 300) * 0.95, scale: 0.95)], 1);
+      texture.show([tile(1, 400 + (-30 - 400) * 0.95, y: 300 + (200 - 300) * 0.95, scale: 0.95)], 1);
       expect(texture.kept, const ui.Rect.fromLTRB(21, 16, 779, 584));
     });
 
     test('a pan along the edge keeps an image cut off at that edge', () async {
       await settled(({includeMesh = false}) => [tile(1, -30, includeMesh: includeMesh)]);
-      texture.update([tile(1, -30, y: 220)], 1);
+      texture.show([tile(1, -30, y: 220)], 1);
       expect(texture.covering, isTrue);
       expect(texture.kept, isNull);
-      texture.update([tile(1, -20, y: 220)], 1);
+      texture.show([tile(1, -20, y: 220)], 1);
       expect(texture.kept, const ui.Rect.fromLTRB(11, 21, 800, 600));
     });
 
     test('a tile that comes back unchanged keeps the image that still shows it', () async {
       core.VisibleTile known(int id, double x, {bool includeMesh = false}) {
         final it = tile(id, x, includeMesh: includeMesh);
-        return core.VisibleTile(id: it.id, transform: it.transform, bounds: it.bounds, changedMesh: it.changedMesh,
+        return core.VisibleTile(base: BigInt.one, id: it.id, transform: it.transform, bounds: it.bounds, changedMesh: it.changedMesh,
             changedStyles: it.changedStyles, contentGeneration: BigInt.from(id));
       }
 
       await settled(({includeMesh = false}) =>
           [known(1, 5, includeMesh: includeMesh), known(2, 400, includeMesh: includeMesh)]);
-      texture.update([known(2, 280)], 1);
-      texture.update([known(1, 6, includeMesh: true), known(2, 401)], 1);
+      texture.show([known(2, 280)], 1);
+      texture.show([known(1, 6, includeMesh: true), known(2, 401)], 1);
       expect(texture.covering, isTrue);
     });
 
-    test('new ink inside the kept part refuses the image', () async {
+    test('new ink inside the kept part keeps the image until the next one', () async {
       await settled(({includeMesh = false}) => [tile(1, 300, includeMesh: includeMesh)]);
-      texture.update([tile(1, 310), tile(2, 500, includeMesh: true)], 1);
-      expect(texture.covering, isFalse);
+      texture.show([tile(1, 310), tile(2, 500, includeMesh: true)], 1);
+      expect((texture.covering, texture.exactCovering), (true, false));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      texture.show([tile(1, 310), tile(2, 500)], 1);
+      expect(texture.exactCovering, isTrue);
     });
   });
 }

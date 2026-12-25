@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'app_directories.dart';
 import 'canvas_screen/canvas_screen.dart';
@@ -13,9 +12,9 @@ import 'canvas/adapters/rust_engine.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
+import 'library_paths.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
-import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'previews.dart';
 import 'screens/canvases.dart';
@@ -75,20 +74,6 @@ const _openUnreadableMessage =
 const _openNotFoundMessage =
     "Couldn't find that canvas file. New edits won't be saved in this session.";
 
-Future<void> openLocalCanvas(LocalStore store) async {
-  final messenger = GlobalKey<ScaffoldMessengerState>();
-  late final CanvasStartup startup;
-  startup = await CanvasStartup.open(store, onSaveFailure: (error, stack) {
-    _showSaveFailure(messenger, error, stack, () => startup.autosave?.flush());
-  });
-  _runCanvasApp(
-    autosave: startup.autosave,
-    messenger: messenger,
-    openFailureMessage: startup.openFailed ? _openUnreadableMessage : null,
-    canvasPath: store.path,
-  );
-}
-
 Future<FileStore> openCanvasAtPath(
   String path, {
   String? journalDirectory,
@@ -105,9 +90,7 @@ Future<FileStore> openCanvasAtPath(
   );
   final result = await session.openPath(path);
   final opened = result == CanvasOpenResult.opened;
-  final title = CanvasFolder.stripCanvasExtension(
-    path.split(Platform.pathSeparator).last,
-  );
+  final title = CanvasFolder.titleFromPath(path);
   final canvasIdHex = session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
   _runCanvasApp(
     autosave: opened ? session.autosave : null,
@@ -160,49 +143,6 @@ void _runCanvasApp({
     WidgetsBinding.instance.addPostFrameCallback((_) {
       messenger.currentState?.showSnackBar(SnackBar(content: Text(openFailureMessage)));
     });
-  }
-}
-
-class CanvasStartup {
-  const CanvasStartup._(this.autosave, {this.openFailed = false});
-
-  final Autosave? autosave;
-  final bool openFailed;
-
-  static Future<CanvasStartup> open(LocalStore store,
-      {void Function(Object error, StackTrace stack)? onSaveFailure}) async {
-    if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
-      final session = FileStore(
-        journalDirectory: '${store.directory}/journal',
-        onSaveFailure: onSaveFailure,
-      );
-      switch (await session.openPath(store.path!)) {
-        case CanvasOpenResult.opened:
-          return CanvasStartup._(session.autosave);
-        case CanvasOpenResult.notFound:
-          await session.createAt(store.path!, createParentDirectory: true);
-          return CanvasStartup._(session.autosave);
-        case CanvasOpenResult.unreadable:
-          return const CanvasStartup._(null, openFailed: true);
-      }
-    }
-    Uint8List? saved;
-    try {
-      saved = await store.read();
-    } catch (error, stack) {
-      logFailure('Reading the saved canvas failed; it is kept and this session stays in memory', error, stack);
-      return const CanvasStartup._(null, openFailed: true);
-    }
-    if (saved == null) {
-      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
-    }
-    try {
-      await store.open(saved);
-      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
-    } catch (error, stack) {
-      logFailure('Opening the saved canvas failed; it is kept and this session stays in memory', error, stack);
-      return const CanvasStartup._(null, openFailed: true);
-    }
   }
 }
 
@@ -484,14 +424,12 @@ class _CanvelisAppState extends State<CanvelisApp> {
         _showMessage(await _describeOpenFailure(path));
         return;
       }
-      final parentDir = File(path).parent.path;
+      final parentDir = LibraryPaths.rawParent(path) ?? File(path).parent.path;
       final root = _settings.canvasFolder;
       setState(() {
         _activeSession = session;
         _zoomOrigin = origin;
-        _activeTitle = CanvasFolder.stripCanvasExtension(
-          path.split(Platform.pathSeparator).last,
-        );
+        _activeTitle = CanvasFolder.titleFromPath(path);
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         if (root != null && CanvasFolder.isInsideRoot(root, parentDir)) {
@@ -568,9 +506,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       }
       setState(() {
         _activeSession = session;
-        _activeTitle = CanvasFolder.stripCanvasExtension(
-          nextPath.split(Platform.pathSeparator).last,
-        );
+        _activeTitle = CanvasFolder.titleFromPath(nextPath);
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         _currentFolder = folderPath;
@@ -604,7 +540,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         final path = session.path;
         if (result.status == core.RenameStatus.ok && path != null &&
             mounted && identical(_activeSession, session)) {
-          final updatedTitle = CanvasFolder.stripCanvasExtension(path.split(Platform.pathSeparator).last);
+          final updatedTitle = CanvasFolder.titleFromPath(path);
           setState(() => _activeTitle = updatedTitle);
           _rememberRecent(path, _activeCanvasIdHex);
         }
@@ -681,12 +617,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   void _rememberRecent(String path, String? idHex) {
     final root = _settings.canvasFolder;
     if (root == null || idHex == null) return;
-    final prefix = root.endsWith(Platform.pathSeparator) ? root : '$root${Platform.pathSeparator}';
-    final relative = path.startsWith(prefix)
-        ? path.substring(prefix.length)
-        : platform.isLinuxCanvasFileSupported
-            ? CanvasFolder.relativePathFrom(CanvasFolder.resolveDir(root), path)
-            : '';
+    final relative = CanvasFolder.relativePathInRoot(root, path);
     if (relative.isEmpty) return;
     final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
     unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {

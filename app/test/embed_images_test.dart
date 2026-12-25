@@ -5,9 +5,12 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
+
+Map<int, ui.Size> _view(Set<int> ids) => {for (final id in ids) id: const ui.Size.square(64)};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,9 +35,8 @@ void main() {
   });
 
   test('evicts least recently drawn pixels within the byte budget', () async {
-    expect(EmbedImages.defaultBudget, 256 * 1024 * 1024);
     const bytes = 64 * 48 * 4;
-    final images = EmbedImages((_) => png, budget: 2 * bytes);
+    final images = EmbedImages((_) => png, memory: PictureMemory(limit: 2 * bytes));
     addTearDown(images.dispose);
     for (final id in [1, 2, 3]) {
       final ready = Completer<void>();
@@ -82,10 +84,46 @@ void main() {
     ready = Completer<void>();
     images.forgetPdf(7);
     ready = Completer<void>();
-    expect(images.lookup(~7, 100, 1), isNull);
+    final old = images.lookup(~7, 100, 1);
+    expect(old, isNotNull);
+    expect(images.has(~7), isFalse);
     await ready.future;
-    expect(images.lookup(~7, 100, 1), isNotNull);
+    expect(images.has(~7), isTrue);
+    expect(images.lookup(~7, 100, 1), isNot(same(old)));
     expect(drawn, [(7, 128), (7, 128)]);
+  });
+
+  test('an old PDF picture stays until the largest size asked for is there', () async {
+    final gates = <Completer<void>>[];
+    final images = EmbedImages((_) => fail('a PDF has no image bytes'))
+      ..drawPdf = (id, side) async {
+        gates.add(Completer());
+        await gates.last.future;
+        final recorder = ui.PictureRecorder();
+        ui.Canvas(recorder);
+        return recorder.endRecording().toImage(side, side ~/ 2);
+      };
+    addTearDown(images.dispose);
+    Future<void> draw() async {
+      gates.last.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    for (final (side, width) in [(60.0, 64), (500.0, 512)]) {
+      images.lookup(~7, side, 1);
+      await draw();
+      expect(images.lookup(~7, side, 1)!.width, width);
+    }
+    images.forgetPdf(7);
+    images.lookup(~7, 60, 1);
+    expect(images.lookup(~7, 500, 1)!.width, 512);
+    await draw();
+    expect(images.lookup(~7, 500, 1)!.width, 512);
+    expect((images.has(~7), gates.length), (false, 4));
+    await draw();
+    expect(images.lookup(~7, 500, 1)!.width, 512);
+    expect((images.has(~7), gates.length), (true, 4));
+    expect(images.lookup(~7, 60, 1)!.width, 512, reason: 'the old small picture is gone too');
   });
 
   test('a picture out of view is not read until it is back, and one in a list waits its turn', () async {
@@ -103,16 +141,16 @@ void main() {
     }
 
     images
-      ..follow({1})
+      ..follow(_view({1}))
       ..lookup(1, 64, 1)
       ..lookup(2, 64, 1)
       ..lookup(3, 64, 1)
       ..lookup(4, 64, 1)
-      ..follow({1, 3}, listed: {4});
+      ..follow(_view({1, 3}), listed: {4});
     await read(3);
     await pumpEventQueue();
     expect(reads, [1, 3, 4]);
-    images.follow({2});
+    images.follow(_view({2}));
     await read(4);
     expect(reads, [1, 3, 4, 2]);
     expect(frames.asked.toSet(), {FrameReason.image});

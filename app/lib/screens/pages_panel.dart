@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../settings.dart' show paperPatternLabel;
 import '../src/rust/api.dart' show CanvasSpaceInfo, PageSummaryOut;
 import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';

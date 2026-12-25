@@ -8,17 +8,34 @@ import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
 
-PaperSpecOut paperWithPattern(PaperSpecOut spec, PaperPattern pattern) => PaperSpecOut(
-  pattern: pattern,
-  paperColor: spec.paperColor,
-  basePattern: spec.basePattern,
-  spacingMm: spec.spacingMm,
-  marginEnabled: spec.marginEnabled,
-  marginMm: spec.marginMm,
-  lineColor: spec.lineColor,
-  imageAssetId: pattern == PaperPattern.customImage ? spec.imageAssetId : null,
-  imageCoverFit: spec.imageCoverFit,
-);
+PaperSpecOut copyPaper(
+  PaperSpecOut spec, {
+  PaperPattern? pattern,
+  int? paperColor,
+  PaperPattern? basePattern,
+  double? spacingMm,
+  bool? marginEnabled,
+  double? marginMm,
+  int? lineColor,
+  int? imageAssetId,
+  bool? imageCoverFit,
+}) {
+  final nextPattern = pattern ?? spec.pattern;
+  return PaperSpecOut(
+    pattern: nextPattern,
+    paperColor: paperColor ?? spec.paperColor,
+    basePattern: basePattern ?? spec.basePattern,
+    spacingMm: spacingMm ?? spec.spacingMm,
+    marginEnabled: marginEnabled ?? spec.marginEnabled,
+    marginMm: marginMm ?? spec.marginMm,
+    lineColor: lineColor ?? spec.lineColor,
+    imageAssetId: nextPattern == PaperPattern.customImage ? (imageAssetId ?? spec.imageAssetId) : null,
+    imageCoverFit: imageCoverFit ?? spec.imageCoverFit,
+  );
+}
+
+PaperSpecOut paperWithPattern(PaperSpecOut spec, PaperPattern pattern) =>
+    copyPaper(spec, pattern: pattern);
 
 class PaperPickerControls extends StatelessWidget {
   const PaperPickerControls({
@@ -52,26 +69,6 @@ class PaperPickerControls extends StatelessWidget {
     PaperPattern.customPattern,
   ];
 
-  PaperSpecOut _with({
-    int? paperColor,
-    PaperPattern? basePattern,
-    double? spacingMm,
-    bool? marginEnabled,
-    double? marginMm,
-    int? lineColor,
-    bool? imageCoverFit,
-  }) => PaperSpecOut(
-    pattern: spec.pattern,
-    paperColor: paperColor ?? spec.paperColor,
-    basePattern: basePattern ?? spec.basePattern,
-    spacingMm: spacingMm ?? spec.spacingMm,
-    marginEnabled: marginEnabled ?? spec.marginEnabled,
-    marginMm: marginMm ?? spec.marginMm,
-    lineColor: lineColor ?? spec.lineColor,
-    imageAssetId: spec.imageAssetId,
-    imageCoverFit: imageCoverFit ?? spec.imageCoverFit,
-  );
-
   @override
   Widget build(BuildContext context) {
     final patterns = [
@@ -97,7 +94,7 @@ class PaperPickerControls extends StatelessWidget {
                 semanticLabel: 'Paper color $name',
                 argb: argb,
                 selected: spec.paperColor == argb,
-                onTap: () => onChanged(_with(paperColor: argb)),
+                onTap: () => onChanged(copyPaper(spec, paperColor: argb)),
               ),
           ],
         ),
@@ -148,7 +145,7 @@ class PaperPickerControls extends StatelessWidget {
                 _ChoicePill(
                   label: label,
                   selected: spec.basePattern == base,
-                  onTap: () => onChanged(_with(basePattern: base)),
+                  onTap: () => onChanged(copyPaper(spec, basePattern: base)),
                 ),
             ],
           ),
@@ -162,7 +159,7 @@ class PaperPickerControls extends StatelessWidget {
                 ),
               ),
               Text(
-                '${spec.spacingMm.clamp(3.0, 25.0).toStringAsFixed(1)} mm',
+                '${spec.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm).toStringAsFixed(1)} mm',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -172,12 +169,12 @@ class PaperPickerControls extends StatelessWidget {
             ],
           ),
           Slider(
-            value: spec.spacingMm.clamp(3.0, 25.0),
-            min: 3.0,
-            max: 25.0,
-            divisions: 44,
+            value: spec.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm),
+            min: PaperPalette.minSpacingMm,
+            max: PaperPalette.maxSpacingMm,
+            divisions: ((PaperPalette.maxSpacingMm - PaperPalette.minSpacingMm) * 2).round(),
             activeColor: BrandTokens.of(context).ink,
-            onChanged: (value) => onChanged(_with(spacingMm: (value * 2).roundToDouble() / 2)),
+            onChanged: (value) => onChanged(copyPaper(spec, spacingMm: (value * 2).roundToDouble() / 2)),
           ),
           if (allowMargin) ...[
             SwitchListTile(
@@ -186,7 +183,7 @@ class PaperPickerControls extends StatelessWidget {
               title: const Text('Margin line'),
               activeThumbColor: BrandTokens.of(context).ink,
               value: spec.marginEnabled,
-              onChanged: (value) => onChanged(_with(marginEnabled: value)),
+              onChanged: (value) => onChanged(copyPaper(spec, marginEnabled: value)),
             ),
             if (spec.marginEnabled) ...[
               Row(
@@ -198,7 +195,7 @@ class PaperPickerControls extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${spec.marginMm.clamp(10.0, 60.0).round()} mm',
+                    '${spec.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm).round()} mm',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -208,12 +205,12 @@ class PaperPickerControls extends StatelessWidget {
                 ],
               ),
               Slider(
-                value: spec.marginMm.clamp(10.0, 60.0),
-                min: 10.0,
-                max: 60.0,
-                divisions: 50,
+                value: spec.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm),
+                min: PaperPalette.minMarginMm,
+                max: PaperPalette.maxMarginMm,
+                divisions: (PaperPalette.maxMarginMm - PaperPalette.minMarginMm).round(),
                 activeColor: BrandTokens.of(context).ink,
-                onChanged: (value) => onChanged(_with(marginMm: value.roundToDouble())),
+                onChanged: (value) => onChanged(copyPaper(spec, marginMm: value.roundToDouble())),
               ),
             ],
           ],
@@ -233,7 +230,7 @@ class PaperPickerControls extends StatelessWidget {
                   semanticLabel: 'Line color $name',
                   argb: argb,
                   selected: spec.lineColor == argb,
-                  onTap: () => onChanged(_with(lineColor: argb)),
+                  onTap: () => onChanged(copyPaper(spec, lineColor: argb)),
                 ),
             ],
           ),
@@ -264,12 +261,12 @@ class PaperPickerControls extends StatelessWidget {
               _ChoicePill(
                 label: 'Contain',
                 selected: !spec.imageCoverFit,
-                onTap: () => onChanged(_with(imageCoverFit: false)),
+                onTap: () => onChanged(copyPaper(spec, imageCoverFit: false)),
               ),
               _ChoicePill(
                 label: 'Cover',
                 selected: spec.imageCoverFit,
-                onTap: () => onChanged(_with(imageCoverFit: true)),
+                onTap: () => onChanged(copyPaper(spec, imageCoverFit: true)),
               ),
             ],
           ),
@@ -588,6 +585,24 @@ class _PaperCard extends StatelessWidget {
   }
 }
 
+ButtonStyle selectedButtonStyle(
+  BuildContext context, {
+  required bool selected,
+  Size minimumSize = const Size(48, 48),
+  EdgeInsetsGeometry? padding,
+}) {
+  final t = BrandTokens.of(context);
+  return OutlinedButton.styleFrom(
+    visualDensity: VisualDensity.standard,
+    minimumSize: minimumSize,
+    padding: padding,
+    backgroundColor: selected ? t.desk : t.surface,
+    foregroundColor: t.ink,
+    side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 1.5 : 1.0),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  );
+}
+
 class _ChoicePill extends StatelessWidget {
   const _ChoicePill({
     required this.label,
@@ -603,17 +618,11 @@ class _ChoicePill extends StatelessWidget {
   Widget build(BuildContext context) {
     return OutlinedButton(
       onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        visualDensity: VisualDensity.standard,
+      style: selectedButtonStyle(
+        context,
+        selected: selected,
         minimumSize: const Size(56, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-        foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-        side: BorderSide(
-          color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-          width: selected ? 1.5 : 1.0,
-        ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: Text(
         label,

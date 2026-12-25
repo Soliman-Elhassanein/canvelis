@@ -15,7 +15,6 @@ const _tokenFormat = CustomValueFormat<Uint8List>(
   applicationId: 'com.canvelis.clipboard-token',
 );
 const _imageFormats = [Formats.png, Formats.jpeg];
-const _maxImageBytes = 50 << 20;
 const _clipboardTimeout = Duration(seconds: 5);
 
 Future<void> offerSelectedText(String text) async {
@@ -28,6 +27,8 @@ Future<void> offerSelectedText(String text) async {
 }
 
 class EmbedClipboard {
+  static const maxImageBytes = 50 << 20;
+
   EmbedClipboard({
     required this.findFormats,
     required this.read,
@@ -172,14 +173,14 @@ Future<ImageInput?> _readImage(
     (file) async {
       if (result.isCompleted) return;
       try {
-        if ((file.fileSize ?? 0) > _maxImageBytes) {
+        if ((file.fileSize ?? 0) > EmbedClipboard.maxImageBytes) {
           result.complete(const RejectedImage(SkipReason.tooLarge));
           return;
         }
         final bytes = BytesBuilder(copy: false);
         await for (final chunk in file.getStream().timeout(_clipboardTimeout)) {
           if (result.isCompleted) return;
-          if (chunk.length > _maxImageBytes - bytes.length) {
+          if (chunk.length > EmbedClipboard.maxImageBytes - bytes.length) {
             result.complete(const RejectedImage(SkipReason.tooLarge));
             return;
           }

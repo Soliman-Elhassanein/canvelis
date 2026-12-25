@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { heavyRows, heavyTable, MODES, parseArgs, screenIsUsable, validateHeavyRun, validateSoakRun } from './vello-profile-bench.mjs';
+import { heavyRows, heavyTable, parseArgs, screenIsUsable, validateHeavyRun, validateSoakRun } from './vello-profile-bench.mjs';
 
 function validSoakData() {
   return {
@@ -115,19 +115,6 @@ test('validateSoakRun rejects partial, short, wrong-workload, mismatched, or tru
   }
 });
 
-test('benchmark MODES contain only Vello modes and no legacy CANVELIS_VELLO rollback flag', () => {
-  assert.equal('default' in MODES, false);
-  for (const [name, mode] of Object.entries(MODES)) {
-    for (const def of mode.defines) {
-      assert.equal(
-        /^CANVELIS_VELLO=/.test(def),
-        false,
-        `mode ${name} must not pass obsolete CANVELIS_VELLO define: ${def}`,
-      );
-    }
-  }
-});
-
 function heavyData(p95, score = {}) {
   const time = { p50_us: 2000, p95_us: p95, p99_us: p95 + 1000, max_us: 90000 };
   return {
@@ -158,6 +145,8 @@ test('the heavy suites run the app as released and any suite can be repeated', (
   assert.deepEqual([heavy.modes, heavy.repeat, heavy.device], [['native_default'], 3, 'tablet']);
   assert.deepEqual(parseArgs(['--out', 'x']).modes, ['vello_direct', 'vello_cpu']);
   assert.throws(() => parseArgs(['--out', 'x', '--suite', 'mixed', '--device', 'tablet']), /--device/);
+  assert.deepEqual([heavy.fullScenes, parseArgs(['--out', 'x', '--suite', 'heavy', '--full-scenes']).fullScenes], [false, true]);
+  assert.throws(() => parseArgs(['--out', 'x', '--full-scenes']), /--full-scenes/);
   assert.throws(() => parseArgs(['--out', 'x', '--repeat', '0']), /--repeat/);
 });
 

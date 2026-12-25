@@ -26,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'heavy_metrics.dart';
 import 'heavy_scene.dart';
 import 'heavy_site.dart';
+import 'vello_benchmark_metrics.dart' show summarizeMicros;
 
 class HeavyAmounts {
   const HeavyAmounts({
@@ -34,23 +35,29 @@ class HeavyAmounts {
     required this.panFrames,
     required this.zooms,
     required this.drags,
+    required this.undos,
+    required this.erases,
     required this.still,
   });
 
-  static const all = HeavyAmounts(strokes: 50, lifts: 20, panFrames: 600, zooms: 1000, drags: 10, still: Duration(seconds: 30));
+  static const all = HeavyAmounts(strokes: 50, lifts: 20, panFrames: 600, zooms: 1000, drags: 10, undos: 20, erases: 20, still: Duration(seconds: 30));
   static const compared =
-      HeavyAmounts(strokes: 12, lifts: 6, panFrames: 220, zooms: 100, drags: 4, still: Duration(seconds: 3));
-  static const check = HeavyAmounts(strokes: 6, lifts: 2, panFrames: 60, zooms: 20, drags: 2, still: Duration(seconds: 1));
+      HeavyAmounts(strokes: 12, lifts: 6, panFrames: 220, zooms: 100, drags: 4, undos: 6, erases: 6, still: Duration(seconds: 3));
+  static const check = HeavyAmounts(strokes: 6, lifts: 2, panFrames: 60, zooms: 20, drags: 2, undos: 2, erases: 2, still: Duration(seconds: 1));
 
   final int strokes;
   final int lifts;
   final int panFrames;
   final int zooms;
   final int drags;
+  final int undos;
+  final int erases;
   final Duration still;
 }
 
 const _tickUs = 16667;
+
+const _fullScenesOnly = bool.fromEnvironment('CANVELIS_HEAVY_FULL_SCENES');
 
 class HeavyBenchmark {
   HeavyBenchmark(this.tester, {required this.size, required this.folder, this.log, this.watchPixels = false});
@@ -72,12 +79,14 @@ class HeavyBenchmark {
     HeavyAmounts? leftOut,
     void Function(Map<String, Object?> soFar)? onProgress,
   }) async {
+    if (_fullScenesOnly || Platform.environment['CANVELIS_HEAVY_FULL_SCENES'] == 'true') leftOut = null;
     final spaces = <String, Map<String, Object?>>{};
     final report = {'size': size.toJson(), 'spaces': spaces, 'problems': problems};
     useAppDirectories(data: '${folder.path}/data', cache: '${folder.path}/cache');
     Directory('${folder.path}/cache').createSync(recursive: true);
     _site = await HeavySite.start();
     final view = tester.view;
+    await _windowAtRest();
     final hz = view.display.refreshRate;
     hardware.addAll({
       'refresh_hz': hz,
@@ -106,6 +115,16 @@ class HeavyBenchmark {
       await _site.close();
     }
     return report;
+  }
+
+  Future<void> _windowAtRest() async {
+    var size = tester.view.physicalSize;
+    for (var calm = 0; calm < 30; calm++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (tester.view.physicalSize == size) continue;
+      size = tester.view.physicalSize;
+      calm = 0;
+    }
   }
 
   Future<Uint8List> _ink(HeavySpace space, Set<HeavyPart> without) async {
@@ -138,6 +157,8 @@ class _HeavyCanvas {
 
   final _frames = <HeavyFrame>[];
   final _looks = <HeavyLook>[];
+  final _changes = <int>[];
+  final _shownAt = <int>[];
   bool _watching = false;
   bool _open = false;
   CanvasPainter? _seen;
@@ -162,12 +183,13 @@ class _HeavyCanvas {
     await _press(AppShortcuts.pen);
     await measure('write', () => _write(amounts.strokes));
     await measure('pen_lift', () => _lift(amounts.lifts));
+    await measure('undo', () => _undo(amounts.undos));
     final middle = _viewport.center(ui.Offset.zero);
     core.zoomAt(x: middle.dx, y: middle.dy, factor: 1.5);
     await measure('pan_slow', () => _pan(amounts.panFrames, 2));
     await measure('pan_fast', () => _pan(amounts.panFrames, 40));
     await measure('zoom', () => _zoom(amounts.zooms));
-    _home = goHome(_space, _viewport);
+    await _goHome();
     await _press(AppShortcuts.select);
     core.setSelectMode(mode: core.SelectMode.rectangle);
     if (!_without.contains(HeavyPart.ink)) {
@@ -188,6 +210,10 @@ class _HeavyCanvas {
       await Future<void>.delayed(amounts.still);
       return null;
     });
+    if (!_without.contains(HeavyPart.ink)) {
+      await _press(AppShortcuts.eraser);
+      await measure('erase', () => _erase(amounts.erases));
+    }
     final texture = _texture;
     result['texture'] = {
       'opened': texture?.opened,
@@ -232,9 +258,16 @@ class _HeavyCanvas {
     _open = true;
     SchedulerBinding.instance.addTimingsCallback(_timed);
     await _nextFrame();
-    _home = goHome(_space, _viewport);
+    await _goHome();
     await _settle('opening');
     if (_embeds.website case final id?) await _playSite(id);
+  }
+
+  Future<void> _goHome() async {
+    core.home();
+    _rebuild();
+    await _pause(const Duration(milliseconds: 200));
+    _home = homeIn(_space, _viewport, _frame);
   }
 
   Future<void> close() async {
@@ -269,6 +302,8 @@ class _HeavyCanvas {
     final memory = _MemoryPeak();
     _frames.clear();
     _looks.clear();
+    _changes.clear();
+    _shownAt.clear();
     _seen = _painter;
     _rejects = {...?_texture?.motionRejectReasons};
     _watching = true;
@@ -303,6 +338,7 @@ class _HeavyCanvas {
         moments: moments ?? const [],
       ),
       'saves': _saves - saves,
+      if (_changes.isNotEmpty) 'change_shown': summarizeMicros(_untilShown(frames)),
     };
   }
 
@@ -314,6 +350,9 @@ class _HeavyCanvas {
     if (identical(painter, _seen)) return;
     _seen = painter;
     final pictures = _pictures;
+    if (identical(pictures.screenFrame, painter.frame) && (_texture?.covering != true || _texture!.exactCovering)) {
+      _shownAt.add(_bench._nowUs());
+    }
     final frame = pictures.screenFrame ?? painter.frame;
     final hasInk = frame.tiles.isNotEmpty || frame.pages.any((page) => page.tiles.isNotEmpty);
     final path = pictures.lastInkPath;
@@ -329,19 +368,32 @@ class _HeavyCanvas {
     ));
   }
 
+  List<int> _untilShown(List<HeavyFrame> frames) {
+    final waits = <int>[];
+    for (final change in _changes) {
+      final look = _shownAt.where((at) => at >= change).firstOrNull;
+      final frame = look == null ? null : frames.where((frame) => frame.startUs <= look).lastOrNull;
+      if (frame == null || frame.endUs < change) {
+        _problem('a change never reached the screen');
+        continue;
+      }
+      waits.add(frame.endUs - change);
+    }
+    return waits;
+  }
+
   Iterable<core.EmbedFrame> _emptyEmbeds(core.FrameOut frame) => frame.pinned.where((embed) =>
       (embed.kind == core.EmbedKind.image || embed.pdf) &&
       (ui.Offset.zero & _viewport).overlaps(embed.pictureRect) &&
       !_pictures.embeds.has(embed.picture));
 
   (String?, String?) _reason(core.FrameOut frame) {
-    if (frame.spaceKind == core.SpaceKind.pages) return (null, 'pages');
     final texture = _texture;
     if (texture == null) return (null, 'direct_off');
     if (texture.failure case final failure?) return (failure, null);
     if (!texture.opened) return (null, 'texture_not_open');
     if (!texture.covering && !mapEquals(texture.motionRejectReasons, _rejects)) return (texture.lastMotionRejectReason, null);
-    if (texture.covering && frame.activeTransform != null) return (null, 'live_stroke');
+    if (texture.covering && (frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null))) return (null, 'live_stroke');
     if (texture.kept != null) return (null, 'new_edge');
     if (frame.selection?.pivot.isNotEmpty ?? false) return (null, 'dragged_ink');
     return (null, texture.eligible ? 'picture_not_ready' : 'not_eligible');
@@ -386,7 +438,7 @@ class _HeavyCanvas {
   void _send(PointerEvent event) => _tester.binding.handlePointerEventForSource(event, source: TestBindingEventSource.test);
 
   Future<void> _press(KeyboardShortcut shortcut) async {
-    final activator = shortcut.keys.single;
+    final activator = shortcut.keys.first;
     _tester.widgetList<CallbackShortcuts>(find.byType(CallbackShortcuts))
         .firstWhere((widget) => widget.bindings.containsKey(activator)).bindings[activator]!();
     await _nextFrame();
@@ -443,6 +495,32 @@ class _HeavyCanvas {
     }
     await _landed(before + times);
     return lifts;
+  }
+
+  Future<List<int>> _undo(int times) async {
+    final before = _strokes;
+    for (var i = 0; i < times; i++) {
+      _changes.add(_bench._nowUs());
+      await _press(AppShortcuts.undo);
+      await _pause(const Duration(milliseconds: 500));
+    }
+    await _landed(before - times);
+    return [..._changes];
+  }
+
+  Future<List<int>> _erase(int times) async {
+    final starts = <int>[];
+    final area = partOf(_home, inkOnly).deflate(20);
+    for (var i = 0; i < times; i++) {
+      final before = core.debugSessionStats().undoLen;
+      final from = area.topLeft + ui.Offset((i % 5 + 0.2) / 5 * area.width, (i ~/ 5 % 4 + 0.2) / 4 * area.height);
+      starts.add(_bench._nowUs());
+      await _stroke([for (var step = 0; step < 8; step++) from + ui.Offset(step * 6, step * 3)], kind: PointerDeviceKind.stylus);
+      _changes.add(_bench._nowUs());
+      await _pause(const Duration(milliseconds: 500));
+      if (core.debugSessionStats().undoLen == before) _problem('sweep ${i + 1} erased nothing');
+    }
+    return starts;
   }
 
   ui.Offset _freePoint(ui.Offset wanted) {

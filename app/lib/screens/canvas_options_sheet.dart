@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show CanvasSpaceInfo, CoverSpecOut, PaperPattern, PaperSpecOut, SpaceKind;
-import 'image_import.dart';
+import 'image_pick_slot.dart';
 import 'paper_cover_controls.dart';
 import '../theme/brand.dart';
 
@@ -69,12 +69,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   late CanvasSpaceInfo _info;
   late PaperSpecOut _paper;
   bool _applyAllPages = false;
-  String? _paperImageError;
-  bool _pickingPaperImage = false;
-  String? _paperFileName;
-  String? _coverImageError;
-  bool _pickingCoverImage = false;
-  ui.Image? _localCoverPreview;
+  final _paperPick = ImagePickSlot(maxDimensionPx: 2400, decodePreview: false);
+  final _coverPick = ImagePickSlot(maxDimensionPx: 1800);
 
   @override
   void initState() {
@@ -84,7 +80,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
 
   @override
   void dispose() {
-    _localCoverPreview?.dispose();
+    _paperPick.dispose();
+    _coverPick.dispose();
     super.dispose();
   }
 
@@ -108,7 +105,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   void _updatePaper(PaperSpecOut next) {
     final err = widget.engine.setPaper(next, allPages: _applyAllPages);
     setState(() {
-      _paperImageError = err;
+      _paperPick.supersede();
+      _paperPick.error = err;
       _syncFromCore();
     });
     if (err == null) {
@@ -119,10 +117,10 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   void _updateCover(CoverSpecOut next) {
     final err = widget.engine.setCover(next);
     setState(() {
-      _coverImageError = err;
-      if (next.imageAssetId == null) {
-        _localCoverPreview?.dispose();
-        _localCoverPreview = null;
+      _coverPick.supersede();
+      _coverPick.error = err;
+      if (err == null && next.imageAssetId == null) {
+        _coverPick.clearPreview();
       }
       _info = widget.engine.canvasSpaceInfo();
     });
@@ -132,120 +130,55 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
   }
 
   Future<void> _importPaperImage() async {
-    if (_pickingPaperImage) return;
-    setState(() {
-      _pickingPaperImage = true;
-      _paperImageError = null;
-    });
-    final res = await pickAndPrepareImage(
-      maxDimensionPx: 2400,
+    final accepted = await _paperPick.pick(
+      mounted: () => mounted,
+      setState: setState,
       pickImagePath: widget.pickImagePath,
+      apply: (picked) {
+        final assetId = widget.engine.registerImageAsset(
+          picked.bytes,
+          widthPx: picked.widthPx,
+          heightPx: picked.heightPx,
+          mimeIsJpeg: picked.mimeIsJpeg,
+        );
+        final next = copyPaper(_paper, pattern: PaperPattern.customImage, imageAssetId: assetId);
+        return widget.engine.setPaper(next, allPages: _applyAllPages);
+      },
+      onAccepted: _syncFromCore,
     );
-    if (!mounted) return;
-    if (res.asset == null) {
-      setState(() {
-        _pickingPaperImage = false;
-        _paperImageError = res.error;
-      });
-      return;
-    }
-    try {
-      final assetId = widget.engine.registerImageAsset(
-        res.asset!.bytes,
-        widthPx: res.asset!.widthPx,
-        heightPx: res.asset!.heightPx,
-        mimeIsJpeg: res.asset!.mimeIsJpeg,
-      );
-      final next = PaperSpecOut(
-        pattern: PaperPattern.customImage,
-        paperColor: _paper.paperColor,
-        basePattern: _paper.basePattern,
-        spacingMm: _paper.spacingMm,
-        marginEnabled: _paper.marginEnabled,
-        marginMm: _paper.marginMm,
-        lineColor: _paper.lineColor,
-        imageAssetId: assetId,
-        imageCoverFit: _paper.imageCoverFit,
-      );
-      final err = widget.engine.setPaper(next, allPages: _applyAllPages);
-      if (!mounted) return;
-      setState(() {
-        _pickingPaperImage = false;
-        _paperFileName = res.asset!.fileName;
-        _paperImageError = err;
-        _syncFromCore();
-      });
-      if (err == null) widget.onMutated();
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _pickingPaperImage = false;
-          _paperImageError = error.toString();
-        });
-      }
-    }
+    if (accepted && mounted) widget.onMutated();
   }
 
   Future<void> _importCoverImage() async {
-    if (_pickingCoverImage) return;
-    setState(() {
-      _pickingCoverImage = true;
-      _coverImageError = null;
-    });
-    final res = await pickAndPrepareImage(
-      maxDimensionPx: 1800,
+    final accepted = await _coverPick.pick(
+      mounted: () => mounted,
+      setState: setState,
       pickImagePath: widget.pickImagePath,
+      apply: (picked) {
+        final assetId = widget.engine.registerImageAsset(
+          picked.bytes,
+          widthPx: picked.widthPx,
+          heightPx: picked.heightPx,
+          mimeIsJpeg: picked.mimeIsJpeg,
+        );
+        final next = CoverSpecOut(
+          hasCover: true,
+          builtInDesign: null,
+          showTitle: _info.cover.showTitle,
+          imageAssetId: assetId,
+        );
+        return widget.engine.setCover(next);
+      },
+      onAccepted: () => _info = widget.engine.canvasSpaceInfo(),
     );
-    if (!mounted) return;
-    if (res.asset == null) {
-      setState(() {
-        _pickingCoverImage = false;
-        _coverImageError = res.error;
-      });
-      return;
-    }
-    try {
-      final decoded = await decodeUiImage(res.asset!.bytes);
-      final assetId = widget.engine.registerImageAsset(
-        res.asset!.bytes,
-        widthPx: res.asset!.widthPx,
-        heightPx: res.asset!.heightPx,
-        mimeIsJpeg: res.asset!.mimeIsJpeg,
-      );
-      final next = CoverSpecOut(
-        hasCover: true,
-        builtInDesign: null,
-        showTitle: _info.cover.showTitle,
-        imageAssetId: assetId,
-      );
-      final err = widget.engine.setCover(next);
-      if (!mounted) {
-        decoded?.dispose();
-        return;
-      }
-      setState(() {
-        _pickingCoverImage = false;
-        _localCoverPreview?.dispose();
-        _localCoverPreview = decoded;
-        _coverImageError = err;
-        _info = widget.engine.canvasSpaceInfo();
-      });
-      if (err == null) widget.onMutated();
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _pickingCoverImage = false;
-          _coverImageError = error.toString();
-        });
-      }
-    }
+    if (accepted && mounted) widget.onMutated();
   }
 
   @override
   Widget build(BuildContext context) {
     final isPages = _info.spaceKind == SpaceKind.pages;
     final coverAssetId = _info.cover.imageAssetId;
-    final coverPreview = _localCoverPreview ??
+    final coverPreview = _coverPick.preview ??
         (coverAssetId != null ? widget.assetImages[coverAssetId] : null);
 
     return Column(
@@ -299,14 +232,24 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                       OutlinedButton(
                         key: const ValueKey('paper-scope-current'),
                         onPressed: () => setState(() => _applyAllPages = false),
-                        style: _scopeStyle(!_applyAllPages),
+                        style: selectedButtonStyle(
+                          context,
+                          selected: !_applyAllPages,
+                          minimumSize: const Size(64, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
                         child: const Text('Current page'),
                       ),
                       const SizedBox(width: 6),
                       OutlinedButton(
                         key: const ValueKey('paper-scope-all'),
                         onPressed: () => setState(() => _applyAllPages = true),
-                        style: _scopeStyle(_applyAllPages),
+                        style: selectedButtonStyle(
+                          context,
+                          selected: _applyAllPages,
+                          minimumSize: const Size(64, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
                         child: const Text('All pages'),
                       ),
                     ],
@@ -319,9 +262,9 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                   allowMargin: isPages,
                   onChanged: _updatePaper,
                   onPickImage: _importPaperImage,
-                  imageError: _paperImageError,
-                  pickingImage: _pickingPaperImage,
-                  importedFileName: _paperFileName,
+                  imageError: _paperPick.error,
+                  pickingImage: _paperPick.picking,
+                  importedFileName: _paperPick.asset?.fileName,
                 ),
                 ],
                 if (isPages && widget.showCover) ...[
@@ -332,8 +275,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                     coverImage: coverPreview,
                     onChanged: _updateCover,
                     onPickImage: _importCoverImage,
-                    imageError: _coverImageError,
-                    pickingImage: _pickingCoverImage,
+                    imageError: _coverPick.error,
+                    pickingImage: _coverPick.picking,
                   ),
                 ],
               ],
@@ -342,19 +285,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
       ],
     );
   }
-
-  ButtonStyle _scopeStyle(bool selected) => OutlinedButton.styleFrom(
-    visualDensity: VisualDensity.standard,
-    minimumSize: const Size(64, 48),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-    side: BorderSide(
-      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-      width: selected ? 1.5 : 1.0,
-    ),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  );
 }
 
 

@@ -40,14 +40,19 @@ pub struct VisibleTile {
     pub bounds: Vec<f32>,
     pub content_generation: Option<u64>,
     pub cloned_from: Option<u64>,
+    pub base: Option<u64>,
+    pub added_mesh: Option<Mesh>,
+    pub added_styles: Option<Vec<StyleRun>>,
+    pub added_after: Option<u32>,
 }
 
 impl From<canvas_render::PlannedTile<canvas_mesh::MeshTile>> for VisibleTile {
     fn from(tile: canvas_render::PlannedTile<canvas_mesh::MeshTile>) -> Self {
-        let (changed_mesh, changed_styles) = match tile.content {
-            Some(canvas_mesh::MeshTile { mesh, runs }) => (Some(mesh), Some(runs.into_iter().map(StyleRun::from).collect())),
-            None => (None, None),
-        };
+        let parts = |content: Option<canvas_mesh::MeshTile>| content
+            .map(|canvas_mesh::MeshTile { mesh, runs }| (mesh, runs.into_iter().map(StyleRun::from).collect()))
+            .unzip();
+        let (changed_mesh, changed_styles) = parts(tile.content);
+        let (added_mesh, added_styles) = parts(tile.added);
         Self {
             id: tile.id,
             transform: tile.transform.into(),
@@ -56,6 +61,10 @@ impl From<canvas_render::PlannedTile<canvas_mesh::MeshTile>> for VisibleTile {
             bounds: tile.bounds.to_vec(),
             content_generation: (tile.content_generation != 0).then_some(tile.content_generation),
             cloned_from: tile.cloned_from,
+            base: Some(tile.base.number()).filter(|&base| base != 0),
+            added_mesh,
+            added_styles,
+            added_after: tile.added_after.map(|strokes| strokes as u32),
         }
     }
 }
