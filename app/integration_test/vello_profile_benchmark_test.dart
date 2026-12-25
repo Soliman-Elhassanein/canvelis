@@ -22,6 +22,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'canvas_core_benchmark.dart';
+import 'heavy_benchmark.dart';
+import 'heavy_metrics.dart';
+import 'heavy_scene.dart';
 import 'stroke_replay.dart';
 import 'vello_benchmark_metrics.dart';
 import 'vello_mixed_benchmark.dart';
@@ -31,6 +34,8 @@ final _rendererPolicy = RendererPolicy.fromEnvironment();
 const _velloDirectDefine = String.fromEnvironment('CANVELIS_VELLO_DIRECT');
 const _velloGpu = bool.fromEnvironment('CANVELIS_VELLO_GPU', defaultValue: true);
 const _velloCompose = bool.fromEnvironment('CANVELIS_VELLO_COMPOSE', defaultValue: true);
+
+String? _setting(String name, String defined) => Platform.environment[name] ?? (defined.isEmpty ? null : defined);
 
 String _rendererMode() => _rendererPolicy.modeName;
 
@@ -273,10 +278,10 @@ void main() {
     ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   setUpAll(() => RustLib.init());
 
-  final suite = Platform.environment['CANVELIS_BENCH_SUITE'] ?? 'full';
-  final outPath = Platform.environment['CANVELIS_BENCH_OUT'];
-  final rawLogPath = Platform.environment['CANVELIS_BENCH_LOG'];
-  final exitWhenDone = Platform.environment['CANVELIS_BENCH_EXIT'] == '1';
+  final suite = _setting('CANVELIS_BENCH_SUITE', const String.fromEnvironment('CANVELIS_BENCH_SUITE')) ?? 'full';
+  final outPath = _setting('CANVELIS_BENCH_OUT', const String.fromEnvironment('CANVELIS_BENCH_OUT'));
+  final rawLogPath = _setting('CANVELIS_BENCH_LOG', const String.fromEnvironment('CANVELIS_BENCH_LOG'));
+  final exitWhenDone = _setting('CANVELIS_BENCH_EXIT', const String.fromEnvironment('CANVELIS_BENCH_EXIT')) == '1';
   final soakMinutes = int.tryParse(Platform.environment['CANVELIS_SOAK_MINUTES'] ?? '') ?? 30;
 
   final report = <String, Object?>{
@@ -312,6 +317,38 @@ void main() {
       exit(0);
     }
   });
+
+  if (suite == 'heavy' || suite == 'heavy_check') {
+    testWidgets('a heavy canvas is written on, moved and left alone', (tester) async {
+      binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
+      final check = suite == 'heavy_check';
+      final folder = await Directory(outPath == null ? Directory.systemTemp.path : File(outPath).parent.path).createTemp('heavy-');
+      final log = rawLogPath == null ? null : File(rawLogPath).openWrite();
+      final bench = HeavyBenchmark(tester, size: check ? HeavySize.small : HeavySize.full, folder: folder, log: log, watchPixels: check);
+      report['hardware'] = bench.hardware;
+      final workloads = report['workloads']! as Map<String, Object?>;
+      try {
+        final heavy = workloads['heavy'] = await bench.run(
+          whole: check ? HeavyAmounts.check : HeavyAmounts.all,
+          leftOut: check ? null : HeavyAmounts.compared,
+          onProgress: (soFar) {
+            workloads['heavy'] = soFar;
+            writeReport();
+          },
+        );
+        heavy['completed'] = true;
+        if (check) expect(heavyTroubles(heavy), isEmpty);
+      } catch (error, stack) {
+        bench.problems.add('$error');
+        report['error'] = '$error\n$stack';
+        rethrow;
+      } finally {
+        bench.hardware['software_adapter'] = isSoftwareAdapter(bench.hardware['adapter'] as String?);
+        await log?.close();
+        await folder.delete(recursive: true);
+      }
+    }, timeout: const Timeout(Duration(hours: 2)));
+  }
 
   if (suite == 'full') {
     testWidgets('vello profile comparison across seeded workloads', (tester) async {
@@ -1088,9 +1125,10 @@ void main() {
           } else {
             intervalLatencies.add(frame['cutoff_to_handoff_us'] as int);
           }
-          final p = (frame['ink_path'] as String?) ?? 'unknown';
-          intervalPaths[p] = (intervalPaths[p] ?? 0) + 1;
-          totalPaths[p] = (totalPaths[p] ?? 0) + 1;
+          if (inkPathOf(frame) case final path?) {
+            intervalPaths[path] = (intervalPaths[path] ?? 0) + 1;
+            totalPaths[path] = (totalPaths[path] ?? 0) + 1;
+          }
         },
         onAmbiguousFrame: (frame) {
           final fid = frame['frame_id'] as int;

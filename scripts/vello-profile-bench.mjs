@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(repoRoot, 'app');
 
-const SUPPORTED_SUITES = new Set(['full', 'soak', 'mixed', 'perf_focus']);
+const HEAVY_SUITES = new Set(['heavy', 'heavy_check']);
+const SUPPORTED_SUITES = new Set(['full', 'soak', 'mixed', 'perf_focus', ...HEAVY_SUITES]);
+const BENCH_TEST = 'integration_test/vello_profile_benchmark_test.dart';
+const ANDROID_APP = 'com.canvelis.canvelis';
+
+const NO_PATH = new Set(['unknown', 'unavailable']);
 
 export const MODES = {
   vello_direct: {
@@ -55,12 +60,12 @@ function parseTargetSpec(spec) {
   return { name, env };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     out: null,
     flutter: process.env.FLUTTER_BIN || 'flutter',
     targets: [],
-    modes: ['vello_direct', 'vello_cpu'],
+    modes: null,
     suite: 'full',
     soakMinutes: 30,
     soakWorkload: process.env.CANVELIS_SOAK_WORKLOAD || 'growing',
@@ -69,7 +74,9 @@ function parseArgs(argv) {
     height: 900,
     extraDefines: [],
     skipBuild: false,
-    timeoutSec: 1800,
+    timeoutSec: null,
+    repeat: 1,
+    device: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -86,6 +93,8 @@ function parseArgs(argv) {
     else if (a === '--dart-define') opts.extraDefines.push(argv[++i]);
     else if (a === '--skip-build') opts.skipBuild = true;
     else if (a === '--timeout-sec') opts.timeoutSec = Number(argv[++i]);
+    else if (a === '--repeat') opts.repeat = Number(argv[++i]);
+    else if (a === '--device') opts.device = argv[++i];
   }
   if (!opts.out) {
     throw new Error('--out <scratch-dir> is required (keep raw logs outside the public repo)');
@@ -93,6 +102,11 @@ function parseArgs(argv) {
   if (!SUPPORTED_SUITES.has(opts.suite)) {
     throw new Error(`Unsupported --suite ${opts.suite}; expected one of: ${[...SUPPORTED_SUITES].join(', ')}`);
   }
+  const heavy = HEAVY_SUITES.has(opts.suite);
+  opts.modes ??= heavy ? ['native_default'] : ['vello_direct', 'vello_cpu'];
+  opts.timeoutSec ??= heavy ? 5400 : 1800;
+  if (!Number.isInteger(opts.repeat) || opts.repeat < 1) throw new Error('--repeat needs a whole number of runs');
+  if (opts.device && !heavy) throw new Error(`--device runs only these suites: ${[...HEAVY_SUITES].join(', ')}`);
   if (opts.targets.length === 0) {
     opts.targets.push({ name: 'default_gpu', env: {} });
   }
@@ -129,7 +143,7 @@ function buildMode(modeName, bundleDir, opts) {
     'linux',
     '--profile',
     '-t',
-    'integration_test/vello_profile_benchmark_test.dart',
+    BENCH_TEST,
     ...defines.flatMap((d) => ['--dart-define', d]),
   ];
   console.log(`\n[build] ${modeName}: ${opts.flutter} ${args.join(' ')}`);
@@ -156,9 +170,10 @@ function buildMode(modeName, bundleDir, opts) {
   console.log(`[build] copied bundle to ${bundleDir}`);
 }
 
-function runOnHyprland({ modeName, target, bundleDir, opts }) {
+function runOnHyprland({ modeName, target, bundleDir, opts, run }) {
   const binary = path.join(bundleDir, 'canvelis');
-  const tag = `${target.name}_${modeName}_${opts.suite}`;
+  const tag = [target.name, modeName, opts.suite, ...(opts.repeat > 1 ? [`run${run}`] : [])].join('_');
+  const heavy = HEAVY_SUITES.has(opts.suite);
   const jsonOut = path.join(opts.out, `${tag}.json`);
   const rawLog = path.join(opts.out, `${tag}.jsonl`);
   const stdoutLog = path.join(opts.out, `${tag}.stdout.log`);
@@ -168,7 +183,14 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
   fs.rmSync(jsonOut, { force: true });
   fs.rmSync(pidFile, { force: true });
 
+  const home = path.join(opts.out, 'home', tag);
+  if (heavy) fs.rmSync(home, { recursive: true, force: true });
   const envLines = [
+    ...(heavy ? ['DATA', 'CONFIG', 'CACHE'].map((kind) => {
+      const dir = path.join(home, kind.toLowerCase());
+      fs.mkdirSync(dir, { recursive: true });
+      return `export XDG_${kind}_HOME=${JSON.stringify(dir)}`;
+    }) : []),
     ...Object.entries(target.env).map(([k, v]) => `export ${k}=${JSON.stringify(v)}`),
     `export CANVELIS_BENCH_SUITE=${JSON.stringify(opts.suite)}`,
     `export CANVELIS_BENCH_OUT=${JSON.stringify(jsonOut)}`,
@@ -258,7 +280,7 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
 
   const runErrors = [];
   if (timedOut) runErrors.push('timed_out');
-  if (workspaceSwitched) runErrors.push('workspace_switched');
+  if (workspaceSwitched && !heavy) runErrors.push('workspace_switched');
   if (!verifiedWindow) runErrors.push('missing_pid_window_placement');
   else if (verifiedWindow.workspace !== opts.workspace) runErrors.push(`wrong_workspace_${verifiedWindow.workspace}`);
   if (!fs.existsSync(jsonOut)) runErrors.push('missing_output_json');
@@ -272,7 +294,9 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
       if (data.hardware?.software_adapter) runErrors.push('software_adapter');
     }
     const workloads = data.workloads ?? {};
-    if (opts.suite === 'mixed') {
+    if (heavy) {
+      runErrors.push(...validateHeavyRun(data));
+    } else if (opts.suite === 'mixed') {
       for (const seedKey of ['mixed_scene_seed_101', 'mixed_scene_seed_202']) {
         const w = workloads[seedKey];
         if (!w || !w.scales || !w.revisit) {
@@ -318,7 +342,7 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
               runErrors.push(`continuous_unlinked_cycle_${cyc?.cycle}`);
               break;
             }
-            if (!cyc.actual_ink_path || cyc.actual_ink_path === 'unknown') {
+            if (!cyc.actual_ink_path || NO_PATH.has(cyc.actual_ink_path)) {
               runErrors.push(`continuous_missing_ink_path_cycle_${cyc?.cycle}`);
               break;
             }
@@ -360,6 +384,144 @@ function runOnHyprland({ modeName, target, bundleDir, opts }) {
   return { tag, modeName, targetName: target.name, pid, jsonOut, rawLog, stdoutLog, verifiedWindow, workspaceSwitched, timedOut, runErrors, data };
 }
 
+function buildApk(modeName, apk, settings, opts) {
+  const defines = [...MODES[modeName].defines, ...opts.extraDefines, ...Object.entries(settings).map(([k, v]) => `${k}=${v}`)];
+  const args = ['build', 'apk', '--profile', '--target-platform', 'android-arm64', '-t', BENCH_TEST,
+    ...defines.flatMap((d) => ['--dart-define', d])];
+  console.log(`\n[build] ${modeName}: ${opts.flutter} ${args.join(' ')}`);
+  if (spawnSync(opts.flutter, args, { cwd: appDir, stdio: 'inherit' }).status !== 0) {
+    throw new Error(`flutter build apk --profile failed for ${modeName}`);
+  }
+  fs.mkdirSync(path.dirname(apk), { recursive: true });
+  fs.copyFileSync(path.join(appDir, 'build', 'app', 'outputs', 'flutter-apk', 'app-profile.apk'), apk);
+}
+
+export function screenIsUsable(power, window) {
+  return /mWakefulness=Awake/.test(power) && !/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(window);
+}
+
+function runOnAndroid({ modeName, opts, run }) {
+  const adb = (...args) => execFileSync(process.env.ADB || 'adb', ['-s', opts.device, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const shell = (...args) => adb('shell', ...args).trim();
+  const tag = ['android', modeName, opts.suite, ...(opts.repeat > 1 ? [`run${run}`] : [])].join('_');
+  const jsonOut = path.join(opts.out, `${tag}.json`);
+  const rawLog = path.join(opts.out, `${tag}.jsonl`);
+  const stdoutLog = path.join(opts.out, `${tag}.stdout.log`);
+  const apk = path.join(opts.out, 'bundles', `${modeName}_${opts.suite}.apk`);
+  const folder = `/storage/emulated/0/Android/data/${ANDROID_APP}/files/bench`;
+  const settings = {
+    CANVELIS_BENCH_SUITE: opts.suite,
+    CANVELIS_BENCH_OUT: `${folder}/result.json`,
+    CANVELIS_BENCH_LOG: `${folder}/frames.jsonl`,
+    CANVELIS_BENCH_EXIT: '1',
+  };
+  if (!opts.skipBuild && run === 1) buildApk(modeName, apk, settings, opts);
+  fs.rmSync(jsonOut, { force: true });
+  if (!screenIsUsable(shell('dumpsys', 'power'), shell('dumpsys', 'window'))) {
+    throw new Error('The device is locked or its screen is off');
+  }
+  const stayOn = shell('settings', 'get', 'global', 'stay_on_while_plugged_in');
+  const runErrors = [];
+  let timedOut = false;
+  try {
+    shell('settings', 'put', 'global', 'stay_on_while_plugged_in', '7');
+    adb('install', '-r', '-d', apk);
+    shell('mkdir', '-p', folder);
+    shell('rm', '-rf', `${folder}/*`);
+    adb('logcat', '-c');
+    const thermalBefore = shell('dumpsys', 'battery').match(/temperature: (\d+)/)?.[1];
+    console.log(`\n[run] ${tag} on ${opts.device}`);
+    shell('am', 'start', '-n', `${ANDROID_APP}/.MainActivity`);
+    const started = Date.now();
+    do {
+      sleepMs(2000);
+      timedOut = (Date.now() - started) / 1000 > opts.timeoutSec;
+    } while (!timedOut && spawnSync(process.env.ADB || 'adb', ['-s', opts.device, 'shell', 'pidof', ANDROID_APP]).status === 0);
+    if (timedOut) runErrors.push('timed_out');
+    fs.writeFileSync(stdoutLog, adb('logcat', '-d', '-s', 'flutter:V', 'AndroidRuntime:E', 'libc:F', 'DEBUG:F'));
+    const thermalAfter = shell('dumpsys', 'battery').match(/temperature: (\d+)/)?.[1];
+    for (const [from, to] of [['result.json', jsonOut], ['frames.jsonl', rawLog]]) {
+      if (spawnSync(process.env.ADB || 'adb', ['-s', opts.device, 'pull', `${folder}/${from}`, to]).status !== 0) runErrors.push(`missing_${from}`);
+    }
+    console.log(`[run] ${tag} finished in ${((Date.now() - started) / 1000).toFixed(1)}s, battery ${thermalBefore} to ${thermalAfter} tenths of a degree`);
+  } finally {
+    shell('am', 'force-stop', ANDROID_APP);
+    if (stayOn === 'null') shell('settings', 'delete', 'global', 'stay_on_while_plugged_in');
+    else shell('settings', 'put', 'global', 'stay_on_while_plugged_in', stayOn);
+  }
+  const data = fs.existsSync(jsonOut) ? JSON.parse(fs.readFileSync(jsonOut, 'utf8')) : null;
+  runErrors.push(...validateHeavyRun(data));
+  return { tag, modeName, targetName: 'android', pid: null, jsonOut, rawLog, stdoutLog, verifiedWindow: null, workspaceSwitched: false, timedOut, runErrors, data };
+}
+
+export function validateHeavyRun(data) {
+  const heavy = data?.workloads?.heavy;
+  const errors = [];
+  if (data?.error) errors.push(`heavy_failed: ${String(data.error).split('\n')[0]}`);
+  if (heavy?.completed !== true) errors.push('heavy_not_completed');
+  return [...errors, ...(heavy?.problems ?? []).filter((problem) => !data?.error?.startsWith(problem))];
+}
+
+export function heavyRows(datas) {
+  const middle = (values) => values.toSorted((a, b) => a - b)[Math.floor((values.length - 1) / 2)] ?? null;
+  const runs = datas.map((data) => data?.workloads?.heavy?.spaces ?? {});
+  const rows = [];
+  for (const [space, variants] of Object.entries(runs[0] ?? {})) {
+    for (const [content, result] of Object.entries(variants)) {
+      for (const action of Object.keys(result.actions)) {
+        const scores = runs.map((spaces) => spaces[space]?.[content]?.actions?.[action]).filter(Boolean);
+        const time = (name) => middle(scores.map((score) => score.frame_time[name]).filter((us) => us !== null));
+        const p95s = scores.map((score) => score.frame_time.p95_us).filter((us) => us !== null);
+        const total = (name) => {
+          const sums = {};
+          for (const score of scores) {
+            for (const [key, count] of Object.entries(score[name])) sums[key] = (sums[key] ?? 0) + count;
+          }
+          return sums;
+        };
+        rows.push({
+          space,
+          content,
+          action,
+          runs: scores.length,
+          frames: middle(scores.map((score) => score.frames)),
+          p50_us: time('p50_us'),
+          p95_us: time('p95_us'),
+          p99_us: time('p99_us'),
+          max_us: time('max_us'),
+          late_frames: middle(scores.map((score) => score.late_frames)),
+          memory_peak_bytes: middle(scores.map((score) => score.memory_peak_bytes).filter((bytes) => bytes !== null)),
+          blank_frames: Math.max(...scores.map((score) => score.blank_frames)),
+          missing_samples: Math.max(...scores.map((score) => score.missing_samples)),
+          ink_paths: total('ink_paths'),
+          reasons: { ...total('recorded_reasons'), ...total('worked_out_reasons') },
+          p95_spread: p95s.length > 1 ? (Math.max(...p95s) - Math.min(...p95s)) / Math.min(...p95s) : null,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+export function heavyTable(rows) {
+  const ms = (us) => (us === null ? '–' : (us / 1000).toFixed(1));
+  const shares = (counts) => {
+    const all = Object.values(counts).reduce((a, b) => a + b, 0);
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => `${name} ${count === all ? 100 : Math.min(99, Math.max(1, Math.round((count / all) * 100)))}%`)
+      .join(', ') || '–';
+  };
+  const head = ['Canvas', 'Content', 'Action', 'Frames', 'Middle ms', '95% ms', '99% ms', 'Longest ms', 'Late', 'Memory MB', 'Blank', 'Path',
+    'Why not the fast path', '95% between runs'];
+  const lines = rows.map((row) => [
+    row.space, row.content, row.action, row.frames, ms(row.p50_us), ms(row.p95_us), ms(row.p99_us), ms(row.max_us), row.late_frames,
+    row.memory_peak_bytes === null ? '–' : Math.round(row.memory_peak_bytes / 1048576), row.blank_frames, shares(row.ink_paths),
+    shares(row.reasons), row.p95_spread === null ? '–' : `${(row.p95_spread * 100).toFixed(1)}%`,
+  ]);
+  return [head, head.map(() => '---'), ...lines].map((cells) => `| ${cells.join(' | ')} |`).join('\n') + '\n';
+}
+
 function checkExportParity(runs) {
   const byTarget = {};
   for (const r of runs) {
@@ -392,23 +554,29 @@ function main() {
   fs.mkdirSync(opts.out, { recursive: true });
   const bundlesRoot = path.join(opts.out, 'bundles');
 
-  if (!opts.skipBuild) {
+  if (!opts.skipBuild && !opts.device) {
     for (const modeName of opts.modes) {
       buildMode(modeName, path.join(bundlesRoot, modeName), opts);
     }
   }
 
   const runs = [];
-  for (const target of opts.targets) {
-    for (const modeName of opts.modes) {
-      runs.push(
-        runOnHyprland({
-          modeName,
-          target,
-          bundleDir: path.join(bundlesRoot, modeName),
-          opts,
-        }),
-      );
+  for (let run = 1; run <= opts.repeat; run++) {
+    for (const target of opts.targets) {
+      for (const modeName of opts.modes) {
+        runs.push(opts.device
+          ? runOnAndroid({ modeName, opts, run })
+          : runOnHyprland({ modeName, target, bundleDir: path.join(bundlesRoot, modeName), opts, run }));
+      }
+    }
+  }
+  if (HEAVY_SUITES.has(opts.suite)) {
+    for (const group of new Set(runs.map((r) => `${r.targetName}_${r.modeName}`))) {
+      const rows = heavyRows(runs.filter((r) => `${r.targetName}_${r.modeName}` === group && r.data).map((r) => r.data));
+      const file = path.join(opts.out, `${opts.suite}_${group}`);
+      fs.writeFileSync(`${file}.rows.json`, JSON.stringify(rows, null, 2));
+      fs.writeFileSync(`${file}.md`, heavyTable(rows));
+      console.log(`\n${heavyTable(rows)}\n[table] ${file}.md`);
     }
   }
 
@@ -534,7 +702,7 @@ export function validateSoakRun(
         errors.push('soak_invalid_ink_path_count');
         break;
       }
-      if (k === 'unknown' && v > 0) errors.push('soak_unknown_ink_path');
+      if (NO_PATH.has(k) && v > 0) errors.push('soak_unknown_ink_path');
       pathTotal += v;
     }
     if (finite(mat) && pathTotal !== mat) errors.push('soak_ink_path_count_mismatch');
