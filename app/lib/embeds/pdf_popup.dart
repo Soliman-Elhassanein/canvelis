@@ -35,15 +35,8 @@ class PdfPopup extends StatelessWidget {
       if (window == null || beside == null) return const SizedBox.shrink();
       return CustomSingleChildLayout(
         delegate: PdfPopupPlace(_onScreen(beside, window), below: note != null),
-        child: Material(
+        child: PopoverCard(
           key: const ValueKey('pdf-popup'),
-          color: BrandTokens.of(context).surface,
-          surfaceTintColor: Colors.transparent,
-          elevation: 6,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: BrandTokens.of(context).line),
-          ),
           child: note != null
               ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote, keepsNote: keepsNote)
               : _buttons(context, _onScreen(beside, window)),

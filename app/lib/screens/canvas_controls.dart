@@ -419,14 +419,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
     final toolName = presets.name;
     final t = BrandTokens.of(context);
     final paper = !presets.isHighlighter && DrawingStylePopover.previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
-    return Material(
-      color: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandTokens.of(context).line),
-      ),
+    return PopoverCard(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 320),
         child: LayoutBuilder(builder: (context, constraints) {
@@ -1527,12 +1520,26 @@ class DockMoreOptionsPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
+    Widget addRow(String key, IconData icon, String label, VoidCallback onTap) => Semantics(
+      button: true,
+      child: InkWell(
+        key: ValueKey(key),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(children: [
+              Icon(icon, size: 24, color: t.ink),
+              const SizedBox(width: 12),
+              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+            ]),
+          ),
+        ),
+      ),
+    );
+    return PopoverCard(
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
         child: Padding(
@@ -1541,64 +1548,12 @@ class DockMoreOptionsPopover extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (onAddImage case final addImage?) ...[
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-image'),
-                    onTap: addImage,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.add_photo_alternate, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add image', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              if (onAddImage case final addImage?)
+                addRow('dock-add-image', Icons.add_photo_alternate, 'Add image', addImage),
               if (onAddPdf case final addPdf?)
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-pdf'),
-                    onTap: addPdf,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.picture_as_pdf, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add PDF', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+                addRow('dock-add-pdf', Icons.picture_as_pdf, 'Add PDF', addPdf),
               if (onAddWebsite case final addWebsite?)
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-website'),
-                    onTap: addWebsite,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.language, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add website', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+                addRow('dock-add-website', Icons.language, 'Add website', addWebsite),
               if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
@@ -1640,11 +1595,7 @@ class _ModePopover<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+    return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1742,14 +1693,7 @@ class SelectionActionBar extends StatelessWidget {
     };
     final delete = _button(context, Icons.delete, 'Delete (Del)', deleteLabel, onDelete,
       color: BrandTokens.of(context).danger);
-    return Material(
-      color: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandTokens.of(context).line),
-      ),
+    return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: twoRows
@@ -1832,11 +1776,7 @@ class LayerMenu extends StatelessWidget {
         ),
       ),
     );
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+    return PopoverCard(
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
         child: Padding(

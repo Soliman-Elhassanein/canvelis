@@ -550,11 +550,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         child: Semantics(
           container: true,
           label: '${embed.name} actions',
-          child: Material(
-            color: t.surface,
-            surfaceTintColor: Colors.transparent,
-            elevation: 6,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+          child: PopoverCard(
             child: SizedBox(
               width: width,
               height: height,

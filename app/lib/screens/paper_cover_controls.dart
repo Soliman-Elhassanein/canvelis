@@ -585,6 +585,24 @@ class _PaperCard extends StatelessWidget {
   }
 }
 
+ButtonStyle selectedButtonStyle(
+  BuildContext context, {
+  required bool selected,
+  Size minimumSize = const Size(48, 48),
+  EdgeInsetsGeometry? padding,
+}) {
+  final t = BrandTokens.of(context);
+  return OutlinedButton.styleFrom(
+    visualDensity: VisualDensity.standard,
+    minimumSize: minimumSize,
+    padding: padding,
+    backgroundColor: selected ? t.desk : t.surface,
+    foregroundColor: t.ink,
+    side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 1.5 : 1.0),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  );
+}
+
 class _ChoicePill extends StatelessWidget {
   const _ChoicePill({
     required this.label,
@@ -600,17 +618,11 @@ class _ChoicePill extends StatelessWidget {
   Widget build(BuildContext context) {
     return OutlinedButton(
       onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        visualDensity: VisualDensity.standard,
+      style: selectedButtonStyle(
+        context,
+        selected: selected,
         minimumSize: const Size(56, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-        foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-        side: BorderSide(
-          color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-          width: selected ? 1.5 : 1.0,
-        ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: Text(
         label,
