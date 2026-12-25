@@ -407,70 +407,11 @@ void main() {
   });
 
   test(
-    'cold ink publishes atomically and release replaces a coherent live frame',
-    () async {
-    final compositor = _DelayedCompositor();
-    var ready = 0;
-    final upload = ScreenUpload(compositor, frames: Frames(() => ready++));
-      final presenter = TilePictures(screenUpload: upload, screenRasterOnMiss: false)
-        ..viewport = const ui.Size(64, 64);
-    addTearDown(presenter.dispose);
-    final committed = square(5, 5, 15, 15);
-    final live = square(20, 20, 30, 30);
-    final started = infinite([tile(1, mesh: committed)], live: live);
-    final skipped = infinite([tile(1)], live: square(25, 25, 35, 35));
-      final released = infinite([
-        tile(1),
-        tile(2, mesh: square(40, 40, 50, 50)),
-      ]);
-
-    Future<(int, int)> paint(FrameOut frame, {bool update = true}) async {
-      if (update) presenter.update(frame);
-      final recorder = ui.PictureRecorder();
-        presenter.paintScreen(
-          ui.Canvas(recorder),
-          frame,
-          pixelRatio: 1,
-          deviceAligned: false,
-        );
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(64, 64);
-      final data = (await image.toByteData())!;
-      picture.dispose();
-      image.dispose();
-        return (
-          data.getUint32((22 * 64 + 22) * 4),
-          data.getUint32((45 * 64 + 45) * 4),
-        );
-      }
-
-    await paint(started);
-    expect(compositor.releases, hasLength(1));
-    expect(presenter.screenFrame, isNull);
-    expect(presenter.lastInkPath, InkPresentationPath.unknown);
-    await paint(skipped);
-    await paint(released);
-    expect(compositor.releases, hasLength(1));
-    compositor.releases[0].complete();
-    await _until(() => ready == 1 && compositor.releases.length == 2);
-    expect(await paint(released, update: false), (0x00897bff, _white));
-    expect(presenter.screenFrame, same(started));
-    expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
-    compositor.releases[1].complete();
-    await _until(() => ready == 2);
-    expect(await paint(released, update: false), (_white, 0x2e7d32ff));
-    expect(presenter.screenFrame, same(released));
-    expect(presenter.debugPicturesCount, released.tiles.length);
-    },
-  );
-
-  test(
     'production cold and released ink reach the first recording before any asynchronous upload',
     () async {
     final compositor = _DelayedCompositor();
       final presenter = TilePictures(
         screenUpload: ScreenUpload(compositor),
-        screenRasterOnMiss: true,
       )..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
 
@@ -515,14 +456,10 @@ void main() {
   test(
     'lifted geometry survives readback eviction and release without resending the mesh',
     () async {
-    final compositor = _DelayedCompositor();
-    final upload = ScreenUpload(compositor);
     final acknowledgments = <BigInt, BigInt>{};
     final cache = VelloTiles(Frames(), rasterizer: _Fake(hold: true));
     final presenter = TilePictures(
       vello: cache,
-      screenUpload: upload,
-      screenRasterOnMiss: false,
       onRetainedAcks: (acks) {
         acknowledgments
           ..clear()
@@ -571,9 +508,6 @@ void main() {
       return recorder.endRecording();
       }
 
-    draw(lifted).dispose();
-    compositor.releases.single.complete();
-    await _until(() => upload.shownFrame == lifted);
     final moved = draw(lifted);
     final image = await moved.toImage(64, 64);
     final bytes = (await image.toByteData())!;
@@ -592,9 +526,6 @@ void main() {
       ]);
     presenter.update(released);
     expect(presenter.debugLiftedReused, 1);
-    draw(released).dispose();
-    compositor.releases.last.complete();
-    await _until(() => upload.shownFrame == released);
     final finalPicture = draw(released);
     final finalImage = await finalPicture.toImage(64, 64);
       expect(

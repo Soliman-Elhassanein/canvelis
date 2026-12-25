@@ -677,7 +677,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
         _embeds.layer(frame);
         _feed
-          ..present(frame, viewport, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
+          ..present(frame, viewport, reasons: reasons, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
         final minimized = CanvasEmbeds.minimizedIn(frame);

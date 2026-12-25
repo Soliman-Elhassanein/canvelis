@@ -43,7 +43,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     this.composer,
     this.onRetainedAcks,
     ScreenUpload? screenUpload,
-    this.screenRasterOnMiss = true,
   }) : _ownsEmbeds = embeds == null,
        embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id)),
        screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false)) {
@@ -56,7 +55,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final VelloTiles? vello;
   final VelloComposer? composer;
   final ScreenUpload screenUpload;
-  final bool screenRasterOnMiss;
   final void Function(List<RetainedTileAck>)? onRetainedAcks;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
@@ -132,6 +130,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final Map<BigInt, ({BigInt generation, bool darkPaper, HighlighterOverlap overlap})> _retained = {};
   final Map<BigInt, BigInt> _lastAcked = {};
   bool _retainedDirty = false;
+  bool _inkLost = false;
   int _picturesRecorded = 0;
   int _liftedReused = 0;
   int _clonedReused = 0;
@@ -315,6 +314,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _onVelloRetainedLost() {
     if (_disposed) return;
+    _inkLost = true;
     _retainedDirty = true;
     _syncRetainedAcks();
   }
@@ -443,6 +443,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   void update(FrameOut frame) {
     _alive();
+    _inkLost = false;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
@@ -601,6 +602,16 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   FrameOut? screenFrame;
 
   @override
+  bool settled(FrameOut frame) =>
+      !_inkLost && !(vello?.moving ?? false) && (texts.sharp || !frame.pinned.any((embed) => embed.text));
+
+  @override
+  List<Object?> get ownInputs => [
+    pixelRatio, deskColor, pageWidthMm, pageHeightMm, texts.typed,
+    for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
+  ];
+
+  @override
   void invalidateScreen() {
     screenUpload.invalidate();
     screenFrame = null;
@@ -657,7 +668,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (viewport.isEmpty || !ratio.isFinite || ratio <= 0) return;
     bool paintNow({required bool keepUpload, bool rough = false}) => _paintSyncScreen(canvas, frame, ratio, deviceAligned,
         keepUpload: keepUpload, selectionChrome: selectionChrome, rough: rough);
-    if (screenRasterOnMiss && (infinite || covers || livePages.isNotEmpty)) {
+    if (infinite || covers || livePages.isNotEmpty) {
       if (!paintNow(keepUpload: false)) paintNow(keepUpload: false, rough: true);
       return;
     }
@@ -666,26 +677,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       math.min(8191 / math.max(viewport.width, viewport.height), 4094 / math.sqrt(viewport.width * viewport.height)),
     );
     final sceneCanvas = VelloCanvas(viewport, boundedRatio, upload.ids.idOf, completeFrame: true);
-    if (infinite) {
-      final paper = frame.infinitePaper;
-      if (paper != null) {
-        paintInfinitePaper(sceneCanvas, viewport, paper, frame.infinitePattern);
-      }
-      _paintEmbeds(sceneCanvas, frame.pinnedEmbeds);
-      _paintTiles(sceneCanvas, frame.tiles, darkPaper: paper != null && isDarkPaper(paper.paperColor));
-      _paintActive(
-        sceneCanvas,
-        frame.activeMesh,
-        frame.activeStyle,
-        frame.activeTransform,
-        darkPaper: paper != null && isDarkPaper(paper.paperColor),
-      );
-    } else {
-      _paintPages(sceneCanvas, frame, onInk: (_, page, tiles, dark) {
-        _paintTiles(sceneCanvas, tiles, darkPaper: dark);
-        _paintActive(sceneCanvas, page.activeMesh, page.activeStyle, page.activeTransform, darkPaper: dark);
-      });
-    }
+    _paintPages(sceneCanvas, frame, onInk: (_, page, tiles, dark) {
+      _paintTiles(sceneCanvas, tiles, darkPaper: dark);
+      _paintActive(sceneCanvas, page.activeMesh, page.activeStyle, page.activeTransform, darkPaper: dark);
+    });
     final selection = frame.selection;
     if (selection != null) {
       _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
@@ -740,9 +735,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     while (_textImages.length > 4) {
       _textImages.remove(_textImages.keys.first)?.dispose();
     }
-    if (!exact &&
-        screenRasterOnMiss &&
-        paintNow(keepUpload: true)) {
+    if (!exact && paintNow(keepUpload: true)) {
       return;
     }
     screenFrame = upload.shownFrame;
@@ -764,7 +757,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       );
     } else {
       _lastInkPath = InkPresentationPath.unknown;
-      if (screenRasterOnMiss) paintNow(keepUpload: true, rough: true);
+      paintNow(keepUpload: true, rough: true);
     }
   }
 

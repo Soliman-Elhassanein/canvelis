@@ -117,11 +117,9 @@ class RendererPolicy {
       embeds: embeds,
       vello: tiles,
       composer: composer,
-      screenRasterOnMiss: true,
       screenUpload: ScreenUpload(
         composer?.compositor ?? const BridgeCompositor(preferGpu: false),
         frames: frames,
-        infiniteCompositor: readbackPreferGpu ? null : const BridgeCompositor(preferGpu: false),
       ),
       onRetainedAcks: onRetainedAcks,
     );
