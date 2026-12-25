@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'app_directories.dart';
 import 'canvas_screen/canvas_screen.dart';
@@ -16,7 +15,6 @@ import 'canvas_folder.dart';
 import 'library_paths.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
-import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'previews.dart';
 import 'screens/canvases.dart';
@@ -75,20 +73,6 @@ const _openUnreadableMessage =
     "New edits won't be saved in this session.";
 const _openNotFoundMessage =
     "Couldn't find that canvas file. New edits won't be saved in this session.";
-
-Future<void> openLocalCanvas(LocalStore store) async {
-  final messenger = GlobalKey<ScaffoldMessengerState>();
-  late final CanvasStartup startup;
-  startup = await CanvasStartup.open(store, onSaveFailure: (error, stack) {
-    _showSaveFailure(messenger, error, stack, () => startup.autosave?.flush());
-  });
-  _runCanvasApp(
-    autosave: startup.autosave,
-    messenger: messenger,
-    openFailureMessage: startup.openFailed ? _openUnreadableMessage : null,
-    canvasPath: store.path,
-  );
-}
 
 Future<FileStore> openCanvasAtPath(
   String path, {
@@ -159,49 +143,6 @@ void _runCanvasApp({
     WidgetsBinding.instance.addPostFrameCallback((_) {
       messenger.currentState?.showSnackBar(SnackBar(content: Text(openFailureMessage)));
     });
-  }
-}
-
-class CanvasStartup {
-  const CanvasStartup._(this.autosave, {this.openFailed = false});
-
-  final Autosave? autosave;
-  final bool openFailed;
-
-  static Future<CanvasStartup> open(LocalStore store,
-      {void Function(Object error, StackTrace stack)? onSaveFailure}) async {
-    if (platform.isLinuxCanvasFileSupported && store.directory != null && store.path != null) {
-      final session = FileStore(
-        journalDirectory: '${store.directory}/journal',
-        onSaveFailure: onSaveFailure,
-      );
-      switch (await session.openPath(store.path!)) {
-        case CanvasOpenResult.opened:
-          return CanvasStartup._(session.autosave);
-        case CanvasOpenResult.notFound:
-          await session.createAt(store.path!, createParentDirectory: true);
-          return CanvasStartup._(session.autosave);
-        case CanvasOpenResult.unreadable:
-          return const CanvasStartup._(null, openFailed: true);
-      }
-    }
-    Uint8List? saved;
-    try {
-      saved = await store.read();
-    } catch (error, stack) {
-      logFailure('Reading the saved canvas failed; it is kept and this session stays in memory', error, stack);
-      return const CanvasStartup._(null, openFailed: true);
-    }
-    if (saved == null) {
-      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
-    }
-    try {
-      await store.open(saved);
-      return CanvasStartup._(Autosave(store, supported: store.supported, onFailure: onSaveFailure));
-    } catch (error, stack) {
-      logFailure('Opening the saved canvas failed; it is kept and this session stays in memory', error, stack);
-      return const CanvasStartup._(null, openFailed: true);
-    }
   }
 }
 
