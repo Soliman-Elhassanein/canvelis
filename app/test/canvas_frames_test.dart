@@ -1,3 +1,4 @@
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/records.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/gestures.dart';
@@ -19,12 +20,21 @@ void main() {
     for (final row in records.lines.where((row) => row['kind'] == 'frame').skip(frames)) ...row['reasons']! as List,
   ];
 
+  bool busy(WidgetTester tester) {
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((paint) => paint.painter)
+        .whereType<CanvasPainter>().single;
+    final pictures = painter.presenter as TilePictures;
+    return (pictures.composer?.pending ?? false) ||
+        (pictures.vello?.debugPending ?? 0) > 0 ||
+        pictures.screenUpload.pending;
+  }
+
   Future<int> still(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 3));
     for (var quiet = 0, seen = records.totalFrames; quiet < 10; quiet++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 50));
-      if (records.totalFrames != seen) quiet = 0;
+      if (records.totalFrames != seen || busy(tester)) quiet = 0;
       seen = records.totalFrames;
     }
     return records.totalFrames;

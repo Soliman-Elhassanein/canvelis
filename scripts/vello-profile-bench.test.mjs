@@ -158,6 +158,8 @@ test('the heavy suites run the app as released and any suite can be repeated', (
   assert.deepEqual([heavy.modes, heavy.repeat, heavy.device], [['native_default'], 3, 'tablet']);
   assert.deepEqual(parseArgs(['--out', 'x']).modes, ['vello_direct', 'vello_cpu']);
   assert.throws(() => parseArgs(['--out', 'x', '--suite', 'mixed', '--device', 'tablet']), /--device/);
+  assert.deepEqual([heavy.fullScenes, parseArgs(['--out', 'x', '--suite', 'heavy', '--full-scenes']).fullScenes], [false, true]);
+  assert.throws(() => parseArgs(['--out', 'x', '--full-scenes']), /--full-scenes/);
   assert.throws(() => parseArgs(['--out', 'x', '--repeat', '0']), /--repeat/);
 });
 

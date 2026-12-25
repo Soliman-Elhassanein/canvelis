@@ -3,13 +3,17 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show Matrix4;
+
 import '../../settings.dart' show DrawingPresets, HighlighterOverlap;
-import '../../src/rust/api.dart' show Stretch, VelloTint, rasterizeInkFills;
+import '../../src/rust/api.dart' show InkMark, Stretch, VelloTint, rasterizeInkFills;
 import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'frame_owner.dart';
 import 'highlighter.dart';
 import 'vello_scheduler.dart';
+
+typedef Glow = (Transform, List<(ui.Path, ui.Paint)>);
 
 enum VelloPresentationPath {
   gpuDirect,
@@ -796,7 +800,7 @@ class VelloTiles {
     _floatingIds = value == null ? const {} : {for (final p in value.pieces) p.id};
   }
 
-  void showView(int? revision, {InkPose? rested}) {}
+  void showView(int? revision, {InkPose? rested, InkMark? mark}) {}
 
   bool paintFloating() => false;
 
@@ -945,7 +949,13 @@ class VelloTiles {
 
   ui.Rect? get keptByTexture => null;
 
-  bool get holdsScreen => false;
+  Matrix4? get pictureMoved => null;
+
+  List<Glow> get glow => const [];
+
+  set glow(List<Glow> value) {}
+
+  List<VisibleTile> get addedInk => const [];
 
   bool get showsFloating => false;
 
