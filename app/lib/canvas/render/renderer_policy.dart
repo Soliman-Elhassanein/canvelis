@@ -110,7 +110,7 @@ class RendererPolicy {
         ? readback
         : (DirectVelloTiles(frames, fallback: readback)
           ..texture = VelloTexture(frames: frames, mode: directMode));
-    final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu) : null;
+    final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu, memory: embeds?.memory) : null;
     return TilePictures(
       embeds: embeds,
       vello: tiles,

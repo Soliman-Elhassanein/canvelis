@@ -173,7 +173,7 @@ class RunRecords {
       required int cutoffUs, required Map<int, String> inputs,
       required int inputUs, required int coreUs, required int drawUs,
       required int? memoryBytes, String? firstUse, String? inkPath, List<String>? reasons,
-      List<double>? activeTip, List<double>? activeLast}) {
+      int? pictureBytes, List<double>? activeTip, List<double>? activeLast}) {
     final id = _nextFrame++;
     _totalFrames++;
     final joined = <Map<String, Object?>>[];
@@ -207,6 +207,7 @@ class RunRecords {
       'tip_lag_px': null, 'overshoot_px': null,
       'ink_path': ?inkPath,
       'reasons': ?reasons,
+      'picture_bytes': ?pictureBytes,
     };
     _append(line);
     _frames[id] = [line, ...joined];

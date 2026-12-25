@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'canvas/app/canvas_controller.dart';
 import 'canvas/render/frame_owner.dart';
 import 'canvas/render/frame_presenter.dart';
+import 'canvas/render/picture_memory.dart';
 import 'input.dart';
 import 'ink_layer.dart';
 import 'records.dart';
@@ -22,6 +23,7 @@ class CanvasFeed {
     required this.controller,
     required this.input,
     required this.records,
+    required this.memory,
     required this.ink,
     required this.presenter,
     required this.frameOf,
@@ -32,6 +34,7 @@ class CanvasFeed {
   final CanvasController controller;
   final CanvasInput input;
   final RunRecords records;
+  final PictureMemory memory;
   final InkLayer ink;
   final FramePresenter presenter;
 
@@ -286,6 +289,7 @@ class CanvasFeed {
       inputUs: taken.inputUs, coreUs: _coreWatch.elapsedMicroseconds,
       drawUs: _drawWatch.elapsedMicroseconds,
       memoryBytes: records.recordFrameMemory ? residentBytes() : null,
+      pictureBytes: memory.used,
       firstUse: firstStroke ? 'first_stroke' : null,
       inkPath: inkPath,
       reasons: [for (final reason in reasons) reason.name],
