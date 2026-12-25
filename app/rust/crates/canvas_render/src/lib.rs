@@ -81,6 +81,9 @@ pub struct PlannedTile<C> {
     pub content: Option<C>,
     pub content_generation: u64,
     pub cloned_from: Option<TileId>,
+    pub base: TileRevision,
+    pub added: Option<C>,
+    pub added_after: Option<usize>,
 }
 
 pub struct ScenePlan<C> {

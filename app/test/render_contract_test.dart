@@ -429,14 +429,18 @@ StyleRun styled(Mesh mesh, int color, {bool highlighter = false}) => StyleRun(
   bounds: f32([-100, -100, 200, 200]),
 );
 
-VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scale = 1, bool highlighter = false}) {
+final _bases = <BigInt, int>{};
+
+VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scale = 1, bool highlighter = false, int? base}) {
   final key = id is BigInt ? id : BigInt.from(id as int);
+  if (base != null || mesh != null) _bases[key] = base ?? (_bases[key] ?? 0) + 1;
   return VisibleTile(
     id: key,
     transform: Transform(scale: scale, translateX: x, translateY: y),
     changedMesh: mesh,
     changedStyles: mesh == null ? null : [styled(mesh, _inkColor(key), highlighter: highlighter)],
     bounds: Float32List(4),
+    base: BigInt.from(_bases[key] ?? 1),
   );
 }
 
@@ -485,7 +489,9 @@ FrameOut infinite(
   InfinitePatternFrame? pattern,
   int? view,
   RestedInk? rested,
+  InkMark? mark,
 }) => FrameOut(
+  mark: mark ?? markOf(tiles),
   viewRevision: view,
   rested: rested,
   floatingEmbeds: const [],
