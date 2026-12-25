@@ -75,6 +75,7 @@ class EmbedImages implements PictureHolder {
   Set<int> _listed = const {};
   bool _disposed = false;
   final _drawnAgain = <int>{};
+  final _outdated = <int>{};
   void Function()? onChanged;
   Future<ui.Image?> Function(int id, int side)? drawPdf;
   final _listeners = <void Function()>[];
@@ -85,15 +86,15 @@ class EmbedImages implements PictureHolder {
 
   bool failed(int id) => _failed.contains(id);
 
-  bool has(int id) => _images.keys.any((key) => key.$1 == id);
+  bool has(int id) => !_outdated.contains(id) && _held(id).isNotEmpty;
+
+  List<(int, int)> _held(int id) => _images.keys.where((key) => key.$1 == id).toList();
 
   void forgetPdf(int id) {
     final picture = ~id;
     _failed.remove(picture);
     if (_work.isRunning(picture)) _drawnAgain.add(picture);
-    for (final key in _images.keys.where((key) => key.$1 == picture).toList()) {
-      _drop(key);
-    }
+    if (_held(picture).isNotEmpty) _outdated.add(picture);
     _announce(picture);
   }
 
@@ -227,7 +228,7 @@ class EmbedImages implements PictureHolder {
     if (_disposed || failed(id)) return null;
     final target = math.min(_side(side * pixelRatio, _stored[id] ?? _largest), _capOf(id));
     final best = _best(id, target);
-    if (best < target) {
+    if (best < target || _outdated.contains(id)) {
       _pending[id] = math.max(target, _pending[id] ?? 0);
       _startWaiting();
     }
@@ -286,6 +287,10 @@ class EmbedImages implements PictureHolder {
     while (_isInView(id) || _listed.contains(id)) {
       if (_pending[id] == null) return;
       final target = math.min(_pending[id]!, _capOf(id));
+      if (!_outdated.contains(id) && _images.containsKey((id, target))) {
+        _pending.remove(id);
+        return;
+      }
       final bytes = _bytesOf(id, target);
       if (!_makeRoom(id, bytes)) return;
       _making = bytes;
@@ -301,12 +306,13 @@ class EmbedImages implements PictureHolder {
         image?.dispose();
         return;
       }
-      if (_drawnAgain.remove(id)) {
+      if (_drawnAgain.remove(id) || (_outdated.contains(id) && math.min(_pending[id]!, _capOf(id)) > target)) {
         image?.dispose();
         _failed.remove(id);
         continue;
       }
       if (image != null) {
+        if (_outdated.remove(id)) _held(id).forEach(_drop);
         final size = math.max(image.width, image.height);
         if (size > target) _least[id] = size;
         _images[(id, size)] = image;

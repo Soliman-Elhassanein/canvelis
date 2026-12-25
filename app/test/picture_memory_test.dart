@@ -198,6 +198,21 @@ void main() {
       expect(canvas.shown[1], 1024);
     });
 
+    test('softer photos that leave the view and come back are not read again and count once', () async {
+      final canvas = _Canvas(5 * whole, (_) => photo);
+      final view = _view([for (var id = 1; id <= 12; id++) id], 1000, 750);
+      await canvas.rest(view);
+      for (var round = 0; round < 4; round++) {
+        canvas.frame(const {});
+        await canvas.rest(view);
+      }
+      final (reads, used) = (canvas.reads.length, canvas.memory.used);
+      canvas.frame(const {});
+      await canvas.rest(view);
+      expect((canvas.reads.length, canvas.memory.used), (reads, used));
+      expect(used, lessThanOrEqualTo(12 * 512 * 384 * 4 + whole));
+    });
+
     test('photos that cannot be read take nothing from the others', () async {
       final canvas = _Canvas(2 * whole, (id) => id == 1 ? photo : Uint8List(10));
       await canvas.rest(_view([2, 3, 4, 5, 6, 7, 1], 1000, 750));
@@ -299,6 +314,26 @@ void main() {
     await canvas.rest(view);
     expect(drawn, before);
   });
+
+  test('an old PDF picture is drawn again no larger than the photos in view may be', () async {
+    final canvas = _Canvas(3 * 256 * 256 * 4, (_) => throw StateError('no photo'));
+    var drawn = 0;
+    canvas.images.drawPdf = (id, side) async {
+      if (++drawn > 50) canvas.images.dispose();
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder);
+      return recorder.endRecording().toImageSync(side, side);
+    };
+    final view = _view([~1, ~2], 1024, 1024);
+    await canvas.rest(view);
+    final before = drawn;
+    canvas.images.lookup(~1, 1024, 1);
+    canvas.images.forgetPdf(1);
+    canvas.images.follow(const {});
+    canvas.images.lookup(~1, 1024, 1);
+    await canvas.rest(view);
+    expect((canvas.images.has(~1), canvas.images.failed(~1), drawn), (true, false, before + 1));
+  }, timeout: const Timeout(Duration(seconds: 20)));
 
   test('copies for the composer: unused ones go first, those of a view drawn now never', () async {
     final compositor = _Compositor();
