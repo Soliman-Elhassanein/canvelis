@@ -629,7 +629,7 @@ void _embedExportComparison() {
       final pages = kind == core.SpaceKind.pages;
       core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: kind).toNewCanvasConfig());
       final pictures = TilePictures(
-        screenUpload: ScreenUpload(const BridgeCompositor(preferGpu: false), () {}),
+        screenUpload: ScreenUpload(const BridgeCompositor(preferGpu: false)),
         screenRasterOnMiss: true,
       )..viewport = size;
       addTearDown(pictures.dispose);

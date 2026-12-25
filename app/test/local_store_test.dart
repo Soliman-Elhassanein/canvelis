@@ -11,6 +11,8 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 
+import 'support/memory_store.dart';
+
 List<Object?> snapshot() {
   core.invalidateTiles();
   final frame = core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
@@ -244,6 +246,21 @@ void main() {
     await File(store.path!).writeAsBytes(futureFormat, flush: true);
     await expectLater(core.openDocument(bytes: (await store.read())!), throwsA(isA<Object>()));
     expect(await File(store.path!).readAsBytes(), futureFormat);
+  });
+
+  test('a canvas may choose when a save starts, but not when the app closes', () async {
+    final store = MemoryStore();
+    var asked = 0;
+    final autosave = Autosave(store)..saveLater = () => asked++;
+    autosave.edited();
+    await Future<void>.delayed(Autosave.delay + const Duration(milliseconds: 200));
+    expect((asked, store.saved, autosave.dirty), (1, 0, true));
+    await autosave.saveNow();
+    await autosave.saveNow();
+    expect((store.saved, autosave.dirty), (1, false));
+    autosave.edited();
+    await autosave.flush();
+    expect((asked, store.saved), (1, 2));
   });
 
   test('edits made while a save runs reach the next successful save', () async {

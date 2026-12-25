@@ -282,6 +282,7 @@ class PdfReading extends ChangeNotifier {
       for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
       if (_drawnScale == _scale)
         for (final spot in spots) ...tilesOf(scroll, spot, rasters, _pixelRatio),
+    ], near: [
       if (spots.isNotEmpty)
         for (final near in [spots.last.index + 1, spots.first.index - 1])
           if (near >= 0 && near < scroll.layout.pages.length) rasters.wholeKey(scroll.layout.pages[near], width),

@@ -19,6 +19,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 final _boundary = GlobalKey();
 const _clear = Rect.fromLTRB(20, 345, 220, 510);
 
@@ -296,6 +298,7 @@ void main() {
           final beforeId = texture.targetId!;
           await core.velloDirectClose(target: beforeId);
           core.pan(dx: 8, dy: 4);
+          coreChanged(tester);
           await tester.pump(const Duration(milliseconds: 50));
           for (var i = 0; i < 160 && (texture.recoveries == 0 || !texture.opened || !direct.usedInLastPaint); i++) {
             await tester.pump(const Duration(milliseconds: 25));
@@ -362,6 +365,7 @@ void main() {
         _drawSyntheticStrokes(count: 5, startId: 200, yBase: 430);
         session.autosave?.edited();
         await session.flush();
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 50));
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);

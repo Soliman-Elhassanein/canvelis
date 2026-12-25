@@ -7,6 +7,7 @@ import '../../settings.dart' show DrawingPresets, HighlighterOverlap;
 import '../../src/rust/api.dart' show Stretch, VelloTint, rasterizeInkFills;
 import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
+import 'frame_owner.dart';
 import 'highlighter.dart';
 import 'vello_scheduler.dart';
 
@@ -703,17 +704,17 @@ class VelloFloating {
 
 class VelloTiles {
   VelloTiles(
-    this.onReady, {
+    this.frames, {
     this.preferGpu = true,
     VelloRasterizer? rasterizer,
     this.byteBudget = 64 << 20,
     this.settleDelay = const Duration(milliseconds: 150),
     int maxActive = 2,
   }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu) {
-    _scheduler = VelloScheduler<_Job>(_run, maxActive: maxActive);
+    _scheduler = VelloScheduler<_Job>(frames.work, _run, maxActive: maxActive);
   }
 
-  final void Function() onReady;
+  final FrameOwner frames;
   final bool preferGpu;
   final VelloRasterizer rasterizer;
   final int byteBudget;
@@ -1349,6 +1350,7 @@ class VelloTiles {
 
     final maxWanted = _scheduler.maxWaiting;
     final wanted = <_Job>[];
+    final ahead = <_Job>[];
     void addWanted(_PlanTile t) {
       if (t.whole) {
         if (!t.hasMissingWhole) return;
@@ -1395,15 +1397,15 @@ class VelloTiles {
           bytes += size;
           if (entry != null) {
             rank(entry, _ahead);
-          } else if (wanted.length < maxWanted) {
+          } else if (wanted.length + ahead.length < maxWanted) {
             ranks[job] = _ahead;
-            wanted.add(job);
+            ahead.add(job);
           }
         }
       }
     }
     _ranks = ranks;
-    _scheduler.want(wanted);
+    _scheduler.want(wanted, near: ahead);
     planWatch.stop();
     _lastPlanUs = planWatch.elapsedMicroseconds;
   }
@@ -1654,7 +1656,7 @@ class VelloTiles {
     _notifying = true;
     scheduleMicrotask(() {
       _notifying = false;
-      if (!_disposed) onReady();
+      if (!_disposed) frames.changed(FrameReason.texture);
     });
   }
 

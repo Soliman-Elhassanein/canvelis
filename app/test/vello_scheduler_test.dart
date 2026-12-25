@@ -6,12 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   late List<String> started;
   late Map<String, Completer<void>> gates;
+  late WorkOrder order;
   late VelloScheduler<String> scheduler;
 
   setUp(() {
     started = [];
     gates = {};
-    scheduler = VelloScheduler<String>((job) {
+    order = WorkOrder();
+    scheduler = VelloScheduler<String>(order, (job) {
       started.add(job);
       return (gates[job] = Completer<void>()).future;
     }, maxActive: 2, maxWaiting: 3);
@@ -47,7 +49,7 @@ void main() {
 
   test('every job of a stable view runs even when the view is resent each frame', () async {
     final jobs = [for (var i = 0; i < 20; i++) 'tile $i'];
-    final wide = VelloScheduler<String>((job) {
+    final wide = VelloScheduler<String>(order, (job) {
       started.add(job);
       return (gates[job] = Completer<void>()).future;
     }, maxActive: 2);
@@ -62,7 +64,7 @@ void main() {
   });
 
   test('a failing job frees its slot', () async {
-    final failing = VelloScheduler<String>((job) async {
+    final failing = VelloScheduler<String>(order, (job) async {
       started.add(job);
       if (job == 'bad') throw StateError('raster failed');
     }, maxActive: 1);
@@ -81,5 +83,81 @@ void main() {
     scheduler.want(['d']);
     expect(started, ['a', 'b']);
     expect(scheduler.waiting, 0);
+  });
+
+  group('several kinds of work share one order', () {
+    late bool pen;
+    late VelloScheduler<String> pages;
+    late VelloScheduler<String> saves;
+
+    VelloScheduler<String> lane({int maxActive = 1}) => VelloScheduler(order, (job) {
+      started.add(job);
+      return (gates[job] = Completer<void>()).future;
+    }, maxActive: maxActive);
+
+    setUp(() {
+      pen = false;
+      order = WorkOrder(penDown: () => pen);
+      saves = lane();
+      pages = lane();
+      scheduler = lane();
+    });
+
+    test('what is in view goes first, then what is nearly in view, then saving', () async {
+      saves.want(const [], later: ['save']);
+      pages.want(['page', 'page 2'], near: ['next page']);
+      scheduler.want(['tile'], near: ['ahead']);
+      await pumpEventQueue();
+      expect(started, ['page', 'tile', 'save'], reason: 'the save was alone when it asked');
+      saves.want(const [], later: ['save again']);
+      await finish('save');
+      await finish('tile');
+      expect(started, ['page', 'tile', 'save'], reason: 'a page in view still waits');
+      await finish('page');
+      expect(started.skip(3), ['page 2', 'ahead'], reason: 'a page in view and the edge of the canvas');
+      await finish('page 2');
+      expect(started.skip(5), ['next page', 'save again']);
+    });
+
+    test('while the pen is down only what is in view starts', () async {
+      pen = true;
+      saves.want(const [], later: ['save']);
+      scheduler.want(['tile'], near: ['ahead']);
+      await pumpEventQueue();
+      await finish('tile');
+      expect(started, ['tile']);
+      pen = false;
+      order.start();
+      await pumpEventQueue();
+      expect(started, ['tile', 'ahead', 'save']);
+    });
+
+    test('work for a view that is gone never starts', () async {
+      pen = true;
+      pages.want(const [], near: ['next page'], later: ['thumbnail']);
+      pages.want(const []);
+      scheduler.want(const [], near: ['ahead']);
+      scheduler.close();
+      pen = false;
+      order.start();
+      await pumpEventQueue();
+      expect(started, isEmpty);
+    });
+
+    test('saving is never put off for good', () async {
+      order = WorkOrder(penDown: () => true, longestWait: const Duration(milliseconds: 20));
+      saves = lane()..want(const [], later: ['save']);
+      await pumpEventQueue();
+      expect(started, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(started, ['save']);
+    });
+
+    test('saving never starts inside the call that asks for it', () async {
+      saves.want(const [], later: ['save']);
+      expect(started, isEmpty);
+      await pumpEventQueue();
+      expect(started, ['save']);
+    });
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
+import '../canvas/render/frame_owner.dart';
 import '../embeds/page_presses.dart';
 import '../input.dart';
 import '../screens/canvas_pointers.dart';
@@ -116,7 +117,7 @@ class CanvasPointerInput {
         ..quickSelect = event.pointer
         ..quickSelectTool = previousTool;
     }
-    if (_pointers.hold(event, hand: _hand)) _host.refresh();
+    if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, _host.records.nowUs());
     if (press != CanvasPress.quickSelect) _startLongPress(event);
   }
@@ -140,7 +141,7 @@ class CanvasPointerInput {
 
   void _move(PointerMoveEvent event) {
     final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
-    if (move.changed) _host.refresh();
+    if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
     _enqueue(event, InputKind.move, _host.records.nowUs());
     _hold.track(event);
@@ -148,7 +149,7 @@ class CanvasPointerInput {
 
   void _release(PointerEvent event) {
     final release = _pointers.release(event);
-    if (release.changed) _host.refresh();
+    if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
     _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, _host.records.nowUs());
     if (release.quick) return;

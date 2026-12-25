@@ -42,6 +42,7 @@ class PdfImport {
     required this.area,
     required this.phone,
     required this.remember,
+    required this.added,
   });
 
   final RustEngine engine;
@@ -52,6 +53,7 @@ class PdfImport {
   final Rect Function() area;
   final bool Function() phone;
   final void Function(String path, String? password) remember;
+  final VoidCallback added;
 
   bool _busy = false;
 
@@ -119,7 +121,7 @@ class PdfImport {
     final rect = pdfWindowRect(area(), phone: phone());
     final id = controller.addPdf(name, link: link, original: choice.original, pages: choice.pages,
         rect: [rect.left, rect.top, rect.width, rect.height]);
-    if (id == null) toast("Canvelis couldn't add that PDF.");
+    id == null ? toast("Canvelis couldn't add that PDF.") : added();
   }
 }
 

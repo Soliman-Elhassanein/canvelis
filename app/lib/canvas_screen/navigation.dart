@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../canvas/render/frame_owner.dart';
 import '../input.dart';
 import '../screens/canvas_controls.dart' show OneTimeHint, ViewLockPill;
 import '../screens/canvas_layout.dart';
@@ -48,20 +49,20 @@ class CanvasNavigation {
 
   void setLockZoom(bool locked) {
     _host.input.lockZoom = locked;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   void setLockPan(bool locked) {
     if (locked) panLocked();
     _host.input.lockPan = locked;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   void _unlock() {
     _host.input
       ..lockZoom = false
       ..lockPan = false;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   bool get _pinchExitAllowed => canLeave() && !lockZoom && !_host.space.infiniteZoom;

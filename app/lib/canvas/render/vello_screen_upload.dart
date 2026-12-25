@@ -3,16 +3,17 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../src/rust/api.dart' show FrameOut, SpaceKind;
+import 'frame_owner.dart';
 import 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 import 'vello_compose.dart';
 import 'vello_frame_queue.dart';
 
 class ScreenUpload {
-  ScreenUpload(this.compositor, this.onReady, {this.infiniteCompositor});
+  ScreenUpload(this.compositor, {this.frames, this.infiniteCompositor});
 
   final VelloCompositor compositor;
   final VelloCompositor? infiniteCompositor;
-  final void Function() onReady;
+  final FrameOwner? frames;
   final ids = VelloImageIds();
   late final _queue = VelloFrameQueue<ScreenUploadRequest, Composed>(
     (request) =>
@@ -83,7 +84,7 @@ class ScreenUpload {
       _failed = request;
       _failedAttempts = 1;
     }
-    if (_failedAttempts < 4) onReady();
+    if (_failedAttempts < 4) frames?.changed(FrameReason.texture);
   }
 
   static Future<Composed?> _render(VelloCompositor compositor, ScreenUploadRequest request) async {
@@ -107,7 +108,7 @@ class ScreenUpload {
     _failed = null;
     _failedAttempts = 0;
     _pixels = result;
-    onReady();
+    frames?.changed(FrameReason.texture);
   }
 
   void invalidate() {

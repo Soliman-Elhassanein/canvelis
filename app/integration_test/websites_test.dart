@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 const _page = '''
 <!doctype html><meta name="viewport" content="width=device-width"><title>Notes</title>
 <body style="margin:0;font:20px sans-serif;height:4000px">
@@ -203,6 +205,7 @@ void main() {
     for (final (index, zoom) in [.5, 2.0, 1.0].indexed) {
       final center = card().pictureRect.center;
       core.zoomAt(x: center.dx, y: center.dy, factor: zoom / card().pageZoom);
+      coreChanged(tester);
       await tester.pump(const Duration(milliseconds: 500));
       await pressOnPage(90, 244);
       await until(tester, 'a press at zoom $zoom', () => said.contains('press ${presses[index]} at 0'));
@@ -212,6 +215,7 @@ void main() {
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-40, 0), kind: kind);
     await until(tester, 'the page laid out narrower', () => said.contains('wide ${wide - 40}'));
     core.undo();
+    coreChanged(tester);
     await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.tapAt(card().pictureRect.bottomRight + const Offset(20, 20), kind: kind);
@@ -230,6 +234,7 @@ void main() {
       expect(view(), resting);
     }
     core.selectEmbeds(ids: [id]);
+    coreChanged(tester);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byTooltip('Float on screen'));
     await until(tester, 'the floating page', () => find.byKey(const ValueKey('web-address')).evaluate().isNotEmpty);

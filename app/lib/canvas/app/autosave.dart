@@ -12,6 +12,7 @@ class Autosave {
   final bool _supported;
   final void Function(Object error, StackTrace stack)? onFailure;
   void Function()? beforeSave;
+  void Function()? saveLater;
   Timer? _timer;
   Timer? _latest;
   bool _dirty = false;
@@ -35,7 +36,14 @@ class Autosave {
     });
   }
 
-  void _saveSoon() => _saving == null ? _save() : edited();
+  void _saveSoon() {
+    if (_saving != null) return edited();
+    saveLater == null ? _save() : saveLater!();
+  }
+
+  Future<void> saveNow() async {
+    if (_dirty) await _save();
+  }
 
   Future<void> flush() async {
     do {

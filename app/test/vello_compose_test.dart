@@ -16,6 +16,7 @@ import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import 'render_contract_test.dart' show f32, square, styled;
 
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
@@ -137,18 +138,17 @@ Future<_Diff> _compare(ui.Image a, ui.Image b, {int tolerance = 24}) async {
 
 class _Rig {
   _Rig({required bool gpu, EmbedImages? embeds}) {
-    vello = VelloTiles(() {}, preferGpu: gpu);
+    vello = VelloTiles(Frames(), preferGpu: gpu);
     _ready = Completer<void>();
-    composer = VelloComposer(() {
+    final frames = Frames(() {
       if (!_ready.isCompleted) _ready.complete();
-    }, preferGpu: gpu);
+    });
+    composer = VelloComposer(frames, preferGpu: gpu);
     presenter = TilePictures(
       vello: vello,
       composer: composer,
       embeds: embeds,
-      screenUpload: ScreenUpload(composer.compositor, () {
-        if (!_ready.isCompleted) _ready.complete();
-      }),
+      screenUpload: ScreenUpload(composer.compositor, frames: frames),
       screenRasterOnMiss: false,
     );
   }
@@ -324,7 +324,7 @@ void main() {
     test('shows only the exact view once it renders, and drops views the screen left', () async {
       final fake = _FakeCompositor();
       var ready = 0;
-      final composer = VelloComposer(() => ready++, compositor: fake);
+      final composer = VelloComposer(Frames(() => ready++), compositor: fake);
       VelloScene view(double x) => _record((c) => c.drawRect(ui.Rect.fromLTWH(x, 0, 2, 2), ui.Paint()));
       final canvas = ui.Canvas(ui.PictureRecorder());
       expect(composer.show(canvas, view(0), 1), isFalse);
@@ -349,7 +349,7 @@ void main() {
 
     test('a refused view falls back without asking again until it changes', () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake);
+      final composer = VelloComposer(Frames(), compositor: fake);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final scene = _record((c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint()));
       composer.show(canvas, scene, 1);
@@ -366,7 +366,7 @@ void main() {
     test('a failed screen upload asks for a frame to try again in, up to its last attempt', () async {
       final fake = _FakeCompositor();
       var frames = 0;
-      final upload = ScreenUpload(fake, () => frames++);
+      final upload = ScreenUpload(fake, frames: Frames(() => frames++));
       final frame = _infinite(_paper(PaperPattern.blank), const [], const []);
       ScreenUploadRequest request() => ScreenUploadRequest(
           _record((c) => c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint())), frame, 1, 0, const []);
@@ -385,7 +385,7 @@ void main() {
 
     test('sends each image once, forgets unused ones and all on dispose', () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake, keepFor: 2);
+      final composer = VelloComposer(Frames(), compositor: fake, keepFor: 2);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
       VelloScene view(List<ui.Image> images, double x) => _record(idOf: composer.idOf, (c) {
@@ -415,7 +415,7 @@ void main() {
     test('disposed while an image uploads, it drops that image once and composes nothing', () async {
       final fake = _FakeCompositor()..putGate = Completer<bool>();
       var ready = 0;
-      final composer = VelloComposer(() => ready++, compositor: fake);
+      final composer = VelloComposer(Frames(() => ready++), compositor: fake);
       final image = await _image(2, 2, (_) {});
       final scene = _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
       composer.show(ui.Canvas(ui.PictureRecorder()), scene, 1);
@@ -436,7 +436,7 @@ void main() {
 
     test('an image disposed before its view renders fails that view quietly, sending nothing', () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake);
+      final composer = VelloComposer(Frames(), compositor: fake);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final first = await _image(2, 2, (_) {}), gone = await _image(2, 2, (_) {});
       VelloScene of(ui.Image image) => _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
@@ -459,7 +459,7 @@ void main() {
 
     Future<(VelloComposer, _FakeCompositor)> showingAWhileBRenders() async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake);
+      final composer = VelloComposer(Frames(), compositor: fake);
       final canvas = ui.Canvas(ui.PictureRecorder());
       composer.show(canvas, at(0), 1);
       await fake.finish(0);
@@ -492,7 +492,7 @@ void main() {
 
     test('a view its slot left while its images upload stops before composing and keeps what it sent', () async {
       final fake = _FakeCompositor()..putGate = Completer<bool>();
-      final composer = VelloComposer(() {}, compositor: fake);
+      final composer = VelloComposer(Frames(), compositor: fake);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
       final both = _record(idOf: composer.idOf, (c) {
@@ -524,7 +524,7 @@ void main() {
     test('floating slots share one image budget: held pixels never pass it and every view still renders',
         () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake, imageBudget: 2 * 4 * 4 * 4);
+      final composer = VelloComposer(Frames(), compositor: fake, imageBudget: 2 * 4 * 4 * 4);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final images = [for (var i = 0; i < 6; i++) await _image(4, 4, (_) {})];
       VelloScene pair(int i) => _record(idOf: composer.idOf, (c) {
@@ -564,7 +564,7 @@ void main() {
 
     test('while a stroke is drawn only the canvas renders, and windows catch up after', () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(() {}, compositor: fake)..writing = true;
+      final composer = VelloComposer(Frames(), compositor: fake)..writing = true;
       final canvas = ui.Canvas(ui.PictureRecorder());
       composer.show(canvas, at(0), 1, slot: 'window');
       await Future<void>.delayed(Duration.zero);
@@ -583,7 +583,7 @@ void main() {
     test('memory pressure frees windows and images the canvas does not need, then views render again', () async {
       final fake = _FakeCompositor();
       var ready = 0;
-      final composer = VelloComposer(() => ready++, compositor: fake);
+      final composer = VelloComposer(Frames(() => ready++), compositor: fake);
       final canvas = ui.Canvas(ui.PictureRecorder());
       final a = await _image(2, 2, (_) {}), b = await _image(2, 2, (_) {});
       VelloScene of(ui.Image image) => _record(idOf: composer.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));

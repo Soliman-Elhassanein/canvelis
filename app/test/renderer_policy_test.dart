@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 void main() {
   group('RendererPolicy.resolve', () {
     test('defaults all five native platforms to hardware-probed direct Vello with CPU readback fallback and GPU compose', () {
@@ -165,7 +167,7 @@ void main() {
       final readback = RendererPolicy.resolve(
         platform: TargetPlatform.linux, isWeb: false, directDefine: 'off', gpuDefine: false,
       ).createPresenter(
-        onChange: () {},
+        frames: Frames(),
       );
       addTearDown(readback.dispose);
       expect(readback.vello!.preferGpu, isFalse);
@@ -175,7 +177,7 @@ void main() {
       final presenter = RendererPolicy.resolve(
         platform: TargetPlatform.android, isWeb: false,
       ).createPresenter(
-        onChange: () {},
+        frames: Frames(),
       );
       addTearDown(presenter.dispose);
       expect(presenter.vello, isA<DirectVelloTiles>());
@@ -188,7 +190,7 @@ void main() {
       final web = RendererPolicy.resolve(
         platform: TargetPlatform.linux, isWeb: true,
       ).createPresenter(
-        onChange: () {},
+        frames: Frames(),
       );
       addTearDown(web.dispose);
       expect(web.vello!.preferGpu, isFalse);
@@ -209,7 +211,7 @@ void main() {
     test('obsolete CANVELIS_VELLO rollback flag cannot bypass Vello in production policy or source', () {
       final policy = RendererPolicy.fromEnvironment(platform: TargetPlatform.linux, isWeb: false);
       expect(policy.modeName, isNot('default'));
-      final presenter = policy.createPresenter(onChange: () {});
+      final presenter = policy.createPresenter(frames: Frames());
       addTearDown(presenter.dispose);
       expect(presenter.vello, isNotNull);
 

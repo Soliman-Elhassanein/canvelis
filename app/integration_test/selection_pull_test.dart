@@ -14,6 +14,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 final _boundary = GlobalKey();
 final _direct = RendererPolicy.fromEnvironment().directMode;
 
@@ -68,6 +70,7 @@ void main() {
           await tester.pump();
           final at = Offset(_boundary.currentContext!.size!.width / 2, 300);
           draw(at);
+          coreChanged(tester);
           await tester.pump();
           CanvasPainter painter() => tester.widget<CustomPaint>(
             find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter)).painter! as CanvasPainter;
@@ -99,6 +102,7 @@ void main() {
           core.pointerDown(id: select, x: at.dx - 40, y: at.dy - 40, tUs: BigInt.from(next * 1000000));
           core.pointerMove(id: select, x: at.dx + 130, y: at.dy + 120, tUs: BigInt.from(next * 1000000 + 4000));
           core.pointerUp(id: select, tUs: BigInt.from(next * 1000000 + 8000));
+          coreChanged(tester);
           await tester.pump();
 
           for (final (pull, by) in const [('stretched', Offset(45, 60)), ('flipped', Offset(-230, 0)), ('flipped twice', Offset(20, -260))]) {

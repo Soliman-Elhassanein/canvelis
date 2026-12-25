@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import 'render_contract_test.dart' show infinite, paged, pinned, selected, spread, square, tile, triangles, wide;
 
 class _Render {
@@ -153,7 +154,7 @@ class _Transport implements InkTextureTransport {
 }
 
 class _Fallback extends VelloTiles {
-  _Fallback() : super(() {});
+  _Fallback() : super(Frames());
 
   final updates = <List<VisibleTile>>[];
   ui.Size? size;
@@ -227,7 +228,7 @@ void main() {
     core = withCore ?? _Core();
     transport = withTransport ?? _Transport();
     changes = 0;
-    final texture = VelloTexture(onChange: () => changes++, mode: mode, core: core, transport: transport,
+    final texture = VelloTexture(frames: Frames(() => changes++), mode: mode, core: core, transport: transport,
         recoveryDelay: recoveryDelay)
       ..orderAllows = true
       ..viewport = const ui.Size(100, 50);
@@ -532,7 +533,7 @@ void main() {
   test('the live stroke goes to the fallback and never into the texture', () async {
     final texture = await opened();
     final fallback = _Fallback();
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     texture.orderAllows = false;
     final live = VisibleTile(id: VelloTiles.liveId, transform: tile(1).transform,
         changedMesh: square(0, 0, 4, 4), changedStyles: _ink(1).changedStyles, bounds: Float32List(4));
@@ -546,9 +547,9 @@ void main() {
   });
 
   test('on pages, where the texture never draws, the composed view gets its ink from the fallback', () {
-    final fallback = VelloTiles(() {}, rasterizer: _Rasterizer((_) => Completer<VelloResult?>().future));
+    final fallback = VelloTiles(Frames(), rasterizer: _Rasterizer((_) => Completer<VelloResult?>().future));
     addTearDown(fallback.dispose);
-    final hook = DirectVelloTiles(() {}, fallback: fallback);
+    final hook = DirectVelloTiles(Frames(), fallback: fallback);
     hook.update([_ink(1)], 1);
     expect(hook.inkOf(BigInt.one), isNotNull);
     expect(hook.inkOf(BigInt.one), same(fallback.inkOf(BigInt.one)));
@@ -557,9 +558,9 @@ void main() {
   test('while the texture covers committed ink, the live stroke is not claimed by it', () async {
     final texture = await opened();
     final pending = Completer<VelloResult?>();
-    final fallback = VelloTiles(() {}, rasterizer: _Rasterizer((_) => pending.future));
+    final fallback = VelloTiles(Frames(), rasterizer: _Rasterizer((_) => pending.future));
     addTearDown(fallback.dispose);
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     final live = VisibleTile(id: VelloTiles.liveId, transform: tile(1).transform,
         changedMesh: square(0, 0, 4, 4), changedStyles: _ink(1).changedStyles, bounds: Float32List(4));
     hook.update([_ink(1)], 1);
@@ -580,7 +581,7 @@ void main() {
 
   test('live pen ink goes to the layer above a covering texture exactly once', () async {
     final texture = await opened();
-    final hook = DirectVelloTiles(() {})..texture = texture;
+    final hook = DirectVelloTiles(Frames())..texture = texture;
     final presenter = TilePictures(vello: hook)..viewport = const ui.Size(100, 50);
     addTearDown(presenter.dispose);
     final stroke = square(40, 10, 60, 30);
@@ -642,7 +643,7 @@ void main() {
   ]) {
     test('a committed highlighter is painted under the texture on $name', () async {
       final texture = await opened();
-      final presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)
+      final presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)
         ..viewport = const ui.Size(100, 50)
         ..overlap = overlap;
       final paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: paperColor, basePattern: PaperPattern.blank,
@@ -683,7 +684,7 @@ void main() {
   for (final overlap in HighlighterOverlap.values) {
     test('a strip coming into view shows its highlighters over its pens when they ${overlap.name}', () async {
       final texture = await opened();
-      final presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)
+      final presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)
         ..viewport = const ui.Size(100, 50)
         ..overlap = overlap;
       final painter = TilePictures()
@@ -733,7 +734,7 @@ void main() {
       images = EmbedImages((_) => png.buffer.asUint8List());
       texture = await opened()
         ..viewport = wide;
-      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(() {})..texture = texture)..viewport = wide;
+      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = wide;
     });
 
     tearDown(() {
@@ -828,7 +829,7 @@ void main() {
 
     setUp(() async {
       texture = await opened();
-      presenter = TilePictures(vello: DirectVelloTiles(() {})..texture = texture)..viewport = const ui.Size(100, 50);
+      presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
       presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10)]));
       await pumpEventQueue();
     });
@@ -1728,7 +1729,7 @@ void main() {
   test('coverage and paint use the same path and fallback receives missed deltas', () async {
     final texture = await opened();
     final fallback = _Fallback();
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     final one = _ink(1);
@@ -1843,7 +1844,7 @@ void main() {
 
   testWidgets('recovery waits while a stroke is drawn and backs off between attempts', (tester) async {
     final texture = await opened();
-    final hook = DirectVelloTiles(() {}, fallback: _Fallback())..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: _Fallback())..texture = texture;
     hook.update([_ink(1)], 1);
     await tester.pump();
     core
@@ -1893,7 +1894,7 @@ void main() {
       (tester) async {
     final texture = await opened(recoveryDelay: const Duration(seconds: 10));
     final fallback = _Fallback();
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     final first = _ink(1);
@@ -1952,7 +1953,7 @@ void main() {
   testWidgets('a busy give-up hands the ink to the fallback without reusing a slot', (tester) async {
     final texture = await opened(recoveryDelay: const Duration(seconds: 10));
     final fallback = _Fallback();
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     final canvas = ui.Canvas(ui.PictureRecorder());
     final one = _ink(1);
     hook.update([one], 1);
@@ -2003,7 +2004,7 @@ void main() {
   test('dispose while opening closes the new target', () async {
     core = _Core();
     transport = _Transport();
-    final texture = VelloTexture(onChange: () {}, core: core, transport: transport);
+    final texture = VelloTexture(frames: Frames(), core: core, transport: transport);
     final opening = texture.open();
     await texture.dispose();
     await opening;
@@ -2014,7 +2015,7 @@ void main() {
 
     core = _Core();
     transport = _Transport()..holdOpens = true;
-    final second = VelloTexture(onChange: () {}, core: core, transport: transport);
+    final second = VelloTexture(frames: Frames(), core: core, transport: transport);
     final openingTransport = second.open();
     await pumpEventQueue();
     expect(transport.pendingOpens, hasLength(1));
@@ -2029,7 +2030,7 @@ void main() {
 
   test('the presenter hook leaves ink to the texture only while it covers', () async {
     final texture = await opened();
-    final hook = DirectVelloTiles(() {})..texture = texture;
+    final hook = DirectVelloTiles(Frames())..texture = texture;
     final canvas = ui.Canvas(ui.PictureRecorder());
     final one = _ink(1);
     hook.update([one], 1);
@@ -2053,7 +2054,7 @@ void main() {
   test('constrained device limits bound both targets before allocating', () async {
     core = _Core(maxSide: 120, budgetBytes: 100 * 100 * 16 + 1024);
     transport = _Transport();
-    final texture = VelloTexture(onChange: () {}, core: core, transport: transport)
+    final texture = VelloTexture(frames: Frames(), core: core, transport: transport)
       ..orderAllows = true
       ..viewport = const ui.Size(150, 100);
     await texture.open();
@@ -2086,7 +2087,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       floatingIdleDelay: const Duration(milliseconds: 200),
@@ -2129,7 +2130,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       mode: DirectMode.force,
       core: core,
       transport: transport,
@@ -2139,7 +2140,7 @@ void main() {
       ..orderAllows = true
       ..viewport = const ui.Size(100, 100);
     await texture.open();
-    final hook = DirectVelloTiles(() {})..texture = texture;
+    final hook = DirectVelloTiles(Frames())..texture = texture;
     final floating = VelloFloating(
       [_ink(2, x: 40, y: 10)],
       box: const ui.Rect.fromLTWH(40, 10, 10, 10),
@@ -2198,7 +2199,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       pressureCooldown: const Duration(seconds: 5),
@@ -2207,7 +2208,7 @@ void main() {
       ..viewport = const ui.Size(100, 100);
     await texture.open();
     final fallback = _Fallback();
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     hook.update([_ink(1)], 1);
     await tester.pump();
     hook.relieve();
@@ -2223,7 +2224,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(seconds: 10),
@@ -2249,7 +2250,7 @@ void main() {
     core = _Core()..holdOpens = true;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       pressureCooldown: const Duration(seconds: 10),
@@ -2274,7 +2275,7 @@ void main() {
     core = _Core()..answer = null;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       pressureCooldown: const Duration(seconds: 10),
@@ -2344,7 +2345,7 @@ void main() {
   test('dispose awaits in-flight close initiated by relieve', () async {
     final core = _Core();
     final transport = _Transport();
-    final texture = VelloTexture(onChange: () {}, transport: transport, core: core);
+    final texture = VelloTexture(frames: Frames(), transport: transport, core: core);
     texture.open();
     await Future<void>.delayed(Duration.zero);
     expect(texture.opened, isTrue);
@@ -2370,7 +2371,7 @@ void main() {
     final core = _Core();
     final transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       transport: transport,
       core: core,
       floatingIdleDelay: const Duration(milliseconds: 10),
@@ -2407,7 +2408,7 @@ void main() {
   test('dispose awaits in-flight delayed core open and its late close before resolving', () async {
     final core = _Core()..holdOpens = true;
     final transport = _Transport();
-    final texture = VelloTexture(onChange: () {}, transport: transport, core: core);
+    final texture = VelloTexture(frames: Frames(), transport: transport, core: core);
 
     final openFuture = texture.open();
     await Future<void>.delayed(Duration.zero);
@@ -2454,7 +2455,7 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
     Future<VelloTexture> openChannel({DirectMode mode = DirectMode.on}) async {
-      final texture = VelloTexture(onChange: () {}, mode: mode, core: _Core(), transport: transport)
+      final texture = VelloTexture(frames: Frames(), mode: mode, core: _Core(), transport: transport)
         ..viewport = const ui.Size(100, 80)
         ..orderAllows = true;
       await texture.open();
@@ -2497,7 +2498,7 @@ void main() {
       () async {
     final fallback = _CountingFallback();
     final texture = await opened(withCore: _Core(maxSide: 4096, budgetBytes: 64 << 20));
-    final hook = DirectVelloTiles(() {}, fallback: fallback)..texture = texture;
+    final hook = DirectVelloTiles(Frames(), fallback: fallback)..texture = texture;
     final t1 = _ink(1);
     final t2 = _ink(2, x: 20);
 
@@ -2598,7 +2599,7 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
-    final texture = VelloTexture(onChange: () {}, mode: DirectMode.on, core: _Core(), transport: transport)
+    final texture = VelloTexture(frames: Frames(), mode: DirectMode.on, core: _Core(), transport: transport)
       ..viewport = const ui.Size(100, 80)
       ..orderAllows = true;
     await texture.open();
@@ -2663,7 +2664,7 @@ void main() {
     final channelTransport = ChannelInkTransport(channel);
     final localCore = _Core();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       mode: DirectMode.on,
       core: localCore,
       transport: channelTransport,
@@ -2683,7 +2684,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 200),
@@ -2719,7 +2720,7 @@ void main() {
     core = _Core()..holdOpens = true;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 50),
@@ -2755,7 +2756,7 @@ void main() {
     core = _Core()..holdOpens = true;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 50),
@@ -2789,7 +2790,7 @@ void main() {
     core = _Core()..holdOpens = true;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 50),
@@ -2822,7 +2823,7 @@ void main() {
     core = _Core()..holdOpens = true;
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 50),
@@ -2849,7 +2850,7 @@ void main() {
     final permCore = _Core(fails: true, openError: 'llvmpipe is a software adapter');
     final permTransport = _Transport();
     final perm = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: permCore,
       transport: permTransport,
       recoveryDelay: const Duration(milliseconds: 20),
@@ -2865,7 +2866,7 @@ void main() {
     final transientCore = _Core(fails: true, openError: 'device lost');
     final transientTransport = _Transport();
     final exhausted = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: transientCore,
       transport: transientTransport,
       recoveryDelay: const Duration(milliseconds: 10),
@@ -2887,7 +2888,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 20),
@@ -2928,7 +2929,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 20),
@@ -2969,7 +2970,7 @@ void main() {
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       recoveryDelay: const Duration(milliseconds: 20),

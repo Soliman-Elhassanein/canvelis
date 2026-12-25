@@ -99,6 +99,30 @@ List<String> featureErrors(String file, String source) => [
             'Take a callback and connect the two in canvas_screen.dart.',
 ];
 
+const _frameOwner = 'canvas/render/frame_owner.dart';
+const _collector = 'canvas/render/vello_texture.dart';
+final _framesOfTheApp = RegExp(r'\b(schedule(Forced|WarmUp)?Frame(Callback)?|ensureVisualUpdate|endOfFrame|'
+    r'addPersistentFrameCallback|createTicker|Ticker)\b');
+final _redraws = RegExp(r'\b(setState|markNeeds(Build|Paint|Layout)|FrameOwner\()');
+
+List<String> frameErrors(String file, String source) {
+  final asks = _framesOfTheApp.allMatches(source).toList();
+  final redraws = file.startsWith('canvas_screen/') || file == 'canvas_feed.dart'
+      ? _redraws.allMatches(source).toList()
+      : const <RegExpMatch>[];
+  final wrong = switch (file) {
+    _frameOwner => const <RegExpMatch>[],
+    _collector => [...asks.skip(1), ...redraws],
+    _canvasScreen => [...asks, ...redraws.where((m) => m[0] != 'setState').skip(1), ...redraws.where((m) => m[0] == 'setState').skip(1)],
+    _ => [...asks, ...redraws],
+  };
+  return [
+    for (final m in wrong)
+      "lib/$file:${'\n'.allMatches(source.substring(0, m.start)).length + 1}: '${m[0]}'; only FrameOwner asks for a "
+          'canvas frame. Tell it what changed: frames.changed(FrameReason.x).',
+  ];
+}
+
 bool _mayCallBridge(String file) =>
     file.startsWith('src/rust/') ||
     file.startsWith('export/') ||
@@ -163,6 +187,14 @@ void main() {
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
 
+  test('only the frame owner asks for a canvas frame', () {
+    final sources = _libSources();
+    expect(sources.keys, containsAll([_frameOwner, _collector]));
+    expect(_redraws.allMatches(sources[_canvasScreen]!).map((m) => m[0]), unorderedEquals(['FrameOwner(', 'setState']));
+    final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...frameErrors(file, source)];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
   test('only adapters and the legacy list call the bridge', () {
     final errors = legacyErrors(_libSources(), legacyBridgeCallers, legacyCeiling);
     expect(errors, isEmpty, reason: errors.join('\n'));
@@ -217,6 +249,26 @@ void main() {
       expect(featureErrors('main.dart', "import 'canvas_screen/minimap.dart';"), hasLength(1));
       expect(featureErrors('main.dart', "import 'canvas_screen/canvas_screen.dart';"), isEmpty);
       expect(featureErrors('canvas_screen/canvas_screen.dart', minimap), isEmpty);
+    });
+
+    test('fail when anything but the owner asks for a canvas frame', () {
+      const ask = 'void a() {\n  WidgetsBinding.instance.scheduleFrame();\n}\n';
+      expect(frameErrors('embeds/web_windows.dart', ask),
+          [startsWith("lib/embeds/web_windows.dart:2: 'scheduleFrame'; only FrameOwner asks for a canvas frame")]);
+      for (final call in ['scheduleFrameCallback((_) {});', 'scheduleForcedFrame();', 'scheduleWarmUpFrame();',
+          'ensureVisualUpdate();', 'await WidgetsBinding.instance.endOfFrame;', 'createTicker((_) {});']) {
+        expect(frameErrors('canvas/render/vello_tiles.dart', call), hasLength(1), reason: call);
+      }
+      expect(frameErrors('canvas_screen/minimap.dart', 'setState(() {});'), hasLength(1));
+      expect(frameErrors('canvas_screen/minimap.dart', '(context as Element).markNeedsBuild();'), hasLength(1));
+      expect(frameErrors('canvas_screen/minimap.dart', 'final frames = FrameOwner(redraw: () {});'), hasLength(1));
+      const screen = 'final frames = FrameOwner(redraw: () => setState(() {}));\n';
+      expect(frameErrors(_canvasScreen, screen), isEmpty);
+      expect(frameErrors(_canvasScreen, '${screen}void open() => setState(() {});'), hasLength(1));
+      expect(frameErrors(_frameOwner, ask), isEmpty);
+      expect(frameErrors(_collector, ask), isEmpty);
+      expect(frameErrors(_collector, '$ask$ask'), hasLength(1));
+      expect(frameErrors('embeds/embed_title.dart', 'setState(() => _typing = true);'), isEmpty, reason: 'a widget of its own');
     });
 
     test('keep the other folders in their direction', () {

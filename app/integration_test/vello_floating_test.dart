@@ -17,6 +17,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
 import 'vello_parity.dart';
 
 final _policy = RendererPolicy.fromEnvironment();
@@ -108,12 +109,14 @@ void main() {
         Future<void> settled(String step, {int windows = 0}) async {
           for (var i = 0; i < 300; i++) {
             final (canvas, window) = (composer.composedFrames, composer.windowFrames);
+            coreChanged(tester);
             await tester.pump(const Duration(milliseconds: 20));
             if (composer.composedFrames > canvas && composer.windowFrames >= window + windows && !composer.pending) {
               break;
             }
           }
           final (canvas, window) = (composer.composedFrames, composer.windowFrames);
+          coreChanged(tester);
           await tester.pump();
           expect(composer.composedFrames, greaterThan(canvas), reason: '$step, $where: Vello drew the canvas');
           expect(composer.windowFrames - window, windows, reason: '$step, $where: floating pictures Vello drew');
@@ -193,6 +196,7 @@ void main() {
         final drawn = composer.windowFrames;
         expect(core.moveFloatingEmbed(id: floating.id, rect: [rect.left + 14, rect.top + 9, rect.width, rect.height],
             commit: true), isTrue);
+        coreChanged(tester);
         await tester.pump();
         await tester.pump();
         expect(composer.windowFrames, greaterThan(drawn), reason: '$where: the moved picture shows its Vello view');
@@ -206,6 +210,7 @@ void main() {
         await windowMatches('resized', ids[0]);
 
         expect(core.setFloatingEmbedState(id: floating.id, state: core.FloatingState.minimized), isTrue);
+        coreChanged(tester);
         await tester.pump();
         await tester.pump();
         expect(composer.windows, 0, reason: '$where: a minimized picture lets go of its view');
@@ -214,12 +219,14 @@ void main() {
         await windowMatches('restored', ids[0]);
 
         expect(core.floatEmbed(id: ids[1]), isTrue);
+        coreChanged(tester);
         await tester.pump();
         await tester.pump();
         rect = floatingRectOf(painter().frame.floatingEmbeds.firstWhere((e) => e.id == ids[0]));
         final second = floatingRectOf(painter().frame.floatingEmbeds.firstWhere((e) => e.id == ids[1]));
         expect(core.moveFloatingEmbed(id: ids[1],
             rect: [rect.center.dx - second.width / 2, rect.center.dy, second.width, second.height], commit: true), isTrue);
+        coreChanged(tester);
         await tester.pump();
         final both = open();
         expect(both, size.width < 600 ? 1 : 2, reason: '$where: phones keep one picture open');
@@ -228,6 +235,7 @@ void main() {
         expect(composer.windows, both);
 
         expect(core.setFloatingEmbedState(id: ids[1], state: core.FloatingState.closed), isTrue);
+        coreChanged(tester);
         await tester.pump();
         await tester.pump();
         expect(composer.windows, both - 1, reason: '$where: a closed picture lets go of its view');
