@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../canvas/adapters/failure_log.dart';
 import '../screens/canvas_toast.dart';
 import '../screens/instant_dropdown.dart';
+import '../screens/page_number_field.dart';
+import '../screens/sheet_dialog.dart';
 import '../theme/brand.dart';
 import 'export_choice.dart';
 import 'export_runner.dart';
@@ -41,26 +42,12 @@ Future<void> showExportSheet({
     phone: phone,
   );
 
-  final ended = phone
-      ? await Navigator.of(context).push<ExportEnded>(MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (context) => Scaffold(
-            backgroundColor: BrandTokens.of(context).surface,
-            body: SafeArea(child: SingleChildScrollView(child: buildBody(context))),
-          ),
-        ))
-      : await showDialog<ExportEnded>(
-          context: context,
-          builder: (context) => Dialog(
-            backgroundColor: BrandTokens.of(context).surface,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 410),
-              child: SingleChildScrollView(child: buildBody(context)),
-            ),
-          ),
-        );
+  final ended = await showSheetOrDialog<ExportEnded>(
+    context: context,
+    phone: phone,
+    maxWidth: 410,
+    builder: buildBody,
+  );
   if (ended != null) {
     showExportResult(
       messenger,
@@ -448,42 +435,16 @@ class _ExportSheetState extends State<ExportSheet> {
           ),
         );
 
-    Widget pageField(String label, ValueKey<String> key, TextEditingController controller, String semanticLabel) =>
-        Expanded(
-          child: Semantics(
-            label: semanticLabel,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                color: t.desk,
-                border: Border.all(color: _rangeValid ? t.line : t.danger),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Row(children: [
-                Text(label, style: TextStyle(fontSize: 12, color: t.graphite)),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: TextField(
-                    key: key,
-                    controller: controller,
-                    enabled: choosing,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    textAlign: TextAlign.center,
-                    style: text.bodyLarge?.copyWith(color: t.ink),
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onChanged: (_) => _onPageFieldChanged(),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        );
+    Widget pageField(String label, ValueKey<String> key, TextEditingController controller) => Expanded(
+      child: PageNumberField(
+        fieldKey: key,
+        label: label,
+        controller: controller,
+        enabled: choosing,
+        valid: _rangeValid,
+        onChanged: (_) => _onPageFieldChanged(),
+      ),
+    );
 
     final footer = _showProgress
         ? [
@@ -568,9 +529,9 @@ class _ExportSheetState extends State<ExportSheet> {
                     Expanded(
                       flex: 17,
                       child: Row(children: [
-                        pageField('From', const ValueKey('export-page-from'), _fromController, 'From page'),
+                        pageField('From', const ValueKey('export-page-from'), _fromController),
                         const SizedBox(width: 8),
-                        pageField('To', const ValueKey('export-page-to'), _toController, 'To page'),
+                        pageField('To', const ValueKey('export-page-to'), _toController),
                       ]),
                     ),
                   ]),
