@@ -655,6 +655,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _over = null;
     final upload = screenUpload;
     final v = vello;
+    v?.beginScreen();
     final infinite = frame.spaceKind == SpaceKind.infinite;
     final floating = _hasFloatingInk(frame);
     final live = _liveOf(frame);
@@ -760,6 +761,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     screenFrame = upload.shownFrame;
     if (upload.show(canvas)) {
+      if (!exact) v?.markScreenImperfect();
       if (upload.held case final held?) {
         _lastInkPath = held.ink;
         _lastCompositionPath = held.composition;
@@ -858,6 +860,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
     }
 
+    if (rough && !direct) cache?.markScreenImperfect();
     try {
       if (infinite) {
         final paper = frame.infinitePaper;

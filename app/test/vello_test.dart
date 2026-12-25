@@ -217,6 +217,129 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
+  test('finished tiles ask for no frame on a sharp still canvas and refill past 256', () async {
+    final frames = Frames();
+    final fake = _Fake(hold: true);
+    final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
+    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    addTearDown(presenter.dispose);
+    const count = 257;
+    final frame = infinite([
+      for (var i = 1; i <= count; i++) tile(i, mesh: square(0, 0, 2, 2), x: (i % 100) * 3.0, y: (i ~/ 100) * 3.0),
+    ]);
+    presenter.update(frame);
+    _paint(presenter, frame);
+    await pumpEventQueue(times: 1);
+    for (var i = 0; i < count; i++) {
+      expect(frames.asked, isEmpty);
+      fake.finish(i);
+      await pumpEventQueue(times: 1);
+    }
+    expect(cache.ready, count);
+    expect(frames.asked, isEmpty);
+  });
+
+  test('finished tiles ask for one frame once rough ink can turn sharp', () async {
+    final frames = Frames();
+    final fake = _Fake(hold: true);
+    final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
+    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(1, mesh: square(0, 0, 1000, 720)),
+      tile(2, mesh: square(0, 0, 1000, 720), highlighter: true),
+      tile(3, mesh: square(0, 0, 1000, 720)),
+    ]);
+    presenter.update(frame);
+    _paint(presenter, frame);
+    await pumpEventQueue(times: 1);
+    for (var i = 0; i < 2; i++) {
+      fake.finish(i);
+      await pumpEventQueue(times: 1);
+      expect(frames.asked, isEmpty);
+    }
+    fake.finish(2);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, hasLength(1));
+    final draws = cache.debugDraws;
+    _paint(presenter, frame);
+    expect(cache.debugDraws - draws, 3);
+  });
+
+  test('finished tiles ask for one frame once old page ink can update', () async {
+    final frames = Frames();
+    final fake = _Fake(hold: true);
+    final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
+    final presenter = TilePictures(vello: cache, screenUpload: ScreenUpload(_DelayedCompositor()))
+      ..viewport = const ui.Size(1280, 720);
+    addTearDown(presenter.dispose);
+    final frame1 = paged([page(1, [0, 0, 1000, 700], [tile(1, mesh: square(10, 10, 20, 20))])]);
+    presenter.update(frame1);
+    _paint(presenter, frame1);
+    await pumpEventQueue(times: 1);
+    fake.finish(0);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, isEmpty);
+    expect(presenter.screenFrame, same(frame1));
+
+    final frame2 = paged([
+      page(1, [0, 0, 1000, 700], [
+        tile(2, mesh: square(0, 0, 900, 700)),
+        tile(3, mesh: square(0, 0, 900, 700), highlighter: true),
+        tile(4, mesh: square(0, 0, 900, 700)),
+        tile(5, mesh: square(0, 0, 900, 700), highlighter: true),
+      ]),
+    ]);
+    presenter.update(frame2);
+    _paint(presenter, frame2);
+    await pumpEventQueue(times: 1);
+    expect(presenter.screenFrame, same(frame1));
+    for (var i = 1; i < 4; i++) {
+      fake.finish(i);
+      await pumpEventQueue(times: 1);
+      expect(frames.asked, isEmpty);
+    }
+    fake.finish(4);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, hasLength(1));
+    _paint(presenter, frame2);
+    expect(presenter.screenFrame, same(frame2));
+  });
+
+  test('finished tiles ask for one frame once stretched ink has its preview', () async {
+    final frames = Frames();
+    final fake = _Fake(hold: true);
+    final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1, settleDelay: const Duration(seconds: 5));
+    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(1, mesh: square(0, 0, 10, 10)),
+      tile(2, mesh: square(0, 0, 10, 10), x: 20),
+    ]);
+    presenter.update(frame);
+    _paint(presenter, frame);
+    await pumpEventQueue(times: 1);
+    fake.finish(0);
+    await pumpEventQueue(times: 1);
+    fake.finish(1);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, isEmpty);
+
+    final zoomed = infinite([
+      tile(1, scale: 3.5),
+      tile(2, x: 20, scale: 3.5),
+    ]);
+    presenter.update(zoomed);
+    _paint(presenter, zoomed);
+    await pumpEventQueue(times: 1);
+    fake.finish(2);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, isEmpty);
+    fake.finish(3);
+    await pumpEventQueue(times: 1);
+    expect(frames.asked, hasLength(1));
+  });
+
   test('live ink remains visible when the full CPU raster exceeds its pixel budget', () async {
     final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
@@ -742,6 +865,7 @@ void main() {
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: dense)], 1);
     cache.update([tile(1, mesh: square(0, 0, 4, 4, copies: 64))], 1);
+    cache.markScreenImperfect();
     fake.finish(0);
     await pumpEventQueue();
     expect((cache.debugStale, cache.ready, notified), (1, 0, 0));
@@ -875,6 +999,7 @@ void main() {
     var notified = 0;
     final cache = VelloTiles(Frames(() => notified++), rasterizer: fake, maxActive: 1);
     cache.update([tile(1, mesh: dense), tile(2, mesh: dense, x: 20)], 1);
+    cache.markScreenImperfect();
     fake.finish(0);
     await pumpEventQueue();
     expect(fake.calls, hasLength(2));
@@ -884,7 +1009,7 @@ void main() {
     await pumpEventQueue();
     expect(fake.surfaces.last.disposed, isTrue);
     expect(cache.debugStale, 1);
-    expect(notified, 1);
+    expect(notified, 0);
     cache.update([tile(3, mesh: dense)], 1);
     expect(fake.calls, hasLength(2));
   });
@@ -987,6 +1112,50 @@ void main() {
     expect(await _pixel(presenter, frame, 22, 15), _red);
     expect(cache.debugDraws, 1, reason: 'no preview once the camera has settled');
     expect(updates, greaterThan(before), reason: 'settling triggers a repaint even without a new raster');
+  });
+
+  for (final ahead in [false, true]) {
+    test('a ${ahead ? 'prefetched' : 'visible'} raster retries when the ink limit rises', () async {
+      final fake = _Fake(hold: true);
+      const cell = 518 * 518 * 4;
+      final memory = PictureMemory(limit: 6 * cell);
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory)..viewport = const ui.Size(500, 400);
+      addTearDown(cache.dispose);
+      cache.update([tile(1, mesh: ahead ? square(0, 0, 2000, 400) : square(0, 0, 390, 390))], 1);
+      await pumpEventQueue();
+      if (ahead) {
+        fake.finish(0);
+        await pumpEventQueue();
+      }
+      memory.photoNeed = memory.limit - (ahead ? cell * 5 ~/ 4 : 0);
+      fake.finish(ahead ? 1 : 0);
+      await pumpEventQueue();
+      final view = tile(1, x: ahead ? -300 : 0);
+      expect(cache.canPaint(view, 1), isFalse);
+      final calls = fake.calls.length;
+      memory.photoNeed = 0;
+      cache.update([tile(1)], 1);
+      await pumpEventQueue();
+      expect(fake.calls, hasLength(calls + 1));
+      fake.finish(calls);
+      await pumpEventQueue();
+      expect(cache.canPaint(view, 1), isTrue);
+    });
+  }
+
+  test('a raster error stays failed when the ink limit rises', () async {
+    final fake = _Fake(hold: true);
+    final memory = PictureMemory()..photoNeed = 1024;
+    final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+    addTearDown(cache.dispose);
+    cache.update([tile(1, mesh: square(0, 0, 12, 12))], 1);
+    await pumpEventQueue();
+    fake.calls.single.$2.complete(null);
+    await pumpEventQueue();
+    memory.photoNeed = 0;
+    cache.update([tile(1)], 1);
+    await pumpEventQueue();
+    expect(fake.calls, hasLength(1));
   });
 
   test('a raster larger than the whole budget is dropped and not asked for again', () async {
