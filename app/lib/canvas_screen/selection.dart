@@ -222,6 +222,7 @@ class CanvasSelection {
         onCopy: copy,
         onDelete: delete,
         hasEmbed: _hasEmbed,
+        embedKind: picture?.kind,
         onFloat: !floats ? null : () => onFloat(picture.id),
         onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
         onRename: picture == null ? null : () => onRename(picture.id),

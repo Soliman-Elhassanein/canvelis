@@ -4,10 +4,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show LayerStep, SelectMode, ShapeKind;
+import '../src/rust/api.dart' show EmbedKind, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -1683,6 +1684,7 @@ class SelectionActionBar extends StatelessWidget {
     required this.count,
     this.twoRows = false,
     this.hasEmbed = false,
+    this.embedKind,
     required this.onClone,
     required this.onCut,
     required this.onCopy,
@@ -1704,6 +1706,7 @@ class SelectionActionBar extends StatelessWidget {
 
   final bool twoRows;
   final bool hasEmbed;
+  final EmbedKind? embedKind;
   final VoidCallback onClone;
   final VoidCallback onCut;
   final VoidCallback onCopy;
@@ -1732,8 +1735,12 @@ class SelectionActionBar extends StatelessWidget {
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
     final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
-    final delete = _button(context, Icons.delete, 'Delete (Del)',
-      image ? 'Delete 1 image' : hasEmbed ? 'Delete $count items' : 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}', onDelete,
+    final deleteLabel = switch (embedKind) {
+      final kind? => 'Delete 1 ${kind.noun}',
+      null when hasEmbed => 'Delete $count ${count == 1 ? 'item' : 'items'}',
+      null => 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}',
+    };
+    final delete = _button(context, Icons.delete, 'Delete (Del)', deleteLabel, onDelete,
       color: BrandTokens.of(context).danger);
     return Material(
       color: BrandTokens.of(context).surface,
