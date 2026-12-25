@@ -13,7 +13,7 @@ FONT = ROOT / "app/assets/fonts/InstrumentSerif-Regular.ttf"
 OUT = ROOT / "brand/wordmark.svg"
 INK = "#1B2340"
 PEN_TIP = "#E4532F"
-DOT_CENTER_EM = 0.655  # above the baseline
+DOT_CENTER_EM = 0.655
 DOT_DIAMETER_EM = 0.15
 TRACKING_EM = -0.01
 

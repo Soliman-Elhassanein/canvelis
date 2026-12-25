@@ -1,11 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/file_store.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
+import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -30,6 +34,92 @@ void _drawStroke(int id, double y) {
   core.pointerDown(id: BigInt.from(id), x: 200, y: y, pressure: 0.5, tUs: BigInt.from(0));
   core.pointerMove(id: BigInt.from(id), x: 320, y: y + 10, pressure: 0.5, tUs: BigInt.from(10));
   core.pointerUp(id: BigInt.from(id), tUs: BigInt.from(20));
+}
+
+double _inkSize() => _snapshot().fold<num>(
+  0,
+  (total, tile) =>
+      total + ((tile as Map)['mesh'] == null ? 0 : (tile['mesh'] as List)[0].length as num),
+).toDouble();
+
+void _startStroke(int id, double x, double y) {
+  core.setTool(tool: core.Tool.draw);
+  core.pointerDown(id: BigInt.from(id), x: x, y: y, pressure: 0.5, tUs: BigInt.from(0));
+  for (var index = 0; index < 5; index++) {
+    core.pointerMove(
+      id: BigInt.from(id),
+      x: x + index * 2.0,
+      y: y,
+      pressure: 0.5,
+      tUs: BigInt.from(index),
+    );
+  }
+}
+
+void _startErase(int id, List<List<double>> points) {
+  core.setTool(tool: core.Tool.erasePart);
+  core.pointerDown(
+    id: BigInt.from(id),
+    x: points[0][0],
+    y: points[0][1],
+    pressure: 0.5,
+    tUs: BigInt.from(0),
+  );
+  for (var index = 1; index < points.length; index++) {
+    core.pointerMove(
+      id: BigInt.from(id),
+      x: points[index][0],
+      y: points[index][1],
+      pressure: 0.5,
+      tUs: BigInt.from(index),
+    );
+  }
+}
+
+String _journalJson({
+  required String token,
+  required String target,
+  required String newPath,
+  required String oldPath,
+  required BigInt oldDev,
+  required BigInt oldIno,
+  required BigInt newDev,
+  required BigInt newIno,
+}) =>
+    '{"token":${jsonEncode(token)},"target":${jsonEncode(target)},'
+    '"new":${jsonEncode(newPath)},"old":${jsonEncode(oldPath)},'
+    '"old_id":[$oldDev,$oldIno],"new_id":[$newDev,$newIno],"conflict":false}';
+
+class _GatedFileStore extends FileStore {
+  _GatedFileStore({super.journalDirectory, super.onSaveOutcome});
+
+  final writes = <Uint8List>[];
+  Completer<void>? gate;
+
+  @override
+  Future<void> save() async {
+    await super.save();
+    writes.add(await File(path!).readAsBytes());
+    final pending = gate;
+    if (pending != null) {
+      gate = null;
+      await pending.future;
+    }
+  }
+}
+
+Future<void> _drawStylusStroke(WidgetTester tester, {bool waitForAutosave = true}) async {
+  final gesture = await tester.startGesture(
+    const Offset(180, 400),
+    kind: PointerDeviceKind.stylus,
+  );
+  for (var step = 1; step <= 5; step++) {
+    await gesture.moveTo(Offset(180.0 + step * 20.0, 400.0));
+    await tester.pump();
+  }
+  await gesture.up();
+  await tester.pump();
+  if (waitForAutosave) await tester.pump(const Duration(seconds: 2));
 }
 
 Future<void> _chmod(String path, String mode) async {
@@ -409,5 +499,423 @@ void main() {
     await _chmod(pathA, '600');
     await session.flush();
     expect(session.hasUnsavedChanges, isFalse);
+  });
+
+  test('a stroke still in progress is not captured half-drawn', () async {
+    final path = await makeCanvasFile('${folder.path}/work.cnvl', 400);
+    final session = FileStore(journalDirectory: journal.path);
+    expect(await session.openPath(path), CanvasOpenResult.opened);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    final settled = _snapshot();
+    final beforeIno = session.handle!.stamp.ino;
+
+    _startStroke(2, 600, 300);
+    session.autosave!.edited();
+    await session.flush();
+    expect(session.lastOutcome, core.SaveStatus.saved);
+    expect(session.handle!.stamp.ino, isNot(beforeIno));
+
+    final reopened = FileStore(journalDirectory: journal.path);
+    expect(await reopened.openPath(path), CanvasOpenResult.opened);
+    expect(_snapshot(), settled);
+
+    _drawStroke(3, 520);
+    final withCompleted = _snapshot();
+    expect(withCompleted, isNot(equals(settled)));
+    reopened.autosave!.edited();
+    await reopened.flush();
+    expect(reopened.lastOutcome, core.SaveStatus.saved);
+
+    final verify = FileStore(journalDirectory: journal.path);
+    expect(await verify.openPath(path), CanvasOpenResult.opened);
+    expect(_snapshot(), withCompleted);
+  });
+
+  test('a save through FileStore during a held erase restores the committed ink', () async {
+    final path = await makeCanvasFile('${folder.path}/work.cnvl', 400);
+    final session = FileStore(journalDirectory: journal.path);
+    expect(await session.openPath(path), CanvasOpenResult.opened);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    final settled = _snapshot();
+    final beforeIno = session.handle!.stamp.ino;
+
+    _startErase(2, [[250, 380], [250, 420], [290, 420]]);
+    expect(_snapshot(), isNot(equals(settled)));
+    session.autosave!.edited();
+    await session.flush();
+    expect(session.lastOutcome, core.SaveStatus.saved);
+    expect(session.handle!.stamp.ino, isNot(beforeIno));
+    core.cancelStroke();
+    expect(_snapshot(), settled);
+
+    final reopened = FileStore(journalDirectory: journal.path);
+    expect(await reopened.openPath(path), CanvasOpenResult.opened);
+    expect(_snapshot(), settled);
+  });
+
+  test('openPath recovers interrupted saves and reopens a complete canvas', () async {
+    final targetPath = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+    final openedOld = await core.canvasFileOpen(path: targetPath);
+    final canonicalTarget = openedOld.handle!.path;
+    final oldStamp = openedOld.handle!.stamp;
+    final canonicalDir = File(canonicalTarget).parent.path;
+    final id = await core.openDocument(bytes: openedOld.bytes);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    final olderState = _snapshot();
+
+    _drawStroke(2, 500);
+    final newerState = _snapshot();
+    final newerBytes = await core.saveDocument(canvasId: id);
+    expect(newerState, isNot(equals(olderState)));
+
+    final newPath1 = '$canonicalDir/.work.cnvl.canvelis-partial1.new';
+    final oldPath1 = '$canonicalDir/.work.cnvl.canvelis-partial1.old';
+    await File(newPath1).writeAsBytes(newerBytes.sublist(0, newerBytes.length - 20), flush: true);
+    final newStamp1 = (await core.canvasFileOpen(path: newPath1)).handle!.stamp;
+    await File('${journal.path}/partial1.json').writeAsString(
+      _journalJson(
+        token: 'partial1',
+        target: canonicalTarget,
+        newPath: newPath1,
+        oldPath: oldPath1,
+        oldDev: oldStamp.dev,
+        oldIno: oldStamp.ino,
+        newDev: newStamp1.dev,
+        newIno: newStamp1.ino,
+      ),
+      flush: true,
+    );
+    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+    expect(_snapshot(), olderState);
+    expect(File(newPath1).existsSync(), isFalse);
+    expect(journal.listSync(), isEmpty);
+    expect(folder.listSync().length, 1);
+
+    final newPath2 = '$canonicalDir/.work.cnvl.canvelis-complete2.new';
+    final oldPath2 = '$canonicalDir/.work.cnvl.canvelis-complete2.old';
+    await File(newPath2).writeAsBytes(newerBytes, flush: true);
+    final newStamp2 = (await core.canvasFileOpen(path: newPath2)).handle!.stamp;
+    await File('${journal.path}/complete2.json').writeAsString(
+      _journalJson(
+        token: 'complete2',
+        target: canonicalTarget,
+        newPath: newPath2,
+        oldPath: oldPath2,
+        oldDev: oldStamp.dev,
+        oldIno: oldStamp.ino,
+        newDev: newStamp2.dev,
+        newIno: newStamp2.ino,
+      ),
+      flush: true,
+    );
+    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+    expect(_snapshot(), olderState);
+    expect(File(newPath2).existsSync(), isFalse);
+    expect(journal.listSync(), isEmpty);
+    expect(folder.listSync().length, 1);
+
+    final newPath3 = '$canonicalDir/.work.cnvl.canvelis-midswap3.new';
+    final oldPath3 = '$canonicalDir/.work.cnvl.canvelis-midswap3.old';
+    await File(newPath3).writeAsBytes(newerBytes, flush: true);
+    final newStamp3 = (await core.canvasFileOpen(path: newPath3)).handle!.stamp;
+    await File(canonicalTarget).rename(oldPath3);
+    await File('${journal.path}/midswap3.json').writeAsString(
+      _journalJson(
+        token: 'midswap3',
+        target: canonicalTarget,
+        newPath: newPath3,
+        oldPath: oldPath3,
+        oldDev: oldStamp.dev,
+        oldIno: oldStamp.ino,
+        newDev: newStamp3.dev,
+        newIno: newStamp3.ino,
+      ),
+      flush: true,
+    );
+    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+    expect(_snapshot(), newerState);
+    expect(File(newPath3).existsSync(), isFalse);
+    expect(File(oldPath3).existsSync(), isFalse);
+    expect(journal.listSync(), isEmpty);
+    expect(folder.listSync().length, 1);
+  });
+
+  test('a failed write to a read-only folder preserves the previously saved canvas', () async {
+    final targetPath = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+    final savedBytes = await File(targetPath).readAsBytes();
+    final outcomes = <core.SaveStatus>[];
+    final failures = <Object>[];
+    final session = FileStore(
+      journalDirectory: journal.path,
+      onSaveOutcome: outcomes.add,
+      onSaveFailure: (error, _) => failures.add(error),
+    );
+    expect(await session.openPath(targetPath), CanvasOpenResult.opened);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(2, 360);
+    final editedSnapshot = _snapshot();
+    session.autosave!.edited();
+
+    await _chmod(folder.path, '500');
+    try {
+      await session.flush();
+    } finally {
+      await _chmod(folder.path, '700');
+    }
+
+    expect(failures, isNotEmpty);
+    expect(outcomes.last, core.SaveStatus.failed);
+    expect(session.hasUnsavedChanges, isTrue);
+    expect(await File(targetPath).readAsBytes(), savedBytes);
+    expect(folder.listSync().map((entity) => entity.path), [targetPath]);
+    expect(journal.listSync(), isEmpty);
+
+    await session.flush();
+    expect(outcomes.last, core.SaveStatus.saved);
+    expect(session.hasUnsavedChanges, isFalse);
+    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+    expect(_snapshot(), editedSnapshot);
+  });
+
+  test('unreadable corrupt and future-version files are reported and kept byte for byte', () async {
+    final corruptPath = '${folder.path}/corrupt.cnvl';
+    final garbage = Uint8List.fromList(List.generate(500, (index) => index % 251));
+    await File(corruptPath).writeAsBytes(garbage, flush: true);
+    final corruptSession = FileStore(journalDirectory: journal.path);
+    expect(await corruptSession.openPath(corruptPath), CanvasOpenResult.unreadable);
+    expect(corruptSession.autosave, isNull);
+    expect(corruptSession.handle, isNull);
+    expect(await File(corruptPath).readAsBytes(), garbage);
+
+    final futurePath = '${folder.path}/future.cnvl';
+    final futureBytes = Uint8List.fromList(List.generate(500, (index) => index % 251));
+    futureBytes.setAll(0, 'CNVL'.codeUnits);
+    futureBytes.setAll(4, [99, 0]);
+    await File(futurePath).writeAsBytes(futureBytes, flush: true);
+    expect(await FileStore.inspect(futureBytes), core.FileClass.newerVersion);
+    final futureSession = FileStore(journalDirectory: journal.path);
+    expect(await futureSession.openPath(futurePath), CanvasOpenResult.unreadable);
+    expect(futureSession.autosave, isNull);
+    expect(futureSession.handle, isNull);
+    expect(await File(futurePath).readAsBytes(), futureBytes);
+  });
+
+  test('a canvas may choose when a save starts, but not when the app closes', () async {
+    final path = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+    final initialBytes = await File(path).readAsBytes();
+    final outcomes = <core.SaveStatus>[];
+    final session = FileStore(journalDirectory: journal.path, onSaveOutcome: outcomes.add);
+    expect(await session.openPath(path), CanvasOpenResult.opened);
+    var asked = 0;
+    session.autosave!.saveLater = () => asked++;
+
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(2, 320);
+    session.autosave!.edited();
+    await Future<void>.delayed(Autosave.delay + const Duration(milliseconds: 200));
+    expect((asked, outcomes.length, session.hasUnsavedChanges), (1, 0, true));
+    expect(await File(path).readAsBytes(), initialBytes);
+
+    await session.autosave!.saveNow();
+    await session.autosave!.saveNow();
+    expect(outcomes, [core.SaveStatus.saved]);
+    expect(session.hasUnsavedChanges, isFalse);
+
+    _drawStroke(3, 440);
+    final finalSnap = _snapshot();
+    session.autosave!.edited();
+    await session.flush();
+    expect((asked, outcomes.length, session.hasUnsavedChanges), (1, 2, false));
+    expect(await FileStore(journalDirectory: journal.path).openPath(path), CanvasOpenResult.opened);
+    expect(_snapshot(), finalSnap);
+  });
+
+  test('edits made while a save runs reach the next successful save', () async {
+    final path = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+    final outcomes = <core.SaveStatus>[];
+    final session = _GatedFileStore(journalDirectory: journal.path, onSaveOutcome: outcomes.add);
+    expect(await session.openPath(path), CanvasOpenResult.opened);
+    final firstWriteGate = Completer<void>();
+    session.gate = firstWriteGate;
+
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(2, 340);
+    session.autosave!.edited();
+    while (session.writes.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    _drawStroke(3, 480);
+    session.autosave!.edited();
+    firstWriteGate.complete();
+    await session.flush();
+
+    expect(session.writes.length, 2);
+    expect(outcomes, [core.SaveStatus.saved, core.SaveStatus.saved]);
+    expect(session.hasUnsavedChanges, isFalse);
+
+    await core.openDocument(bytes: session.writes[0]);
+    final firstSave = _inkSize();
+    expect(await FileStore(journalDirectory: journal.path).openPath(path), CanvasOpenResult.opened);
+    expect(_inkSize(), greaterThan(firstSave));
+  });
+
+  test('an inaccessible save directory is a read failure', () async {
+    final targetPath = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+    final originalBytes = await File(targetPath).readAsBytes();
+    final session = FileStore(journalDirectory: journal.path);
+
+    await _chmod(folder.path, '000');
+    late CanvasOpenResult result;
+    try {
+      result = await session.openPath(targetPath);
+    } finally {
+      await _chmod(folder.path, '700');
+    }
+
+    expect(result, CanvasOpenResult.unreadable);
+    expect(session.autosave, isNull);
+    expect(session.handle, isNull);
+    expect(await File(targetPath).readAsBytes(), originalBytes);
+    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+  });
+
+  testWidgets('a rejected future-version file is never overwritten by the fallback session', (tester) async {
+    final futurePath = '${folder.path}/future.cnvl';
+    final futureBytes = Uint8List.fromList(List.generate(500, (index) => index % 251));
+    futureBytes.setAll(0, 'CNVL'.codeUnits);
+    futureBytes.setAll(4, [99, 0]);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.runAsync(() async {
+        await File(futurePath).writeAsBytes(futureBytes, flush: true);
+        await openCanvasAtPath(futurePath, journalDirectory: journal.path);
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<CanvasScreen>(find.byType(CanvasScreen)).autosave, isNull);
+      expect(find.textContaining("Couldn't open your saved ink"), findsOneWidget);
+      await _drawStylusStroke(tester);
+      await tester.runAsync(() async {
+        expect(await File(futurePath).readAsBytes(), futureBytes);
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('the app stays usable when the saved file cannot be read', (tester) async {
+    final deniedPath = '${folder.path}/denied.cnvl';
+    final garbage = Uint8List.fromList(List.generate(500, (index) => index % 251));
+    late FileStore session;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.runAsync(() async {
+        await File(deniedPath).writeAsBytes(garbage, flush: true);
+        await _chmod(deniedPath, '000');
+        try {
+          session = await openCanvasAtPath(deniedPath, journalDirectory: journal.path);
+        } finally {
+          await _chmod(deniedPath, '600');
+        }
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(session.autosave, isNull);
+      expect(tester.widget<CanvasScreen>(find.byType(CanvasScreen)).autosave, isNull);
+      expect(find.textContaining("Couldn't open your saved ink"), findsOneWidget);
+      await _drawStylusStroke(tester);
+      expect(_inkSize(), greaterThan(0));
+      await tester.runAsync(() async {
+        expect(await File(deniedPath).readAsBytes(), garbage);
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  for (final width in [375.0, 768.0, 1280.0]) {
+    testWidgets('save errors fit and can be retried at ${width.toInt()} px', (tester) async {
+      final path = '${folder.path}/work.cnvl';
+      late Uint8List initialBytes;
+      late FileStore session;
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 812);
+      try {
+        await tester.runAsync(() async {
+          await makeCanvasFile(path, 200);
+          initialBytes = await File(path).readAsBytes();
+          session = await openCanvasAtPath(path, journalDirectory: journal.path);
+          await _chmod(folder.path, '500');
+        });
+        await tester.pump();
+        await _drawStylusStroke(tester, waitForAutosave: false);
+        await tester.runAsync(session.flush);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull);
+        expect(session.hasUnsavedChanges, isTrue);
+        expect(File(path).readAsBytesSync(), initialBytes);
+        final retry = find.text('Try again');
+        expect(retry, findsOneWidget);
+        expect(tester.getRect(retry).right, lessThanOrEqualTo(width));
+        await tester.runAsync(() async {
+          await _chmod(folder.path, '700');
+          await tester.tap(retry);
+          for (var attempt = 0;
+              attempt < 800 &&
+                  (session.hasUnsavedChanges || session.lastOutcome != core.SaveStatus.saved);
+              attempt++) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+          expect(session.hasUnsavedChanges, isFalse);
+          expect(session.lastOutcome, core.SaveStatus.saved);
+          expect(await File(path).readAsBytes(), isNot(equals(initialBytes)));
+        });
+      } finally {
+        await tester.runAsync(() => _chmod(folder.path, '700'));
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugDefaultTargetPlatformOverride = null;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      }
+    });
+  }
+
+  testWidgets('queued edits persist at the quit boundary', (tester) async {
+    final path = '${folder.path}/work.cnvl';
+    late FileStore session;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.runAsync(() async {
+        core.loadScene(seed: BigInt.zero, strokes: 0);
+        await File(path).writeAsBytes(
+          await core.saveDocument(canvasId: LocalStore.newCanvasId()),
+          flush: true,
+        );
+        session = await openCanvasAtPath(path, journalDirectory: journal.path);
+      });
+      await tester.pump();
+      final gesture = await tester.startGesture(
+        const Offset(300, 400),
+        kind: PointerDeviceKind.stylus,
+      );
+      await gesture.moveTo(const Offset(340, 400));
+
+      await tester.runAsync(() async {
+        await tester.binding.handleRequestAppExit();
+        expect(session.hasUnsavedChanges, isFalse);
+        expect(session.lastOutcome, core.SaveStatus.saved);
+        final reopened = FileStore(journalDirectory: journal.path);
+        expect(await reopened.openPath(path), CanvasOpenResult.opened);
+        expect(_inkSize(), greaterThan(0));
+      });
+      await gesture.up();
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

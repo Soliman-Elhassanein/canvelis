@@ -34,7 +34,6 @@ class _ControlledPreviewCache extends PreviewCache {
   @override
   Future<PreviewResult> getPreview(
     String canvasPath, {
-    int maxPoints = 600,
     HighlighterOverlap overlap = HighlighterOverlap.blend,
     String? title,
   }) async {
@@ -44,7 +43,6 @@ class _ControlledPreviewCache extends PreviewCache {
     }
     final result = await super.getPreview(
       canvasPath,
-      maxPoints: maxPoints,
       overlap: overlap,
       title: title,
     );

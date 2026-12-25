@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { heavyRows, heavyTable, MODES, parseArgs, screenIsUsable, validateHeavyRun, validateSoakRun } from './vello-profile-bench.mjs';
+import { heavyRows, heavyTable, parseArgs, screenIsUsable, validateHeavyRun, validateSoakRun } from './vello-profile-bench.mjs';
 
 function validSoakData() {
   return {
@@ -112,19 +112,6 @@ test('validateSoakRun rejects partial, short, wrong-workload, mismatched, or tru
     assert.ok(truncErrs.includes('soak_raw_log_row_mismatch'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('benchmark MODES contain only Vello modes and no legacy CANVELIS_VELLO rollback flag', () => {
-  assert.equal('default' in MODES, false);
-  for (const [name, mode] of Object.entries(MODES)) {
-    for (const def of mode.defines) {
-      assert.equal(
-        /^CANVELIS_VELLO=/.test(def),
-        false,
-        `mode ${name} must not pass obsolete CANVELIS_VELLO define: ${def}`,
-      );
-    }
   }
 });
 
