@@ -39,4 +39,4 @@ class Speech {
   ULONG stream_ = 0;
 };
 
-#endif  // RUNNER_SPEECH_H_
+#endif
