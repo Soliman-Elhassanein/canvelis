@@ -649,15 +649,15 @@ class _HoldDirectCore extends _DirectTestCore {
   final List<void Function()> _held = [];
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-      List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async {
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+      VelloPicture picture) async {
     if (holdNext) {
       holdNext = false;
       final done = Completer<void>();
       _held.add(done.complete);
       await done.future;
     }
-    return super.render(target, generation, width, height, changed, keep, placements);
+    return super.render(target, generation, changed, keep, picture);
   }
 
   void releaseHeld() {
@@ -682,9 +682,9 @@ class _DirectTestCore implements DirectCore {
       );
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-          List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async =>
-      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: width, height: height);
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+          VelloPicture picture) async =>
+      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: picture.width, height: picture.height);
 
   @override
   VelloDirectStatus discard(int target, int slot, int generation) => VelloDirectStatus.ready;

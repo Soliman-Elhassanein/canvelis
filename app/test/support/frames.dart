@@ -44,6 +44,7 @@ InkMark mark(double scale, double x, double y, {int canvas = 1}) =>
 
 extension MarkedTexture on VelloTexture {
   void show(List<VisibleTile> visible, double ratio,
-          {VelloFloating? floating, InkPose? rested, int? view, InkMark? mark, VelloStyle style = const VelloStyle()}) =>
-      update(visible, ratio, floating: floating, rested: rested, view: view, mark: mark ?? markOf(visible), style: style);
+          {VelloFloating? floating, InkPose? rested, int? view, InkMark? mark, InkPages pages = noPages, VelloStyle style = const VelloStyle()}) =>
+      update(visible, ratio, floating: floating, rested: rested, view: view, mark: mark ?? markOf(visible), pages: pages,
+          style: style);
 }

@@ -14,6 +14,7 @@ import 'highlighter.dart';
 import 'vello_scheduler.dart';
 
 typedef Glow = (Transform, List<(ui.Path, ui.Paint)>);
+typedef PageGlow = (ui.Rect? page, List<Glow> glow);
 
 enum VelloPresentationPath {
   gpuDirect,
@@ -174,6 +175,7 @@ class VelloInk {
     bool darkPaper = false,
     bool frame = false,
     int layerLimit = maxLayers,
+    int contourLimit = _maxContours,
   }) {
     final hasOutlines = mesh.outlineCounts.isNotEmpty;
     if (hasOutlines && (styles == null || styles.isEmpty || styles.every((r) => r.outlineCount > 0))) {
@@ -184,6 +186,7 @@ class VelloInk {
         darkPaper: darkPaper,
         frame: frame,
         layerLimit: layerLimit,
+        contourLimit: contourLimit,
       );
     }
     return _ofMixed(
@@ -193,6 +196,7 @@ class VelloInk {
       darkPaper: darkPaper,
       frame: frame,
       layerLimit: layerLimit,
+      contourLimit: contourLimit,
     );
   }
 
@@ -233,6 +237,7 @@ class VelloInk {
     required bool darkPaper,
     required bool frame,
     required int layerLimit,
+    required int contourLimit,
   }) {
     final source = mesh.outlinePoints, sourceCounts = mesh.outlineCounts;
     final colors = <int>[];
@@ -281,7 +286,7 @@ class VelloInk {
           layers.add(VelloLayer(layerBlend, layerFill, colors.length, layerContour, before));
           if (!frame &&
               (layers.length > layerLimit ||
-                  before - layerContour > _maxContours)) {
+                  before - layerContour > contourLimit)) {
             return false;
           }
         }
@@ -291,7 +296,7 @@ class VelloInk {
       }
       colors.add(color);
       fillCounts.add(totalContours - before);
-      if (!frame && totalContours - layerContour > _maxContours) return false;
+      if (!frame && totalContours - layerContour > contourLimit) return false;
       if (blend != ui.BlendMode.srcOver) {
         endLayer();
         if (!frame && layers.length > layerLimit) return false;
@@ -313,7 +318,7 @@ class VelloInk {
             (layers.length > layerLimit ||
                 totalFloats > _maxFloats ||
                 layers.any(
-                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                  (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
       return null;
     }
@@ -360,6 +365,7 @@ class VelloInk {
     required bool darkPaper,
     required bool frame,
     required int layerLimit,
+    required int contourLimit,
   }) {
     final points = <double>[];
     final counts = <int>[];
@@ -454,7 +460,7 @@ class VelloInk {
             (layers.length > layerLimit ||
                 points.length > _maxFloats ||
                 layers.any(
-                  (l) => l.contourEnd - l.contourStart > _maxContours,
+                  (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
       return null;
     }
@@ -684,6 +690,10 @@ class VelloStyle {
   final Set<BigInt> darkPaper;
 }
 
+typedef InkPages = ({List<ui.Rect> rects, Map<BigInt, int> of});
+
+const InkPages noPages = (rects: [], of: {});
+
 typedef InkPose = (double x, double y, double xx, double xy, double yx, double yy);
 
 class VelloFloating {
@@ -800,7 +810,7 @@ class VelloTiles {
     _floatingIds = value == null ? const {} : {for (final p in value.pieces) p.id};
   }
 
-  void showView(int? revision, {InkPose? rested, InkMark? mark}) {}
+  void showView(int? revision, {InkPose? rested, InkMark? mark, InkPages pages = noPages}) {}
 
   bool paintFloating() => false;
 
@@ -947,13 +957,15 @@ class VelloTiles {
 
   bool get coversCommittedWithTexture => false;
 
+  bool get textureOutdated => false;
+
   ui.Rect? get keptByTexture => null;
 
   Matrix4? get pictureMoved => null;
 
-  List<Glow> get glow => const [];
+  List<PageGlow> get glow => const [];
 
-  set glow(List<Glow> value) {}
+  set glow(List<PageGlow> value) {}
 
   List<VisibleTile> get addedInk => const [];
 

@@ -4826,22 +4826,18 @@ fn wire__crate__api__vello_direct_render_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_target = <i64>::sse_decode(&mut deserializer);
             let api_generation = <i64>::sse_decode(&mut deserializer);
-            let api_width = <u32>::sse_decode(&mut deserializer);
-            let api_height = <u32>::sse_decode(&mut deserializer);
             let api_changed = <Vec<crate::api::VelloInkTile>>::sse_decode(&mut deserializer);
             let api_keep = <Vec<u64>>::sse_decode(&mut deserializer);
-            let api_placements = <Vec<crate::api::VelloPlacement>>::sse_decode(&mut deserializer);
+            let api_picture = <crate::api::VelloPicture>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::vello_direct_render(
                         api_target,
                         api_generation,
-                        api_width,
-                        api_height,
                         api_changed,
                         api_keep,
-                        api_placements,
+                        api_picture,
                     ))?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -6782,6 +6778,18 @@ impl SseDecode for Vec<crate::api::VelloInkTile> {
     }
 }
 
+impl SseDecode for Vec<crate::api::VelloPage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::VelloPage>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::VelloPlacement> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8173,16 +8181,50 @@ impl SseDecode for crate::api::VelloInkTile {
     }
 }
 
+impl SseDecode for crate::api::VelloPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_left = <f64>::sse_decode(deserializer);
+        let mut var_top = <f64>::sse_decode(deserializer);
+        let mut var_right = <f64>::sse_decode(deserializer);
+        let mut var_bottom = <f64>::sse_decode(deserializer);
+        return crate::api::VelloPage {
+            left: var_left,
+            top: var_top,
+            right: var_right,
+            bottom: var_bottom,
+        };
+    }
+}
+
+impl SseDecode for crate::api::VelloPicture {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_width = <u32>::sse_decode(deserializer);
+        let mut var_height = <u32>::sse_decode(deserializer);
+        let mut var_pages = <Vec<crate::api::VelloPage>>::sse_decode(deserializer);
+        let mut var_placements = <Vec<crate::api::VelloPlacement>>::sse_decode(deserializer);
+        return crate::api::VelloPicture {
+            width: var_width,
+            height: var_height,
+            pages: var_pages,
+            placements: var_placements,
+        };
+    }
+}
+
 impl SseDecode for crate::api::VelloPlacement {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_tile = <u64>::sse_decode(deserializer);
+        let mut var_page = <Option<u32>>::sse_decode(deserializer);
         let mut var_scale = <f64>::sse_decode(deserializer);
         let mut var_angle = <f64>::sse_decode(deserializer);
         let mut var_dx = <f64>::sse_decode(deserializer);
         let mut var_dy = <f64>::sse_decode(deserializer);
         return crate::api::VelloPlacement {
             tile: var_tile,
+            page: var_page,
             scale: var_scale,
             angle: var_angle,
             dx: var_dx,
@@ -10447,10 +10489,47 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::VelloInkTile> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::VelloPage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.left.into_into_dart().into_dart(),
+            self.top.into_into_dart().into_dart(),
+            self.right.into_into_dart().into_dart(),
+            self.bottom.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::VelloPage {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::VelloPage> for crate::api::VelloPage {
+    fn into_into_dart(self) -> crate::api::VelloPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::VelloPicture {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+            self.pages.into_into_dart().into_dart(),
+            self.placements.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::VelloPicture {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::VelloPicture> for crate::api::VelloPicture {
+    fn into_into_dart(self) -> crate::api::VelloPicture {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::VelloPlacement {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.tile.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
             self.scale.into_into_dart().into_dart(),
             self.angle.into_into_dart().into_dart(),
             self.dx.into_into_dart().into_dart(),
@@ -11602,6 +11681,16 @@ impl SseEncode for Vec<crate::api::VelloInkTile> {
     }
 }
 
+impl SseEncode for Vec<crate::api::VelloPage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::VelloPage>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::VelloPlacement> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -12730,10 +12819,31 @@ impl SseEncode for crate::api::VelloInkTile {
     }
 }
 
+impl SseEncode for crate::api::VelloPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.left, serializer);
+        <f64>::sse_encode(self.top, serializer);
+        <f64>::sse_encode(self.right, serializer);
+        <f64>::sse_encode(self.bottom, serializer);
+    }
+}
+
+impl SseEncode for crate::api::VelloPicture {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.width, serializer);
+        <u32>::sse_encode(self.height, serializer);
+        <Vec<crate::api::VelloPage>>::sse_encode(self.pages, serializer);
+        <Vec<crate::api::VelloPlacement>>::sse_encode(self.placements, serializer);
+    }
+}
+
 impl SseEncode for crate::api::VelloPlacement {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u64>::sse_encode(self.tile, serializer);
+        <Option<u32>>::sse_encode(self.page, serializer);
         <f64>::sse_encode(self.scale, serializer);
         <f64>::sse_encode(self.angle, serializer);
         <f64>::sse_encode(self.dx, serializer);

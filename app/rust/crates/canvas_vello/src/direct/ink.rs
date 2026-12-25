@@ -6,7 +6,7 @@ use vello_cpu::peniko::{BlendMode, Compose, Mix};
 use vello_gpu::{RenderError, RenderOptions, RenderTarget, Renderer, ResetOptions, Resources, Scene, TargetInit,
     TextureBindings};
 
-use super::{InkRun, Placement, Refusal, Tint, MAX_SIDE};
+use super::{InkRun, Placement, Refusal, TileInk, Tint, MAX_SIDE};
 
 const MAX_TILE_FLOATS: usize = 400_000;
 const MAX_TILES: usize = 4096;
@@ -14,6 +14,7 @@ const MAX_RUNS: usize = 1024;
 const MAX_OFFSET: f64 = 1e7;
 const MAX_SCENE_EDGE_TILES: u64 = 1 << 19;
 const EDGE_TILE: f64 = 4.;
+const FAINT: f32 = 0.32;
 
 struct Fill {
     color: AlphaColor<vello_cpu::color::Srgb>,
@@ -41,12 +42,12 @@ fn draw_tint(scene: &mut Scene, fill: &Fill, at: Affine) {
     }
 }
 
-fn edge_tiles(path: &BezPath, at: Affine, (width, height): (u32, u32)) -> u64 {
-    let (across, down) = (f64::from(width), f64::from(height));
+fn edge_tiles(path: &BezPath, at: Affine, area: Rect) -> u64 {
+    let around = area.inflate(EDGE_TILE, EDGE_TILE);
     let tile = |point: Point| {
         let point = at * point;
-        let index = |v: f64, end: f64| (v.clamp(-EDGE_TILE, end + EDGE_TILE) / EDGE_TILE + 1.) as i64;
-        (index(point.x, across), index(point.y, down))
+        let index = |v: f64, from: f64, to: f64| (v.clamp(from, to) / EDGE_TILE + 1.) as i64;
+        (index(point.x, around.x0, around.x1), index(point.y, around.y0, around.y1))
     };
     let steps = |from: (i64, i64), to: (i64, i64)| from.0.abs_diff(to.0) + from.1.abs_diff(to.1);
     let (mut count, mut start, mut last) = (0, (0, 0), (0, 0));
@@ -66,15 +67,147 @@ fn edge_tiles(path: &BezPath, at: Affine, (width, height): (u32, u32)) -> u64 {
             PathEl::QuadTo(..) | PathEl::CurveTo(..) => unreachable!("ink outlines are straight lines"),
         }
     }
-    count.min(screen_tiles((width, height)))
+    count.min(tiles_in(area))
 }
 
-fn screen_tiles((width, height): (u32, u32)) -> u64 {
-    u64::from(width.div_ceil(EDGE_TILE as u32)) * u64::from(height.div_ceil(EDGE_TILE as u32))
+fn tiles_in(area: Rect) -> u64 {
+    ((area.width() / EDGE_TILE).ceil() * (area.height() / EDGE_TILE).ceil()) as u64
 }
 
-fn edges_drawn(fills: &[(&Fill, Affine, Rect, u64)], (pen, tints): &(usize, Vec<usize>)) -> u64 {
-    fills[*pen].3 + tints.iter().map(|&tint| fills[tint].3).sum::<u64>()
+fn cut_tiles(bounds: Rect, pages: &[Rect]) -> u64 {
+    pages.iter()
+        .filter(|page| page.overlaps(bounds) && !page.contains_rect(bounds))
+        .map(|page| {
+            let cut = page.intersect(bounds);
+            (2. * (cut.width() + cut.height()) / EDGE_TILE) as u64 + 4
+        })
+        .sum()
+}
+
+struct Shown<'a> {
+    fill: &'a Fill,
+    at: Affine,
+    bounds: Rect,
+    edges: u64,
+}
+
+fn pens_with_tints(shown: &[Shown]) -> Vec<(usize, Vec<usize>)> {
+    (0..shown.len())
+        .filter(|&n| shown[n].fill.tint.is_none())
+        .map(|n| {
+            let reaches = |&above: &usize| {
+                shown[above].fill.tint.is_some() && shown[above].bounds.overlaps(shown[n].bounds)
+            };
+            (n, (n + 1..shown.len()).filter(reaches).collect())
+        })
+        .collect()
+}
+
+fn edges_drawn(shown: &[Shown], (pen, tints): &(usize, Vec<usize>)) -> u64 {
+    shown[*pen].edges + tints.iter().map(|&tint| shown[tint].edges).sum::<u64>()
+}
+
+struct Picture<'a> {
+    screen: Rect,
+    spare: &'a mut Vec<Scene>,
+    scene: Scene,
+    full: Vec<Scene>,
+    held: u64,
+}
+
+impl Picture<'_> {
+    fn split_for(&mut self, needed: u64) -> bool {
+        let split = self.held > 0 && self.held + needed > MAX_SCENE_EDGE_TILES;
+        if split {
+            let next = blank_scene(self.spare, self.screen.width() as u32, self.screen.height() as u32);
+            self.full.push(std::mem::replace(&mut self.scene, next));
+            self.held = 0;
+        }
+        self.held += needed;
+        split
+    }
+
+    fn clip_to(&mut self, page: Option<Rect>) {
+        if let Some(page) = page {
+            self.scene.reset_transform();
+            self.scene.push_clip_rect(&page);
+        }
+    }
+
+    fn draw_pens(&mut self, shown: &[Shown], pens: &[(usize, Vec<usize>)], page: Option<Rect>) {
+        self.clip_to(page);
+        for pen in pens {
+            let (Shown { fill, at, bounds, .. }, tints) = (&shown[pen.0], &pen.1);
+            if page.is_some_and(|page| !page.overlaps(*bounds)) {
+                continue;
+            }
+            if self.split_for(edges_drawn(shown, pen)) {
+                self.clip_to(page);
+            }
+            let scene = &mut self.scene;
+            scene.set_transform(*at);
+            scene.set_paint(fill.color);
+            if tints.is_empty() {
+                scene.fill_path(&fill.path);
+                continue;
+            }
+            scene.push_clip_layer(&fill.path);
+            let past_edge = 2. / at.determinant().sqrt();
+            scene.fill_rect(&fill.bounds.inflate(past_edge, past_edge));
+            for &above in tints {
+                draw_tint(scene, shown[above].fill, shown[above].at);
+            }
+            scene.pop_layer();
+        }
+        if page.is_some() {
+            self.scene.pop_clip();
+        }
+    }
+
+    fn draw_faint(&mut self, shown: &[&Shown], pages: &[Rect], area: Rect) {
+        let shown: Vec<&Shown> = shown.iter().copied().filter(|ink| ink.bounds.overlaps(area)).collect();
+        if shown.is_empty() {
+            return;
+        }
+        let edges = |ink: &&Shown| {
+            if area == self.screen {
+                ink.edges
+            } else {
+                edge_tiles(&ink.fill.path, ink.at, area) + cut_tiles(ink.bounds.intersect(area), pages)
+            }
+        };
+        let needed: u64 = shown.iter().map(edges).sum();
+        if needed > MAX_SCENE_EDGE_TILES && tiles_in(area) > 1 {
+            for half in halves(area) {
+                self.draw_faint(&shown, pages, half);
+            }
+            return;
+        }
+        self.split_for(needed);
+        let mut outside = area.to_path(0.1);
+        for page in pages {
+            outside.extend(page.intersect(area).to_path(0.1).reverse_subpaths());
+        }
+        self.scene.reset_transform();
+        self.scene.push_clip_path(&outside);
+        self.scene.push_opacity_layer(FAINT);
+        for ink in shown {
+            draw_tint(&mut self.scene, ink.fill, ink.at);
+        }
+        self.scene.pop_layer();
+        self.scene.pop_clip();
+    }
+}
+
+fn halves(area: Rect) -> [Rect; 2] {
+    let middle = |from: f64, to: f64| from + ((to - from) / 2. / EDGE_TILE).ceil() * EDGE_TILE;
+    if area.height() >= area.width() {
+        let y = middle(area.y0, area.y1);
+        [Rect { y1: y, ..area }, Rect { y0: y, ..area }]
+    } else {
+        let x = middle(area.x0, area.x1);
+        [Rect { x1: x, ..area }, Rect { x0: x, ..area }]
+    }
 }
 
 fn blank_scene(spare: &mut Vec<Scene>, width: u32, height: u32) -> Scene {
@@ -160,74 +293,75 @@ impl Tiles {
         Ok(())
     }
 
-    pub fn keep(&mut self, keep: &[u64]) {
+    pub fn update(&mut self, changed: &[TileInk], keep: &[u64]) -> Result<(), Refusal> {
         self.tiles.retain(|id, _| keep.contains(id));
+        for tile in changed {
+            self.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
+        }
+        Ok(())
     }
 
-    pub fn fill_scenes(&mut self, width: u32, height: u32, placements: &[Placement]) -> Result<Vec<Scene>, Refusal> {
+    pub fn fill_scenes(&mut self, width: u32, height: u32, pages: &[[f64; 4]], placements: &[Placement])
+        -> Result<Vec<Scene>, Refusal> {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || placements.len() > MAX_TILES {
             return Err(Refusal::Invalid);
         }
         let sane = |place: &Placement| {
             place.scale.is_finite() && place.scale > 0. && place.scale < 1e6
                 && place.dx.abs() < MAX_OFFSET && place.dy.abs() < MAX_OFFSET && place.angle.is_finite()
+                && place.page.is_none_or(|page| (page as usize) < pages.len())
         };
-        if !placements.iter().all(|place| self.tiles.contains_key(&place.tile) && sane(place)) {
+        if !pages.iter().all(|&[left, top, right, bottom]| left <= right && top <= bottom)
+            || !placements.iter().all(|place| self.tiles.contains_key(&place.tile) && sane(place)) {
             return Err(Refusal::Invalid);
         }
-        let mut scene = blank_scene(&mut self.spare, width, height);
-        let mut full = Vec::new();
         let screen = Rect::new(0., 0., f64::from(width), f64::from(height));
-        let mut fills = Vec::new();
+        let pages: Vec<Rect> =
+            pages.iter().map(|&[x0, y0, x1, y1]| Rect { x0, y0, x1, y1 }.intersect(screen)).collect();
+        let mut sheets: Vec<Vec<Shown>> = Vec::new();
+        sheets.resize_with(pages.len() + 1, Vec::new);
         for place in placements {
             let (sin, cos) = if place.angle == 0. { (0., 1.) } else { place.angle.sin_cos() };
             let (a, b) = (place.scale * cos, place.scale * sin);
             let at = Affine::new([a, b, -b, a, place.dx, place.dy]);
+            let sheet = place.page.map_or(pages.len(), |page| page as usize);
             for fill in &self.tiles[&place.tile] {
                 let bounds = at.transform_rect_bbox(fill.bounds);
                 if bounds.overlaps(screen) {
                     let rough = f64::from(fill.contours) + fill.edge_length * (a.abs() + b.abs()) / EDGE_TILE;
-                    fills.push((fill, at, bounds, (rough.ceil() as u64).min(screen_tiles((width, height)))));
+                    let edges = (rough.ceil() as u64).min(tiles_in(screen)) + cut_tiles(bounds, &pages);
+                    sheets[sheet].push(Shown { fill, at, bounds, edges });
                 }
             }
         }
-        let pens: Vec<(usize, Vec<usize>)> = (0..fills.len())
-            .filter(|&n| fills[n].0.tint.is_none())
-            .map(|n| {
-                let reaches = |&above: &usize| fills[above].0.tint.is_some() && fills[above].2.overlaps(fills[n].2);
-                (n, (n + 1..fills.len()).filter(reaches).collect())
+        let crosses = |sheet: usize, ink: &Shown| {
+            pages.get(sheet).is_some_and(|page| !page.contains_rect(ink.bounds.intersect(screen)))
+        };
+        let pens: Vec<_> = sheets.iter().map(|shown| pens_with_tints(shown)).collect();
+        let whole: u64 = sheets.iter().zip(&pens).enumerate()
+            .map(|(n, (shown, pens))| {
+                pens.iter().map(|pen| edges_drawn(shown, pen)).sum::<u64>()
+                    + shown.iter().filter(|ink| crosses(n, ink)).map(|ink| ink.edges).sum::<u64>()
             })
-            .collect();
-        let mut needs: Vec<u64> = pens.iter().map(|pen| edges_drawn(&fills, pen)).collect();
-        if needs.iter().sum::<u64>() > MAX_SCENE_EDGE_TILES {
-            for (fill, at, _, edges) in fills.iter_mut().filter(|(_, _, bounds, _)| !screen.contains_rect(*bounds)) {
-                *edges = edge_tiles(&fill.path, *at, (width, height));
+            .sum();
+        if whole > MAX_SCENE_EDGE_TILES {
+            for ink in sheets.iter_mut().flatten().filter(|ink| !screen.contains_rect(ink.bounds)) {
+                ink.edges = edge_tiles(&ink.fill.path, ink.at, screen) + cut_tiles(ink.bounds, &pages);
             }
-            needs = pens.iter().map(|pen| edges_drawn(&fills, pen)).collect();
         }
-        let mut held = 0;
-        for ((n, tints), needed) in pens.into_iter().zip(needs) {
-            let (fill, at, ..) = fills[n];
-            if held > 0 && held + needed > MAX_SCENE_EDGE_TILES {
-                full.push(std::mem::replace(&mut scene, blank_scene(&mut self.spare, width, height)));
-                held = 0;
-            }
-            held += needed;
-            scene.set_transform(at);
-            scene.set_paint(fill.color);
-            if tints.is_empty() {
-                scene.fill_path(&fill.path);
-                continue;
-            }
-            scene.push_clip_layer(&fill.path);
-            let past_edge = 2. / at.determinant().sqrt();
-            scene.fill_rect(&fill.bounds.inflate(past_edge, past_edge));
-            for above in tints {
-                let (above, at, ..) = fills[above];
-                draw_tint(&mut scene, above, at);
-            }
-            scene.pop_layer();
+        let scene = blank_scene(&mut self.spare, width, height);
+        let mut picture = Picture { screen, spare: &mut self.spare, scene, full: Vec::new(), held: 0 };
+        for (n, shown) in sheets.iter().enumerate() {
+            let past: Vec<&Shown> = shown.iter().filter(|ink| crosses(n, ink)).collect();
+            picture.draw_faint(&past, &pages, screen);
         }
+        for (n, (shown, pens)) in sheets.iter().zip(&pens).enumerate() {
+            let page = pages.get(n).copied();
+            if page.is_none_or(|page| !page.is_zero_area()) {
+                picture.draw_pens(shown, pens, page);
+            }
+        }
+        let Picture { scene, mut full, .. } = picture;
         full.push(scene);
         Ok(full)
     }
@@ -268,6 +402,19 @@ mod tests {
     }
 
     #[test]
+    fn a_full_page_makes_way_for_another_full_page() {
+        let mut tiles = Tiles::default();
+        for first in [0, MAX_TILES as u64] {
+            let ids: Vec<u64> = (first..first + MAX_TILES as u64).collect();
+            let page: Vec<TileInk> = ids.iter()
+                .map(|&id| TileInk { id, points: SQUARE.to_vec(), counts: vec![4], runs: vec![run(0xff000000, 0, 0)] })
+                .collect();
+            tiles.update(&page, &ids).unwrap();
+            assert_eq!(tiles.tiles.len(), MAX_TILES);
+        }
+    }
+
+    #[test]
     fn only_a_frame_with_too_many_stroke_edges_is_split() {
         let _gpu = crate::gpu::testing::shared();
         let mut tiles = Tiles::default();
@@ -278,34 +425,55 @@ mod tests {
         for (id, count) in [(1, 20), (2, 300)] {
             tiles.set(id, &slanted(count), &vec![3; count as usize], &runs(count)).unwrap();
         }
-        let place = |tile, dy| Placement { tile, scale: 1., angle: 0., dx: 0., dy };
-        assert_eq!(tiles.fill_scenes(4096, 1024, &[place(1, 0.)]).unwrap().len(), 1);
-        let split = tiles.fill_scenes(4096, 1024, &[place(2, 0.)]).unwrap();
+        let place = |tile, dy| Placement { tile, scale: 1., angle: 0., dx: 0., dy, page: None };
+        assert_eq!(tiles.fill_scenes(4096, 1024, &[], &[place(1, 0.)]).unwrap().len(), 1);
+        let split = tiles.fill_scenes(4096, 1024, &[], &[place(2, 0.)]).unwrap();
         assert_eq!(split.len(), 2);
         tiles.recycle_scenes(split);
-        assert_eq!(tiles.fill_scenes(4096, 1024, &[place(2, 5000.)]).unwrap().len(), 1, "ink off the screen is free");
+        let off = tiles.fill_scenes(4096, 1024, &[], &[place(2, 5000.)]).unwrap().len();
+        assert_eq!(off, 1, "ink off the screen is free");
         let glow: Vec<InkRun> = runs(20).into_iter().map(|run| InkRun { tint: Some(Tint::Darken), ..run }).collect();
         tiles.set(3, &slanted(20), &[3; 20], &glow).unwrap();
-        let lit = tiles.fill_scenes(4096, 1024, &[place(1, 0.), place(3, 0.)]).unwrap().len();
+        let lit = tiles.fill_scenes(4096, 1024, &[], &[place(1, 0.), place(3, 0.)]).unwrap().len();
         assert_eq!(lit, 2, "a highlighter counts for every pen stroke it is drawn on");
+    }
+
+    #[test]
+    fn faint_ink_too_large_for_one_scene_is_drawn_in_bands() {
+        let _gpu = crate::gpu::testing::shared();
+        let mut tiles = Tiles::default();
+        let points: Vec<f32> = (0..300)
+            .flat_map(|n| [0., n as f32, 4096., n as f32 + 300., 4096., n as f32 + 302.])
+            .collect();
+        let runs: Vec<InkRun> = (0..300).map(|n| run(0xff000000, n, n * 6)).collect();
+        tiles.set(1, &points, &[3; 300], &runs).unwrap();
+        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0., page: Some(0) }];
+        let away = tiles.fill_scenes(4096, 1024, &[[0., 2000., 4096., 3000.]], &at).unwrap().len();
+        assert_eq!(away, 2, "only faint ink is in view");
     }
 
     #[test]
     fn a_frame_needs_every_placed_tile_and_a_sane_size() {
         let mut tiles = Tiles::default();
         tiles.set(1, SQUARE, &[4], &[run(0xff000000, 0, 0)]).unwrap();
-        let place = |tile| Placement { tile, scale: 2., angle: 0., dx: 1., dy: 1. };
-        assert!(tiles.fill_scenes(16, 16, &[place(1)]).is_ok());
-        assert_eq!(tiles.fill_scenes(16, 16, &[place(1), place(2)]).err(), Some(Refusal::Invalid));
-        assert_eq!(tiles.fill_scenes(0, 16, &[]).err(), Some(Refusal::Invalid));
-        assert_eq!(tiles.fill_scenes(MAX_SIDE + 1, 16, &[]).err(), Some(Refusal::Invalid));
+        let place = |tile| Placement { tile, scale: 2., angle: 0., dx: 1., dy: 1., page: None };
+        assert!(tiles.fill_scenes(16, 16, &[], &[place(1)]).is_ok());
+        assert_eq!(tiles.fill_scenes(16, 16, &[], &[place(1), place(2)]).err(), Some(Refusal::Invalid));
+        assert_eq!(tiles.fill_scenes(0, 16, &[], &[]).err(), Some(Refusal::Invalid));
+        assert_eq!(tiles.fill_scenes(MAX_SIDE + 1, 16, &[], &[]).err(), Some(Refusal::Invalid));
         let mut far = place(1);
         far.dx = f64::INFINITY;
-        assert_eq!(tiles.fill_scenes(16, 16, &[far]).err(), Some(Refusal::Invalid));
+        assert_eq!(tiles.fill_scenes(16, 16, &[], &[far]).err(), Some(Refusal::Invalid));
         let mut spun = place(1);
         spun.angle = f64::NAN;
-        assert_eq!(tiles.fill_scenes(16, 16, &[spun]).err(), Some(Refusal::Invalid));
-        tiles.keep(&[]);
-        assert_eq!(tiles.fill_scenes(16, 16, &[place(1)]).err(), Some(Refusal::Invalid));
+        assert_eq!(tiles.fill_scenes(16, 16, &[], &[spun]).err(), Some(Refusal::Invalid));
+        let paged = |page| Placement { page: Some(page), ..place(1) };
+        assert!(tiles.fill_scenes(16, 16, &[[-1e12, 2., 1e12, 9.]], &[paged(0)]).is_ok());
+        assert_eq!(tiles.fill_scenes(16, 16, &[[0., 0., 9., 9.]], &[paged(1)]).err(), Some(Refusal::Invalid));
+        for bad in [[f64::NAN, 0., 9., 9.], [9., 0., 0., 9.], [0., 9., 9., f64::NAN]] {
+            assert_eq!(tiles.fill_scenes(16, 16, &[bad], &[]).err(), Some(Refusal::Invalid), "{bad:?}");
+        }
+        tiles.update(&[], &[]).unwrap();
+        assert_eq!(tiles.fill_scenes(16, 16, &[], &[place(1)]).err(), Some(Refusal::Invalid));
     }
 }
