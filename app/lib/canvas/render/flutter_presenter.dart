@@ -14,6 +14,7 @@ import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
+import 'vello_texture.dart' show DirectVelloTiles;
 import 'pinned_card.dart';
 import 'text_boxes.dart';
 import '../../settings.dart';
@@ -70,6 +71,20 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final _between = <void Function(ui.Canvas)>[];
   List<ui.Rect> _cardsPastEdges = const [];
   ui.Picture? _screenAbove;
+  ui.Picture? _patchPicture;
+  (ui.Rect, InkMark?, int?, Size, double, HighlighterOverlap)? _patchKey;
+
+  ui.Rect? get _patch => switch (vello) {
+    DirectVelloTiles(:final texture) => texture?.patch,
+    _ => null,
+  };
+
+  void _dropPatch() {
+    _patchPicture?.dispose();
+    _patchPicture = null;
+    _patchKey = null;
+  }
+
   ui.PictureRecorder? _overRecorder;
   ui.Picture? _over;
 
@@ -487,6 +502,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ? null
           : _floatingOf(selection, pieces);
       final rested = frame.rested;
+      if (vello is DirectVelloTiles) vello.changed = frame.changed;
       vello.showView(
         frame.viewRevision,
         rested: rested == null ? null : (rested.x, rested.y, rested.xx, rested.xy, rested.yx, rested.yy),
@@ -500,6 +516,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         ),
       );
       _updateVello(vello, frame);
+      if (_patchPicture != null && (_patch == null || frame.changed != null || _lastChangedMeshTiles != 0)) {
+        _dropPatch();
+      }
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
         _pieces = [
           for (final piece in pieces)
@@ -613,6 +632,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   @override
   void invalidateScreen() {
+    _dropPatch();
     screenUpload.invalidate();
     screenFrame = null;
     _outlineImage?.image.dispose();
@@ -1270,7 +1290,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final kept = texture.keptByTexture;
     _shownGlow = _glowOn(texture, frame);
     canvas.save();
+    final patch = _patch;
     if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
+    if (patch != null) canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
     if (texture.pictureMoved case final moved?) canvas.transform(moved.storage);
     for (final (page, glow) in texture.glow) {
       if (glow.isEmpty) continue;
@@ -1280,9 +1302,21 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       canvas.restore();
     }
     canvas.restore();
-    if (kept == null) return false;
+    if (patch != null) {
+      final key = (patch, frame.mark, frame.viewRevision, viewport, ratio, overlap);
+      if (_patchKey != key) {
+        _dropPatch();
+        final recorder = ui.PictureRecorder();
+        final part = ui.Canvas(recorder)..clipRect(patch, doAntiAlias: false);
+        _paintSheets(part, frame, patch, _sheetsOf(frame), ratio);
+        _patchPicture = recorder.endRecording();
+        _patchKey = key;
+      }
+      canvas.drawPicture(_patchPicture!);
+    }
+    if (kept == null) return patch != null;
     final sheets = _sheetsOf(frame);
-    var rendered = false;
+    var rendered = patch != null;
     for (final edge in [
       ui.Rect.fromLTRB(0, 0, viewport.width, kept.top),
       ui.Rect.fromLTRB(0, kept.bottom, viewport.width, viewport.height),
@@ -1312,7 +1346,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   void _paintAdded(ui.Canvas canvas, FrameOut frame, double ratio) {
     final added = vello!.addedInk;
     if (added.isEmpty) return;
+    canvas.save();
+    if (_patch case final patch?) canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
     _paintSheets(canvas, frame, vello!.keptByTexture ?? ui.Offset.zero & viewport, _sheetsOf(frame, added: added), ratio);
+    canvas.restore();
   }
 
   bool _paintPart(ui.Canvas canvas, ui.Rect part, List<(core.Transform, _RetainedInk)> inks, bool dark, double ratio) {
@@ -1785,6 +1822,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _over?.dispose();
     _over = null;
     vello?.onRetainedLost = null;
+    _dropPatch();
     vello?.dispose();
     composer?.dispose();
     _outlineImage?.image.dispose();

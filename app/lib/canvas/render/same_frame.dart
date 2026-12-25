@@ -5,6 +5,7 @@ import '../../src/rust/scene.dart';
 import '../../src/rust/stroke.dart';
 
 bool sameFrame(FrameOut last, FrameOut next) =>
+    next.changed == null &&
     last.mark == next.mark &&
     last.presentationEpoch == next.presentationEpoch &&
     last.viewRevision == next.viewRevision &&
