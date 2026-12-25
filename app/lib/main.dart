@@ -13,6 +13,7 @@ import 'canvas/adapters/rust_engine.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
+import 'library_paths.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas/adapters/local_store.dart';
@@ -105,9 +106,7 @@ Future<FileStore> openCanvasAtPath(
   );
   final result = await session.openPath(path);
   final opened = result == CanvasOpenResult.opened;
-  final title = CanvasFolder.stripCanvasExtension(
-    path.split(Platform.pathSeparator).last,
-  );
+  final title = CanvasFolder.titleFromPath(path);
   final canvasIdHex = session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
   _runCanvasApp(
     autosave: opened ? session.autosave : null,
@@ -484,14 +483,12 @@ class _CanvelisAppState extends State<CanvelisApp> {
         _showMessage(await _describeOpenFailure(path));
         return;
       }
-      final parentDir = File(path).parent.path;
+      final parentDir = LibraryPaths.rawParent(path) ?? File(path).parent.path;
       final root = _settings.canvasFolder;
       setState(() {
         _activeSession = session;
         _zoomOrigin = origin;
-        _activeTitle = CanvasFolder.stripCanvasExtension(
-          path.split(Platform.pathSeparator).last,
-        );
+        _activeTitle = CanvasFolder.titleFromPath(path);
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         if (root != null && CanvasFolder.isInsideRoot(root, parentDir)) {
@@ -568,9 +565,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       }
       setState(() {
         _activeSession = session;
-        _activeTitle = CanvasFolder.stripCanvasExtension(
-          nextPath.split(Platform.pathSeparator).last,
-        );
+        _activeTitle = CanvasFolder.titleFromPath(nextPath);
         _activeCanvasIdHex =
             session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
         _currentFolder = folderPath;
@@ -604,7 +599,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         final path = session.path;
         if (result.status == core.RenameStatus.ok && path != null &&
             mounted && identical(_activeSession, session)) {
-          final updatedTitle = CanvasFolder.stripCanvasExtension(path.split(Platform.pathSeparator).last);
+          final updatedTitle = CanvasFolder.titleFromPath(path);
           setState(() => _activeTitle = updatedTitle);
           _rememberRecent(path, _activeCanvasIdHex);
         }
@@ -681,12 +676,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   void _rememberRecent(String path, String? idHex) {
     final root = _settings.canvasFolder;
     if (root == null || idHex == null) return;
-    final prefix = root.endsWith(Platform.pathSeparator) ? root : '$root${Platform.pathSeparator}';
-    final relative = path.startsWith(prefix)
-        ? path.substring(prefix.length)
-        : platform.isLinuxCanvasFileSupported
-            ? CanvasFolder.relativePathFrom(CanvasFolder.resolveDir(root), path)
-            : '';
+    final relative = CanvasFolder.relativePathInRoot(root, path);
     if (relative.isEmpty) return;
     final next = _settings.withRecent(RecentCanvas(id: idHex, path: relative));
     unawaited(_updateSettings(next).then((_) {}, onError: (Object error, StackTrace stack) {

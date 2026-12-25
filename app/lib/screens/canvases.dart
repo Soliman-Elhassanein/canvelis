@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
+import '../library_paths.dart';
 import '../previews.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
@@ -126,9 +127,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   }
 
   void _evictPreviewsUnder(String targetPath) {
-    final normalized = CanvasFolder.normalizeDir(targetPath);
     _previewByPath.removeWhere(
-      (key, _) => key == targetPath || CanvasFolder.isInsideOrSameDir(normalized, key),
+      (key, _) => key == targetPath || LibraryPaths.isInsideOrSame(targetPath, key),
     );
   }
 
@@ -163,7 +163,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       });
       unawaited(_loadPreviews([
         ...entries.where((e) => e.kind == FolderEntryKind.canvas).map((e) => e.path),
-        for (final r in recent) if (!entries.any((e) => e.path == r.path)) r.path,
+        for (final r in recent)
+          if (!entries.any((e) => LibraryPaths.equals(e.path, r.path))) r.path,
       ], gen));
       unawaited(_refreshTrashCount(gen));
       if (_searching) unawaited(_runSearch());
@@ -206,7 +207,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     for (final path in canvasPaths) {
       if (!mounted) return;
       if (searchMode ? !_searching : gen != _generation) return;
-      final title = CanvasFolder.stripCanvasExtension(CanvasFolder.basename(path));
+      final title = CanvasFolder.titleFromPath(path);
       final result = await _previews.getPreview(
         path,
         overlap: widget.settings.highlighterOverlap,
@@ -351,7 +352,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     if (_busyAction) return;
     final isFolder = entry.kind == FolderEntryKind.folder;
     final titleName = isFolder ? entry.name : CanvasFolder.stripCanvasExtension(entry.name);
-    final parent = CanvasFolder.rawParent(entry.path) ?? _currentPath;
+    final parent = LibraryPaths.rawParent(entry.path) ?? _currentPath;
     final dest = await showFolderPickerDialog(
       context: context,
       rootPath: widget.rootPath,
@@ -1067,11 +1068,12 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   Future<List<FolderEntry>> _loadRecent() async {
     final out = <FolderEntry>[];
     for (final r in widget.settings.recent) {
-      final path = '${widget.rootPath}${Platform.pathSeparator}${r.path}';
+      final path = LibraryPaths.joinRelative(widget.rootPath, r.path);
+      if (!LibraryPaths.isInsideOrSame(widget.rootPath, path)) continue;
       final stat = await File(path).stat();
       if (stat.type != FileSystemEntityType.file) continue;
       out.add(FolderEntry(
-        name: CanvasFolder.basename(path),
+        name: LibraryPaths.basename(path),
         path: path,
         kind: FolderEntryKind.canvas,
         modified: stat.modified,
