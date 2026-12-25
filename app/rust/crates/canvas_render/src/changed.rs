@@ -56,7 +56,8 @@ fn differing(old: &[Ink], new: &[Ink]) -> [Option<[f32; 4]>; 2] {
 }
 
 fn on_screen(origin: &CanvasPos, bounds: [f32; 4], camera: &Camera, [width, height]: [f64; 2]) -> [f64; 4] {
-    if !bounds.iter().all(|v| v.is_finite()) {
+    let normal = origin.offset.iter().chain(&camera.pos.offset).all(|v| (0.0..=1.0).contains(v));
+    if !normal || !bounds.iter().all(|v| v.is_finite()) {
         return EVERYTHING;
     }
     let place = |x: f32, y: f32| {

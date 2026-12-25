@@ -310,12 +310,12 @@ void main() {
           final shown = await _screen(tester, size);
           expect(gap(at(shown, 127, 390), liveRgba), lessThan(64),
               reason: 'the released stroke shows on frame $frame at $size');
-          if (direct.usedInLastPaint && texture.rendered > rendered) {
+          if (texture.exactCovering && texture.rendered > rendered) {
             settledAfter = frame;
             break;
           }
         }
-        expect(direct.usedInLastPaint && texture.rendered > rendered, isTrue,
+        expect(texture.exactCovering && texture.rendered > rendered, isTrue,
             reason: 'the committed stroke reaches the texture at $size');
         expect(find.byWidgetPredicate((w) => w is CustomPaint && w.painter is RecordingPainter), findsNothing);
         await matchesVectors('after release');
@@ -353,9 +353,9 @@ void main() {
         final pictures = painter().presenter as TilePictures;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
-        Future<void> covered(String why, {bool floating = false, bool fresh = true}) async {
+        Future<void> covered(String why, {bool fresh = true}) async {
           final start = texture.rendered;
-          bool done() => direct.usedInLastPaint && texture.coversFloating == floating && (!fresh || texture.rendered > start);
+          bool done() => direct.usedInLastPaint && texture.exactCovering && (!fresh || texture.rendered > start);
           await tester.pump(const Duration(milliseconds: 10));
           for (var i = 0; i < 200 && !done(); i++) {
             await tester.pump(const Duration(milliseconds: 10));
