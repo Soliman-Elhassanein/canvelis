@@ -61,6 +61,7 @@ List<StyleRun> _penRun(int color) => [
     ];
 
 FrameOut _frame(List<VisibleTile> tiles, {SelectionOut? selection, PaperSpecOut? paper}) => FrameOut(
+      mark: markOf(tiles),
       floatingEmbeds: const [],
       pinnedEmbeds: const [],
       tiles: tiles,
@@ -113,6 +114,7 @@ Future<(TilePictures, VisibleTile, VisibleTile)> _primeLiftedPair({
 }) async {
   final presenter = TilePictures(onRetainedAcks: (_) {})..viewport = _size;
   final bgTile = VisibleTile(
+    base: BigInt.one,
     id: BigInt.from(30),
     transform: _id,
     changedMesh: _rectMesh(5, 5, 25, 25),
@@ -121,6 +123,7 @@ Future<(TilePictures, VisibleTile, VisibleTile)> _primeLiftedPair({
     contentGeneration: BigInt.from(1),
   );
   final fgTile = VisibleTile(
+    base: BigInt.one,
     id: BigInt.from(31),
     transform: _id,
     changedMesh: _rectMesh(fgX0, fgY0, fgX1, fgY1),
@@ -133,12 +136,12 @@ Future<(TilePictures, VisibleTile, VisibleTile)> _primeLiftedPair({
   await _screenPixel(presenter, fBg, 15, 15);
   await _screenPixel(presenter, fBg, 15, 15);
 
-  final bgRef = VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds, contentGeneration: BigInt.from(1));
+  final bgRef = VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds, contentGeneration: BigInt.from(1));
   final fBoth = _frame([bgRef, fgTile]);
   presenter.update(fBoth);
   await _screenPixel(presenter, fBoth, (fgX0 + 5).round(), (fgY0 + 5).round());
 
-  final fgRef = VisibleTile(id: fgTile.id, transform: _id, bounds: fgTile.bounds, contentGeneration: BigInt.from(2));
+  final fgRef = VisibleTile(base: BigInt.one, id: fgTile.id, transform: _id, bounds: fgTile.bounds, contentGeneration: BigInt.from(2));
   return (presenter, bgRef, fgRef);
 }
 
@@ -179,6 +182,7 @@ void main() {
     final fDrop = _frame([
       bgRef,
       VisibleTile(
+        base: BigInt.one,
         id: fgRef.id,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -198,6 +202,7 @@ void main() {
       [
         bg2,
         VisibleTile(
+          base: BigInt.one,
           id: fg2.id,
           transform: const Transform(scale: 1, translateX: 20, translateY: 15),
           bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -220,6 +225,7 @@ void main() {
     final dropP = _frame([
       bgP,
       VisibleTile(
+        base: BigInt.one,
         id: fgP.id,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -237,6 +243,7 @@ void main() {
     final dropR = _frame([
       bgR,
       VisibleTile(
+        base: BigInt.one,
         id: fgR.id,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -254,6 +261,7 @@ void main() {
     final dropF = _frame([
       bgF,
       VisibleTile(
+        base: BigInt.one,
         id: fgF.id,
         transform: const Transform(scale: 1, translateX: 20.5, translateY: 15.25),
         bounds: Float32List.fromList([50.5, 45.25, 70.5, 65.25]),
@@ -271,6 +279,7 @@ void main() {
     final dropC = _frame([
       bgC,
       VisibleTile(
+        base: BigInt.one,
         id: fgC.id,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([20, 45, 40, 65]),
@@ -290,6 +299,7 @@ void main() {
     final drop = _frame([
       bgRef,
       VisibleTile(
+        base: BigInt.one,
         id: fgRef.id,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -301,12 +311,14 @@ void main() {
 
     final panned = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: bgRef.id,
         transform: const Transform(scale: 1, translateX: 5, translateY: 5),
         bounds: Float32List.fromList([10, 10, 30, 30]),
         contentGeneration: BigInt.from(1),
       ),
       VisibleTile(
+        base: BigInt.one,
         id: fgRef.id,
         transform: const Transform(scale: 1, translateX: 25, translateY: 20),
         bounds: Float32List.fromList([55, 50, 75, 70]),
@@ -321,6 +333,7 @@ void main() {
     final secondDrag = _frame(
       [
         VisibleTile(
+          base: BigInt.one,
           id: bgRef.id,
           transform: const Transform(scale: 1, translateX: 5, translateY: 5),
           bounds: Float32List.fromList([10, 10, 30, 30]),
@@ -338,6 +351,7 @@ void main() {
         hasEmbed: false,
         lifted: [
           VisibleTile(
+            base: BigInt.one,
             id: fgRef.id,
             transform: const Transform(scale: 1, translateX: 25, translateY: 20),
             bounds: Float32List.fromList([55, 50, 75, 70]),
@@ -369,6 +383,7 @@ void main() {
     await texture.open();
 
     final bgTile = VisibleTile(
+      base: BigInt.one,
       id: BigInt.from(1),
       transform: _id,
       changedMesh: _rectMesh(5, 5, 25, 25),
@@ -376,18 +391,19 @@ void main() {
       bounds: Float32List.fromList([5, 5, 25, 25]),
     );
     final fgTile = VisibleTile(
+      base: BigInt.one,
       id: BigInt.from(2),
       transform: const Transform(scale: 1, translateX: -40, translateY: -40),
       changedMesh: _rectMesh(30, 30, 50, 50),
       changedStyles: _penRun(0xff202020),
       bounds: Float32List.fromList([30, 30, 50, 50]),
     );
-    final bgRef = VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds);
-    final fgRef = VisibleTile(id: fgTile.id, transform: fgTile.transform, bounds: fgTile.bounds);
+    final bgRef = VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds);
+    final fgRef = VisibleTile(base: BigInt.one, id: fgTile.id, transform: fgTile.transform, bounds: fgTile.bounds);
 
     texture.prepareFloating(ratio: 1);
     await pumpEventQueue();
-    texture.update(
+    texture.show(
       [bgTile],
       1,
       view: 1,
@@ -400,7 +416,7 @@ void main() {
       ),
     );
     await pumpEventQueue();
-    texture.update(
+    texture.show(
       [bgRef],
       1,
       view: 1,
@@ -417,10 +433,11 @@ void main() {
     expect(texture.coversFloating, isTrue);
 
     core.holdNext = true;
-    texture.update(
+    texture.show(
       [
         bgRef,
         VisibleTile(
+          base: BigInt.one,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 10.5, translateY: 5.25),
           bounds: Float32List.fromList([40.5, 35.25, 60.5, 55.25]),
@@ -439,7 +456,7 @@ void main() {
     expect(transform.transform.storage[13], 5);
     expect(tex.filterQuality, ui.FilterQuality.none);
 
-    texture.update(
+    texture.show(
       [bgRef],
       1,
       view: 1,
@@ -458,10 +475,11 @@ void main() {
     expect(texture.coversFloating, isTrue);
 
     core.holdNext = true;
-    texture.update(
+    texture.show(
       [
         bgRef,
         VisibleTile(
+          base: BigInt.one,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 15, translateY: 10),
           bounds: Float32List.fromList([45, 40, 65, 60]),
@@ -472,10 +490,11 @@ void main() {
       rested: (55, 50, 1, 0, 0, 1),
     );
     expect(texture.coversFloating, isTrue);
-    texture.update(
+    texture.show(
       [
         bgRef,
         VisibleTile(
+          base: BigInt.two,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 15, translateY: 10),
           changedMesh: _rectMesh(32, 32, 52, 52),
@@ -490,10 +509,11 @@ void main() {
     core.releaseHeld();
     await pumpEventQueue();
 
-    texture.update(
+    texture.show(
       [
         bgRef,
         VisibleTile(
+          base: BigInt.two,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 15, translateY: 10),
           bounds: Float32List.fromList([47, 42, 67, 62]),
@@ -533,6 +553,7 @@ void main() {
     final srcId = BigInt.from(10);
     final cloneId = BigInt.from(11);
     final srcTile = VisibleTile(
+      base: BigInt.one,
       id: srcId,
       transform: _id,
       changedMesh: _rectMesh(10, 10, 30, 30),
@@ -545,8 +566,9 @@ void main() {
     expect(presenter.debugClonedReused, 0);
 
     final fCloned = _frame([
-      VisibleTile(id: srcId, transform: _id, bounds: srcTile.bounds, contentGeneration: BigInt.from(1)),
+      VisibleTile(base: BigInt.one, id: srcId, transform: _id, bounds: srcTile.bounds, contentGeneration: BigInt.from(1)),
       VisibleTile(
+        base: BigInt.one,
         id: cloneId,
         transform: const Transform(scale: 1, translateX: 40, translateY: 30),
         bounds: Float32List.fromList([50, 40, 70, 60]),
@@ -567,6 +589,7 @@ void main() {
 
     final fCloneOnly = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: cloneId,
         transform: const Transform(scale: 1, translateX: 40, translateY: 30),
         bounds: Float32List.fromList([50, 40, 70, 60]),
