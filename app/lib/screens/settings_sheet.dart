@@ -417,7 +417,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
 
   List<Widget> _drawing(BrandTokens t) {
     final heading = _heading(t);
-    final activePosition = _settings.effectiveDefaultPosition(widget.viewportWidth);
+    final activePosition = _settings.effectiveDefaultPosition;
     return [
       Text('Default tool position', style: heading),
       const SizedBox(height: 8),

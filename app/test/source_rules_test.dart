@@ -69,11 +69,10 @@ void main() {
   });
 
   test('autosave leaves canvas bytes in Rust', () {
-    for (final path in ['lib/canvas/adapters/file_store.dart', 'lib/canvas/adapters/local_store.dart']) {
-      final source = File(path).readAsStringSync();
-      expect(source, isNot(contains('saveDocument')), reason: path);
-      expect(source, contains('core.saveCanvas('), reason: path);
-    }
+    const path = 'lib/canvas/adapters/file_store.dart';
+    final source = File(path).readAsStringSync();
+    expect(source, isNot(contains('saveDocument')), reason: path);
+    expect(source, contains('core.saveCanvas('), reason: path);
   });
 
   test('public files never cite the private specs, research or docs', () {

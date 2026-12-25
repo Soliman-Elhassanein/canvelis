@@ -216,7 +216,6 @@ private final class InkOverlay: UIView {
 
   func clearFinished() {
     finished.removeAll(keepingCapacity: true)
-    // Flutter's acknowledgement can arrive after the next native stroke has begun.
     if activeTouch == nil { points.removeAll(keepingCapacity: true) }
     drawInk()
   }
@@ -368,7 +367,6 @@ private final class InkOverlay: UIView {
       nextBatch += 1
       inFlight[id] = batch
       drawable.addPresentedHandler { [weak self] presented in
-        // Metal's presentedTime uses mach absolute seconds, the CLOCK_UPTIME_RAW time base.
         let time = presented.presentedTime > 0 ? Int64(presented.presentedTime * 1_000_000) : nil
         DispatchQueue.main.async { self?.resolve(id, presentedUs: time) }
       }

@@ -273,7 +273,7 @@ class _PageWriter {
       _embed(form, embed, visible);
     }
     for (final run in runs) {
-      _stroke(form, run, darkPaper: _darkPaper(run.sheet), clip: false);
+      _stroke(form, run, darkPaper: _darkPaper(run.sheet));
     }
     final id = file.reserve();
     final name = 'Fx${_xobjects.length}';
@@ -315,7 +315,7 @@ class _PageWriter {
     _image(ops, sheet.paper, rect, visible);
     _embeds(ops, index, visible);
     for (final run in page.strokes) {
-      if (run.sheet == index) _stroke(ops, run, darkPaper: dark, clip: false);
+      if (run.sheet == index) _stroke(ops, run, darkPaper: dark);
     }
     ops.raw('Q\n');
     if (sheet.edge) {
@@ -459,15 +459,9 @@ class _PageWriter {
       ..raw('W n\n${_n(whole.width)} 0 0 ${_n(-whole.height)} ${_n(whole.left)} ${_n(whole.bottom)} cm /$name Do Q\n');
   }
 
-  void _stroke(_Ops ops, ExportStroke run, {required bool darkPaper, bool clip = true}) {
+  void _stroke(_Ops ops, ExportStroke run, {required bool darkPaper}) {
     final mesh = page.mesh;
-    final sheet = clip && run.sheet != null ? page.sheets[run.sheet!] : null;
     ops.raw('q\n');
-    if (sheet != null) {
-      ops
-        ..rect(ui.Rect.fromLTRB(sheet.left, sheet.top, sheet.right, sheet.bottom))
-        ..raw('W n\n');
-    }
     if (!run.highlighter) {
       ops
         ..fill(run.color)
