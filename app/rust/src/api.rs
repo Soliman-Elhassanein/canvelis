@@ -27,7 +27,7 @@ use crate::pdf_copy;
 use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
-pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
+pub use canvas_editor::embeds::{EmbedListItem, LayerRoom, LayerStep};
 pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate, ZoomGaugeOut};
 pub use canvas_editor::pages::ImageAssetIn;
 pub use canvas_editor::{Corner, SelectMode, Tool};
@@ -227,6 +227,7 @@ pub struct EmbedFrame {
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
+    pub ink_from: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -649,6 +650,12 @@ pub fn keep_typed(id: Option<u32>, text: String, color: u32, size: f64, wrap: f6
 #[flutter_rust_bridge::frb(mirror(LayerStep))]
 pub enum _LayerStep { Up, Down, Top, Bottom }
 
+#[flutter_rust_bridge::frb(mirror(LayerRoom))]
+pub struct _LayerRoom {
+    pub above: bool,
+    pub below: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloatingEmbedOut {
     pub id: u32,
@@ -731,6 +738,9 @@ pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn reorder_embed(id: u32, step: LayerStep) -> bool { session().reorder_embed(id, step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn layer_room(id: u32) -> LayerRoom { session().layer_room(id) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn go_to_embed(id: u32, width: f64, height: f64, offset: Option<(f64, f64)>) -> bool {

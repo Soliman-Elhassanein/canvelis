@@ -1,6 +1,6 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{valid_size, EmbedPlace, FloatingState};
+use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
 use canvas_model::order::{self, OrderKey};
 
 use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
@@ -9,6 +9,16 @@ use crate::session::{move_slot, page_rects_for, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerStep { Up, Down, Top, Bottom }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayerRoom {
+    pub above: bool,
+    pub below: bool,
+}
+
+fn floating_rects_touch(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
+}
 
 fn moved_place(
     (origin, size, window): (&CanvasPos, [f64; 2], f64), cam: &Camera, [w, h]: [f64; 2], pivot: [f64; 2], k: f64, d: [f64; 2],
@@ -231,6 +241,33 @@ impl Session {
         self.bump_nav();
         self.publish();
         true
+    }
+
+    pub fn layer_room(&self, id: u32) -> LayerRoom {
+        let Some((scene, index)) = self.find_embed(id) else { return LayerRoom::default(); };
+        match scene {
+            Some(pid) => match self.scene_by_id(pid) {
+                Some(scene) => {
+                    let (above, below) = scene.embed_layer_room(index);
+                    LayerRoom { above, below }
+                }
+                None => LayerRoom::default(),
+            },
+            None => {
+                let list = &self.document.floating_embeds;
+                let EmbedPlace::Floating { rect, state: FloatingState::Open, .. } = list[index].place else {
+                    return LayerRoom::default();
+                };
+                let touches = |other: &Embed| matches!(
+                    other.place,
+                    EmbedPlace::Floating { rect: r, state: FloatingState::Open, .. } if floating_rects_touch(rect, r)
+                );
+                LayerRoom {
+                    above: list[index + 1..].iter().any(touches),
+                    below: list[..index].iter().any(touches),
+                }
+            }
+        }
     }
 
     pub fn reorder_embed(&mut self, id: u32, step: LayerStep) -> bool {

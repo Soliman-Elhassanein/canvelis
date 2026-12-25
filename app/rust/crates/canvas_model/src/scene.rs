@@ -528,7 +528,14 @@ fn shift_shields(shields: &[[f64; 4]], bounds: [f32; 4], offset: [f32; 2], out: 
     }
 }
 
-fn embeds_touch(a: &EmbedPlace, b: &EmbedPlace) -> bool {
+fn rects_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return true;
+    }
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+pub fn embeds_touch(a: &EmbedPlace, b: &EmbedPlace) -> bool {
     let (EmbedPlace::Pinned { origin: ao, size: a_size, .. }, EmbedPlace::Pinned { origin: bo, size: b_size, .. }) = (a, b) else {
         return false;
     };
@@ -551,6 +558,41 @@ fn embeds_touch(a: &EmbedPlace, b: &EmbedPlace) -> bool {
             rect[axis] < cs[axis] && rect[axis + 2] > 0.0
         }
     })
+}
+
+pub fn tile_touches_embed(tile: &TileData, place: &EmbedPlace) -> bool {
+    if tile.non_empty_strokes == 0 {
+        return false;
+    }
+    let EmbedPlace::Pinned { origin: eo, size, .. } = place else {
+        return false;
+    };
+    if tile.origin.level <= eo.level {
+        let scale = cell_scale(eo.level, tile.origin.level, 1.0);
+        let d = eo.relative_to(&tile.origin, tile.origin.level, 1.0);
+        let rect = [d[0], d[1], d[0] + size[0] * scale, d[1] + size[1] * scale];
+        if !rect.iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        if !rects_overlap(tile.bounds.map(f64::from), rect) {
+            return false;
+        }
+        tile.strokes.iter().any(|s| s.point_count() != 0 && rects_overlap(s.bounds.map(f64::from), rect))
+    } else {
+        let scale = cell_scale(tile.origin.level, eo.level, 1.0);
+        let d = tile.origin.relative_to(eo, eo.level, 1.0);
+        let rect = [0.0, 0.0, size[0], size[1]];
+        let to_embed = |b: [f32; 4]| [
+            d[0] + f64::from(b[0]) * scale,
+            d[1] + f64::from(b[1]) * scale,
+            d[0] + f64::from(b[2]) * scale,
+            d[1] + f64::from(b[3]) * scale,
+        ];
+        if !rects_overlap(to_embed(tile.bounds), rect) {
+            return false;
+        }
+        tile.strokes.iter().any(|s| s.point_count() != 0 && rects_overlap(to_embed(s.bounds), rect))
+    }
 }
 
 impl Scene {
@@ -1292,6 +1334,10 @@ impl Scene {
         self.highest_key_ref().cloned().unwrap_or_default()
     }
 
+    pub fn lowest_ink_key(&self) -> Option<&OrderKey> {
+        self.tiles.iter().find(|tile| tile.non_empty_strokes != 0).map(|tile| &tile.order)
+    }
+
     pub fn lowest_key(&self) -> OrderKey {
         self.tiles.iter().map(|t| &t.order)
             .chain(self.embeds.iter().map(|e| &e.order))
@@ -1306,6 +1352,15 @@ impl Scene {
 
     pub fn has_ink_below(&self, key: &OrderKey) -> bool {
         self.tiles.iter().any(|t| !t.strokes.is_empty() && &t.order < key)
+    }
+
+    pub fn embed_layer_room(&self, index: usize) -> (bool, bool) {
+        let embed = &self.embeds[index];
+        let below = self.embeds[..index].iter().any(|other| embeds_touch(&embed.place, &other.place))
+            || self.tiles.iter().any(|tile| tile.order < embed.order && tile_touches_embed(tile, &embed.place));
+        let above = self.embeds[index + 1..].iter().any(|other| embeds_touch(&embed.place, &other.place))
+            || self.tiles.iter().any(|tile| tile.order >= embed.order && tile_touches_embed(tile, &embed.place));
+        (above, below)
     }
 
     pub fn place_embed(&mut self, embed: Embed) -> usize {

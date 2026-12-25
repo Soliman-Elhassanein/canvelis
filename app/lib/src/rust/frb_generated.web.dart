@@ -340,6 +340,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IntakeResult dco_decode_intake_result(dynamic raw);
 
   @protected
+  LayerRoom dco_decode_layer_room(dynamic raw);
+
+  @protected
   LayerStep dco_decode_layer_step(dynamic raw);
 
   @protected
@@ -1128,6 +1131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   IntakeResult sse_decode_intake_result(SseDeserializer deserializer);
+
+  @protected
+  LayerRoom sse_decode_layer_room(SseDeserializer deserializer);
 
   @protected
   LayerStep sse_decode_layer_step(SseDeserializer deserializer);
@@ -2061,6 +2067,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_intake_result(IntakeResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_layer_room(LayerRoom self, SseSerializer serializer);
 
   @protected
   void sse_encode_layer_step(LayerStep self, SseSerializer serializer);

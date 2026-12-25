@@ -708,3 +708,43 @@ fn edge_part_erase_then_stroke_erase_leaves_hidden_rest_and_no_undo_step_and_hal
     sweep(Tool::EraseStroke, 33, 500.0, 339.0, 600.0, 339.0);
     assert_eq!(stroke_count(), 0, "EraseStroke erases half-visible edge line");
 }
+
+#[test]
+fn layer_room_reports_touching_ink_and_embeds_on_endless_and_pages() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    fresh(SpaceKind::Infinite);
+    let alone = add_image_at(200.0, 200.0);
+    assert_eq!(layer_room(alone), LayerRoom { above: false, below: false });
+
+    draw_line(1, 780.0, 600.0, 820.0, 600.0);
+    assert_eq!(layer_room(alone), LayerRoom { above: false, below: false });
+
+    let card = add_image_at(800.0, 600.0);
+    assert_eq!(layer_room(card), LayerRoom { above: true, below: false });
+
+    assert!(reorder_embed(card, LayerStep::Top));
+    assert_eq!(layer_room(card), LayerRoom { above: false, below: true });
+    let raised = frame(W, H, 8_333);
+    assert_eq!(raised.pinned_embeds.iter().find(|e| e.id == card).unwrap().ink_from, Some(1));
+    assert_eq!(raised.pinned_embeds.iter().find(|e| e.id == alone).unwrap().ink_from, None);
+
+    draw_line(2, 780.0, 600.0, 820.0, 600.0);
+    assert_eq!(layer_room(card), LayerRoom { above: true, below: true });
+
+    let e1 = add_image_at(500.0, 300.0);
+    let e2 = add_image_at(500.0, 300.0);
+    let e3 = add_image_at(500.0, 300.0);
+    assert_eq!(layer_room(e1), LayerRoom { above: true, below: false });
+    assert_eq!(layer_room(e2), LayerRoom { above: true, below: true });
+    assert_eq!(layer_room(e3), LayerRoom { above: false, below: true });
+    assert_eq!(layer_room(999_999), LayerRoom { above: false, below: false });
+
+    fresh(SpaceKind::Pages);
+    draw_line(3, 620.0, 400.0, 660.0, 400.0);
+    let p = add_image_at(640.0, 400.0);
+    assert_eq!(layer_room(p), LayerRoom { above: true, below: false });
+    assert!(reorder_embed(p, LayerStep::Top));
+    assert_eq!(layer_room(p), LayerRoom { above: false, below: true });
+    let paged = frame(W, H, 8_333);
+    assert_eq!(paged.pages[0].pinned_embeds[0].ink_from, Some(1));
+}

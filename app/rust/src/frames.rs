@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -7,8 +9,9 @@ use canvas_model::coords::{cell_scale, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
 use canvas_model::embed::EmbedPlace;
 use canvas_model::interaction::{InteractionSnapshot, LiveStroke, Rest};
+use canvas_model::order::OrderKey;
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
-use canvas_model::scene::{large_enough, Scene};
+use canvas_model::scene::{embeds_touch, large_enough, tile_touches_embed, Scene};
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
@@ -68,19 +71,172 @@ fn assert_published(session: &Session) {
         "the document changed without `Session::publish`");
 }
 
+struct PatchEntry {
+    place: EmbedPlace,
+    order: OrderKey,
+    older_tiles: u64,
+    older_patched: u64,
+    needs_patch: bool,
+}
+
+#[derive(Default)]
+struct PatchCache {
+    pages: HashMap<u64, HashMap<u32, PatchEntry>>,
+    #[cfg(test)]
+    searches: u64,
+    #[cfg(test)]
+    tile_checks: u64,
+}
+
+fn hash_place(place: &EmbedPlace, hasher: &mut DefaultHasher) {
+    match place {
+        EmbedPlace::Pinned { origin, size, window } => {
+            0_u8.hash(hasher);
+            (origin.level, &origin.cell, origin.offset.map(f32::to_bits)).hash(hasher);
+            size.map(f64::to_bits).hash(hasher);
+            window.to_bits().hash(hasher);
+        }
+        EmbedPlace::Floating { rect, window, state } => {
+            1_u8.hash(hasher);
+            rect.map(f64::to_bits).hash(hasher);
+            window.to_bits().hash(hasher);
+            std::mem::discriminant(state).hash(hasher);
+        }
+    }
+}
+
+impl PatchCache {
+    fn clear(&mut self) {
+        self.pages.clear();
+    }
+
+    fn forget(&mut self, page_id: u64) {
+        self.pages.remove(&page_id);
+    }
+
+    fn resolve(&mut self, page_id: u64, scene: &Scene) -> HashSet<u32> {
+        let Some(max_embed) = scene.embeds.last().map(|e| &e.order) else {
+            self.pages.remove(&page_id);
+            return HashSet::new();
+        };
+        let Some(min_ink) = scene.lowest_ink_key() else {
+            self.pages.remove(&page_id);
+            return HashSet::new();
+        };
+        if max_embed <= min_ink {
+            self.pages.remove(&page_id);
+            return HashSet::new();
+        }
+
+        let tiles = scene.tiles();
+        let entries = self.pages.entry(page_id).or_default();
+        let mut patched = HashSet::new();
+        let mut patched_places: Vec<&EmbedPlace> = Vec::new();
+        let mut patched_hasher = DefaultHasher::new();
+        let mut patched_count = 0_usize;
+        let mut older_tiles_hasher = DefaultHasher::new();
+        let mut older_count = 0_usize;
+        let mut tile_cursor = 0_usize;
+        let mut live_ids = HashSet::with_capacity(scene.embeds.len());
+
+        for embed in &scene.embeds {
+            live_ids.insert(embed.id);
+            while tile_cursor < tiles.len() {
+                #[cfg(test)]
+                {
+                    self.tile_checks += 1;
+                }
+                let tile = &tiles[tile_cursor];
+                if tile.order >= embed.order {
+                    break;
+                }
+                if tile.non_empty_strokes != 0 {
+                    (tile_cursor, tile.revision.number()).hash(&mut older_tiles_hasher);
+                    older_count += 1;
+                }
+                tile_cursor += 1;
+            }
+            let needs_patch = if older_count == 0 && patched_count == 0 {
+                entries.remove(&embed.id);
+                false
+            } else {
+                let older_tiles = older_tiles_hasher.finish();
+                let older_patched = patched_hasher.finish();
+                let hit = entries.get(&embed.id).filter(|cached| {
+                    cached.place == embed.place
+                        && cached.order == embed.order
+                        && cached.older_tiles == older_tiles
+                        && cached.older_patched == older_patched
+                });
+                match hit {
+                    Some(cached) => cached.needs_patch,
+                    None => {
+                        #[cfg(test)]
+                        {
+                            self.searches += 1;
+                        }
+                        let found = patched_places.iter().any(|other| embeds_touch(&embed.place, other))
+                            || (older_count != 0 && tiles[..tile_cursor].iter().any(|tile| {
+                                #[cfg(test)]
+                                {
+                                    self.tile_checks += 1;
+                                }
+                                tile_touches_embed(tile, &embed.place)
+                            }));
+                        entries.insert(embed.id, PatchEntry {
+                            place: embed.place.clone(),
+                            order: embed.order.clone(),
+                            older_tiles,
+                            older_patched,
+                            needs_patch: found,
+                        });
+                        found
+                    }
+                }
+            };
+            if needs_patch {
+                patched.insert(embed.id);
+                patched_places.push(&embed.place);
+                embed.id.hash(&mut patched_hasher);
+                hash_place(&embed.place, &mut patched_hasher);
+                embed.order.hash(&mut patched_hasher);
+                patched_count += 1;
+            }
+        }
+        entries.retain(|id, _| live_ids.contains(id));
+        patched
+    }
+}
+
 type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 
-fn pinned_frames(scene: &Scene, camera: &Camera, viewport: [f64; 2], pid: u64, marks: EmbedMarks) -> Vec<EmbedFrame> {
+fn pinned_frames(
+    scene: &Scene,
+    camera: &Camera,
+    viewport: [f64; 2],
+    pid: u64,
+    marks: EmbedMarks,
+    tiles: &[VisibleTile],
+    patched: &HashSet<u32>,
+) -> Vec<EmbedFrame> {
     let (marked, ids, drag) = marks;
+    let mut tile_pos = 0_usize;
     scene.visible_embeds(camera, viewport).into_iter().map(|(embed, mut rect)| {
         let selected = marked == pid && ids.contains(&embed.id);
         if let (true, Some((p, k, d))) = (selected, drag) {
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
+        let ink_from = patched.contains(&embed.id).then(|| {
+            while tile_pos < tiles.len() && scene.tiles()[(tiles[tile_pos].id & 0xFFFF_FFFF) as usize].order < embed.order {
+                tile_pos += 1;
+            }
+            tile_pos as u32
+        });
         EmbedFrame {
             id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or(0, |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
+            ink_from,
         }
     }).collect()
 }
@@ -134,6 +290,7 @@ type Producer = crate::lock_hooks::Paused<MeshProducer>;
 #[derive(Default)]
 pub(crate) struct Frames {
     scheduler: Scheduler<Producer>,
+    patches: PatchCache,
     pub(crate) active_mesh: Mesh,
     presentation_scene_epoch: u64,
     shown_view: Option<(Camera, [f64; 2])>,
@@ -144,6 +301,14 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
+    #[cfg(test)]
+    pub(crate) fn patch_searches(&self) -> u64 {
+        self.patches.searches
+    }
+    #[cfg(test)]
+    pub(crate) fn patch_tile_checks(&self) -> u64 {
+        self.patches.tile_checks
+    }
     pub(crate) fn for_painter() -> Self {
         let producer = MeshProducer::outlines_only();
         #[cfg(feature = "lock-hooks")]
@@ -168,11 +333,13 @@ impl Frames {
                 SceneEvent::Replaced => {
                     self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
                     self.scheduler.clear();
+                    self.patches.clear();
                     self.mark = None;
                 }
                 SceneEvent::PageRemoved(id) => {
                     self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
                     self.scheduler.forget(id);
+                    self.patches.forget(id);
                 }
                 SceneEvent::PaperChanged(id) => self.scheduler.invalidate_page(id),
             }
@@ -269,8 +436,9 @@ impl Frames {
         let live = interaction.live.as_ref();
 
         if document.space_kind == SpaceKind::Infinite {
-            let tiles = plan.scenes.into_iter().flat_map(|scene| scene.tiles).map(VisibleTile::from).collect();
-            let pinned_embeds = pinned_frames(&document.scene, &view.camera, view.viewport, 0, marks);
+            let tiles: Vec<VisibleTile> = plan.scenes.into_iter().flat_map(|scene| scene.tiles).map(VisibleTile::from).collect();
+            let patched = self.patches.resolve(0, &document.scene);
+            let pinned_embeds = pinned_frames(&document.scene, &view.camera, view.viewport, 0, marks, &tiles, &patched);
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
@@ -329,7 +497,9 @@ impl Frames {
             let [tl0, tl1, br0, br1] = scene_plan.screen;
             let w_px = page.width_mm * PX_PER_MM;
             let h_px = page.height_mm * PX_PER_MM;
-            let pinned_embeds = pinned_frames(&page.scene, page_cam, [width, height], page.id, marks);
+            let tiles: Vec<VisibleTile> = scene_plan.tiles.into_iter().map(VisibleTile::from).collect();
+            let patched = self.patches.resolve(page.id, &page.scene);
+            let pinned_embeds = pinned_frames(&page.scene, page_cam, [width, height], page.id, marks, &tiles, &patched);
             let screen_bound = |v: f64, fallback: f64| {
                 if v.is_finite() { v.clamp(-1e6, width.max(height) + 1e6) as f32 } else { fallback as f32 }
             };
@@ -343,7 +513,6 @@ impl Frames {
                     screen_bound(br1, height + 1e6),
                 ]
             };
-            let tiles = scene_plan.tiles.into_iter().map(VisibleTile::from).collect();
             let mut has_overflow = page.scene.has_overflow_beyond_rect(w_px, h_px);
 
             let (p_mesh, p_style, p_transform) = match live.filter(|live| live.page == page.id) {
@@ -561,5 +730,225 @@ impl Canvas {
 
     pub(crate) fn export_snapshot(&self, viewport_w: f64, viewport_h: f64) -> crate::export::ExportSnapshotHandle {
         crate::api::export_snapshot_of(&self.session, viewport_w, viewport_h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use canvas_editor::embeds::images::{AddAt, IntakeItem};
+    use canvas_editor::embeds::LayerStep;
+    use canvas_editor::pages::{CanvasConfig, CoverRequest};
+    use canvas_editor::Tool;
+    use canvas_model::asset::{sha256, ImageMime};
+    use canvas_model::paper::{PaperSpec, SpaceKind};
+
+    use super::*;
+
+    const W: f64 = 1000.0;
+    const H: f64 = 800.0;
+
+    fn endless() -> Canvas {
+        let mut canvas = Canvas::default();
+        canvas.set_viewport(W, H);
+        canvas
+    }
+
+    fn pages() -> Canvas {
+        let mut canvas = endless();
+        canvas.session.new_configured_canvas(CanvasConfig {
+            space_kind: SpaceKind::Pages,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            default_paper: PaperSpec::default(),
+            assets: vec![],
+            cover: CoverRequest { has_cover: false, built_in_design: None, show_title: false, image_asset_id: None, pdf_page_index: None },
+        });
+        canvas.add_page(true);
+        canvas.jump_to_page(0, 1);
+        canvas
+    }
+
+    fn add_image(canvas: &mut Canvas, x: f64, y: f64) -> u32 {
+        let bytes = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+        let item = IntakeItem { bytes: bytes.as_slice().into(), mime: ImageMime::Png, width_px: 64, height_px: 48, name: "pic.png".into(), sha256: sha256(bytes) };
+        let ticket = canvas.begin_add_images(AddAt::Point(x, y));
+        canvas.add_images(&ticket, &[item]).added[0]
+    }
+
+    fn draw_line(canvas: &mut Canvas, id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
+        canvas.set_tool(Tool::Draw);
+        let t = id * 1000;
+        canvas.pointer_down(id, x0, y0, None, t);
+        canvas.pointer_move(id, x1, y1, None, t + 100);
+        canvas.pointer_up(id, t + 200);
+    }
+
+    fn ink_from(embeds: &[EmbedFrame], id: u32) -> Option<u32> {
+        embeds.iter().find(|e| e.id == id).unwrap().ink_from
+    }
+
+    #[test]
+    fn raised_embed_over_old_ink_sets_ink_from_and_nothing_under_stays_empty() {
+        let mut canvas = endless();
+        draw_line(&mut canvas, 1, 480.0, 400.0, 520.0, 400.0);
+        let over = add_image(&mut canvas, 500.0, 400.0);
+        let alone = add_image(&mut canvas, 150.0, 150.0);
+
+        let before = canvas.frame(W, H, 8_333);
+        assert_eq!(ink_from(&before.pinned_embeds, over), None);
+        assert_eq!(ink_from(&before.pinned_embeds, alone), None);
+
+        assert!(canvas.reorder_embed(over, LayerStep::Top));
+        assert!(canvas.reorder_embed(alone, LayerStep::Top));
+        let raised = canvas.frame(W, H, 8_333);
+        assert_eq!(raised.tiles.len(), 1);
+        assert_eq!(ink_from(&raised.pinned_embeds, over), Some(1));
+        assert_eq!(ink_from(&raised.pinned_embeds, alone), None);
+
+        draw_line(&mut canvas, 2, 480.0, 400.0, 520.0, 400.0);
+        let after = canvas.frame(W, H, 8_333);
+        assert_eq!(after.tiles.len(), 2);
+        assert_eq!(ink_from(&after.pinned_embeds, over), Some(1));
+        assert_eq!(ink_from(&after.pinned_embeds, alone), None);
+    }
+
+    #[test]
+    fn card_touching_older_raised_card_also_gets_ink_from() {
+        let mut canvas = endless();
+        draw_line(&mut canvas, 1, 375.0, 400.0, 385.0, 400.0);
+        let a = add_image(&mut canvas, 400.0, 400.0);
+        assert!(canvas.reorder_embed(a, LayerStep::Top));
+        let b = add_image(&mut canvas, 445.0, 400.0);
+
+        let frame = canvas.frame(W, H, 8_333);
+        assert_eq!(ink_from(&frame.pinned_embeds, a), Some(1));
+        assert_eq!(ink_from(&frame.pinned_embeds, b), Some(1));
+
+        draw_line(&mut canvas, 2, 500.0, 400.0, 520.0, 400.0);
+        let frame = canvas.frame(W, H, 8_333);
+        assert_eq!(frame.tiles.len(), 2);
+        assert_eq!(ink_from(&frame.pinned_embeds, a), Some(1));
+        assert_eq!(ink_from(&frame.pinned_embeds, b), Some(1));
+
+        assert!(canvas.reorder_embed(a, LayerStep::Bottom));
+        assert!(canvas.reorder_embed(b, LayerStep::Bottom));
+        canvas.set_tool(Tool::EraseStroke);
+        canvas.pointer_down(3, 380.0, 390.0, None, 3000);
+        canvas.pointer_move(3, 380.0, 410.0, None, 3100);
+        canvas.pointer_up(3, 3200);
+        let cleared = canvas.frame(W, H, 8_333);
+        assert_eq!(ink_from(&cleared.pinned_embeds, a), None);
+        assert_eq!(ink_from(&cleared.pinned_embeds, b), None);
+    }
+
+    #[test]
+    fn ink_from_works_on_pages_canvas() {
+        let mut canvas = pages();
+        draw_line(&mut canvas, 1, 480.0, 400.0, 520.0, 400.0);
+        let a = add_image(&mut canvas, 500.0, 400.0);
+        assert!(canvas.reorder_embed(a, LayerStep::Top));
+        draw_line(&mut canvas, 2, 480.0, 400.0, 520.0, 400.0);
+        let b = add_image(&mut canvas, 500.0, 200.0);
+        assert!(canvas.reorder_embed(b, LayerStep::Top));
+
+        let frame = canvas.frame(W, H, 8_333);
+        let page = &frame.pages[0];
+        assert_eq!(page.tiles.len(), 2);
+        assert_eq!(ink_from(&page.pinned_embeds, a), Some(1));
+        assert_eq!(ink_from(&page.pinned_embeds, b), None);
+    }
+
+    #[test]
+    fn writing_ten_strokes_elsewhere_runs_patch_search_zero_more_times() {
+        let mut canvas = endless();
+        draw_line(&mut canvas, 1, 180.0, 400.0, 220.0, 400.0);
+        let over = add_image(&mut canvas, 200.0, 400.0);
+        let clear = add_image(&mut canvas, 800.0, 200.0);
+        assert!(canvas.reorder_embed(over, LayerStep::Top));
+        assert!(canvas.reorder_embed(clear, LayerStep::Top));
+
+        let first = canvas.frame(W, H, 8_333);
+        assert_eq!(ink_from(&first.pinned_embeds, over), Some(1));
+        assert_eq!(ink_from(&first.pinned_embeds, clear), None);
+        let before = canvas.frames.patch_searches();
+        assert!(before > 0);
+
+        for i in 0..10_u64 {
+            let x = 600.0 + i as f64 * 20.0;
+            draw_line(&mut canvas, 10 + i, x, 600.0, x + 10.0, 620.0);
+            let frame = canvas.frame(W, H, 8_333);
+            assert_eq!(ink_from(&frame.pinned_embeds, over), Some(1));
+            assert_eq!(ink_from(&frame.pinned_embeds, clear), None);
+        }
+        assert_eq!(canvas.frames.patch_searches(), before);
+    }
+
+    #[test]
+    fn patch_cache_walks_tiles_linearly_and_skips_when_unraised() {
+        let mut unraised = endless();
+        for i in 0..200_u64 {
+            let x = 80.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i % 5) as f64 * 120.0;
+            unraised.session.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut unraised, i + 1, x - 20.0, y, x + 20.0, y);
+        }
+        for i in 0..50_usize {
+            let x = 100.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i / 10) as f64 * 120.0;
+            add_image(&mut unraised, x, y);
+        }
+        assert_eq!(unraised.snapshot().scene.embeds.len(), 50);
+        assert_eq!(unraised.snapshot().scene.tiles().len(), 200);
+        let first = unraised.frame(W, H, 8_333);
+        assert!(first.pinned_embeds.iter().all(|e| e.ink_from.is_none()));
+        unraised.pan(25.0, -15.0);
+        let before = unraised.frames.patch_tile_checks();
+        let second = unraised.frame(W, H, 8_333);
+        assert!(second.pinned_embeds.iter().all(|e| e.ink_from.is_none()));
+        assert_eq!(unraised.frames.patch_tile_checks() - before, 0);
+
+        let mut raised = endless();
+        for i in 0..100_u64 {
+            let x = 80.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i % 5) as f64 * 120.0;
+            raised.session.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
+        }
+        let mut embeds = Vec::with_capacity(50);
+        for i in 0..50_usize {
+            let x = 100.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i / 10) as f64 * 120.0;
+            embeds.push(add_image(&mut raised, x, y));
+        }
+        for &id in &embeds[0..10] {
+            assert!(raised.reorder_embed(id, LayerStep::Top));
+        }
+        for i in 100..150_u64 {
+            let x = 80.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i % 5) as f64 * 120.0;
+            raised.session.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
+        }
+        for &id in &embeds[10..20] {
+            assert!(raised.reorder_embed(id, LayerStep::Top));
+        }
+        for i in 150..200_u64 {
+            let x = 80.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i % 5) as f64 * 120.0;
+            raised.session.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
+        }
+        assert_eq!(raised.snapshot().scene.embeds.len(), 50);
+        assert_eq!(raised.snapshot().scene.tiles().len(), 200);
+        let first = raised.frame(W, H, 8_333);
+        assert!(first.pinned_embeds.iter().any(|e| e.ink_from.is_some()));
+        raised.pan(25.0, -15.0);
+        let checks_before = raised.frames.patch_tile_checks();
+        let searches_before = raised.frames.patch_searches();
+        let second = raised.frame(W, H, 8_333);
+        assert_eq!(raised.frames.patch_searches() - searches_before, 0);
+        assert!(raised.frames.patch_tile_checks() - checks_before <= 50 + 200);
+        assert!(second.pinned_embeds.iter().any(|e| e.ink_from.is_some()));
     }
 }

@@ -243,6 +243,9 @@ bool setFloatingEmbedState({required int id, required FloatingState state}) =>
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
 
+LayerRoom layerRoom({required int id}) =>
+    RustLib.instance.api.crateApiLayerRoom(id: id);
+
 bool goToEmbed({
   required int id,
   required double width,
@@ -1166,6 +1169,7 @@ class EmbedFrame {
   final Float32List rect;
   final bool damaged;
   final bool selected;
+  final int? inkFrom;
 
   const EmbedFrame({
     required this.id,
@@ -1177,6 +1181,7 @@ class EmbedFrame {
     required this.rect,
     required this.damaged,
     required this.selected,
+    this.inkFrom,
   });
 
   @override
@@ -1189,7 +1194,8 @@ class EmbedFrame {
       pageWidth.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
-      selected.hashCode;
+      selected.hashCode ^
+      inkFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1204,7 +1210,8 @@ class EmbedFrame {
           pageWidth == other.pageWidth &&
           rect == other.rect &&
           damaged == other.damaged &&
-          selected == other.selected;
+          selected == other.selected &&
+          inkFrom == other.inkFrom;
 }
 
 enum EmbedKind { image, pdf, web, text }
@@ -1508,6 +1515,24 @@ class IntakeResult {
           needsDecode == other.needsDecode &&
           sha256 == other.sha256 &&
           cost == other.cost;
+}
+
+class LayerRoom {
+  final bool above;
+  final bool below;
+
+  const LayerRoom({required this.above, required this.below});
+
+  @override
+  int get hashCode => above.hashCode ^ below.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LayerRoom &&
+          runtimeType == other.runtimeType &&
+          above == other.above &&
+          below == other.below;
 }
 
 enum LayerStep { up, down, top, bottom }
