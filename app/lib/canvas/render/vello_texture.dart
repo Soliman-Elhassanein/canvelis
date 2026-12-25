@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails, ValueNotifier, kIsWeb, listEquals, visibleForTesting;
 import 'package:flutter/rendering.dart' show PaintingContext, RenderProxyBox, TextureLayer;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show MethodCall, MethodChannel, MissingPluginException, PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util, Uint64List;
@@ -16,6 +17,7 @@ import '../../src/rust/scene.dart' as core show Transform;
 import '../../src/rust/scene.dart' show VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'frame_owner.dart';
+import 'picture_memory.dart';
 import 'vello_tiles.dart';
 
 export 'vello_tiles.dart' show VelloPresentationPath;
@@ -353,6 +355,8 @@ class _Lane {
   int openEpoch = 0;
   Timer? retry;
   int busyReplies = 0;
+  int fullReplies = 0;
+  (int, int)? size;
 
   String? failure;
   int rendered = 0;
@@ -373,13 +377,16 @@ class _Lane {
     bound.clear();
     wanted = null;
     busyReplies = 0;
+    fullReplies = 0;
+    size = null;
     failure = null;
   }
 }
 
-class VelloTexture {
+class VelloTexture implements PictureHolder {
   VelloTexture({
     required this._frames,
+    PictureMemory? memory,
     this.mode = DirectMode.on,
     this._core = const RustDirectCore(),
     this._transport,
@@ -388,9 +395,12 @@ class VelloTexture {
     this.floatingIdleDelay = const Duration(seconds: 2),
     this.motionSettleDelay = const Duration(milliseconds: 80),
     this.staleLimit = const Duration(seconds: 5),
+    this.heldAfter = const Duration(seconds: 10),
     this.maxSideLimit,
     this.budgetBytesLimit,
-  });
+  }) : memory = memory ?? PictureMemory() {
+    this.memory.join(this);
+  }
 
   static const maxRecoveries = 3;
   static const _farZoom = 1.5;
@@ -400,13 +410,17 @@ class VelloTexture {
   final Duration floatingIdleDelay;
   final Duration motionSettleDelay;
   final Duration staleLimit;
+  final Duration heldAfter;
+  final PictureMemory memory;
   final int? maxSideLimit;
   final int? budgetBytesLimit;
 
   int recoveries = 0;
+  int _floatFailures = 0;
 
   String? adapter;
   Timer? _recovery;
+  Timer? _holding;
   Timer? _pressureTimer;
   Timer? _floatIdle;
   Timer? _mainSettle;
@@ -435,15 +449,28 @@ class VelloTexture {
   bool _retryRecoveryAfterOpen = false;
   int _pressureStreak = 0;
   int _maxSide = 8192;
-  int _budgetBytes = 256 << 20;
+  int _budgetBytes = 0;
   int _slots = 3;
   double? _lastRatio;
 
   bool writing = false;
 
   int get _effectiveMaxSide => maxSideLimit == null ? _maxSide : math.min(_maxSide, maxSideLimit!);
-  int get _effectiveBudgetBytes => budgetBytesLimit == null ? _budgetBytes : math.min(_budgetBytes, budgetBytesLimit!);
+  int get _effectiveBudgetBytes => math.min(_budgetBytes, memory.limit ~/ 2);
   int _laneBytes(int width, int height) => width * height * 4 * (_slots + 1);
+  int _heldBy(_Lane lane) => switch (lane.size) {
+    (final width, final height) => _laneBytes(width, height),
+    null => 0,
+  };
+
+  @override
+  int get bytes => _heldBy(_main) + _heldBy(_float);
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    if (rank == Kept.spare && _floatIdle != null && _float.size != null) _closeFloating();
+  }
+
   bool _floatFits((int, int) size) => _laneBytes(size.$1, size.$2) * 2 <= _effectiveBudgetBytes;
 
   final FrameOwner _frames;
@@ -486,6 +513,16 @@ class VelloTexture {
     _recovery = Timer(recoveryDelay * (1 << recoveries), _recover);
   }
 
+  bool _afterReturn(Future<void> Function() recover) {
+    final binding = SchedulerBinding.instance;
+    if (binding.framesEnabled) return false;
+    binding.addPostFrameCallback((_) {
+      recoveries = 0;
+      unawaited(recover());
+    });
+    return true;
+  }
+
   Future<void> _recover() async {
     _recovery = null;
     final transport = _transport;
@@ -494,6 +531,7 @@ class VelloTexture {
       _retryRecoveryAfterOpen = true;
       return;
     }
+    if (_afterReturn(_recover)) return;
     if (writing) {
       _recovery = Timer(recoveryDelay, _recover);
       return;
@@ -549,6 +587,7 @@ class VelloTexture {
       _retryPressureAfterOpen = true;
       return;
     }
+    if (_afterReturn(_recoverFromPressure)) return;
     if (writing) {
       _pressureTimer = Timer(recoveryDelay, _recoverFromPressure);
       return;
@@ -614,7 +653,9 @@ class VelloTexture {
       if (!lane.floating) {
         _slots = target.slots;
         _maxSide = target.maxSide;
-        _budgetBytes = target.budgetBytes.toInt();
+        final budget = target.budgetBytes.toInt();
+        _budgetBytes = math.min(budget, budgetBytesLimit ?? budget);
+        memory.cardBudget = _budgetBytes;
         adapter = target.adapter;
       }
       lane
@@ -671,8 +712,9 @@ class VelloTexture {
     final transport = _transport;
     final target = _float.target;
     final failed = _float.failure;
+    if (failed == null && _float.shown != null) _floatFailures = 0;
     _float.reset();
-    _float.failure = failed;
+    if (_floatFailures >= maxRecoveries) _float.failure = failed;
     if (transport != null && target != null && failed == null) {
       unawaited(_trackClose(_closeLane(transport, target)));
     }
@@ -823,6 +865,10 @@ class VelloTexture {
       VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
+    memory.gpuShare = switch (_fitting(ratio)) {
+      final size? => _laneBytes(size.$1, size.$2) * (_floatFits(size) ? 2 : 1),
+      null => 0,
+    };
     _turn++;
     _mark = mark;
     _pages = pages;
@@ -1151,7 +1197,7 @@ class VelloTexture {
       lane.wanted = null;
       lane.busyReplies = 0;
       _lastFloatingPose = null;
-      if (lane.target != null || lane.opening) {
+      if (lane.target != null || lane.opening || lane.failure != null && _floatFailures < maxRecoveries) {
         _floatIdle ??= Timer(floatingIdleDelay, _closeFloating);
       }
       return;
@@ -1248,8 +1294,10 @@ class VelloTexture {
     return IgnorePointer(child: ClipRect(child: transform == null ? texture : Transform(transform: transform, child: texture)));
   }
 
-  (int, int)? _size(double ratio) {
-    if (!opened || !orderAllows) return null;
+  (int, int)? _size(double ratio) => orderAllows ? _fitting(ratio) : null;
+
+  (int, int)? _fitting(double ratio) {
+    if (!opened) return null;
     final w = viewport.width * ratio, h = viewport.height * ratio;
     if (!w.isFinite || !h.isFinite) return null;
     final width = w.round(), height = h.round();
@@ -1367,6 +1415,10 @@ class VelloTexture {
   void _pump(_Lane lane) {
     if (!lane.floating && (_grabWaits || _unseen || (_mainSettle?.isActive ?? false))) return;
     final key = lane.wanted;
+    if (lane.fullReplies > 0 && key != null && lane.size != (key.width, key.height)) {
+      lane.retry?.cancel();
+      lane.retry = null;
+    }
     if (lane.busy || lane.retry != null || !_working(lane) || key == null || key.same(lane.shown?.key)) return;
     if (lane.floating && _floatingPlacement(lane.shown, key, key.pose!) != null) {
       final awaitsFrame = !lane.shown!.used;
@@ -1430,6 +1482,11 @@ class VelloTexture {
       }
       final generation = ++lane.generation;
       final transport = _transport!;
+      final size = (key.width, key.height);
+      if (lane.size != size) {
+        memory.room(_laneBytes(key.width, key.height) - _heldBy(lane), Kept.shown);
+        lane.size = size;
+      }
       final frame = await _core.render(
           target,
           generation,
@@ -1450,6 +1507,7 @@ class VelloTexture {
       switch (frame.status) {
         case VelloDirectStatus.ready:
           lane.busyReplies = 0;
+          lane.fullReplies = 0;
           if (!lane.floating) _pressureStreak = 0;
           _rememberSent(lane, key, versions);
           lane.rendered++;
@@ -1471,6 +1529,12 @@ class VelloTexture {
           if (!lane.floating) {
             _stopWaiting();
             _unseen = true;
+            if (recoveries > 0) {
+              _holding ??= Timer(heldAfter, () {
+                _holding = null;
+                recoveries = 0;
+              });
+            }
           }
           _frames.changed(FrameReason.texture);
         case VelloDirectStatus.busy:
@@ -1490,6 +1554,15 @@ class VelloTexture {
               _frames.changed(FrameReason.texture);
             });
           }
+        case VelloDirectStatus.full when lane.floating:
+          _failFloating('no memory for a second image', counts: false);
+        case VelloDirectStatus.full:
+          _rememberSent(lane, key, versions);
+          letGo(Kept.spare, 0);
+          lane.retry = Timer(recoveryDelay * (1 << math.min(lane.fullReplies++, 4)), () {
+            lane.retry = null;
+            _pump(lane);
+          });
         case VelloDirectStatus.stale:
         case VelloDirectStatus.lost:
         case VelloDirectStatus.gone:
@@ -1549,6 +1622,8 @@ class VelloTexture {
   }
 
   void _shut() {
+    _holding?.cancel();
+    _holding = null;
     _floatIdle?.cancel();
     _floatIdle = null;
     _mainSettle?.cancel();
@@ -1566,11 +1641,13 @@ class VelloTexture {
     }
   }
 
-  void _failFloating(String reason) {
+  void _failFloating(String reason, {bool counts = true}) {
     final lane = _float;
     if (lane.failure != null || _closed) return;
+    if (counts) _floatFailures++;
     lane
       ..failure = reason
+      ..size = null
       ..forget();
     _report(DirectUnavailable(reason), 'vello floating texture');
     final (transport, target) = (_transport, lane.target);
@@ -1631,6 +1708,10 @@ class VelloTexture {
       return;
     }
     _closed = true;
+    memory
+      ..gpuShare = 0
+      ..leave(this);
+    _holding?.cancel();
     _retryPressureAfterOpen = false;
     _retryRecoveryAfterOpen = false;
     _recovery?.cancel();

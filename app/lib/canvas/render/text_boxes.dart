@@ -25,6 +25,8 @@ class TextBoxes {
 
   int? typed;
 
+  bool get sharp => _layers.every((layer) => layer.sharp);
+
   TextBoxLayout? of(EmbedFrame frame) {
     final kept = _kept[frame.id];
     if (kept != null && kept.stamp == frame.textStamp && kept.width == frame.pageWidth) return kept.layout;
@@ -132,6 +134,7 @@ class _TextLayer {
   final Rect area;
   final Map<int, EmbedFrame> drawn;
   int used = 0;
+  bool sharp = true;
   int _still = 0;
   _Move? _last;
 
@@ -166,7 +169,7 @@ class _TextLayer {
     _still = move == _last ? _still + 1 : 0;
     _last = move;
     double off(double pixels) => (pixels - pixels.roundToDouble()).abs();
-    final sharp = (scale - 1).abs() * area.longestSide * ratio < 0.05 &&
+    sharp = (scale - 1).abs() * area.longestSide * ratio < 0.05 &&
         off(move.shift.dx * ratio) < 0.05 && off(move.shift.dy * ratio) < 0.05;
     return _still >= _paintsUntilSharp && !sharp ? null : move;
   }

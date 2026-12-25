@@ -407,6 +407,7 @@ impl Target {
             gpu.images[slot] = Some(Image { serial, width: size.0, height: size.1, view, texture });
         }
         if gpu.draw.as_ref().is_none_or(|d| d.size != size) {
+            gpu.draw = None;
             let config = RenderTargetConfig { format: FORMAT, width: size.0 as u16, height: size.1 as u16 };
             let (renderer, resources) = Renderer::new(&self.hardware.device, &self.hardware.queue, &config);
             let depth = renderer.create_depth_texture_view(&RenderSize { width: config.width, height: config.height });

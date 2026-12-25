@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use vello_cpu::color::AlphaColor;
 use vello_cpu::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
@@ -9,7 +9,7 @@ use vello_gpu::{RenderError, RenderOptions, RenderTarget, Renderer, ResetOptions
 use super::{InkRun, Placement, Refusal, TileInk, Tint, MAX_SIDE};
 
 const MAX_TILE_FLOATS: usize = 400_000;
-const MAX_TILES: usize = 4096;
+const MAX_TILES: usize = 32_768;
 const MAX_RUNS: usize = 1024;
 const MAX_OFFSET: f64 = 1e7;
 const MAX_SCENE_EDGE_TILES: u64 = 1 << 19;
@@ -92,13 +92,11 @@ struct Shown<'a> {
 }
 
 fn pens_with_tints(shown: &[Shown]) -> Vec<(usize, Vec<usize>)> {
-    (0..shown.len())
-        .filter(|&n| shown[n].fill.tint.is_none())
+    let (tints, pens): (Vec<usize>, Vec<usize>) = (0..shown.len()).partition(|&n| shown[n].fill.tint.is_some());
+    pens.into_iter()
         .map(|n| {
-            let reaches = |&above: &usize| {
-                shown[above].fill.tint.is_some() && shown[above].bounds.overlaps(shown[n].bounds)
-            };
-            (n, (n + 1..shown.len()).filter(reaches).collect())
+            let above = &tints[tints.partition_point(|&tint| tint < n)..];
+            (n, above.iter().copied().filter(|&tint| shown[tint].bounds.overlaps(shown[n].bounds)).collect())
         })
         .collect()
 }
@@ -294,6 +292,7 @@ impl Tiles {
     }
 
     pub fn update(&mut self, changed: &[TileInk], keep: &[u64]) -> Result<(), Refusal> {
+        let keep: HashSet<u64> = keep.iter().copied().collect();
         self.tiles.retain(|id, _| keep.contains(id));
         for tile in changed {
             self.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
@@ -411,6 +410,70 @@ mod tests {
                 .collect();
             tiles.update(&page, &ids).unwrap();
             assert_eq!(tiles.tiles.len(), MAX_TILES);
+        }
+    }
+
+    #[test]
+    fn each_pen_stroke_is_drawn_under_the_highlighters_above_it_that_reach_it() {
+        let square = |tint| Fill {
+            color: AlphaColor::from_rgba8(0, 0, 0, 255), tint, path: BezPath::new(), bounds: Rect::ZERO, contours: 1, edge_length: 0.,
+        };
+        let (pen, glow) = (square(None), square(Some(Tint::Darken)));
+        let shown: Vec<Shown> = (0..400u32)
+            .map(|n| {
+                let (x, y) = (f64::from(n * 37 % 100), f64::from(n * 61 % 100));
+                let fill = if n * 7 % 5 < 2 { &glow } else { &pen };
+                Shown { fill, at: Affine::IDENTITY, bounds: Rect::new(x, y, x + 20., y + 20.), edges: 1 }
+            })
+            .collect();
+        let every_pair: Vec<(usize, Vec<usize>)> = (0..shown.len())
+            .filter(|&n| shown[n].fill.tint.is_none())
+            .map(|n| {
+                let reaches = |&above: &usize| {
+                    shown[above].fill.tint.is_some() && shown[above].bounds.overlaps(shown[n].bounds)
+                };
+                (n, (n + 1..shown.len()).filter(reaches).collect())
+            })
+            .collect();
+        assert!(every_pair.iter().any(|(_, tints)| tints.len() > 1));
+        assert_eq!(pens_with_tints(&shown), every_pair);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn thousands_of_tiles_and_a_tile_of_thousands_of_outlines_reach_the_gpu() {
+        let _gpu = crate::gpu::testing::shared();
+        let target = match super::super::vulkan::Target::open(0) {
+            Ok(target) => target,
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU: {why}"),
+            Err(why) => return eprintln!("skipped, no direct GPU: {why}"),
+        };
+        const OUTLINES: u32 = 5000;
+        let place = |tile: u64| {
+            let (dx, dy) = ((tile % 100 * 8) as f64, (tile / 100 * 8) as f64);
+            Placement { tile, scale: 1., angle: 0., dx, dy, page: None }
+        };
+        let many: Vec<TileInk> = (0..5000)
+            .map(|id| TileInk { id, points: SQUARE.to_vec(), counts: vec![4], runs: vec![run(0xff000000, 0, 0)] })
+            .collect();
+        let crowded = [TileInk {
+            id: 0,
+            points: (0..OUTLINES)
+                .flat_map(|n| {
+                    let (x, y) = ((n % 100 * 8) as f32, (n / 100 * 8) as f32);
+                    [x, y, x + 4., y, x + 4., y + 4., x, y + 4.]
+                })
+                .collect(),
+            counts: vec![4; OUTLINES as usize],
+            runs: vec![InkRun { outline_count: OUTLINES, ..run(0xff000000, 0, 0) }],
+        }];
+        for (generation, tiles) in [(1, &many[..]), (2, &crowded[..])] {
+            let keep: Vec<u64> = tiles.iter().map(|tile| tile.id).collect();
+            let placements: Vec<Placement> = keep.iter().map(|&id| place(id)).collect();
+            let frame = super::super::Frame {
+                generation, width: 800, height: 400, changed: tiles, keep: &keep, pages: &[], placements: &placements,
+            };
+            assert_eq!(target.render(&frame).map(|done| done.generation), Ok(generation), "{} tiles", tiles.len());
         }
     }
 

@@ -11,6 +11,7 @@ import '../../src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import '../../src/rust/stroke.dart' show Mesh;
 import 'frame_owner.dart';
 import 'highlighter.dart';
+import 'picture_memory.dart';
 import 'vello_scheduler.dart';
 
 typedef Glow = (Transform, List<(ui.Path, ui.Paint)>);
@@ -571,18 +572,21 @@ class _Piece {
 class _Entry {
   _Entry(this.pieces)
       : failed = false,
+        retryAbove = null,
         bytes = pieces.fold(0, (sum, p) => sum + p.surface.width * p.surface.height * 4);
   _Entry.empty()
       : pieces = const [],
         failed = false,
+        retryAbove = null,
         bytes = 0;
-  _Entry.failed()
+  _Entry.failed({this.retryAbove})
       : pieces = const [],
         failed = true,
         bytes = 0;
 
   final List<_Piece> pieces;
   final bool failed;
+  final int? retryAbove;
   final int bytes;
   late final _Job job;
   int used = 0;
@@ -716,22 +720,24 @@ class VelloFloating {
   }
 }
 
-class VelloTiles {
+class VelloTiles implements PictureHolder {
   VelloTiles(
     this.frames, {
     this.preferGpu = true,
     VelloRasterizer? rasterizer,
-    this.byteBudget = 64 << 20,
+    PictureMemory? memory,
     this.settleDelay = const Duration(milliseconds: 150),
     int maxActive = 2,
-  }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu) {
+  }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu),
+       memory = memory ?? PictureMemory() {
+    this.memory.join(this);
     _scheduler = VelloScheduler<_Job>(frames.work, _run, maxActive: maxActive);
   }
 
   final FrameOwner frames;
   final bool preferGpu;
   final VelloRasterizer rasterizer;
-  final int byteBudget;
+  final PictureMemory memory;
   final Duration settleDelay;
   late final VelloScheduler<_Job> _scheduler;
 
@@ -798,7 +804,26 @@ class VelloTiles {
 
   int get debugLastPlanUs => _lastPlanUs;
 
-  int get debugBytes => _bytes;
+  @override
+  int get bytes => _bytes;
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    final most = _bytes - bytes;
+    for (final ink in _inks.values) {
+      for (final MapEntry(key: level, value: cells) in ink.levels.entries.toList()) {
+        for (final MapEntry(key: cell, value: entry) in cells.entries.toList()) {
+          if (_bytes <= most) return;
+          final kept = switch (_ranks[entry.job]) {
+            null => Kept.spare,
+            _ahead => Kept.near,
+            _ => Kept.shown,
+          };
+          if (entry.bytes > 0 && kept == rank) _remove(ink, level, cell, entry);
+        }
+      }
+    }
+  }
 
   int get debugPending => _scheduler.running + _scheduler.waiting;
 
@@ -1196,7 +1221,17 @@ class VelloTiles {
 
     final completeTiles = <_PlanTile>[];
     final incompleteTiles = <_PlanTile>[];
+    final byteBudget = memory.inkLimit;
+    _Entry? keptAt(_Ink ink, double scale, _Cell cell) {
+      final entry = ink.levels[scale]?[cell];
+      final limit = entry?.retryAbove;
+      if (limit == null || byteBudget <= limit) return entry;
+      _remove(ink, scale, cell, entry!);
+      return null;
+    }
+
     var bytes = 0;
+    var need = 0;
     var anyUnacceptedCandidateShown = false;
     var anyNonWholeAccepted = false;
     for (final tile in _visible) {
@@ -1243,8 +1278,10 @@ class VelloTiles {
       final distSq = distSqRaw.isFinite ? distSqRaw : double.maxFinite;
 
       if (_whole(ink, target)) {
-        final entry = ink.levels[target]?[null];
-        final cost = entry != null ? entry.bytes : _estimateWhole(ink, target);
+        final entry = keptAt(ink, target, null);
+        final estimate = _estimateWhole(ink, target);
+        final cost = entry?.bytes ?? estimate;
+        need += estimate;
         final planTile = _PlanTile(
           distSq: distSq,
           covered: shown != null,
@@ -1276,17 +1313,18 @@ class VelloTiles {
           }
           continue;
         }
-        final known = ink.levels[target];
         final kept = <_Entry>[];
         final missing = <_Job>[];
         var cost = 0;
         for (final cell in onScreen) {
-          if (known?[cell] case final entry?) {
+          final estimate = _estimate(ink, target, cell);
+          need += estimate;
+          if (keptAt(ink, target, cell) case final entry?) {
             kept.add(entry);
             cost += entry.bytes;
           } else {
             missing.add((tile: tile.id, version: ink.version, scale: target, cell: cell));
-            cost += _estimate(ink, target, cell);
+            cost += estimate;
           }
         }
         final planTile = _PlanTile(
@@ -1403,6 +1441,7 @@ class VelloTiles {
       }
     }
 
+    var aheadBytes = 0;
     if (anyNonWholeAccepted && bytes < byteBudget) {
       for (final t in accepted) {
         if (bytes >= byteBudget) break;
@@ -1413,20 +1452,28 @@ class VelloTiles {
         for (final cell in aheadCells) {
           if (onScreen.contains(cell)) continue;
           final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: cell);
-          final entry = t.ink.levels[job.scale]?[job.cell];
+          final entry = keptAt(t.ink, job.scale, job.cell);
           final size = entry?.bytes ?? _estimate(t.ink, job.scale, job.cell);
           if (bytes + size > byteBudget) continue;
-          bytes += size;
           if (entry != null) {
+            bytes += size;
             rank(entry, _ahead);
           } else if (wanted.length + ahead.length < maxWanted) {
+            bytes += size;
             ranks[job] = _ahead;
             ahead.add(job);
+            aheadBytes += size;
           }
         }
       }
     }
     _ranks = ranks;
+    if (!_moving) memory.inkNeed = need;
+    _trim();
+    if (ahead.isNotEmpty && !memory.room(aheadBytes, Kept.near)) {
+      ranks.removeWhere((job, _) => ahead.contains(job));
+      ahead.clear();
+    }
     _scheduler.want(wanted, near: ahead);
     planWatch.stop();
     _lastPlanUs = planWatch.elapsedMicroseconds;
@@ -1508,13 +1555,15 @@ class VelloTiles {
       entry = pieces.isEmpty ? _Entry.empty() : _Entry(pieces);
     }
     entry.job = job;
+    final byteBudget = memory.inkLimit;
     if (entry.bytes > byteBudget) {
       entry.dispose();
-      _insert(ink, _Entry.failed()..job = job);
+      _insert(ink, _Entry.failed(retryAbove: byteBudget)..job = job);
       return;
     }
     _insert(ink, entry);
     _trim(ink, entry);
+    memory.room(0, _ranks[job] == _ahead ? Kept.near : Kept.shown);
     if (!entry.failed && _inks[job.tile]?.levels[scale]?[cell] == entry) _notify();
   }
 
@@ -1580,7 +1629,8 @@ class VelloTiles {
         colors: Uint32List.fromList(colors), fillCounts: Uint32List.fromList(fillCounts));
   }
 
-  void _trim(_Ink owner, _Entry added) {
+  void _trim([_Ink? owner, _Entry? added]) {
+    final byteBudget = memory.inkLimit;
     while (_bytes > byteBudget || _entries > _maxEntries) {
       final pixels = _bytes > byteBudget;
       (_Ink, _Entry, int)? lowest;
@@ -1603,8 +1653,10 @@ class VelloTiles {
       final (ink, entry, _) = lowest;
       _evictions++;
       _remove(ink, entry.job.scale, entry.job.cell, entry);
-      if (entry == added) {
-        if (_ranks.containsKey(added.job)) _insert(owner, _Entry.failed()..job = added.job);
+      if (owner != null && entry == added) {
+        if (_ranks.containsKey(entry.job)) {
+          _insert(owner, _Entry.failed(retryAbove: pixels ? byteBudget : null)..job = entry.job);
+        }
         return;
       }
     }
@@ -1684,6 +1736,9 @@ class VelloTiles {
 
   void dispose() {
     _disposed = true;
+    memory
+      ..inkNeed = 0
+      ..leave(this);
     onRetainedLost = null;
     _floatingIds = const {};
     _settle?.cancel();
