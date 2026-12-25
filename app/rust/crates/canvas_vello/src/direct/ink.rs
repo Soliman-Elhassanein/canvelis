@@ -6,7 +6,7 @@ use vello_cpu::peniko::{BlendMode, Compose, Mix};
 use vello_gpu::{RenderError, RenderOptions, RenderTarget, Renderer, ResetOptions, Resources, Scene, TargetInit,
     TextureBindings};
 
-use super::{InkRun, Placement, Refusal, Tint, MAX_SIDE};
+use super::{InkRun, Placement, Refusal, TileInk, Tint, MAX_SIDE};
 
 const MAX_TILE_FLOATS: usize = 400_000;
 const MAX_TILES: usize = 4096;
@@ -293,8 +293,12 @@ impl Tiles {
         Ok(())
     }
 
-    pub fn keep(&mut self, keep: &[u64]) {
+    pub fn update(&mut self, changed: &[TileInk], keep: &[u64]) -> Result<(), Refusal> {
         self.tiles.retain(|id, _| keep.contains(id));
+        for tile in changed {
+            self.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
+        }
+        Ok(())
     }
 
     pub fn fill_scenes(&mut self, width: u32, height: u32, pages: &[[f64; 4]], placements: &[Placement])
@@ -398,6 +402,19 @@ mod tests {
     }
 
     #[test]
+    fn a_full_page_makes_way_for_another_full_page() {
+        let mut tiles = Tiles::default();
+        for first in [0, MAX_TILES as u64] {
+            let ids: Vec<u64> = (first..first + MAX_TILES as u64).collect();
+            let page: Vec<TileInk> = ids.iter()
+                .map(|&id| TileInk { id, points: SQUARE.to_vec(), counts: vec![4], runs: vec![run(0xff000000, 0, 0)] })
+                .collect();
+            tiles.update(&page, &ids).unwrap();
+            assert_eq!(tiles.tiles.len(), MAX_TILES);
+        }
+    }
+
+    #[test]
     fn only_a_frame_with_too_many_stroke_edges_is_split() {
         let _gpu = crate::gpu::testing::shared();
         let mut tiles = Tiles::default();
@@ -456,7 +473,7 @@ mod tests {
         for bad in [[f64::NAN, 0., 9., 9.], [9., 0., 0., 9.], [0., 9., 9., f64::NAN]] {
             assert_eq!(tiles.fill_scenes(16, 16, &[bad], &[]).err(), Some(Refusal::Invalid), "{bad:?}");
         }
-        tiles.keep(&[]);
+        tiles.update(&[], &[]).unwrap();
         assert_eq!(tiles.fill_scenes(16, 16, &[], &[place(1)]).err(), Some(Refusal::Invalid));
     }
 }

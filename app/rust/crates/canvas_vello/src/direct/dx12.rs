@@ -181,10 +181,7 @@ impl Target {
             return Err(Refusal::Invalid);
         }
         let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
-        for tile in frame.changed {
-            gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
-        }
-        gpu.tiles.keep(frame.keep);
+        gpu.tiles.update(frame.changed, frame.keep)?;
         let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.pages, frame.placements)?;
         let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
             Ok(pair) => pair,
