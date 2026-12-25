@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'canvas/app/canvas_controller.dart';
 import 'canvas/render/frame_owner.dart';
 import 'canvas/render/frame_presenter.dart';
+import 'canvas/render/same_frame.dart';
 import 'input.dart';
 import 'ink_layer.dart';
 import 'records.dart';
@@ -64,6 +66,7 @@ class CanvasFeed {
   double? _recordingRatio;
   Size? _recordingSize;
   BigInt? _presentationEpoch;
+  List<Object?>? _drawnWith;
   bool _onDevicePixel = false;
   bool get onDevicePixel => _onDevicePixel;
   final _coreWatch = Stopwatch();
@@ -183,6 +186,7 @@ class CanvasFeed {
   }
 
   void ingest(FrameOut frame) {
+    visibleFrame = null;
     _drawWatch.start();
     try {
       presenter.update(frame);
@@ -213,7 +217,19 @@ class CanvasFeed {
     }
   }
 
-  void present(FrameOut frame, Size size, {required Map<int, ui.Image> assets, required Color deskColor}) {
+  bool _stillShown(FrameOut frame, Set<FrameReason> reasons) => switch ((presenter, lastFrame)) {
+    (final ScreenFramePresenter screen, final last?) =>
+      reasons.every((reason) => reason.leavesCanvas) &&
+          visibleFrame != null &&
+          identical(screen.screenFrame, visibleFrame) &&
+          sameFrame(last, frame) &&
+          screen.settled(frame) &&
+          listEquals(_drawnWith, [_onDevicePixel, ...screen.ownInputs]),
+    _ => false,
+  };
+
+  void present(FrameOut frame, Size size,
+      {required Set<FrameReason> reasons, required Map<int, ui.Image> assets, required Color deskColor}) {
     _drawWatch.start();
     if (size != _recordingSize || pixelRatio != _recordingRatio ||
         frame.presentationEpoch != _presentationEpoch) {
@@ -228,6 +244,11 @@ class CanvasFeed {
         ..assets = assets
         ..deskColor = deskColor;
     }
+    if (_stillShown(frame, reasons)) {
+      lastFrame = frame;
+      _drawWatch.stop();
+      return;
+    }
     presenter.viewport = size;
     presenter.update(frame);
     recording?.dispose();
@@ -236,6 +257,7 @@ class CanvasFeed {
     if (presenter case final ScreenFramePresenter screen) {
       screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel);
       visibleFrame = screen.screenFrame;
+      _drawnWith = [_onDevicePixel, ...screen.ownInputs];
     } else {
       presenter.paint(canvas, frame, pixelRatio: _onDevicePixel ? pixelRatio : null);
       visibleFrame = frame;
