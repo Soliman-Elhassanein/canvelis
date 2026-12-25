@@ -2749,9 +2749,24 @@ void main() {
     await texture.dispose();
   });
 
+  test('a large card reserves at most half the picture limit', () async {
+    final memory = PictureMemory();
+    final texture = VelloTexture(frames: Frames(), core: _Core(budgetBytes: (24576 << 20) ~/ 16),
+        transport: _Transport(), memory: memory)
+      ..orderAllows = true
+      ..viewport = const ui.Size(6016, 3384);
+    await texture.open();
+    texture.show([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(memory.limit, 1024 << 20);
+    expect(memory.gpuShare, 6016 * 3384 * 16);
+    expect(memory.gpuShare, lessThanOrEqualTo(memory.limit ~/ 2));
+    await texture.dispose();
+  });
+
   testWidgets('its images count in the shared memory, and those of the last drag go before a photo turns away', (tester) async {
     const lane = 100 * 50 * 4 * 4;
-    final memory = PictureMemory(limit: 3 * lane);
+    final memory = PictureMemory(limit: 4 * lane);
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(frames: Frames(), core: core, transport: transport, memory: memory)
@@ -2768,9 +2783,9 @@ void main() {
       await tester.pump();
     }
     expect((memory.used, memory.gpuShare), (2 * lane, 2 * lane));
-    expect(memory.room(2 * lane, Kept.shown), isFalse, reason: 'a drag keeps its image');
+    expect(memory.room(3 * lane, Kept.shown), isFalse, reason: 'a drag keeps its image');
     texture.show([_ink(1)], 1);
-    expect(memory.room(2 * lane, Kept.shown), isTrue);
+    expect(memory.room(3 * lane, Kept.shown), isTrue);
     expect((memory.used, texture.opened), (lane, true));
     expect(transport.closed, [8]);
     texture.orderAllows = false;

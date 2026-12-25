@@ -572,18 +572,21 @@ class _Piece {
 class _Entry {
   _Entry(this.pieces)
       : failed = false,
+        retryAbove = null,
         bytes = pieces.fold(0, (sum, p) => sum + p.surface.width * p.surface.height * 4);
   _Entry.empty()
       : pieces = const [],
         failed = false,
+        retryAbove = null,
         bytes = 0;
-  _Entry.failed()
+  _Entry.failed({this.retryAbove})
       : pieces = const [],
         failed = true,
         bytes = 0;
 
   final List<_Piece> pieces;
   final bool failed;
+  final int? retryAbove;
   final int bytes;
   late final _Job job;
   int used = 0;
@@ -1219,6 +1222,14 @@ class VelloTiles implements PictureHolder {
     final completeTiles = <_PlanTile>[];
     final incompleteTiles = <_PlanTile>[];
     final byteBudget = memory.inkLimit;
+    _Entry? keptAt(_Ink ink, double scale, _Cell cell) {
+      final entry = ink.levels[scale]?[cell];
+      final limit = entry?.retryAbove;
+      if (limit == null || byteBudget <= limit) return entry;
+      _remove(ink, scale, cell, entry!);
+      return null;
+    }
+
     var bytes = 0;
     var need = 0;
     var anyUnacceptedCandidateShown = false;
@@ -1267,7 +1278,7 @@ class VelloTiles implements PictureHolder {
       final distSq = distSqRaw.isFinite ? distSqRaw : double.maxFinite;
 
       if (_whole(ink, target)) {
-        final entry = ink.levels[target]?[null];
+        final entry = keptAt(ink, target, null);
         final estimate = _estimateWhole(ink, target);
         final cost = entry?.bytes ?? estimate;
         need += estimate;
@@ -1302,14 +1313,13 @@ class VelloTiles implements PictureHolder {
           }
           continue;
         }
-        final known = ink.levels[target];
         final kept = <_Entry>[];
         final missing = <_Job>[];
         var cost = 0;
         for (final cell in onScreen) {
           final estimate = _estimate(ink, target, cell);
           need += estimate;
-          if (known?[cell] case final entry?) {
+          if (keptAt(ink, target, cell) case final entry?) {
             kept.add(entry);
             cost += entry.bytes;
           } else {
@@ -1442,7 +1452,7 @@ class VelloTiles implements PictureHolder {
         for (final cell in aheadCells) {
           if (onScreen.contains(cell)) continue;
           final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: cell);
-          final entry = t.ink.levels[job.scale]?[job.cell];
+          final entry = keptAt(t.ink, job.scale, job.cell);
           final size = entry?.bytes ?? _estimate(t.ink, job.scale, job.cell);
           if (bytes + size > byteBudget) continue;
           if (entry != null) {
@@ -1545,9 +1555,10 @@ class VelloTiles implements PictureHolder {
       entry = pieces.isEmpty ? _Entry.empty() : _Entry(pieces);
     }
     entry.job = job;
-    if (entry.bytes > memory.inkLimit) {
+    final byteBudget = memory.inkLimit;
+    if (entry.bytes > byteBudget) {
       entry.dispose();
-      _insert(ink, _Entry.failed()..job = job);
+      _insert(ink, _Entry.failed(retryAbove: byteBudget)..job = job);
       return;
     }
     _insert(ink, entry);
@@ -1643,7 +1654,9 @@ class VelloTiles implements PictureHolder {
       _evictions++;
       _remove(ink, entry.job.scale, entry.job.cell, entry);
       if (owner != null && entry == added) {
-        if (_ranks.containsKey(entry.job)) _insert(owner, _Entry.failed()..job = entry.job);
+        if (_ranks.containsKey(entry.job)) {
+          _insert(owner, _Entry.failed(retryAbove: pixels ? byteBudget : null)..job = entry.job);
+        }
         return;
       }
     }
