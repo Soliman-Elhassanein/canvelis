@@ -149,7 +149,6 @@ class _Rig {
       composer: composer,
       embeds: embeds,
       screenUpload: ScreenUpload(composer.compositor, frames: frames),
-      screenRasterOnMiss: false,
     );
   }
 
