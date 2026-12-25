@@ -51,6 +51,10 @@ bool IsWebAddress(const std::string& url) {
   return false;
 }
 
+bool IsHttpAddress(const std::string& url) {
+  return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
+}
+
 const char* CursorName(cef_cursor_type_t type) {
   switch (type) {
     case CT_HAND: return "click";
@@ -154,8 +158,9 @@ class Page : public CefClient,
              public CefJSDialogHandler,
              public CefDialogHandler {
  public:
-  Page(int id, int width, int height, double scale)
-      : id_(id), width_(width), height_(height), scale_(scale), frame_(id) {}
+  Page(int id, int width, int height, double scale, std::string start_url = {}, std::string start_referer = {})
+      : id_(id), width_(width), height_(height), scale_(scale), frame_(id),
+        start_url_(std::move(start_url)), start_referer_(std::move(start_referer)) {}
 
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -188,7 +193,8 @@ class Page : public CefClient,
       if (scale != std::exchange(scale_, scale)) host->NotifyScreenInfoChanged();
       host->WasResized();
     } else if (what == "go") {
-      if (IsWebAddress(with->GetString("url"))) browser_->GetMainFrame()->LoadURL(with->GetString("url"));
+      const std::string url = with->GetString("url");
+      if (IsWebAddress(url)) Navigate(url, with->GetString("referer"));
     } else if (what == "back") {
       browser_->GoBack();
     } else if (what == "forward") {
@@ -302,7 +308,11 @@ class Page : public CefClient,
       std::lock_guard<std::mutex> hold(open_lock);
       ++open_pages;
     }
-    if (closed_early_) browser->GetHost()->CloseBrowser(true);
+    if (closed_early_) {
+      browser->GetHost()->CloseBrowser(true);
+    } else if (!start_url_.empty()) {
+      Navigate(std::exchange(start_url_, {}), std::exchange(start_referer_, {}));
+    }
   }
 
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
@@ -401,6 +411,18 @@ class Page : public CefClient,
   }
 
  private:
+  void Navigate(const std::string& url, const std::string& referer) {
+    if (IsHttpAddress(referer)) {
+      auto params = CefDictionaryValue::Create();
+      params->SetString("url", url);
+      params->SetString("referrer", referer);
+      params->SetString("referrerPolicy", "strictOriginWhenCrossOrigin");
+      browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.navigate", params);
+    } else {
+      browser_->GetMainFrame()->LoadURL(url);
+    }
+  }
+
   void Rest(bool on, const CefString& script) {
     std::vector<CefString> frames;
     if (on) browser_->GetFrameIdentifiers(frames);
@@ -438,6 +460,8 @@ class Page : public CefClient,
   bool closed_early_ = false;
   CefRefPtr<CefBrowser> browser_;
   CefRefPtr<CefMediaAccessCallback> asked_;
+  std::string start_url_;
+  std::string start_referer_;
 
   IMPLEMENT_REFCOUNTING(Page);
 };
@@ -514,16 +538,21 @@ void Handle(std::string line) {
     if (what == "close") Pages().erase(page);
     return;
   }
-  if (!IsWebAddress(with->GetString("url"))) return;
+  const std::string url = with->GetString("url");
+  if (!IsWebAddress(url)) return;
+  const std::string referer = with->GetString("referer");
   const double scale = with->GetType("scale") == VTYPE_INT ? with->GetInt("scale") : with->GetDouble("scale");
-  CefRefPtr<Page> page = new Page(id, with->GetInt("width"), with->GetInt("height"), scale);
+  const bool with_referer = IsHttpAddress(referer);
+  CefRefPtr<Page> page = with_referer
+      ? new Page(id, with->GetInt("width"), with->GetInt("height"), scale, url, referer)
+      : new Page(id, with->GetInt("width"), with->GetInt("height"), scale);
   Pages()[id] = page;
   CefWindowInfo window;
   window.SetAsWindowless(0);
   CefBrowserSettings settings;
   settings.windowless_frame_rate = 60;
   settings.background_color = 0xFFFFFFFF;
-  CefBrowserHost::CreateBrowser(window, page, with->GetString("url"), settings, nullptr, nullptr);
+  CefBrowserHost::CreateBrowser(window, page, with_referer ? "" : url, settings, nullptr, nullptr);
 }
 
 void ReadCommands() {

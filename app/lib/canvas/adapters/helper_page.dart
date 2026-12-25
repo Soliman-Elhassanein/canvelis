@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/web_address.dart';
 import 'web_helper.dart';
 import 'web_page.dart';
 
@@ -49,7 +50,13 @@ class HelperPage extends WebPage {
 
   void _open() {
     final (:width, :height, :scale) = _size!;
-    _id = _helper.open(_hear, {'url': address, 'width': width, 'height': height, 'scale': scale});
+    _id = _helper.open(_hear, {
+      'url': address,
+      'referer': ?webReferer(address),
+      'width': width,
+      'height': height,
+      'scale': scale,
+    });
     if (!_visible) tell('hide', {'on': true});
   }
 
@@ -133,7 +140,10 @@ class HelperPage extends WebPage {
       started();
       _open();
     } else {
-      tell('go', {'url': address});
+      tell('go', {
+        'url': address,
+        'referer': ?webReferer(address),
+      });
     }
   }
 
@@ -144,7 +154,7 @@ class HelperPage extends WebPage {
   void forward() => tell('forward');
 
   @override
-  void reload() => _id == null || trouble == WebTrouble.unreachable ? go(address) : tell('reload');
+  void reload() => _id == null || trouble == WebTrouble.unreachable || webReferer(address) != null ? go(address) : tell('reload');
 
   @override
   void stop() => tell('stop');
