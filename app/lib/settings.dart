@@ -667,22 +667,20 @@ class DeviceSettings {
   final ExportRange? exportRange;
   final String? exportDirectory;
 
-  static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
-
   DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
     entry,
     ...recent.where((r) => r.id != entry.id),
   ].take(RecentCanvas.maxEntries)));
 
-  ToolPosition effectiveDefaultPosition(double width) =>
-      defaultToolPosition ?? defaultPositionForWidth(width);
+  ToolPosition get effectiveDefaultPosition =>
+      defaultToolPosition ?? ToolPosition.bottom;
 
-  ToolPosition effectivePosition({required String? canvasIdHex, required double width}) {
+  ToolPosition effectivePosition({required String? canvasIdHex}) {
     if (canvasIdHex != null) {
       final override = perCanvasPositions[canvasIdHex];
       if (override != null) return override;
     }
-    return effectiveDefaultPosition(width);
+    return effectiveDefaultPosition;
   }
 
   DeviceSettings copyWith({

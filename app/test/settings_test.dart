@@ -28,9 +28,7 @@ void main() {
     expect(initial.palmRejection, isTrue);
     expect(initial.fingerToPan, isTrue);
     expect(initial.penPopupShown, isFalse);
-    expect(initial.effectiveDefaultPosition(375), ToolPosition.bottom);
-    expect(initial.effectiveDefaultPosition(820), ToolPosition.bottom);
-    expect(initial.effectiveDefaultPosition(1440), ToolPosition.bottom);
+    expect(initial.effectiveDefaultPosition, ToolPosition.bottom);
     expect(initial.themeChoice, ThemeChoice.system);
     expect(initial.recent, isEmpty);
     expect(initial.seenHints, isEmpty);
@@ -52,8 +50,8 @@ void main() {
     expect(reopened.palmRejection, isFalse);
     expect(reopened.fingerToPan, isTrue);
     expect(reopened.penPopupShown, isTrue);
-    expect(reopened.effectivePosition(canvasIdHex: idHex, width: 375), ToolPosition.right);
-    expect(reopened.effectivePosition(canvasIdHex: 'other', width: 375), ToolPosition.top);
+    expect(reopened.effectivePosition(canvasIdHex: idHex), ToolPosition.right);
+    expect(reopened.effectivePosition(canvasIdHex: 'other'), ToolPosition.top);
   });
 
   test('settings are kept in the app folder the system reports', () async {

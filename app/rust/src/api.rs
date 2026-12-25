@@ -5902,10 +5902,6 @@ impl From<canvas_vello::Raster> for VelloRaster {
     }
 }
 
-pub fn rasterize_ink(points: Vec<f32>, counts: Vec<u32>, color: u32, scale: f64, prefer_gpu: bool) -> Option<VelloRaster> {
-    canvas_vello::rasterize(&points, &counts, color, scale, prefer_gpu).map(VelloRaster::from)
-}
-
 pub fn rasterize_ink_fills(points: Vec<f32>, counts: Vec<u32>, colors: Vec<u32>, fill_counts: Vec<u32>, scale: f64,
     prefer_gpu: bool) -> Option<VelloRaster> {
     if colors.len() != fill_counts.len() {

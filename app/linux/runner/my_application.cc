@@ -262,8 +262,6 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_default_size(window, 1280, 720);
 
-  // The window icon: data/canvelis.png next to the executable (tarball and .deb), then the
-  // installed icon theme.
   g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
   if (exe != nullptr) {
     g_autofree gchar* dir = g_path_get_dirname(exe);
@@ -341,7 +339,6 @@ static gboolean my_application_local_command_line(GApplication* application,
 #ifdef GDK_WINDOWING_X11
   if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) &&
       g_getenv("FLUTTER_LINUX_RENDERER") == nullptr) {
-    // Flutter can crash at exit on X11. GTK may already own threads.
     g_auto(GStrv) environment = g_get_environ();
     environment = g_environ_setenv(environment, "FLUTTER_LINUX_RENDERER",
                                    "software", FALSE);
