@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -33,6 +35,7 @@ void main() {
       core.pointerUp(id: id, tUs: BigInt.from(n * 10000 + 8000));
     }
 
+    coreChanged(tester);
     for (var i = 0; i < 60 && !direct.usedInLastPaint && direct.texture?.failure == null; i++) {
       await tester.pump(const Duration(milliseconds: 25));
     }
@@ -43,6 +46,7 @@ void main() {
       expect(path, anyOf(VelloPresentationPath.gpuDirect, VelloPresentationPath.mixed));
       for (var step = 0; step < 4; step++) {
         core.pan(dx: 6, dy: -3);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 25));
       }
       final stats = await texture.platformStats();
@@ -54,6 +58,7 @@ void main() {
       expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect),
           reason: 'fallback must never be labeled gpuDirect');
       core.pan(dx: 6, dy: -3);
+      coreChanged(tester);
       for (var i = 0; i < 120 &&
           (pictures.lastInkPath != InkPresentationPath.cpuReadback || direct.ready == 0); i++) {
         await tester.pump(const Duration(milliseconds: 25));

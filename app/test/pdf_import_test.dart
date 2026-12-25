@@ -188,6 +188,7 @@ void main() {
   group('import', () {
     late Directory folder;
     late List<String> toasts;
+    late int added;
 
     setUp(() {
       folder = Directory.systemTemp.createTempSync('canvelis-pdf-import');
@@ -202,6 +203,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async => picked == null ? null : [picked]);
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final engine = _Engine(left);
+      added = 0;
       await host(tester, const Size(1440, 900), (context) => PdfImport(
         engine: engine,
         controller: CanvasController(engine),
@@ -211,6 +213,7 @@ void main() {
         area: () => const Rect.fromLTWH(0, 80, 1440, 720),
         phone: () => false,
         remember: (path, password) {},
+        added: () => added++,
       ).start('${folder.path}/PDFs'));
     }
 
@@ -221,7 +224,7 @@ void main() {
         await tester.tap(_add);
         await pumpUntilGone(tester, find.byType(PdfSheet));
       }
-      expect(toasts, isEmpty);
+      expect((toasts.length, added), (0, 1), reason: 'the canvas is told of the PDF');
       final copies = Directory('${folder.path}/PDFs').listSync();
       expect(File(copies.single.path).readAsBytesSync(), File('test/fixtures/pdf/outline.pdf').readAsBytesSync());
       expect(core.embedsLeft(), 198);

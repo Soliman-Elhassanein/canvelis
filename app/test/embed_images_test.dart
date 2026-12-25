@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
+import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/frames.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,6 +86,36 @@ void main() {
     await ready.future;
     expect(images.lookup(~7, 100, 1), isNotNull);
     expect(drawn, [(7, 128), (7, 128)]);
+  });
+
+  test('a picture out of view is not read until it is back, and one in a list waits its turn', () async {
+    final reads = <int>[];
+    final frames = Frames();
+    final images = EmbedImages((id) {
+      reads.add(id);
+      return png;
+    }, frames: frames);
+    addTearDown(images.dispose);
+    Future<void> read(int count) async {
+      while (frames.asked.length < count) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+    }
+
+    images
+      ..follow({1})
+      ..lookup(1, 64, 1)
+      ..lookup(2, 64, 1)
+      ..lookup(3, 64, 1)
+      ..lookup(4, 64, 1)
+      ..follow({1, 3}, listed: {4});
+    await read(3);
+    await pumpEventQueue();
+    expect(reads, [1, 3, 4]);
+    images.follow({2});
+    await read(4);
+    expect(reads, [1, 3, 4, 2]);
+    expect(frames.asked.toSet(), {FrameReason.image});
   });
 
   test('remembers a broken asset across zoom levels', () async {

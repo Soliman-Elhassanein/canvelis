@@ -21,6 +21,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+import 'support/pump.dart';
+
 class _Page extends WebPage {
   _Page(super.address);
 
@@ -266,7 +269,7 @@ void main() {
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
-        sites: _Sites(), accepts: (_) => true, refresh: () {});
+        sites: _Sites(), accepts: (_) => true, frames: Frames());
     (windows.window(id, _title('a.example'), 1) as WebWindow).tab.open();
     List<core.FloatingEmbedOut> embeds() =>
         core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds;
@@ -319,7 +322,7 @@ void main() {
       expect(tester.getRect(corner).size, within(distance: .01, from: cornerSize));
       expect(tester.getRect(grip).size, within(distance: .01, from: gripSize));
       core.undo();
-      tester.binding.scheduleFrame();
+      coreChanged(tester);
       await tester.pump();
       expect(tester.getRect(find.byType(WebWindow)), before);
     }

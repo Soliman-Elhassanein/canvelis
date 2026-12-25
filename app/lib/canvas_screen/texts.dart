@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
@@ -47,7 +48,7 @@ class CanvasTexts {
     if (!typing || event.buttons & kPrimaryButton == 0) return false;
     final next = chosen ? _textAt(event.localPosition) : null;
     finish();
-    _host.refresh();
+    _host.frames.changed(FrameReason.text);
     return typing || chosen && next == null;
   }
 
@@ -115,7 +116,11 @@ class CanvasTexts {
     _typed = typed;
     _followed = null;
     var words = typed.typing.text;
+    void changed() => _host.frames.changed(FrameReason.text);
+    changed();
+    typed.undo.addListener(changed);
     typed.typing.addListener(() {
+      changed();
       if (typed.typing.text == words) return;
       words = typed.typing.text;
       _host.controller.typed();
@@ -124,7 +129,7 @@ class CanvasTexts {
       final state = SchedulerBinding.instance.lifecycleState;
       if (typed.focus.hasFocus || state != null && state != AppLifecycleState.resumed || !identical(_typed, typed)) return;
       finish();
-      _host.refresh();
+      changed();
     });
   }
 
@@ -168,7 +173,7 @@ class CanvasTexts {
     if (typing) return;
     activateSelect();
     if (id != null) _host.controller.selectImages([id]);
-    _host.refresh();
+    _host.frames.changed(FrameReason.text);
   }
 
   void _follow(Size viewport) {
@@ -188,7 +193,7 @@ class CanvasTexts {
       final by = Offset(into(caret.left, caret.right, _area.left, _area.right), into(caret.top, caret.bottom, _area.top, _area.bottom));
       if (by == Offset.zero || !by.isFinite) return;
       _host.controller.pan(by.dx, by.dy);
-      _host.refresh();
+      _host.frames.changed(FrameReason.view);
     });
   }
 

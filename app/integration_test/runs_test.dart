@@ -11,6 +11,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
 import 'stroke_replay.dart';
 
 double distanceToSegment(Offset point, Offset a, Offset b) {
@@ -73,6 +74,7 @@ void main() {
     Future<core.FrameOut> pumpFrame(Duration duration, String depth, String phase,
         {bool first = false, int? hiddenStrokes}) async {
       final start = records.lines.length;
+      coreChanged(tester);
       await tester.pump(duration);
       final frame = (tester.widget<CustomPaint>(canvas).painter! as CanvasPainter).frame;
       final frames = records.lines.skip(start).where((line) => line['kind'] == 'frame');
