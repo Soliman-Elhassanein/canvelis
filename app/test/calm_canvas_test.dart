@@ -5,6 +5,7 @@ import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/canvas_feed.dart';
@@ -403,6 +404,7 @@ void main() {
     final second = await createTestImage(width: 3, height: 3);
     final pictures = TilePictures();
     final feed = CanvasFeed(
+      memory: PictureMemory(),
       frames: Frames(),
       controller: CanvasController(FakeEngine()),
       input: CanvasInput(_NoInput()),

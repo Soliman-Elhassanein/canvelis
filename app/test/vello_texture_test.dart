@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
@@ -2644,6 +2645,141 @@ void main() {
     await pumpEventQueue();
     expect(core.renders, hasLength(2));
     await texture.dispose();
+  });
+
+  testWidgets('losses far apart never add up, and losses one after another still end it', (tester) async {
+    final texture = await opened();
+    Future<void> lose({required Duration after}) async {
+      texture.show([_ink(1)], 1);
+      await tester.pump();
+      expect(texture.opened, isTrue);
+      await tester.pump(after);
+      transport.failed!(texture.targetId!, 'surface lost');
+      await tester.pump(const Duration(seconds: 3));
+    }
+
+    for (var n = 0; n < 2 * VelloTexture.maxRecoveries; n++) {
+      await lose(after: texture.heldAfter);
+      expect((texture.opened, texture.recoveries), (true, 1), reason: 'loss $n');
+    }
+    for (var n = 1; n < VelloTexture.maxRecoveries; n++) {
+      await lose(after: texture.heldAfter ~/ 2);
+      expect((texture.opened, texture.recoveries), (true, 1 + n));
+    }
+    await lose(after: Duration.zero);
+    await tester.pump(const Duration(minutes: 1));
+    expect((texture.opened, texture.recoveries), (false, VelloTexture.maxRecoveries));
+    await texture.dispose();
+  });
+
+  testWidgets('a GPU lost while the app is hidden comes back with the app, however often that happens', (tester) async {
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    final texture = await opened();
+    for (var n = 1; n <= 2 * VelloTexture.maxRecoveries; n++) {
+      texture.show([_ink(1)], 1);
+      await tester.pump();
+      final pressed = n.isEven;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      pressed ? texture.relieve() : transport.failed!(texture.targetId!, 'surface lost');
+      await tester.pump(const Duration(minutes: 1));
+      expect((texture.opened, core.opens), (false, n), reason: 'nothing opens while hidden');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect((texture.opened, core.opens), (true, n + 1), reason: 'return $n');
+    }
+    await texture.dispose();
+  });
+
+  testWidgets('dragged ink that failed gets an image in a later drag, and none once it fails each time', (tester) async {
+    final texture = await opened();
+    Future<bool> drag({required bool works}) async {
+      core.answer = (render) =>
+          render.placements.any((placed) => placed.tile == BigInt.two) && !works ? VelloDirectStatus.lost : VelloDirectStatus.ready;
+      var shown = false;
+      for (var n = 0; n < 6; n++) {
+        texture.show([n == 0 ? _ink(1) : tile(1)], 1,
+            floating: VelloFloating([n == 0 ? _ink(2, x: 40, y: 10) : tile(2, x: 40, y: 10)],
+                box: const ui.Rect.fromLTWH(40, 10, 10, 10), at: const ui.Offset(45, 15), scale: 1, angle: 0));
+        await tester.pump();
+        shown = texture.showsFloating;
+      }
+      texture.show([tile(1)], 1);
+      await tester.pump(texture.floatingIdleDelay);
+      return shown;
+    }
+
+    for (var n = 0; n < 2 * VelloTexture.maxRecoveries; n++) {
+      expect(await drag(works: false), isFalse);
+      expect(await drag(works: true), isTrue, reason: 'drag $n');
+    }
+    for (var n = 0; n < VelloTexture.maxRecoveries; n++) {
+      expect(await drag(works: false), isFalse);
+    }
+    final opens = core.opens;
+    expect(await drag(works: true), isFalse);
+    expect((core.opens, texture.failure), (opens, null));
+    await texture.dispose();
+  });
+
+  testWidgets('a full card keeps the image it has and is asked again, at once for another size', (tester) async {
+    final texture = await opened();
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    core.answer = (render) => render.width > 100 ? VelloDirectStatus.full : VelloDirectStatus.ready;
+    texture.viewport = const ui.Size(120, 50);
+    for (var n = 0; n < 5; n++) {
+      texture.show([_ink(1)], 1);
+      await tester.pump(const Duration(seconds: 2));
+    }
+    expect((texture.failure, texture.recoveries, core.opens), (null, 0, 1));
+    expect(transport.closed, isEmpty);
+    final asked = core.renders.length;
+    expect(asked, inInclusiveRange(3, 9));
+    texture.viewport = const ui.Size(90, 50);
+    texture.show([_ink(1)], 1);
+    await tester.pump(texture.motionSettleDelay);
+    expect((core.renders.length, transport.presented.last.width), (asked + 1, 90));
+    texture.viewport = const ui.Size(120, 50);
+    texture.show([_ink(1)], 1);
+    await tester.pump(texture.motionSettleDelay);
+    core.answer = (_) => VelloDirectStatus.ready;
+    await tester.pump(const Duration(seconds: 1));
+    expect(transport.presented.last.width, 120, reason: 'a card with room again gets the picture');
+    await texture.dispose();
+  });
+
+  testWidgets('its images count in the shared memory, and those of the last drag go before a photo turns away', (tester) async {
+    const lane = 100 * 50 * 4 * 4;
+    final memory = PictureMemory(limit: 3 * lane);
+    core = _Core();
+    transport = _Transport();
+    final texture = VelloTexture(frames: Frames(), core: core, transport: transport, memory: memory)
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 50);
+    await texture.open();
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    expect((memory.used, memory.gpuShare), (lane, 2 * lane), reason: 'room for dragged ink is kept free');
+    final floating = VelloFloating([_ink(2, x: 40, y: 10)],
+        box: const ui.Rect.fromLTWH(40, 10, 10, 10), at: const ui.Offset(45, 15), scale: 1, angle: 0);
+    for (var n = 0; n < 3; n++) {
+      texture.show([_ink(1)], 1, floating: floating);
+      await tester.pump();
+    }
+    expect((memory.used, memory.gpuShare), (2 * lane, 2 * lane));
+    expect(memory.room(2 * lane, Kept.shown), isFalse, reason: 'a drag keeps its image');
+    texture.show([_ink(1)], 1);
+    expect(memory.room(2 * lane, Kept.shown), isTrue);
+    expect((memory.used, texture.opened), (lane, true));
+    expect(transport.closed, [8]);
+    texture.orderAllows = false;
+    texture.show([_ink(1)], 1);
+    expect(memory.gpuShare, 2 * lane, reason: 'photos keep their size while the painter draws');
+    texture.relieve();
+    expect(memory.used, 0);
+    await texture.dispose();
+    expect(memory.gpuShare, 0);
   });
 
   test('a GPU that will not open at first is tried again, a platform that cannot show images is not', () async {

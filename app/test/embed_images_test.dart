@@ -5,9 +5,12 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
+
+Map<int, ui.Size> _view(Set<int> ids) => {for (final id in ids) id: const ui.Size.square(64)};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,9 +35,8 @@ void main() {
   });
 
   test('evicts least recently drawn pixels within the byte budget', () async {
-    expect(EmbedImages.defaultBudget, 256 * 1024 * 1024);
     const bytes = 64 * 48 * 4;
-    final images = EmbedImages((_) => png, budget: 2 * bytes);
+    final images = EmbedImages((_) => png, memory: PictureMemory(limit: 2 * bytes));
     addTearDown(images.dispose);
     for (final id in [1, 2, 3]) {
       final ready = Completer<void>();
@@ -139,16 +141,16 @@ void main() {
     }
 
     images
-      ..follow({1})
+      ..follow(_view({1}))
       ..lookup(1, 64, 1)
       ..lookup(2, 64, 1)
       ..lookup(3, 64, 1)
       ..lookup(4, 64, 1)
-      ..follow({1, 3}, listed: {4});
+      ..follow(_view({1, 3}), listed: {4});
     await read(3);
     await pumpEventQueue();
     expect(reads, [1, 3, 4]);
-    images.follow({2});
+    images.follow(_view({2}));
     await read(4);
     expect(reads, [1, 3, 4, 2]);
     expect(frames.asked.toSet(), {FrameReason.image});

@@ -273,6 +273,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       controller: _controller,
       input: _host.input,
       records: records,
+      memory: images.memory,
       ink: _host.ink,
       presenter: _host.presenter,
       frameOf: _rust.frame,

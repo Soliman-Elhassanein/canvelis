@@ -6054,6 +6054,7 @@ pub enum VelloDirectStatus {
     Gone,
     Stale,
     Invalid,
+    Full,
 }
 
 pub struct VelloDirectFrame {

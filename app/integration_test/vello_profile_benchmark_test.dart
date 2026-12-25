@@ -1248,7 +1248,7 @@ void main() {
             'composition_path': window.actualCompositionPath,
             'adapter': window.adapter,
             'vello_ready': window.vello?.ready,
-            'vello_bytes': window.vello?.debugBytes,
+            'vello_bytes': window.vello?.bytes,
             'direct_opened': window.direct?.texture?.opened,
             'direct_rendered': window.direct?.texture?.rendered,
             'direct_recoveries': window.direct?.texture?.recoveries,
