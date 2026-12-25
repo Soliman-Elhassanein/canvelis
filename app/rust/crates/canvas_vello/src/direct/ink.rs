@@ -200,7 +200,7 @@ impl Tiles {
             .collect();
         let mut needs: Vec<u64> = pens.iter().map(|pen| edges_drawn(&fills, pen)).collect();
         if needs.iter().sum::<u64>() > MAX_SCENE_EDGE_TILES {
-            for (fill, at, _, edges) in &mut fills {
+            for (fill, at, _, edges) in fills.iter_mut().filter(|(_, _, bounds, _)| !screen.contains_rect(*bounds)) {
                 *edges = edge_tiles(&fill.path, *at, (width, height));
             }
             needs = pens.iter().map(|pen| edges_drawn(&fills, pen)).collect();
