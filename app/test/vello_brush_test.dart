@@ -12,6 +12,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import '../integration_test/vello_parity.dart';
 import 'render_contract_test.dart' show infinite, page, paged, white;
 
@@ -189,7 +190,7 @@ void main() {
     final backend = gpu ? 'GPU' : 'CPU';
 
     Future<(TilePictures, VelloTiles)> open(ui.Size size, {HighlighterOverlap overlap = HighlighterOverlap.blend}) async {
-      final cache = VelloTiles(() {}, preferGpu: gpu);
+      final cache = VelloTiles(Frames(), preferGpu: gpu);
       final presenter = TilePictures(vello: cache)
         ..viewport = size
         ..overlap = overlap;

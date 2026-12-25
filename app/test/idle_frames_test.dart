@@ -122,6 +122,8 @@ void main() {
         bytes: File(_image).readAsBytesSync(), budgetLeft: core.addBudget(ticket: ticket)));
     core.addImages(ticket: ticket, items: [intake!.item!]);
     final asset = core.listEmbeds().single.assetId;
+    await tester.sendEventToBinding(TestPointer(1, PointerDeviceKind.mouse).hover(_paper));
+    await tester.pump(const Duration(seconds: 3));
     expect(images.lookup(asset, 12, 1), isNull);
     await wakes(tester, 'the decoded picture', () =>
         tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300))));
@@ -253,10 +255,18 @@ void main() {
 
   testWidgets('a canvas that stops on whole pixels is drawn once more, sharp', (tester) async {
     await open(tester);
-    await wakes(tester, 'moving', () async => place.value = const Offset(0.5, 0));
+    Future<void> moveTo(Offset to) async {
+      place.value = to;
+      await tester.pump();
+    }
+
+    await wakes(tester, 'leaving whole pixels', () => moveTo(const Offset(0.5, 0)));
     await rest(tester);
-    await wakes(tester, 'stopping', () async => place.value = Offset.zero);
-    expect(tester.binding.hasScheduledFrame, isTrue);
+    final frames = records.totalFrames;
+    await moveTo(const Offset(0.25, 0));
+    await rest(tester);
+    expect(records.totalFrames, frames, reason: 'a canvas that only slides is not drawn again');
+    await wakes(tester, 'stopping', () => moveTo(Offset.zero));
     await rest(tester);
   });
 
@@ -278,14 +288,21 @@ void main() {
     expect(busy, [true, false]);
   });
 
-  testWidgets('an animation over the canvas redraws it on each of its frames', (tester) async {
+  testWidgets('an animation over the canvas does not redraw it', (tester) async {
     await open(tester);
     await tester.pumpWidget(app(over: const CircularProgressIndicator()));
-    for (var i = 0; i < 5; i++) {
-      final before = records.totalFrames;
+    for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      expect(records.totalFrames, before + 1);
     }
+    final before = records.totalFrames;
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.binding.hasScheduledFrame, isTrue, reason: 'the spinner still turns');
+    }
+    expect(records.totalFrames, before);
+    await tester.tapAt(_paper, kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    expect(records.totalFrames, greaterThan(before), reason: 'the pen still draws at once');
     await tester.pumpWidget(app());
     await rest(tester);
   });

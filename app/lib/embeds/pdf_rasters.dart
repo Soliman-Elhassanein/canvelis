@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_layout.dart';
+import '../canvas/render/vello_scheduler.dart';
 
 const pdfTileSide = 1024;
 const _wholePagePixels = 6000000;
@@ -21,18 +22,19 @@ Future<ui.Image> pdfAreaImage(Uint8List pixels, PdfRasterArea area) {
 }
 
 class PdfRasters extends ChangeNotifier {
-  PdfRasters(this._render, this._sizes, {this.budget = 64 << 20});
+  PdfRasters(this._render, this._sizes, this._order, {this.budget = 64 << 20});
 
   final RenderPdfArea _render;
   final List<PdfPageSize> _sizes;
+  final WorkOrder _order;
   final int budget;
 
   final _images = <PdfRasterKey, ui.Image>{};
   final _stale = <PdfRasterKey>{};
   final _failed = <PdfRasterKey>{};
-  final _wants = <Object, List<PdfRasterKey>>{};
+  final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near})>{};
+  late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
   int _bytes = 0;
-  bool _busy = false;
   bool _disposed = false;
 
   int heightOf(int page, int width) => math.max(1, (width * _sizes[page].height / _sizes[page].width).round());
@@ -44,16 +46,25 @@ class PdfRasters extends ChangeNotifier {
 
   PdfRasterKey wholeKey(int page, int width) => (page: page, width: wholeWidth(page, width), column: -1, row: -1);
 
-  void want(Object owner, List<PdfRasterKey> keys) {
+  void want(Object owner, List<PdfRasterKey> inView, {List<PdfRasterKey> near = const []}) {
     if (_disposed) return;
-    _wants[owner] = keys;
-    if (!_busy) unawaited(_drain());
+    _wants[owner] = (inView: inView, near: near);
+    _startWaiting();
   }
 
   void release(Object owner) {
+    if (_disposed) return;
     _wants.remove(owner);
+    _startWaiting();
     _trim();
   }
+
+  void _startWaiting() => _work.want(
+    [for (final want in _wants.values) ...want.inView.where(_missing)],
+    near: [for (final want in _wants.values) ...want.near.where(_missing)],
+  );
+
+  bool _missing(PdfRasterKey key) => !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key));
 
   ui.Image? whole(int page, int width) {
     final exact = _images[wholeKey(page, width)];
@@ -71,24 +82,15 @@ class PdfRasters extends ChangeNotifier {
   void redraw(int page) {
     _stale.addAll(_images.keys.where((key) => key.page == page));
     _redrawn[page] = (_redrawn[page] ?? 0) + 1;
-    if (!_busy) unawaited(_drain());
+    _startWaiting();
   }
 
   final _redrawn = <int, int>{};
 
-  bool upToDate(int page) => !_wants.values.any((keys) => keys.any((key) =>
-      key.page == page && !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key))));
+  bool upToDate(int page) => !_wants.values.any((want) =>
+      [...want.inView, ...want.near].any((key) => key.page == page && _missing(key)));
 
-  bool _wanted(PdfRasterKey key) => _wants.values.any((keys) => keys.contains(key));
-
-  PdfRasterKey? _next() {
-    for (final keys in _wants.values) {
-      for (final key in keys) {
-        if (!_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key))) return key;
-      }
-    }
-    return null;
-  }
+  bool _wanted(PdfRasterKey key) => _wants.values.any((want) => want.inView.contains(key) || want.near.contains(key));
 
   PdfRasterArea areaOf(PdfRasterKey key) {
     final height = heightOf(key.page, key.width);
@@ -108,11 +110,8 @@ class PdfRasters extends ChangeNotifier {
     );
   }
 
-  Future<void> _drain() async {
-    _busy = true;
-    while (!_disposed) {
-      final key = _next();
-      if (key == null) break;
+  Future<void> _draw(PdfRasterKey key) async {
+    while (!_disposed && _wanted(key) && _missing(key)) {
       final version = _redrawn[key.page];
       try {
         final area = areaOf(key);
@@ -128,12 +127,11 @@ class PdfRasters extends ChangeNotifier {
         _trim();
         notifyListeners();
       } catch (error, stack) {
-        if (_disposed || !_wanted(key)) continue;
+        if (_disposed || !_wanted(key)) return;
         log('Drawing a PDF page failed', error: error, stackTrace: stack);
         _failed.add(key);
       }
     }
-    _busy = false;
   }
 
   void _drop(PdfRasterKey key) {
@@ -154,6 +152,7 @@ class PdfRasters extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _work.close();
     _wants.clear();
     _images.keys.toList().forEach(_drop);
     super.dispose();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/render/frame_owner.dart';
 import '../ink_layer.dart';
 import '../screens/brush_cursor.dart';
 import '../screens/canvas_controls.dart' show DockMoreOptionsPopover, OneTimeHint;
@@ -37,7 +38,7 @@ class CanvasDrawing {
     if (!_host.mounted() || !_host.controller.straightenStroke()) return;
     ring = StraightenedRing(key: UniqueKey(), at: at);
     if (_host.ink.enabled) unawaited(_host.ink.setEnabled(false));
-    _host.refresh();
+    _host.frames.changed(FrameReason.ink);
   });
 
   late final _tools = ToolControls(
@@ -60,7 +61,7 @@ class CanvasDrawing {
       _host.engine.invalidateTiles();
       _host.feed.invalidatePresentation();
     },
-  )..addListener(_host.refresh);
+  )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   Tool get tool => _host.controller.tool.bridge;
   bool get handSelected => _host.controller.handSelected;
@@ -80,7 +81,7 @@ class CanvasDrawing {
 
   void wantInk(bool wanted) {
     _inkWanted = wanted;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
     _syncInk();
   }
 
@@ -134,7 +135,7 @@ class CanvasDrawing {
       await ink.setPrediction(_host.prefs.prediction);
     }
     _host.controller.applyPrediction(_host.prefs.prediction, nativeInk: ink.enabled);
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   void firstPenLifted() {
@@ -157,7 +158,7 @@ class CanvasDrawing {
     _tools
       ..clear()
       ..restyleTool = null;
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
     _applyStrokeFeel();
     _syncInk();
   }
@@ -176,7 +177,7 @@ class CanvasDrawing {
 
   void clearPopovers() {
     _tools.clear();
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
   }
 
   void follow({required int selected}) {

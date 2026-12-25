@@ -18,6 +18,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 const _desktop = Size(1440, 900);
 final _shape = find.byKey(const ValueKey('selection-lowerRight'));
 final _size = find.byKey(const ValueKey('selection-lowerLeft'));
@@ -96,7 +98,7 @@ void main() {
     core.pointerDown(id: id, x: area.left, y: area.top, tUs: BigInt.zero);
     core.pointerMove(id: id, x: area.right, y: area.bottom, tUs: BigInt.from(4000));
     core.pointerUp(id: id, tUs: BigInt.from(8000));
-    tester.binding.scheduleFrame();
+    coreChanged(tester);
     await tester.pump();
   }
 
@@ -120,7 +122,7 @@ void main() {
   Future<void> pick(WidgetTester tester, List<int> ids) async {
     await tester.tap(find.byTooltip('Select'));
     core.selectEmbeds(ids: ids);
-    tester.binding.scheduleFrame();
+    coreChanged(tester);
     await tester.pump();
   }
 
@@ -458,7 +460,7 @@ void main() {
       await tester.pump();
       final by = box().width / before.width;
       core.zoomAt(x: at.dx, y: at.dy, factor: 1 / by);
-      tester.binding.scheduleFrame();
+      coreChanged(tester);
       await tester.pump();
       return by;
     }
@@ -505,7 +507,7 @@ void main() {
         var last = Rect.zero;
         for (var power = 0; power < (withImage ? 15 : 42); power++) {
           core.zoomAt(x: from.dx, y: from.dy, factor: 10);
-          tester.binding.scheduleFrame();
+          coreChanged(tester);
           await tester.pump();
           final why = '$what, zoomed 1e${power + 1}, image $withImage';
           expect(tester.takeException(), isNull, reason: why);

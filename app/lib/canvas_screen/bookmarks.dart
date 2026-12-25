@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/frame_owner.dart';
 import '../screens/bookmarks_sheet.dart';
 import 'canvas_host.dart';
 
@@ -34,7 +35,7 @@ class CanvasBookmarks {
   String? _changed(String? error) {
     if (error == null && _host.mounted()) {
       reread();
-      _host.refresh();
+      _host.frames.changed(FrameReason.tools);
     }
     return error;
   }

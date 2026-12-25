@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'embed_floating_layer_test.dart' show addImage, desktop, floatImage, onLinux, openCanvas, pictureRect;
+import 'support/pump.dart';
 
 final _field = find.byKey(const ValueKey('embed-name-field'));
 
@@ -40,7 +41,7 @@ Future<void> _settle(WidgetTester tester) async {
 
 Future<void> _redraw(WidgetTester tester) async {
   await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
-  tester.binding.scheduleFrame();
+  coreChanged(tester);
   await _settle(tester);
 }
 
@@ -138,6 +139,7 @@ void main() {
 
     expect(core.pinEmbed(id: id, shown: [500, 300, 300, 200]), isTrue);
     core.selectEmbeds(ids: [id]);
+    coreChanged(tester);
     await tester.pump();
     await tester.tap(find.byTooltip('Rename'));
     await _settle(tester);

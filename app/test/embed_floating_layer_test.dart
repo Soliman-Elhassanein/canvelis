@@ -24,6 +24,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 const settings = DeviceSettings(
   penPopupShown: true,
   defaultToolPosition: ToolPosition.left,
@@ -62,6 +64,7 @@ Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
     final c = tester.view.physicalSize.center(Offset.zero);
     core.zoomAt(x: c.dx, y: c.dy, factor: zoom);
   }
+  coreChanged(tester);
   await tester.pump();
   return id;
 }
@@ -69,6 +72,7 @@ Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
 Future<int> floatImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
   final id = await addImage(tester, zoom: zoom, at: at);
   core.selectEmbeds(ids: [id]);
+  coreChanged(tester);
   await tester.pump();
   await tester.tap(find.byTooltip('Float on screen'));
   await tester.pump();
@@ -249,6 +253,7 @@ void main() {
     final id = await addImage(tester);
     await tester.tap(find.byTooltip('Select'));
     core.selectEmbeds(ids: [id]);
+    coreChanged(tester);
     await tester.pump();
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((widget) => widget.painter).whereType<CanvasPainter>().single;
@@ -564,6 +569,7 @@ void main() {
     expect(row('up').onTap, isNull);
     expect(row('bottom').onTap, isNotNull);
     core.undo();
+    coreChanged(tester);
     await tester.pump();
     expect(floatingOrder(), [first, second]);
   }));
@@ -599,6 +605,7 @@ void main() {
     await tester.pump();
     expect(pictureRect(tester, id), start.shift(const Offset(100, 50)));
     core.undo();
+    coreChanged(tester);
     await tester.pump();
     expect(pictureRect(tester, id), start);
   }));
@@ -641,11 +648,13 @@ void main() {
     expect(find.byKey(ValueKey('floating-picture-$id')), findsNothing);
     await showClone(copy);
     core.undo();
+    coreChanged(tester);
     await tester.pump();
     expect(find.byKey(ValueKey('floating-picture-$copy')), findsNothing);
     expect(core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero)
         .floatingEmbeds.where((e) => e.state == core.FloatingState.open), isEmpty);
     core.redo();
+    coreChanged(tester);
     await tester.pump();
     expect(find.byKey(ValueKey('floating-picture-$copy')), findsOneWidget);
     expect(find.byKey(ValueKey('floating-picture-$id')), findsNothing);
@@ -677,6 +686,7 @@ void main() {
           await tester.pump();
           final id = await addImage(tester, zoom: 3);
           core.selectEmbeds(ids: [id]);
+          coreChanged(tester);
           await tester.pump();
           final bar = tester.getRect(find.byType(SelectionActionBar));
           expect(bar.left >= 0 && bar.right <= size.width, isTrue, reason: '$size $dock: selection bar $bar is cut off');
@@ -685,6 +695,7 @@ void main() {
                 reason: '$size $dock: selection bar $bar covers ${tester.getRect(control)}');
           }
           expect(core.floatEmbed(id: id), isTrue);
+          coreChanged(tester);
           await tester.pump();
           final where = '$size $dock ${dark ? 'dark' : 'light'}';
           final screen = Offset.zero & size;

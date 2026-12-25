@@ -13,6 +13,8 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+import '../test/support/pump.dart';
+
 const screenshots = String.fromEnvironment('SCREENSHOTS');
 
 void main() {
@@ -158,6 +160,7 @@ void main() {
     expect(pixel(460, 460), 0xFFFFFF);
 
     core.zoomAt(x: 400, y: 400, factor: 4000);
+    coreChanged(tester);
     pixel = await screen();
     for (final point in const [Offset(400, 400), Offset(100, 100), Offset(700, 650)]) {
       expect(pixel(point.dx, point.dy), tint, reason: 'deep zoom inside the crossing at $point');
@@ -166,9 +169,11 @@ void main() {
     core.home();
     final bytes = await core.saveDocument(canvasId: List.filled(16, 5));
     core.loadScene(seed: BigInt.zero, strokes: 0);
+    coreChanged(tester);
     pixel = await screen();
     expect(pixel(400, 400), 0xFFFFFF);
     await core.openDocument(bytes: bytes);
+    coreChanged(tester);
     pixel = await screen();
     expect(pixel(400, 400), tint, reason: 'reopened highlight');
     expect(pixel(460, 460), 0xFFFFFF, reason: 'reopened erase');

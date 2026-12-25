@@ -19,6 +19,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import 'support/pdfium.dart';
 
 void main() {
@@ -47,7 +48,7 @@ void main() {
         controller: CanvasController(engine),
         images: images,
         folder: () => 'test/fixtures/pdf',
-        refresh: () {},
+        frames: Frames(),
         press: (_, _) => PdfPress.ignore,
         cursor: (_) => MouseCursor.defer,
         pen: (_) => throw UnimplementedError(),

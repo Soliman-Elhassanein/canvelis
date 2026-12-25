@@ -1,8 +1,8 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/frame_owner.dart';
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_options_sheet.dart';
 import '../screens/canvas_overlays.dart';
@@ -24,7 +24,7 @@ class CanvasPages {
   late final _paperImages = PaperImages(
     bytesOf: _host.engine.imageAssetBytes,
     coverId: () => _host.engine.canvasSpaceInfo().cover.imageAssetId,
-    onLoaded: _host.refresh,
+    onLoaded: () => _host.frames.changed(FrameReason.paper),
   );
 
   Map<int, ui.Image> get paperImages => _paperImages.images;
@@ -44,7 +44,7 @@ class CanvasPages {
   void panEnded() {
     if (!_pull.end(active: _host.space.pages && !_host.input.lockPan)) return;
     _host.controller.appendPage();
-    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.persistentCallbacks) _host.refresh();
+    _host.frames.changed(FrameReason.paper);
   }
 
   void append() {

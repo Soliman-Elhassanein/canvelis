@@ -7,12 +7,15 @@ import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/vello_scheduler.dart';
 import 'pdf_rasters.dart';
 
 enum PdfTrouble { missing, locked, damaged }
 
 class PdfShelf {
-  PdfShelf({required this.saveFailed, required this.opened});
+  PdfShelf(this.work, {required this.saveFailed, required this.opened});
+
+  final WorkOrder work;
 
   final void Function(OpenPdf pdf, Object error) saveFailed;
   final void Function(OpenPdf pdf) opened;
@@ -45,6 +48,15 @@ class PdfShelf {
     pdf.dispose();
   }
 
+  final _unsaved = <OpenPdf>{};
+  late final _saves = VelloScheduler<OpenPdf>(work, (pdf) async {
+    while (_unsaved.remove(pdf)) {
+      await pdf.save();
+    }
+  }, maxActive: 1);
+
+  void _saveLater(OpenPdf pdf) => _saves.want(const [], save: _unsaved..add(pdf));
+
   Future<void> save() => Future.wait([for (final pdf in _open.values) pdf.save()]);
 
   bool get unsaved => _open.values.any((pdf) => pdf._unsaved.isNotEmpty);
@@ -55,7 +67,10 @@ class PdfShelf {
     }
   }
 
-  void dispose() => _open.values.toList().forEach(_close);
+  void dispose() {
+    _saves.close();
+    _open.values.toList().forEach(_close);
+  }
 }
 
 class OpenPdf extends ChangeNotifier {
@@ -89,7 +104,7 @@ class OpenPdf extends ChangeNotifier {
       if (_disposed) return;
       if (read.book.pageCount < 1) throw const FormatException('no pages');
       contents = read;
-      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes)..addListener(_drawn);
+      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes, _shelf.work)..addListener(_drawn);
     } on PdfNeedsPassword {
       trouble = PdfTrouble.locked;
       wrongPassword = typed != null;
@@ -141,7 +156,7 @@ class OpenPdf extends ChangeNotifier {
     }
     _unsaved.addAll(changes);
     _pause?.cancel();
-    _pause = Timer(savePause, () => unawaited(save()));
+    _pause = Timer(savePause, () => _shelf._saveLater(this));
     unawaited(_apply(changes, unread: [for (final change in changes) if (marks[change.page] == null) change.page]));
     notifyListeners();
   }

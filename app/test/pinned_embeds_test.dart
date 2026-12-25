@@ -5,6 +5,7 @@ import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
+import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/live_pages.dart';
@@ -27,6 +28,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import 'support/pump.dart';
 
 const _view = Size(800, 600);
@@ -163,7 +165,7 @@ void main() {
     final images = EmbedImages(engine.imageAssetBytes);
     final key = GlobalKey();
     final controller = CanvasController(engine);
-    void refresh() => (key.currentContext as Element?)?.markNeedsBuild();
+    final frames = Frames(() => (key.currentContext as Element?)?.markNeedsBuild());
     windows = WebWindows(
       engine: engine,
       controller: controller,
@@ -174,10 +176,10 @@ void main() {
       },
       sites: _Sites(),
       accepts: (_) => true,
-      refresh: refresh,
+      frames: frames,
     );
     final pdfs = PdfWindows(
-      engine: engine, controller: controller, images: images, folder: () => null, refresh: refresh,
+      engine: engine, controller: controller, images: images, folder: () => null, frames: frames,
       press: (_, _) => PdfPress.ignore, cursor: (_) => MouseCursor.defer, pen: (_) => (color: 0, width: 1, highlighter: false),
       tool: (_) => PdfTool.select, chooseTool: (_, _) {}, saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
     );
@@ -192,7 +194,7 @@ void main() {
       core.addWeb(name: site, address: 'https://$site/', rect: at)!;
 
   Future<void> redraw(WidgetTester tester) async {
-    windows.refresh();
+    windows.frames.changed(FrameReason.website);
     await tester.pump();
     await tester.pump();
   }

@@ -9,6 +9,7 @@ import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/vello_benchmark_metrics.dart';
+import 'support/frames.dart';
 
 class _FakeSurface implements VelloSurface {
   _FakeSurface({required this.gpu});
@@ -295,7 +296,7 @@ void main() {
   });
 
   test('VelloTiles.activePath tracks cpuReadback, mixed, and unavailable accurately', () async {
-    final tiles = VelloTiles(() {}, preferGpu: false, rasterizer: _FakeRasterizer(gpu: false));
+    final tiles = VelloTiles(Frames(), preferGpu: false, rasterizer: _FakeRasterizer(gpu: false));
     tiles.viewport = const ui.Size(200, 200);
     final t1 = _squareTile(1);
     final t2 = _squareTile(2);
@@ -323,7 +324,7 @@ void main() {
 
   test('VelloTexture records adapter name from DirectCore.open', () async {
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: _AdapterCore('Intel(R) Graphics (ARL)'),
       transport: _FakeTransport(),
     );

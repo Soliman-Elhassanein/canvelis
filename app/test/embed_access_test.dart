@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'embed_floating_layer_test.dart' as fixture;
+import 'support/pump.dart';
 
 Future<void> press(
   WidgetTester tester,
@@ -137,6 +138,7 @@ void main() {
       final id = await fixture.addImage(tester, zoom: 1);
       final name = core.listEmbeds().single.name;
       core.pan(dx: -800, dy: 0);
+      coreChanged(tester);
       await tester.pump();
       await command(tester, 'Embeds');
       final go = find.byTooltip('Go to $name');
@@ -168,6 +170,7 @@ void main() {
       await fixture.openCanvas(tester);
       final id = await fixture.addImage(tester, zoom: 3);
       expect(core.floatEmbed(id: id), isTrue);
+      coreChanged(tester);
       await tester.pump();
       final name = core.listEmbeds().single.name;
       expect(
@@ -293,6 +296,7 @@ void main() {
       await fixture.openCanvas(tester);
       final id = await fixture.addImage(tester, zoom: 3);
       expect(core.floatEmbed(id: id), isTrue);
+      coreChanged(tester);
       await tester.pump();
       await tabTo(tester, picture(id));
       await tabTo(tester, find.byTooltip('More'));
@@ -311,6 +315,7 @@ void main() {
       await fixture.openCanvas(tester);
       final id = await fixture.addImage(tester, zoom: 3);
       expect(core.floatEmbed(id: id), isTrue);
+      coreChanged(tester);
       await tester.pump();
       await tabTo(tester, picture(id));
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

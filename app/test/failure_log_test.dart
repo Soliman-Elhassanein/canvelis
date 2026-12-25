@@ -8,6 +8,7 @@ import 'package:canvelis/canvas/adapters/local_store_io.dart' as platform;
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas_folder.dart';
+import 'package:canvelis/canvas/render/vello_scheduler.dart';
 import 'package:canvelis/embeds/open_pdf.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
@@ -184,7 +185,7 @@ void main() {
           await SettingsStore(directory: folder.path).load();
 
           final pdf = File('${folder.path}/$name.pdf')..writeAsStringSync('not a PDF');
-          final shelf = PdfShelf(saveFailed: (_, _) {}, opened: (_) {});
+          final shelf = PdfShelf(WorkOrder(), saveFailed: (_, _) {}, opened: (_) {});
           await shelf.take(pdf.path).ready;
           shelf.forget(pdf.path);
         }

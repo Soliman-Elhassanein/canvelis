@@ -9,7 +9,9 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/web_address.dart';
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/pinned_card.dart';
+import '../canvas/render/vello_scheduler.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, SkipReason;
 import 'embed_messages.dart';
@@ -20,7 +22,7 @@ import 'web_window.dart';
 
 class WebWindows {
   WebWindows({required this.engine, required this.controller, required this.start, required this.sites, required this.accepts,
-      required this.refresh});
+      required this.frames});
 
   final RustEngine engine;
   final CanvasController controller;
@@ -28,7 +30,7 @@ class WebWindows {
   final MicrophoneSites sites;
   final bool Function(PointerDownEvent event) accepts;
 
-  final VoidCallback refresh;
+  final FrameOwner frames;
 
   static const liveLimit = 3;
   static const restingLimit = 3;
@@ -41,6 +43,7 @@ class WebWindows {
   final _pinned = <int>{};
   final _leaving = <int>{};
   final _renewing = <int, Future<void>>{};
+  late final _rests = VelloScheduler<int>(frames.work, _rest);
   bool _moved = false;
   int? _used;
   int? _awake;
@@ -56,7 +59,22 @@ class WebWindows {
     return _built[id] = WebWindow(key: ObjectKey(tab), tab: tab, accepts: accepts, title: title, zoom: zoom);
   }
 
-  WebTab tab(int id) => _windows[id] ??= WebTab(
+  WebTab tab(int id) => _windows[id] ??= _start(id);
+
+  WebTab _start(int id) {
+    final tab = _tabOf(id);
+    (bool, bool, bool, bool) state() => (tab.page != null, tab.live, tab.page?.trouble != null, tab.mayListen);
+    var last = state();
+    return tab
+      ..addListener(() {
+        final now = state();
+        if (now == last) return;
+        last = now;
+        frames.changed(FrameReason.website);
+      });
+  }
+
+  WebTab _tabOf(int id) => WebTab(
     address: engine.webAddress(id)!,
     start: start,
     sites: sites,
@@ -101,7 +119,7 @@ class WebWindows {
     _sleeps?.cancel();
     _sleeps = Timer(_awakeTime, () {
       _awake = null;
-      refresh();
+      frames.changed(FrameReason.website);
     });
   }
 
@@ -147,14 +165,13 @@ class WebWindows {
       for (final MapEntry(key: id, value: tab) in _windows.entries)
         if (_pinned.contains(id) && tab.live && id != _awake && !_leaving.contains(id)) id,
     ];
-    for (final id in live.where((id) => id != _used).take(math.max(0, live.length - liveLimit)).toList()) {
-      unawaited(_rest(id));
-    }
+    _rests.want(const [], later: live.where((id) => id != _used).take(math.max(0, live.length - liveLimit)));
   }
 
   void _latest(int id) => _windows[id] = _windows.remove(id)!;
 
   Future<void> _rest(int id) async {
+    if (!_windows.containsKey(id)) return;
     _leaving.add(id);
     await _renew(id);
     _leaving.remove(id);
@@ -181,7 +198,7 @@ class WebWindows {
       ..removeListener(_focusMoved)
       ..addListener(_focusMoved)
       ..requestFocus();
-    refresh();
+    frames.changed(FrameReason.website);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_used == id) tab.focus.requestFocus();
     });
@@ -204,7 +221,7 @@ class WebWindows {
     if (tab.focus.hasFocus) tab.focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
     if (tab.mayListen) unawaited(_renewing[id] = _silence(id, tab));
     _saveMoves();
-    refresh();
+    frames.changed(FrameReason.website);
   }
 
   void _saveMoves() {
@@ -251,12 +268,14 @@ class WebWindows {
   }
 
   void _keep(int id, WebTab tab, Uint8List? picture) {
-    if (!_disposed && picture != null && _windows[id] == tab) controller.renewWeb(id, tab.savedAddress, picture);
+    if (_disposed || picture == null || _windows[id] != tab) return;
+    controller.renewWeb(id, tab.savedAddress, picture);
+    frames.changed(FrameReason.website);
   }
 
   Future<void> _still() async {
     while (!_disposed && engine.gestureActive()) {
-      await WidgetsBinding.instance.endOfFrame;
+      await frames.drawn;
     }
   }
 
@@ -283,6 +302,7 @@ class WebWindows {
 
   void dispose() {
     _disposed = true;
+    _rests.close();
     _sleeps?.cancel();
     for (final tab in _windows.values) {
       tab.dispose();

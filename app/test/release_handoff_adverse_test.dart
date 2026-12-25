@@ -13,6 +13,8 @@ import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter/widgets.dart' as w show ClipRect, IgnorePointer, Texture, Transform;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 const _size = ui.Size(120, 120);
 const _id = Transform(scale: 1, translateX: 0, translateY: 0);
 final _lightPaper = PaperSpecOut(
@@ -356,7 +358,7 @@ void main() {
     final core = _AdverseDirectCore();
     final transport = _AdverseDirectTransport();
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: core,
       transport: transport,
       floatingIdleDelay: const Duration(milliseconds: 20),
@@ -512,10 +514,10 @@ void main() {
   });
 
   test('clonedFrom aliases picture, VelloTexture ink, and fallback safely across drop and dispose', () async {
-    final fallback = VelloTiles(() {}, preferGpu: false);
-    final direct = DirectVelloTiles(() {}, fallback: fallback);
+    final fallback = VelloTiles(Frames(), preferGpu: false);
+    final direct = DirectVelloTiles(Frames(), fallback: fallback);
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: _AdverseDirectCore(),
       transport: _AdverseDirectTransport(),
     )

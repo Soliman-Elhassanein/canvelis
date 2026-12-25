@@ -4,6 +4,7 @@ import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/records.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/theme/app_scale.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'pump.dart';
 
 class FakeWebHelper extends WebHelper {
   FakeWebHelper() : super(program: '', profile: '');
@@ -92,7 +95,7 @@ class WebCanvas {
   Size get viewport => size / uiScale;
 
   Future<void> show({Autosave? autosave, DeviceSettings settings = const DeviceSettings(), ThemeData? theme, bool paged = false,
-      VoidCallback? onBack}) async {
+      VoidCallback? onBack, RunRecords? records}) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
     tester.view
@@ -108,7 +111,7 @@ class WebCanvas {
     await tester.pumpWidget(MaterialApp(
       theme: theme ?? CanvelisTheme.light(),
       builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
-      home: CanvasScreen(inkLayer: false, settings: settings, autosave: autosave, onBack: onBack, startPage: (address) {
+      home: CanvasScreen(inkLayer: false, records: records, settings: settings, autosave: autosave, onBack: onBack, startPage: (address) {
         final page = FakePage.at(address);
         pages.add(page);
         return page;
@@ -121,7 +124,7 @@ class WebCanvas {
     final rect = [at.left, at.top, at.width, at.height];
     final id = core.addWeb(name: site, address: 'https://$site/', rect: rect)!;
     expect(core.pinWeb(id: id, shown: rect, png: _png), isTrue);
-    tester.binding.scheduleFrame();
+    coreChanged(tester);
     await tester.pump();
     await tester.pump();
     return id;
