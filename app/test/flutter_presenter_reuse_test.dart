@@ -88,6 +88,7 @@ FrameOut _frame(
   PaperSpecOut? paper,
 }) =>
     FrameOut(
+      mark: markOf(tiles),
       floatingEmbeds: const [],
       pinnedEmbeds: const [],
       tiles: tiles,
@@ -132,7 +133,7 @@ SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionO
       angle: 0,
       hasInk: true,
       hasEmbed: false,
-      lifted: [VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: generation)],
+      lifted: [VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: generation)],
     );
 
 void main() {
@@ -145,6 +146,7 @@ void main() {
     final tileId = BigInt.from(7);
     final initial = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -160,6 +162,7 @@ void main() {
 
     final dropped = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 80, triY: 80),
@@ -179,6 +182,7 @@ void main() {
     final tileId = BigInt.from(11);
     final initial = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -189,7 +193,7 @@ void main() {
     presenter.update(initial);
     presenter.update(_frame(const [], selection: _liftedSelection(tileId)));
     final droppedNoMesh = _frame([
-      VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds),
+      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds),
     ]);
     presenter.update(droppedNoMesh);
     expect(await _pixelAt(presenter, droppedNoMesh, 20, 20), 0xffffffff);
@@ -203,6 +207,7 @@ void main() {
     final gen1 = BigInt.from(42);
     final initial = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -218,7 +223,7 @@ void main() {
 
     presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
     final retainedDrop = _frame([
-      VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1),
+      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1),
     ]);
     presenter.update(retainedDrop);
     expect(presenter.debugPicturesRecorded, 1);
@@ -227,7 +232,7 @@ void main() {
 
     presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
     final staleGenDrop = _frame([
-      VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: BigInt.from(99)),
+      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: BigInt.from(99)),
     ]);
     presenter.update(staleGenDrop);
     expect(presenter.debugLiftedReused, 1);
@@ -243,7 +248,7 @@ void main() {
     presenter.update(initial);
     presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
     presenter.update(_frame(
-      [VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1)],
+      [VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1)],
       paper: _darkPaper,
     ));
     expect(presenter.debugLiftedReused, 1);
@@ -267,6 +272,7 @@ void main() {
     final gen = BigInt.from(77);
     final initial = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -278,7 +284,7 @@ void main() {
     presenter.update(initial);
     presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen)));
     final dropped = _frame([
-      VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
+      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
     ]);
     presenter.update(dropped);
     expect(presenter.debugLiftedReused, 0);
@@ -294,6 +300,7 @@ void main() {
     final tiles = [
       for (var i = 0; i < 70; i++)
         VisibleTile(
+          base: BigInt.one,
           id: BigInt.from(i + 1),
           transform: _id,
           changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -319,6 +326,7 @@ void main() {
         lifted: [
           for (var i = 0; i < 70; i++)
             VisibleTile(
+              base: BigInt.one,
               id: BigInt.from(i + 1),
               transform: _id,
               bounds: _zeroBounds,
@@ -358,6 +366,7 @@ void main() {
     final gen = BigInt.from(501);
     final initial = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: tileId,
         transform: _id,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
@@ -371,7 +380,7 @@ void main() {
 
     presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen)));
     final retainedDrop = _frame([
-      VisibleTile(id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
+      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
     ]);
     presenter.update(retainedDrop);
     expect(presenter.debugLiftedReused, 1);
@@ -444,6 +453,7 @@ void main() {
 
     final fBg = _frame([
       VisibleTile(
+        base: BigInt.one,
         id: bgId,
         transform: _id,
         changedMesh: bgMesh,
@@ -457,8 +467,9 @@ void main() {
     await screenPixel(fBg, 15, 15);
 
     final fBoth = _frame([
-      VisibleTile(id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
+      VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
       VisibleTile(
+        base: BigInt.one,
         id: fgId,
         transform: _id,
         changedMesh: fgMesh,
@@ -471,7 +482,7 @@ void main() {
     expect(await screenPixel(fBoth, 40, 40), 0xffc62828);
 
     final fDrag = _frame(
-      [VisibleTile(id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1))],
+      [VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1))],
       selection: SelectionOut(
         bounds: Float32List.fromList([30, 30, 50, 50]),
         outline: Float32List(0),
@@ -483,6 +494,7 @@ void main() {
         hasEmbed: false,
         lifted: [
           VisibleTile(
+            base: BigInt.one,
             id: fgId,
             transform: _id,
             bounds: Float32List.fromList([30, 30, 50, 50]),
@@ -495,8 +507,9 @@ void main() {
     expect(await screenPixel(fDrag, 60, 55), 0xffc62828);
 
     final fDrop = _frame([
-      VisibleTile(id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
+      VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
       VisibleTile(
+        base: BigInt.one,
         id: fgId,
         transform: const Transform(scale: 1, translateX: 20, translateY: 15),
         bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -543,6 +556,7 @@ void main() {
       ),
     ];
     final bgTile = VisibleTile(
+      base: BigInt.one,
       id: BigInt.from(1),
       transform: _id,
       changedMesh: bgMesh,
@@ -550,6 +564,7 @@ void main() {
       bounds: Float32List.fromList([5, 5, 25, 25]),
     );
     final fgTile = VisibleTile(
+      base: BigInt.one,
       id: BigInt.from(2),
       transform: const Transform(scale: 1, translateX: -40, translateY: -40),
       changedMesh: fgMesh,
@@ -559,7 +574,7 @@ void main() {
 
     texture.prepareFloating(ratio: 1);
     await pumpEventQueue();
-    texture.update(
+    texture.show(
       [bgTile],
       1,
       view: 1,
@@ -572,12 +587,12 @@ void main() {
       ),
     );
     await pumpEventQueue();
-    texture.update(
-      [VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds)],
+    texture.show(
+      [VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds)],
       1,
       view: 1,
       floating: VelloFloating(
-        [VisibleTile(id: fgTile.id, transform: fgTile.transform, bounds: fgTile.bounds)],
+        [VisibleTile(base: BigInt.one, id: fgTile.id, transform: fgTile.transform, bounds: fgTile.bounds)],
         at: const ui.Offset(60, 55),
         angle: 0,
         scale: 1,
@@ -589,10 +604,11 @@ void main() {
     expect(texture.coversFloating, isTrue);
 
     core.holdNext = true;
-    texture.update(
+    texture.show(
       [
-        VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds),
+        VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds),
         VisibleTile(
+          base: BigInt.one,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 20, translateY: 15),
           bounds: Float32List.fromList([50, 45, 70, 65]),
@@ -608,10 +624,11 @@ void main() {
 
     core.releaseHeld();
     await pumpEventQueue();
-    texture.update(
+    texture.show(
       [
-        VisibleTile(id: bgTile.id, transform: _id, bounds: bgTile.bounds),
+        VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds),
         VisibleTile(
+          base: BigInt.one,
           id: fgTile.id,
           transform: const Transform(scale: 1, translateX: 20, translateY: 15),
           bounds: Float32List.fromList([50, 45, 70, 65]),

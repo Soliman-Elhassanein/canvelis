@@ -157,6 +157,10 @@ class VisibleTile {
   final Float32List bounds;
   final BigInt? contentGeneration;
   final BigInt? clonedFrom;
+  final BigInt? base;
+  final Mesh? addedMesh;
+  final List<StyleRun>? addedStyles;
+  final int? addedAfter;
 
   const VisibleTile({
     required this.id,
@@ -166,6 +170,10 @@ class VisibleTile {
     required this.bounds,
     this.contentGeneration,
     this.clonedFrom,
+    this.base,
+    this.addedMesh,
+    this.addedStyles,
+    this.addedAfter,
   });
 
   @override
@@ -176,7 +184,11 @@ class VisibleTile {
       changedStyles.hashCode ^
       bounds.hashCode ^
       contentGeneration.hashCode ^
-      clonedFrom.hashCode;
+      clonedFrom.hashCode ^
+      base.hashCode ^
+      addedMesh.hashCode ^
+      addedStyles.hashCode ^
+      addedAfter.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -189,5 +201,9 @@ class VisibleTile {
           changedStyles == other.changedStyles &&
           bounds == other.bounds &&
           contentGeneration == other.contentGeneration &&
-          clonedFrom == other.clonedFrom;
+          clonedFrom == other.clonedFrom &&
+          base == other.base &&
+          addedMesh == other.addedMesh &&
+          addedStyles == other.addedStyles &&
+          addedAfter == other.addedAfter;
 }

@@ -158,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  InkMark dco_decode_box_autoadd_ink_mark(dynamic raw);
+
+  @protected
   Mesh dco_decode_box_autoadd_mesh(dynamic raw);
 
   @protected
@@ -326,6 +329,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InfinitePatternFrame dco_decode_infinite_pattern_frame(dynamic raw);
+
+  @protected
+  InkMark dco_decode_ink_mark(dynamic raw);
 
   @protected
   IntakeResult dco_decode_intake_result(dynamic raw);
@@ -540,6 +546,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InfinitePatternFrame? dco_decode_opt_box_autoadd_infinite_pattern_frame(
     dynamic raw,
   );
+
+  @protected
+  InkMark? dco_decode_opt_box_autoadd_ink_mark(dynamic raw);
 
   @protected
   Mesh? dco_decode_opt_box_autoadd_mesh(dynamic raw);
@@ -905,6 +914,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  InkMark sse_decode_box_autoadd_ink_mark(SseDeserializer deserializer);
+
+  @protected
   Mesh sse_decode_box_autoadd_mesh(SseDeserializer deserializer);
 
   @protected
@@ -1093,6 +1105,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InfinitePatternFrame sse_decode_infinite_pattern_frame(
     SseDeserializer deserializer,
   );
+
+  @protected
+  InkMark sse_decode_ink_mark(SseDeserializer deserializer);
 
   @protected
   IntakeResult sse_decode_intake_result(SseDeserializer deserializer);
@@ -1347,6 +1362,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InfinitePatternFrame? sse_decode_opt_box_autoadd_infinite_pattern_frame(
     SseDeserializer deserializer,
   );
+
+  @protected
+  InkMark? sse_decode_opt_box_autoadd_ink_mark(SseDeserializer deserializer);
 
   @protected
   Mesh? sse_decode_opt_box_autoadd_mesh(SseDeserializer deserializer);
@@ -1770,6 +1788,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ink_mark(InkMark self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_mesh(Mesh self, SseSerializer serializer);
 
   @protected
@@ -2002,6 +2023,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     InfinitePatternFrame self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_ink_mark(InkMark self, SseSerializer serializer);
 
   @protected
   void sse_encode_intake_result(IntakeResult self, SseSerializer serializer);
@@ -2356,6 +2380,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_infinite_pattern_frame(
     InfinitePatternFrame? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ink_mark(
+    InkMark? self,
     SseSerializer serializer,
   );
 

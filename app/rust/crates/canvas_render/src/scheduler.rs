@@ -18,6 +18,7 @@ const F32_SAFE_PX: f64 = 65_536.0;
 
 const REUSE_MARGIN: f64 = 0.5;
 const PAGE_MARGIN_PX: f64 = 48.0;
+const MAX_ADDED_STROKES: usize = 64;
 
 fn within_budget(kept: usize, needed: usize) -> bool {
     kept <= 4 * needed + 64
@@ -33,12 +34,13 @@ pub struct TileCache {
     tiles: Vec<CachedTile>,
     deferred: HashSet<u64>,
     deferred_at: TileRevision,
+    followed: bool,
 }
 
 const MAX_BUILT_IDENTITIES: usize = 4;
 
 struct BuiltIdentity {
-    revision: TileRevision,
+    ink: Option<u64>,
     all_strokes: bool,
     visible: Vec<usize>,
     center: [f32; 2],
@@ -58,9 +60,36 @@ struct CachedTile {
     cached: bool,
     lifted_retained: bool,
     last_built: Vec<BuiltIdentity>,
+    seen: Option<Seen>,
+    base: TileRevision,
+}
+
+struct Seen {
+    revision: TileRevision,
+    strokes: usize,
+    fingerprint: Option<u64>,
+}
+
+struct Added {
+    from: usize,
+    base: TileRevision,
 }
 
 impl CachedTile {
+    fn follow(&mut self, tile: &TileData, followed: bool) -> Option<Added> {
+        if self.seen.as_ref().is_some_and(|seen| seen.revision == tile.revision) {
+            return None;
+        }
+        let base = std::mem::replace(&mut self.base, tile.revision);
+        let strokes = tile.strokes.len();
+        let now = Seen { revision: tile.revision, strokes, fingerprint: tile.fingerprint(strokes) };
+        let added = match self.seen.replace(now) {
+            Some(before) => (tile.fingerprint(before.strokes) == before.fingerprint).then_some(Added { from: before.strokes, base }),
+            None => Some(Added { from: 0, base: tile.revision }),
+        };
+        added.filter(|_| followed)
+    }
+
     fn release(&mut self) {
         self.cached = false;
         self.lifted_retained = false;
@@ -88,6 +117,7 @@ impl TileCache {
 
     fn drop_tiles(&mut self) {
         self.tiles = Vec::new();
+        self.followed = false;
     }
 
     fn sent(&self, id: usize, tile: &TileData) -> Option<&CachedTile> {
@@ -163,6 +193,10 @@ impl<P: TileProducer> Scheduler<P> {
         self.caches.clear();
         self.retained_acks.clear();
         self.producer.clear();
+    }
+
+    pub fn history_stepped(&mut self) {
+        self.caches.values_mut().for_each(|cache| cache.followed = false);
     }
 
     pub fn forget(&mut self, page: u64) {
@@ -400,6 +434,9 @@ fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCa
             content: None,
             content_generation: sent.content_generation,
             cloned_from: None,
+            base: TileRevision::default(),
+            added: None,
+            added_after: None,
         })
     }).collect()
 }
@@ -410,10 +447,15 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
     let mut output = Vec::new();
     let mut rebuilt = Vec::new();
     cache.tiles.resize_with(scene.tiles().len(), CachedTile::default);
-    let TileCache { tiles: entries, deferred, deferred_at, .. } = cache;
+    let TileCache { tiles: entries, deferred, deferred_at, followed } = cache;
+    let followed = std::mem::replace(followed, true);
+    let mut added = BTreeMap::new();
     for id in 0..scene.tiles().len() {
         let tile = &scene.tiles()[id];
         let tile_id = prefix | (id as u64 & 0xFFFF_FFFF);
+        if let Some(new) = entries[id].follow(tile, followed) {
+            added.insert(id, new);
+        }
         let consumer_holds = entries[id].cached
             && entries[id].content_generation != 0
             && retained_acks.get(&tile_id) == Some(&entries[id].content_generation);
@@ -451,6 +493,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                     content: None,
                     content_generation: 0,
                     cloned_from: None,
+                    base: TileRevision::default(),
+                    added: None,
+                    added_after: None,
                 });
                 continue;
             }
@@ -468,6 +513,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                 content: Some(content),
                 content_generation: 0,
                 cloned_from: None,
+                base: TileRevision::default(),
+                added: None,
+                added_after: None,
             });
             continue;
         }
@@ -513,6 +561,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                 content: None,
                 content_generation: entries[id].content_generation,
                 cloned_from: None,
+                base: TileRevision::default(),
+                added: None,
+                added_after: None,
             });
             continue;
         }
@@ -542,6 +593,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                 content: None,
                 content_generation: 0,
                 cloned_from: None,
+                base: TileRevision::default(),
+                added: None,
+                added_after: None,
             });
             continue;
         }
@@ -576,6 +630,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                             content: None,
                             content_generation: gen,
                             cloned_from: Some(src_tile_id),
+                            base: TileRevision::default(),
+                            added: None,
+                            added_after: None,
                         });
                         continue;
                     }
@@ -600,14 +657,19 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
             } else {
                 0.0
             };
-            entries[id].last_built.retain(|prev| prev.revision == tile.revision);
-            let reused_gen = entries[id].last_built.iter().find_map(|prev| {
+            let ink = entries[id].seen.as_ref().and_then(|seen| seen.fingerprint);
+            let reused_gen = entries[id].last_built.iter().position(|prev| {
                 let same_subset = prev.all_strokes == all_strokes
                     && (all_strokes || prev.visible == visible);
-                (prev.center == center
+                prev.ink == ink
+                    && prev.center == center
                     && same_subset
-                    && !producer.rebuilds_for_scale(prev.scale, scale))
-                    .then_some(prev.generation)
+                    && !producer.rebuilds_for_scale(prev.scale, scale)
+            }).map(|at| {
+                let built = entries[id].last_built.remove(at);
+                let generation = built.generation;
+                entries[id].last_built.push(built);
+                generation
             });
             let generation = reused_gen
                 .unwrap_or_else(|| NEXT_CONTENT_GENERATION.fetch_add(1, Ordering::Relaxed));
@@ -616,7 +678,7 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
                     entries[id].last_built.remove(0);
                 }
                 entries[id].last_built.push(BuiltIdentity {
-                    revision: tile.revision,
+                    ink,
                     all_strokes,
                     visible: if all_strokes { Vec::new() } else { visible.clone() },
                     center,
@@ -637,6 +699,9 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
             content: None,
             content_generation: entries[id].content_generation,
             cloned_from: None,
+            base: TileRevision::default(),
+            added: None,
+            added_after: None,
         });
     }
     let jobs: Vec<_> = rebuilt.iter().map(|&(at, id, center)| {
@@ -653,6 +718,24 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
     let contents = producer.produce_all(&jobs);
     for ((at, ..), content) in rebuilt.into_iter().zip(contents) {
         output[at].content = Some(content);
+    }
+    for planned in &mut output {
+        let id = (planned.id & 0xFFFF_FFFF) as usize;
+        let tile = &scene.tiles()[id];
+        let (scale, center, exact) = placement(tile, camera);
+        if exact {
+            continue;
+        }
+        if let Some(Added { from, base }) = added.remove(&id)
+            .filter(|added| hidden.of(id).is_empty() && tile.strokes.len() - added.from <= MAX_ADDED_STROKES) {
+            entries[id].base = base;
+            planned.added_after = Some(from);
+            let strokes: Vec<_> = (from..tile.strokes.len()).filter(|&i| large_enough(tile.strokes[i].bounds, scale)).collect();
+            planned.added = (!strokes.is_empty()).then(|| producer.produce(&TileJob {
+                id: planned.id, revision: tile.revision, tile, placement: Placement::Centered { center }, scale, strokes: &strokes,
+            }));
+        }
+        planned.base = entries[id].base;
     }
     output
 }

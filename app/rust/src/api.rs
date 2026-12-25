@@ -315,8 +315,17 @@ pub struct RestedInk {
     pub yy: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct InkMark {
+    pub id: u64,
+    pub scale: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct FrameOut {
+    pub mark: Option<InkMark>,
     pub presentation_epoch: Option<u64>,
     pub view_revision: Option<u32>,
     pub rested: Option<RestedInk>,
@@ -1798,6 +1807,31 @@ mod tests {
         core.redo();
         assert_eq!(core.document.floating_embeds[1].id, copy);
         assert_eq!(core.document.assets.len(), 1);
+    }
+
+    #[test]
+    fn the_mark_moves_with_the_ink_and_changes_with_the_canvas() {
+        let mut core = Canvas::default();
+        core.frame(1000.0, 800.0, 0);
+        selection_tests::gesture(&mut core, &[[480.0, 400.0], [520.0, 400.0]]);
+        let parts = |frame: FrameOut| (frame.mark.unwrap(), frame.tiles[0].transform);
+        let (mark, tile) = parts(core.frame(1000.0, 800.0, 0));
+        for (factor, dx) in [(1.0, 37.5), (3.0, -30.0), (0.2, 4.0), (40.0, 0.0), (0.5, 80.0)] {
+            core.pan(dx, dx / 2.0);
+            core.zoom_at(500.0, 400.0, factor);
+            let (now, moved) = parts(core.frame(1000.0, 800.0, 0));
+            assert_eq!(now.id, mark.id);
+            let scale = now.scale / mark.scale;
+            let place = [now.x + (f64::from(tile.translate_x) - mark.x) * scale, now.y + (f64::from(tile.translate_y) - mark.y) * scale];
+            assert!((place[0] - f64::from(moved.translate_x)).abs() < 1.0 / 64.0, "{place:?} != {moved:?}");
+            assert!((place[1] - f64::from(moved.translate_y)).abs() < 1.0 / 64.0, "{place:?} != {moved:?}");
+            assert!((f64::from(tile.scale) * scale / f64::from(moved.scale) - 1.0).abs() < 1e-6);
+        }
+        core.zoom_at(500.0, 400.0, 1e15);
+        let deep = core.frame(1000.0, 800.0, 0).mark.unwrap();
+        assert!(deep.id != mark.id && deep.scale < 1e9 && deep.x.abs() < 1e9);
+        core.load_scene(1, 1);
+        assert_ne!(core.frame(1000.0, 800.0, 0).mark.unwrap().id, deep.id);
     }
 
     #[test]
