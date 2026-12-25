@@ -140,6 +140,7 @@ pub(crate) struct Frames {
     view_revision: u32,
     history_epoch: u64,
     mark: Option<(u64, CanvasPos)>,
+    page_places: Vec<(u64, [f64; 4])>,
 }
 
 impl Frames {
@@ -303,6 +304,13 @@ impl Frames {
         let cam = &view.camera;
         let pages = &document.pages;
         let rects = page_rects(pages.iter().map(|page| (page.width_mm, page.height_mm)));
+        let page_places: Vec<_> = pages.iter().map(|page| page.id).zip(rects.iter().copied()).collect();
+        if !page_places.starts_with(&self.page_places)
+            || pages[self.page_places.len()..].iter().any(|page| page.scene.has_ink())
+        {
+            self.mark = None;
+        }
+        self.page_places = page_places;
         let origin_zero = CanvasPos::default();
         let active_pos = live.and_then(|live| {
             let rect = pages.iter().zip(&rects).find(|(page, _)| page.id == live.page)?.1;
@@ -392,7 +400,7 @@ impl Frames {
 
         let selection = self.selection_out(interaction);
         FrameOut {
-            mark: None,
+            mark: Some(self.mark(cam, view.viewport)),
             presentation_epoch,
             view_revision,
             rested,

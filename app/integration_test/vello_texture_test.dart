@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -1091,5 +1093,139 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox.shrink());
     }
+  }, skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force');
+
+  testWidgets('ink, highlighters and cards past page edges look as the painter draws them', (tester) async {
+    core.PaperSpecOut paper(int color) => core.PaperSpecOut(pattern: core.PaperPattern.blank, paperColor: color,
+        basePattern: core.PaperPattern.blank, spacingMm: 5, marginEnabled: false, marginMm: 25, lineColor: 0xff8090a0, imageCoverFit: true);
+    var next = 0;
+    void begin(core.Tool tool, int color, double width, List<Offset> points) {
+      core.setTool(tool: tool);
+      tool == core.Tool.draw
+          ? core.setPenStyle(color: color, widthPx: width)
+          : core.setHighlighterStyle(color: color, widthPx: width);
+      final id = BigInt.from(++next);
+      core.pointerDown(id: id, x: points.first.dx, y: points.first.dy, tUs: BigInt.from(next * 1000000));
+      for (final (i, p) in points.skip(1).indexed) {
+        core.pointerMove(id: id, x: p.dx, y: p.dy, tUs: BigInt.from(next * 1000000 + (i + 1) * 8000));
+      }
+    }
+
+    void end() => core.pointerUp(id: BigInt.from(next), tUs: BigInt.from(next * 1000000 + 100000));
+    final faults = <String>[];
+
+    for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      core.newConfiguredCanvas(config: core.NewCanvasConfig(spaceKind: core.SpaceKind.pages, pageWidthMm: 60, pageHeightMm: 40,
+          infiniteZoom: true, defaultPaper: paper(0xffffffff), cover: const core.CoverSpecOut(hasCover: false, showTitle: false), assets: const []));
+      for (var i = 0; i < 4; i++) {
+        core.addPage(afterActive: false);
+      }
+      core.FrameOut frame() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
+      Rect sheet(int n) {
+        final [left, top, right, bottom] = frame().pages.firstWhere((page) => page.pageNumber == n).rectScreen;
+        return Rect.fromLTRB(left, top, right, bottom);
+      }
+
+      frame();
+      core.home();
+      core.zoomAt(x: size.width / 2, y: 0, factor: 180 / sheet(1).width);
+      frame();
+      core.pan(dx: 0, dy: 300);
+      final first = sheet(1), second = sheet(2), corner = first.bottomRight;
+      final clear = Rect.fromLTRB(corner.dx - 80, corner.dy - 75, corner.dx + 30, corner.dy + 80);
+      Offset near(double x, double y) => corner + Offset(x, y);
+      begin(core.Tool.draw, 0xffffffff, 1, [second.center, second.center + const Offset(1, 0)]);
+      end();
+      expect(core.setPaper(spec: paper(0xff14161a), allPages: false), isNull);
+      expect([for (final page in frame().pages) page.paper.paperColor], [0xffffffff, 0xff14161a, 0xffffffff, 0xffffffff]);
+
+      final item = (await core.intakeFile(path: 'test/fixtures/embeds/clean/baseline.jpg',
+          budgetLeft: core.AddBudget(embedsLeft: 10, bytesLeft: 1 << 26, hashes: const []))).item!;
+      final card = core.addImages(ticket: core.beginAddImages(at: (corner.dx - 25, corner.dy - 35)), items: [item]).added.single;
+      expect(core.floatEmbed(id: card), isTrue);
+      final shown = [corner.dx - 40, corner.dy - 55, 60.0, 40.0];
+      expect(core.moveFloatingEmbed(id: card, rect: shown, commit: true), isTrue);
+      expect(core.pinEmbed(id: card, shown: shown), isTrue);
+      core.clearSelection();
+      begin(core.Tool.draw, 0xff1565c0, 7, [near(-75, -60), near(30, -48)]);
+      end();
+      begin(core.Tool.draw, 0xffc62828, 7, [near(-86, -20), near(-76, 25)]);
+      end();
+      begin(core.Tool.highlight, 0xfff5c518, 16, [near(-65, -12), near(31, -12)]);
+      end();
+      begin(core.Tool.draw, 0xff40c060, 7, [Offset(corner.dx - 25, second.top + 12), near(10, -40)]);
+      end();
+      begin(core.Tool.highlight, 0xff40c060, 16, [Offset(corner.dx - 85, second.top + 25), Offset(corner.dx + 31, second.top + 25)]);
+      end();
+
+      await tester.pumpWidget(OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: 0,
+        maxWidth: size.width,
+        minHeight: 0,
+        maxHeight: size.height,
+        child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+      ));
+      await tester.pump();
+      final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+      CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+      final pictures = painter().presenter as TilePictures;
+      final direct = pictures.vello! as DirectVelloTiles;
+      Future<void> settle(String why) async {
+        await tester.pump();
+        for (var i = 0; i < 200 && !(direct.usedInLastPaint && direct.texture!.exactCovering); i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(direct.usedInLastPaint && direct.texture!.exactCovering, isTrue, reason: '$why at $size');
+      }
+
+      Future<void> matches(String step, {double soft = 0.03}) async {
+        expect(direct.usedInLastPaint, isTrue, reason: '$step at $size is on the texture');
+        final ratio = tester.view.devicePixelRatio;
+        final width = (size.width * ratio).round();
+        final seen = (await _screen(tester, size)).buffer.asUint8List();
+        final drawn = await shot(pictures, painter().frame, ratio, vello: false);
+        final left = (clear.left * ratio).round(), wide = (clear.width * ratio).round();
+        Uint8List part(Uint8List whole) => Uint8List.fromList([
+          for (var y = (clear.top * ratio).round(); y < (clear.bottom * ratio).round(); y++)
+            ...Uint8List.sublistView(whole, (y * width + left) * 4, (y * width + left + wide) * 4),
+        ]);
+        final result = comparePixels(part(drawn), part(seen), wide);
+        debugPrint('page edges, $step at $size: inside ${result.inside}, edges ${(result.edges * 100).toStringAsFixed(2)}%');
+        if (Platform.environment['CANVELIS_SHOTS'] case final folder?) {
+          for (final (name, bytes) in [('shown', seen), ('drawn', drawn)]) {
+            final done = Completer<ui.Image>();
+            ui.decodeImageFromPixels(bytes, width, (size.height * ratio).round(), ui.PixelFormat.rgba8888, done.complete);
+            final png = await (await done.future).toByteData(format: ui.ImageByteFormat.png);
+            File('$folder/${size.width.toInt()}-$step-$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+          }
+        }
+        if (result.inside > 0 || result.edges > soft) faults.add('$step at $size: $result');
+      }
+
+      await settle('the first picture');
+      await matches('still');
+      begin(core.Tool.draw, 0xff6a1b9a, 7, [near(-65, -35), near(31, -25)]);
+      coreChanged(tester);
+      await tester.pump(const Duration(milliseconds: 8));
+      await matches('writing');
+      end();
+      coreChanged(tester);
+      await tester.pump(const Duration(milliseconds: 8));
+      await matches('written');
+      await settle('the stroke');
+      await matches('written still');
+      core.pan(dx: 0, dy: -8);
+      coreChanged(tester);
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(sheet(1).top, closeTo(first.top - 8, 0.01));
+      await matches('moved');
+      await settle('the move');
+      await matches('moved still');
+      await direct.texture!.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    expect(faults, isEmpty);
   }, skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force');
 }

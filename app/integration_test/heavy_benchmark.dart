@@ -189,7 +189,7 @@ class _HeavyCanvas {
     await measure('pan_slow', () => _pan(amounts.panFrames, 2));
     await measure('pan_fast', () => _pan(amounts.panFrames, 40));
     await measure('zoom', () => _zoom(amounts.zooms));
-    _home = goHome(_space, _viewport);
+    await _goHome();
     await _press(AppShortcuts.select);
     core.setSelectMode(mode: core.SelectMode.rectangle);
     if (!_without.contains(HeavyPart.ink)) {
@@ -258,9 +258,16 @@ class _HeavyCanvas {
     _open = true;
     SchedulerBinding.instance.addTimingsCallback(_timed);
     await _nextFrame();
-    _home = goHome(_space, _viewport);
+    await _goHome();
     await _settle('opening');
     if (_embeds.website case final id?) await _playSite(id);
+  }
+
+  Future<void> _goHome() async {
+    core.home();
+    _rebuild();
+    await _pause(const Duration(milliseconds: 200));
+    _home = homeIn(_space, _viewport, _frame);
   }
 
   Future<void> close() async {
@@ -381,13 +388,12 @@ class _HeavyCanvas {
       !_pictures.embeds.has(embed.picture));
 
   (String?, String?) _reason(core.FrameOut frame) {
-    if (frame.spaceKind == core.SpaceKind.pages) return (null, 'pages');
     final texture = _texture;
     if (texture == null) return (null, 'direct_off');
     if (texture.failure case final failure?) return (failure, null);
     if (!texture.opened) return (null, 'texture_not_open');
     if (!texture.covering && !mapEquals(texture.motionRejectReasons, _rejects)) return (texture.lastMotionRejectReason, null);
-    if (texture.covering && frame.activeTransform != null) return (null, 'live_stroke');
+    if (texture.covering && (frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null))) return (null, 'live_stroke');
     if (texture.kept != null) return (null, 'new_edge');
     if (frame.selection?.pivot.isNotEmpty ?? false) return (null, 'dragged_ink');
     return (null, texture.eligible ? 'picture_not_ready' : 'not_eligible');

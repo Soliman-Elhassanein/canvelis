@@ -612,11 +612,9 @@ abstract class RustLibApi extends BaseApi {
   Future<VelloDirectFrame> crateApiVelloDirectRender({
     required PlatformInt64 target,
     required PlatformInt64 generation,
-    required int width,
-    required int height,
     required List<VelloInkTile> changed,
     required Uint64List keep,
-    required List<VelloPlacement> placements,
+    required VelloPicture picture,
   });
 
   void crateApiVelloImageDrop({required PlatformInt64 id});
@@ -4867,11 +4865,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<VelloDirectFrame> crateApiVelloDirectRender({
     required PlatformInt64 target,
     required PlatformInt64 generation,
-    required int width,
-    required int height,
     required List<VelloInkTile> changed,
     required Uint64List keep,
-    required List<VelloPlacement> placements,
+    required VelloPicture picture,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4879,11 +4875,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_64(target, serializer);
           sse_encode_i_64(generation, serializer);
-          sse_encode_u_32(width, serializer);
-          sse_encode_u_32(height, serializer);
           sse_encode_list_vello_ink_tile(changed, serializer);
           sse_encode_list_prim_u_64_strict(keep, serializer);
-          sse_encode_list_vello_placement(placements, serializer);
+          sse_encode_box_autoadd_vello_picture(picture, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4896,15 +4890,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiVelloDirectRenderConstMeta,
-        argValues: [
-          target,
-          generation,
-          width,
-          height,
-          changed,
-          keep,
-          placements,
-        ],
+        argValues: [target, generation, changed, keep, picture],
         apiImpl: this,
       ),
     );
@@ -4912,15 +4898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiVelloDirectRenderConstMeta => const TaskConstMeta(
     debugName: "vello_direct_render",
-    argNames: [
-      "target",
-      "generation",
-      "width",
-      "height",
-      "changed",
-      "keep",
-      "placements",
-    ],
+    argNames: ["target", "generation", "changed", "keep", "picture"],
   );
 
   @override
@@ -5657,6 +5635,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int dco_decode_box_autoadd_u_8(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  VelloPicture dco_decode_box_autoadd_vello_picture(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_vello_picture(raw);
   }
 
   @protected
@@ -6438,6 +6422,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<VelloInkTile> dco_decode_list_vello_ink_tile(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_vello_ink_tile).toList();
+  }
+
+  @protected
+  List<VelloPage> dco_decode_list_vello_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_vello_page).toList();
   }
 
   @protected
@@ -7412,17 +7402,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VelloPage dco_decode_vello_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return VelloPage(
+      left: dco_decode_f_64(arr[0]),
+      top: dco_decode_f_64(arr[1]),
+      right: dco_decode_f_64(arr[2]),
+      bottom: dco_decode_f_64(arr[3]),
+    );
+  }
+
+  @protected
+  VelloPicture dco_decode_vello_picture(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return VelloPicture(
+      width: dco_decode_u_32(arr[0]),
+      height: dco_decode_u_32(arr[1]),
+      pages: dco_decode_list_vello_page(arr[2]),
+      placements: dco_decode_list_vello_placement(arr[3]),
+    );
+  }
+
+  @protected
   VelloPlacement dco_decode_vello_placement(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return VelloPlacement(
       tile: dco_decode_u_64(arr[0]),
-      scale: dco_decode_f_64(arr[1]),
-      angle: dco_decode_f_64(arr[2]),
-      dx: dco_decode_f_64(arr[3]),
-      dy: dco_decode_f_64(arr[4]),
+      page: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      scale: dco_decode_f_64(arr[2]),
+      angle: dco_decode_f_64(arr[3]),
+      dx: dco_decode_f_64(arr[4]),
+      dy: dco_decode_f_64(arr[5]),
     );
   }
 
@@ -7898,6 +7917,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_8(deserializer));
+  }
+
+  @protected
+  VelloPicture sse_decode_box_autoadd_vello_picture(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_vello_picture(deserializer));
   }
 
   @protected
@@ -9027,6 +9054,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <VelloInkTile>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_vello_ink_tile(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<VelloPage> sse_decode_list_vello_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <VelloPage>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_vello_page(deserializer));
     }
     return ans_;
   }
@@ -10306,15 +10345,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VelloPage sse_decode_vello_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_left = sse_decode_f_64(deserializer);
+    var var_top = sse_decode_f_64(deserializer);
+    var var_right = sse_decode_f_64(deserializer);
+    var var_bottom = sse_decode_f_64(deserializer);
+    return VelloPage(
+      left: var_left,
+      top: var_top,
+      right: var_right,
+      bottom: var_bottom,
+    );
+  }
+
+  @protected
+  VelloPicture sse_decode_vello_picture(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_width = sse_decode_u_32(deserializer);
+    var var_height = sse_decode_u_32(deserializer);
+    var var_pages = sse_decode_list_vello_page(deserializer);
+    var var_placements = sse_decode_list_vello_placement(deserializer);
+    return VelloPicture(
+      width: var_width,
+      height: var_height,
+      pages: var_pages,
+      placements: var_placements,
+    );
+  }
+
+  @protected
   VelloPlacement sse_decode_vello_placement(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_tile = sse_decode_u_64(deserializer);
+    var var_page = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_scale = sse_decode_f_64(deserializer);
     var var_angle = sse_decode_f_64(deserializer);
     var var_dx = sse_decode_f_64(deserializer);
     var var_dy = sse_decode_f_64(deserializer);
     return VelloPlacement(
       tile: var_tile,
+      page: var_page,
       scale: var_scale,
       angle: var_angle,
       dx: var_dx,
@@ -10839,6 +10910,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_8(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_vello_picture(
+    VelloPicture self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_vello_picture(self, serializer);
   }
 
   @protected
@@ -11762,6 +11842,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_vello_ink_tile(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_vello_page(
+    List<VelloPage> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_vello_page(item, serializer);
     }
   }
 
@@ -12810,12 +12902,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_vello_page(VelloPage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self.left, serializer);
+    sse_encode_f_64(self.top, serializer);
+    sse_encode_f_64(self.right, serializer);
+    sse_encode_f_64(self.bottom, serializer);
+  }
+
+  @protected
+  void sse_encode_vello_picture(VelloPicture self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.width, serializer);
+    sse_encode_u_32(self.height, serializer);
+    sse_encode_list_vello_page(self.pages, serializer);
+    sse_encode_list_vello_placement(self.placements, serializer);
+  }
+
+  @protected
   void sse_encode_vello_placement(
     VelloPlacement self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self.tile, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.page, serializer);
     sse_encode_f_64(self.scale, serializer);
     sse_encode_f_64(self.angle, serializer);
     sse_encode_f_64(self.dx, serializer);

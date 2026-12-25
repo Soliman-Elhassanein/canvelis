@@ -524,7 +524,9 @@ PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles,
       hasOverflow: overflow,
     );
 
-FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection}) => FrameOut(
+FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view}) => FrameOut(
+  viewRevision: view,
+  mark: mark ?? markOf(const []),
   floatingEmbeds: const [],
   pinnedEmbeds: const [],
   tiles: const [],

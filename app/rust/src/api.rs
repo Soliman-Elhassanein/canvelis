@@ -4115,6 +4115,60 @@ mod pages_paper_tests {
     }
 
     #[test]
+    fn the_mark_of_pages_changes_only_when_a_page_that_stays_has_moved() {
+        let mut core = a4_pages_core(false);
+        core.frame(1000.0, 800.0, 0);
+        selection_tests::gesture(&mut core, &[[480.0, 400.0], [520.0, 400.0]]);
+        let parts = |core: &mut Canvas| {
+            let mut frame = core.frame(1000.0, 800.0, 0);
+            (frame.mark.expect("pages have a mark"), frame.pages.remove(0))
+        };
+        let (mark, page) = parts(&mut core);
+        let near = |a: f32, b: f32, scale: f64, from: f64, to: f64| {
+            let place = to + (f64::from(a) - from) * scale;
+            assert!((place - f64::from(b)).abs() < 1.0 / 64.0, "{place} != {b}");
+        };
+        for (factor, dx) in [(1.0, 37.5), (2.0, -30.0), (0.4, 4.0)] {
+            core.pan(dx, dx / 2.0);
+            core.zoom_at(500.0, 400.0, factor);
+            let (now, moved) = parts(&mut core);
+            assert_eq!(now.id, mark.id, "moving the view");
+            let scale = now.scale / mark.scale;
+            for corner in [0, 2] {
+                near(page.rect_screen[corner], moved.rect_screen[corner], scale, mark.x, now.x);
+                near(page.rect_screen[corner + 1], moved.rect_screen[corner + 1], scale, mark.y, now.y);
+            }
+            near(page.tiles[0].transform.translate_x, moved.tiles[0].transform.translate_x, scale, mark.x, now.x);
+            near(page.tiles[0].transform.translate_y, moved.tiles[0].transform.translate_y, scale, mark.y, now.y);
+        }
+        let mut id = mark.id;
+        let mut change = |what: &str, moves: bool, act: &dyn Fn(&mut Canvas)| {
+            act(&mut core);
+            let now = core.frame(1000.0, 800.0, 0).mark.unwrap().id;
+            assert_eq!(now != id, moves, "{what}");
+            id = now;
+        };
+        change("a page added at the end", false, &|c| { c.add_page(false); });
+        change("the empty last page undone", true, &|c| c.undo());
+        change("the empty last page back", false, &|c| c.redo());
+        change("the empty last page deleted", true, &|c| assert!(c.delete_page(1).is_none()));
+        change("the last page with ink copied", true, &|c| assert!(c.duplicate_page(0)));
+        change("the copy undone", true, &|c| c.undo());
+        change("the copy back", true, &|c| c.redo());
+        change("the last page with ink deleted", true, &|c| assert!(c.delete_page(1).is_none()));
+        change("the last page with ink back", true, &|c| c.undo());
+        change("a third page at the end", false, &|c| { c.add_page(false); });
+        change("two pages swapped", true, &|c| assert!(c.move_page(0, 1)));
+        change("a page put between two others", true, &|c| assert!(c.duplicate_page(0)));
+        change("a page above taken away", true, &|c| assert!(c.delete_page(0).is_none()));
+        change("a page above back", true, &|c| c.undo());
+        change("new paper", false, &|c| {
+            assert!(c.set_paper(PaperSpecOut { pattern: PaperPattern::Dotted, ..PaperSpecOut::default() }, false).is_none());
+        });
+        change("another canvas", true, &|c| *c = a4_pages_core(false));
+    }
+
+    #[test]
     fn paper_customization_image_deduplication_cover_and_undo() {
         let mut core = a4_pages_core(false);
         assert_eq!(core.add_page(true), 1);
@@ -5973,8 +6027,23 @@ pub struct VelloInkTile {
     pub runs: Vec<VelloInkRun>,
 }
 
+pub struct VelloPage {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+pub struct VelloPicture {
+    pub width: u32,
+    pub height: u32,
+    pub pages: Vec<VelloPage>,
+    pub placements: Vec<VelloPlacement>,
+}
+
 pub struct VelloPlacement {
     pub tile: u64,
+    pub page: Option<u32>,
     pub scale: f64,
     pub angle: f64,
     pub dx: f64,
@@ -6007,9 +6076,9 @@ pub fn vello_direct_close(target: i64) {
     crate::vello_direct::close(target);
 }
 
-pub fn vello_direct_render(target: i64, generation: i64, width: u32, height: u32, changed: Vec<VelloInkTile>,
-    keep: Vec<u64>, placements: Vec<VelloPlacement>) -> VelloDirectFrame {
-    crate::vello_direct::render(target, generation, width, height, changed, keep, placements)
+pub fn vello_direct_render(target: i64, generation: i64, changed: Vec<VelloInkTile>, keep: Vec<u64>,
+    picture: VelloPicture) -> VelloDirectFrame {
+    crate::vello_direct::render(target, generation, changed, keep, picture)
 }
 
 #[flutter_rust_bridge::frb(sync)]

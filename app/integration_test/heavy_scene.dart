@@ -43,23 +43,25 @@ const inkOnly = ui.Rect.fromLTRB(0.03, 0.74, 0.5, 0.97);
 core.FrameOut _frame(ui.Size viewport) =>
     core.frame(width: viewport.width, height: viewport.height, frameIntervalUs: BigInt.zero);
 
-ui.Rect _pageRect(ui.Size viewport) {
-  final [left, top, right, bottom] = _frame(viewport).pages.firstWhere((page) => page.pageNumber == 1).rectScreen;
+ui.Rect _pageRect(core.FrameOut frame) {
+  final [left, top, right, bottom] = frame.pages.firstWhere((page) => page.pageNumber == 1).rectScreen;
   return ui.Rect.fromLTRB(left, top, right, bottom);
 }
 
 ui.Rect goHome(HeavySpace space, ui.Size viewport) {
   _frame(viewport);
   core.home();
-  return switch (space) {
-    HeavySpace.endless => ui.Rect.fromCenter(
-      center: viewport.center(ui.Offset.zero),
-      width: viewport.width * _fill,
-      height: viewport.height * _fill,
-    ),
-    HeavySpace.pages => _pageRect(viewport),
-  };
+  return homeIn(space, viewport, _frame(viewport));
 }
+
+ui.Rect homeIn(HeavySpace space, ui.Size viewport, core.FrameOut frame) => switch (space) {
+  HeavySpace.endless => ui.Rect.fromCenter(
+    center: viewport.center(ui.Offset.zero),
+    width: viewport.width * _fill,
+    height: viewport.height * _fill,
+  ),
+  HeavySpace.pages => _pageRect(frame),
+};
 
 ui.Rect partOf(ui.Rect whole, ui.Rect part) => ui.Rect.fromLTRB(
   whole.left + part.left * whole.width,
@@ -153,7 +155,7 @@ ui.Rect _zoomInto(HeavySpace space, ui.Size viewport, ui.Offset middle, double z
   core.zoomAt(x: fixed.dx, y: fixed.dy, factor: zoom);
   return switch (space) {
     HeavySpace.endless => (fixed + (home.topLeft - fixed) * zoom) & (home.size * zoom),
-    HeavySpace.pages => _pageRect(viewport),
+    HeavySpace.pages => _pageRect(_frame(viewport)),
   };
 }
 

@@ -620,15 +620,15 @@ class _AdverseDirectCore implements DirectCore {
       );
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-      List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async {
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+      VelloPicture picture) async {
     if (holdNext) {
       holdNext = false;
       final done = Completer<void>();
       _held.add(done.complete);
       await done.future;
     }
-    return VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: width, height: height);
+    return VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: picture.width, height: picture.height);
   }
 
   void releaseHeld() {

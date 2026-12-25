@@ -63,16 +63,16 @@ class _CountingDirectCore implements DirectCore {
       );
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-      List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async {
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+      VelloPicture picture) async {
     renders++;
     renderedGenerations.add(generation);
     return VelloDirectFrame(
       status: VelloDirectStatus.ready,
       slot: renders % 3,
       generation: generation,
-      width: width,
-      height: height,
+      width: picture.width,
+      height: picture.height,
     );
   }
 
