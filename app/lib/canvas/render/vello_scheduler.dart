@@ -1,6 +1,6 @@
 import 'dart:async';
 
-enum Urgency { inView, nearView, later }
+enum Urgency { inView, nearView, save, later }
 
 class WorkOrder {
   WorkOrder({bool Function()? penDown, this.longestWait = const Duration(seconds: 10)}) : _penDown = penDown ?? _penUp;
@@ -34,21 +34,25 @@ class WorkOrder {
     } else {
       _overdue ??= Timer(longestWait, () {
         _overdue = null;
-        for (final lane in _lanes.toList()) {
-          Urgency.values.forEach(lane._startAll);
-        }
+        Urgency.values.forEach(_startAll);
         start();
       });
     }
   }
 
   void _startInOrder() {
-    for (final urgency in Urgency.values) {
-      if (urgency != Urgency.inView && _penDown()) return;
-      for (final lane in _lanes.toList()) {
-        lane._startAll(urgency);
-      }
-      if (_lanes.any((lane) => lane._waits(urgency))) return;
+    _startAll(Urgency.inView);
+    if (_penDown()) return;
+    _startAll(Urgency.save);
+    for (final (drawnFirst, next) in [(Urgency.inView, Urgency.nearView), (Urgency.nearView, Urgency.later)]) {
+      if (_lanes.any((lane) => lane._waits(drawnFirst))) return;
+      _startAll(next);
+    }
+  }
+
+  void _startAll(Urgency urgency) {
+    for (final lane in _lanes.toList()) {
+      lane._startAll(urgency);
     }
   }
 }
@@ -76,11 +80,16 @@ class VelloScheduler<K> {
   bool get _ready => _waiting.isNotEmpty && _running.length < maxActive;
   bool _waits(Urgency urgency) => _waiting.any((job) => job.$1 == urgency);
 
-  void want(Iterable<K> inView, {Iterable<K> near = const [], Iterable<K> later = const []}) {
+  void want(Iterable<K> inView, {Iterable<K> near = const [], Iterable<K> save = const [], Iterable<K> later = const []}) {
     if (_closed) return;
     final next = <(Urgency, K)>[];
     final seen = <K>{};
-    for (final (urgency, jobs) in [(Urgency.inView, inView), (Urgency.nearView, near), (Urgency.later, later)]) {
+    for (final (urgency, jobs) in [
+      (Urgency.inView, inView),
+      (Urgency.nearView, near),
+      (Urgency.save, save),
+      (Urgency.later, later),
+    ]) {
       for (final job in jobs) {
         if (next.length == maxWaiting) break;
         if (!_running.contains(job) && seen.add(job)) next.add((urgency, job));
@@ -109,7 +118,7 @@ class VelloScheduler<K> {
 
   Future<void> _run(Urgency urgency, K job) async {
     try {
-      if (urgency == Urgency.later) await Future<void>.value();
+      if (urgency == Urgency.save || urgency == Urgency.later) await Future<void>.value();
       if (!_closed) await _start(job);
     } finally {
       _running.remove(job);

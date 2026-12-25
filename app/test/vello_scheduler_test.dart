@@ -103,25 +103,45 @@ void main() {
       scheduler = lane();
     });
 
-    test('what is in view goes first, then what is nearly in view, then saving', () async {
-      saves.want(const [], later: ['save']);
+    test('what is in view goes first, then what is nearly in view, then previews', () async {
+      final previews = lane();
       pages.want(['page', 'page 2'], near: ['next page']);
       scheduler.want(['tile'], near: ['ahead']);
+      previews.want(const [], later: ['preview']);
       await pumpEventQueue();
-      expect(started, ['page', 'tile', 'save'], reason: 'the save was alone when it asked');
-      saves.want(const [], later: ['save again']);
-      await finish('save');
       await finish('tile');
-      expect(started, ['page', 'tile', 'save'], reason: 'a page in view still waits');
+      expect(started, ['page', 'tile'], reason: 'a page in view still waits');
       await finish('page');
-      expect(started.skip(3), ['page 2', 'ahead'], reason: 'a page in view and the edge of the canvas');
+      expect(started.skip(2), ['page 2', 'ahead'], reason: 'a page in view and the edge of the canvas');
       await finish('page 2');
-      expect(started.skip(5), ['next page', 'save again']);
+      expect(started.skip(4), ['next page', 'preview']);
+    });
+
+    test('a save never waits for drawing', () async {
+      pages.want(['page', 'page 2'], near: ['next page']);
+      saves.want(const [], save: ['save']);
+      await pumpEventQueue();
+      expect(started, ['page', 'save'], reason: 'a page in view still waits');
+      saves.want(const [], save: ['save again']);
+      await finish('save');
+      expect(started, ['page', 'save', 'save again']);
+    });
+
+    test('a save waits for the pen, not for the drawing after it', () async {
+      pen = true;
+      pages.want(['page', 'page 2']);
+      saves.want(const [], save: ['save']);
+      await pumpEventQueue();
+      expect(started, ['page']);
+      pen = false;
+      order.start();
+      await pumpEventQueue();
+      expect(started, ['page', 'save'], reason: 'a page in view still waits');
     });
 
     test('while the pen is down only what is in view starts', () async {
       pen = true;
-      saves.want(const [], later: ['save']);
+      saves.want(const [], save: ['save']);
       scheduler.want(['tile'], near: ['ahead']);
       await pumpEventQueue();
       await finish('tile');
@@ -146,7 +166,7 @@ void main() {
 
     test('saving is never put off for good', () async {
       order = WorkOrder(penDown: () => true, longestWait: const Duration(milliseconds: 20));
-      saves = lane()..want(const [], later: ['save']);
+      saves = lane()..want(const [], save: ['save']);
       await pumpEventQueue();
       expect(started, isEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 60));
@@ -154,7 +174,7 @@ void main() {
     });
 
     test('saving never starts inside the call that asks for it', () async {
-      saves.want(const [], later: ['save']);
+      saves.want(const [], save: ['save']);
       expect(started, isEmpty);
       await pumpEventQueue();
       expect(started, ['save']);

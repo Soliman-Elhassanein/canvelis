@@ -52,7 +52,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(await shownAt(tester, const Offset(600, 350)), color);
     }
-    expect(records.totalFrames, before);
+    expect(records.totalFrames, before, reason: '${reasonsSince(before)}');
     page.helper.hear({'event': 'failed'});
     await tester.pump();
     await tester.pump();

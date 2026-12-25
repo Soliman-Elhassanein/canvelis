@@ -297,7 +297,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     unawaited(_embeds.savePdfs());
   }
 
-  void _saveLater() => _saves.want(const [], later: [widget.autosave!]);
+  void _saveLater() => _saves.want(const [], save: [widget.autosave!]);
 
   void _openDirect() {
     final texture = _direct?.texture;

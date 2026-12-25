@@ -55,7 +55,7 @@ class PdfShelf {
     }
   }, maxActive: 1);
 
-  void _saveLater(OpenPdf pdf) => _saves.want(const [], later: _unsaved..add(pdf));
+  void _saveLater(OpenPdf pdf) => _saves.want(const [], save: _unsaved..add(pdf));
 
   Future<void> save() => Future.wait([for (final pdf in _open.values) pdf.save()]);
 
