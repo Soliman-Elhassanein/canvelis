@@ -15,7 +15,7 @@ import 'package:canvelis/screens/pages_panel.dart' show PullToAddPageIndicator;
 import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart'
-    show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
+    show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, LayerRoom, MinimapSnapshot, Tool;
 import 'package:canvelis/theme/brand.dart' show CanvelisTheme;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Clip, Material, MaterialApp, Scaffold, ValueKey;
@@ -313,6 +313,7 @@ void main() {
     FloatingEmbedOut image(int id, FloatingState state) => FloatingEmbedOut(
         id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, kind: EmbedKind.image, pageWidth: 340, damaged: false);
     final actions = CanvasImageActions(
+      layerRoom: (_) => const LayerRoom(above: false, below: false),
       controller: CanvasController(FakeEngine()),
       list: () => const [],
       announce: (_) {},
@@ -395,6 +396,7 @@ void main() {
     );
     final engine = _AllowEmbedsEngine();
     final actions = CanvasImageActions(
+      layerRoom: (_) => const LayerRoom(above: false, below: false),
       controller: CanvasController(engine),
       list: () => const [pinnedItem, floatingItem, clonedItem],
       announce: (_) {},
@@ -414,7 +416,7 @@ void main() {
       actions
         ..focused = focused
         ..actionsFor = actionsFor
-        ..layerMenu = (id: menuId, anchor: anchor);
+        ..layerMenu = (id: menuId, anchor: anchor, room: actions.layerRoom(menuId));
     }
 
     seed();

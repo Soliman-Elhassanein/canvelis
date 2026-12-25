@@ -118,6 +118,7 @@ class CanvasEmbeds {
   late final actions = CanvasImageActions(
     controller: _host.controller,
     list: _host.engine.listEmbeds,
+    layerRoom: _host.engine.layerRoom,
     announce: _host.announce,
     toast: _host.toasts.show,
     navigate: _host.navigate,
@@ -589,7 +590,8 @@ class CanvasEmbeds {
         name: item.name,
         index: item.layerIndex,
         count: item.layerCount,
-        note: actions.layerNote(item, pages: _host.space.pages),
+        room: menu.room,
+        note: actions.layerNote(item, menu.room, pages: _host.space.pages),
         keys: {
           LayerStep.top: _host.keyText(AppShortcuts.layerTop),
           LayerStep.up: _host.keyText(AppShortcuts.layerUp),
