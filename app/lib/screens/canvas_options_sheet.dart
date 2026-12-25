@@ -232,14 +232,24 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                       OutlinedButton(
                         key: const ValueKey('paper-scope-current'),
                         onPressed: () => setState(() => _applyAllPages = false),
-                        style: _scopeStyle(!_applyAllPages),
+                        style: selectedButtonStyle(
+                          context,
+                          selected: !_applyAllPages,
+                          minimumSize: const Size(64, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
                         child: const Text('Current page'),
                       ),
                       const SizedBox(width: 6),
                       OutlinedButton(
                         key: const ValueKey('paper-scope-all'),
                         onPressed: () => setState(() => _applyAllPages = true),
-                        style: _scopeStyle(_applyAllPages),
+                        style: selectedButtonStyle(
+                          context,
+                          selected: _applyAllPages,
+                          minimumSize: const Size(64, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
                         child: const Text('All pages'),
                       ),
                     ],
@@ -275,19 +285,6 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
       ],
     );
   }
-
-  ButtonStyle _scopeStyle(bool selected) => OutlinedButton.styleFrom(
-    visualDensity: VisualDensity.standard,
-    minimumSize: const Size(64, 48),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-    side: BorderSide(
-      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-      width: selected ? 1.5 : 1.0,
-    ),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  );
 }
 
 
