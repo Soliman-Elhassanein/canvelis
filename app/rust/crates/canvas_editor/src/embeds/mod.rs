@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn copy_and_paste_preserve_drawing_order_across_old_ink_raised_embed_and_new_ink() {
         let mut session = session();
-        draw_line(&mut session, 1, 100.0, 100.0, 140.0, 120.0);
+        draw_line(&mut session, 1, 60.0, 100.0, 140.0, 120.0);
         let mid = add_image(&mut session, 120.0, 110.0);
         assert!(session.reorder_embed(mid, LayerStep::Top));
         let mid_key = embed_key(&session, mid);
