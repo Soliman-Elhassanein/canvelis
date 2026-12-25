@@ -3972,6 +3972,154 @@ void main() {
     expect((texture.opened, texture.failure, core.opens), (false, null, 2));
     expect(core.closed, [7]);
   });
+
+  test('every view refusal reason is recorded without touching unrelated probes', () async {
+    final unopened = VelloTexture(frames: Frames(), core: _Core(), transport: _Transport())
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 50);
+    unopened.show([_ink(1)], 1);
+    expect(unopened.lastRefuseReason, 'not_opened');
+    expect(unopened.refuseReasons['not_opened'], 1);
+    await unopened.dispose();
+
+    final tiny = await opened(withCore: _Core(budgetBytes: 1024));
+    tiny.show([_ink(1)], 1);
+    expect(tiny.lastRefuseReason, 'over_budget');
+    await tiny.dispose();
+
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    void expectReason(String reason, void Function() act) {
+      texture.lastRefuseReason = null;
+      act();
+      expect(texture.lastRefuseReason, reason);
+      expect(texture.refuseReasons[reason], greaterThan(0));
+    }
+
+    expectReason('order_not_allowed', () {
+      texture.orderAllows = false;
+      texture.show([_ink(1)], 1);
+    });
+    texture.orderAllows = true;
+    expectReason('empty_size', () {
+      texture.viewport = ui.Size.zero;
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_not_finite', () {
+      texture.viewport = const ui.Size(double.infinity, 50);
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_not_whole', () {
+      texture.viewport = const ui.Size(100.5, 50);
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_too_large', () {
+      texture.viewport = const ui.Size(9000, 50);
+      texture.show([_ink(1)], 1);
+    });
+    texture.viewport = const ui.Size(100, 50);
+    expectReason('no_tiles', () => texture.show(const [], 1));
+    expect(core.renders, isEmpty);
+    texture.show([_ink(1)], 1);
+    expectReason('extreme_zoom', () => texture.show([tile(1, scale: 1e6)], 1));
+    expectReason('extreme_offset', () => texture.show([tile(1, x: 1e7)], 1));
+    expect(core.renders, hasLength(1));
+  });
+
+  test('every tile refusal reason is recorded', () async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    StyleRun run({int color = 0xff000000, int start = 0, int count = 1, int points = 0, bool highlighter = false}) =>
+        StyleRun(
+          color: color,
+          isHighlighter: highlighter,
+          indexStart: 0,
+          indexCount: 0,
+          outlineStart: start,
+          outlineCount: count,
+          outlinePointStart: points,
+          bounds: Float32List(4),
+        );
+    VisibleTile custom(int id, Mesh mesh, List<StyleRun>? styles, {BigInt? gen}) => VisibleTile(
+          id: BigInt.from(id),
+          transform: _at(0, 0),
+          changedMesh: mesh,
+          changedStyles: styles,
+          bounds: Float32List(4),
+          contentGeneration: gen,
+        );
+    void expectReason(String reason, List<VisibleTile> tiles) {
+      texture.lastRefuseReason = null;
+      texture.show(tiles, 1);
+      expect(texture.lastRefuseReason, reason);
+      expect(texture.refuseReasons[reason], greaterThan(0));
+    }
+
+    expectReason('no_styles', [custom(1, square(0, 0, 10, 10), const [])]);
+    expectReason('translucent_color', [_ink(2, color: 0x80112233)]);
+    final emptyMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List(0),
+      outlineCounts: Uint32List(0),
+    );
+    expectReason('not_drawable', [custom(3, emptyMesh, [run()])]);
+    expectReason('not_drawable', [
+      custom(4, square(0, 0, 4, 4, copies: 1025), [
+        for (var i = 0; i < 1025; i++) run(color: 0xfff5c518, highlighter: true, start: i, points: i * 8),
+      ]),
+    ]);
+    final manyFloats = Float32List(400002);
+    final manyMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: manyFloats,
+      outlineCounts: Uint32List.fromList([200001]),
+    );
+    expectReason('not_drawable', [custom(5, manyMesh, [run()])]);
+    final badMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List.fromList([0, 0, double.infinity, 0, 4, 4, 0, 4]),
+      outlineCounts: Uint32List.fromList([4]),
+    );
+    expectReason('bounds_not_finite', [custom(6, badMesh, [run()])]);
+    texture.show([custom(7, square(0, 0, 10, 10), [run()], gen: BigInt.one)], 1);
+    expectReason('old_content', [
+      VisibleTile(
+        id: BigInt.from(7),
+        transform: _at(0, 0),
+        bounds: Float32List(4),
+        contentGeneration: BigInt.two,
+      ),
+    ]);
+    expectReason('missing_ink', [tile(99)]);
+  });
+
+  test('too many tiles are refused before calling Rust and keep the GPU target open', () async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    final tiles = <VisibleTile>[
+      _ink(1),
+      for (var i = 2; i <= VelloTexture.maxTiles + 1; i++)
+        VisibleTile(
+          id: BigInt.from(i),
+          transform: _at(0, 0),
+          bounds: Float32List(4),
+          clonedFrom: BigInt.one,
+        ),
+    ];
+    texture.show(tiles, 1);
+    await pumpEventQueue();
+    expect(texture.lastRefuseReason, 'too_many_tiles');
+    expect(core.renders, isEmpty);
+    expect(texture.opened, isTrue);
+    expect(texture.failure, isNull);
+
+    texture.show([tile(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(1));
+  });
 }
 
 class _CountingFallback extends _Fallback {

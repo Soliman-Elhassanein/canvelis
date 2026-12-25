@@ -208,13 +208,14 @@ class RustDirectCore implements DirectCore {
 typedef _Glow = ({VisibleTile source, HighlighterOverlap overlap, bool darkPaper});
 
 class _Ink {
-  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow);
+  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow, {this.refused});
 
   final VelloInkTile? tile;
   final int version;
   final ui.Rect? bounds;
   final BigInt? generation;
   final _Glow? glow;
+  final String? refused;
 
   ui.Rect on(double scale, double dx, double dy) => ui.Rect.fromLTRB(
       bounds!.left * scale + dx, bounds!.top * scale + dy, bounds!.right * scale + dx, bounds!.bottom * scale + dy);
@@ -443,6 +444,10 @@ class VelloTexture implements PictureHolder {
   String? lastMotionRejectReason;
 
   final Map<String, int> motionRejectReasons = {};
+
+  String? lastRefuseReason;
+
+  final Map<String, int> refuseReasons = {};
   bool _relieved = false;
   bool _permanentFailure = false;
   bool _retryPressureAfterOpen = false;
@@ -840,8 +845,9 @@ class VelloTexture implements PictureHolder {
     final darkPaper = style.darkPaper.contains(content.id);
     final built = _inkTile(content, style.overlap, darkPaper);
     final glows = content.changedStyles?.any((run) => run.isHighlighter) ?? false;
-    return _Ink(built?.$1, ++_version, built?.$2, generation,
-        glows ? (source: content, overlap: style.overlap, darkPaper: darkPaper) : null);
+    return _Ink(built.tile, ++_version, built.bounds, generation,
+        glows ? (source: content, overlap: style.overlap, darkPaper: darkPaper) : null,
+        refused: built.refused);
   }
 
   _Ink _copied(_Ink from, VisibleTile to, VelloStyle style) {
@@ -857,7 +863,7 @@ class VelloTexture implements PictureHolder {
     if (!_glowFits(glow, style)) return _built(glow!.source, style, to.contentGeneration);
     final tile = from.tile;
     return _Ink(tile == null ? null : VelloInkTile(id: to.id, points: tile.points, counts: tile.counts, runs: tile.runs),
-        ++_version, from.bounds, to.contentGeneration, glow);
+        ++_version, from.bounds, to.contentGeneration, glow, refused: from.refused);
   }
 
   void update(List<VisibleTile> visible, double ratio,
@@ -1113,6 +1119,14 @@ class VelloTexture implements PictureHolder {
     return null;
   }
 
+  Null _refuse(String reason, bool record) {
+    if (record) {
+      lastRefuseReason = reason;
+      refuseReasons[reason] = (refuseReasons[reason] ?? 0) + 1;
+    }
+    return null;
+  }
+
   static ({double scale, double x, double y})? _moved(InkMark? from, InkMark? to) {
     if (from == null || to == null || from.id != to.id) return null;
     final scale = to.scale / from.scale;
@@ -1294,37 +1308,62 @@ class VelloTexture implements PictureHolder {
     return IgnorePointer(child: ClipRect(child: transform == null ? texture : Transform(transform: transform, child: texture)));
   }
 
-  (int, int)? _size(double ratio) => orderAllows ? _fitting(ratio) : null;
+  (int, int)? _size(double ratio, {bool record = false}) {
+    if (!opened) return _refuse('not_opened', record);
+    if (!orderAllows) return _refuse('order_not_allowed', record);
+    return _fitting(ratio, record: record);
+  }
 
-  (int, int)? _fitting(double ratio) {
-    if (!opened) return null;
+  (int, int)? _fitting(double ratio, {bool record = false}) {
+    if (!opened) return _refuse('not_opened', record);
     final w = viewport.width * ratio, h = viewport.height * ratio;
-    if (!w.isFinite || !h.isFinite) return null;
+    if (!w.isFinite || !h.isFinite) return _refuse('size_not_finite', record);
     final width = w.round(), height = h.round();
-    if ((w - width).abs() > 1e-6 || (h - height).abs() > 1e-6 || width <= 0 || height <= 0 ||
-        width > _effectiveMaxSide || height > _effectiveMaxSide ||
-        _laneBytes(width, height) > _effectiveBudgetBytes) {
-      return null;
-    }
+    if (width <= 0 || height <= 0) return _refuse('empty_size', record);
+    if ((w - width).abs() > 1e-6 || (h - height).abs() > 1e-6) return _refuse('size_not_whole', record);
+    if (width > _effectiveMaxSide || height > _effectiveMaxSide) return _refuse('size_too_large', record);
+    if (_laneBytes(width, height) > _effectiveBudgetBytes) return _refuse('over_budget', record);
     return (width, height);
   }
 
-  bool _place(List<_Placed> placed, VisibleTile tile, double scale, double angle, double dx, double dy) {
+  bool _place(List<_Placed> placed, VisibleTile tile, double scale, double angle, double dx, double dy,
+      {bool record = false}) {
     final ink = _ink[tile.id];
-    if (ink == null || ink.tile == null) return false;
-    if (tile.contentGeneration case final generation? when ink.generation != generation) return false;
-    if (!(scale > 0 && scale < 1e6 && dx.abs() < 1e7 && dy.abs() < 1e7 && angle.isFinite)) return false;
+    if (ink == null) {
+      _refuse('missing_ink', record);
+      return false;
+    }
+    if (ink.tile == null) {
+      _refuse(ink.refused ?? 'missing_ink', record);
+      return false;
+    }
+    if (tile.contentGeneration case final generation? when ink.generation != generation) {
+      _refuse('old_content', record);
+      return false;
+    }
+    if (!(scale > 0 && scale < 1e6)) {
+      _refuse('extreme_zoom', record);
+      return false;
+    }
+    if (!(dx.abs() < 1e7 && dy.abs() < 1e7 && angle.isFinite)) {
+      _refuse('extreme_offset', record);
+      return false;
+    }
     placed.add((tile.id, ink.version, scale, angle, dx, dy));
     return true;
   }
 
   _Key? _keyFor(List<VisibleTile> visible, double ratio, {List<(BigInt, int)> resting = const []}) {
-    final size = _size(ratio);
-    if (size == null || visible.isEmpty) return null;
+    final size = _size(ratio, record: true);
+    if (size == null) return null;
+    if (visible.isEmpty) return _refuse('no_tiles', true);
+    if (visible.length + resting.length > maxTiles) return _refuse('too_many_tiles', true);
     final placed = <_Placed>[];
     for (final tile in visible) {
       final t = tile.transform;
-      if (!_place(placed, tile, t.scale * ratio, 0, t.translateX * ratio, t.translateY * ratio)) return null;
+      if (!_place(placed, tile, t.scale * ratio, 0, t.translateX * ratio, t.translateY * ratio, record: true)) {
+        return null;
+      }
     }
     return _Key(size.$1, size.$2, placed,
         inks: [for (final tile in visible) _ink[tile.id]!],
@@ -1338,7 +1377,7 @@ class VelloTexture implements PictureHolder {
 
   _Key? _floatingKey(VelloFloating floating, double ratio) {
     final size = _size(ratio);
-    if (size == null) return null;
+    if (size == null || floating.pieces.length > maxTiles) return null;
     final angle = floating.angle;
     final (sin, cos) = angle == 0 ? (0.0, 1.0) : (math.sin(angle), math.cos(angle));
     final k = floating.scale, held = floating.at;
@@ -1373,12 +1412,19 @@ class VelloTexture implements PictureHolder {
 
   static const _maxRuns = 1024;
   static const _anyContours = 1 << 30;
+  static const maxTiles = 32768;
 
-  static (VelloInkTile, ui.Rect)? _inkTile(VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
+  static ({VelloInkTile? tile, ui.Rect? bounds, String? refused}) _inkTile(
+      VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
     final styles = tile.changedStyles;
-    if (styles == null || styles.isEmpty || styles.any((run) => run.color >>> 24 != 0xff)) return null;
-    final ink = VelloInk.of(tile.changedMesh!, styles, overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns, contourLimit: _anyContours);
-    if (ink == null || ink.colors.length > _maxRuns) return null;
+    if (styles == null || styles.isEmpty) return (tile: null, bounds: null, refused: 'no_styles');
+    if (styles.any((run) => run.color >>> 24 != 0xff)) {
+      return (tile: null, bounds: null, refused: 'translucent_color');
+    }
+    final ink = VelloInk.of(tile.changedMesh!, styles,
+        overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns, contourLimit: _anyContours);
+    if (ink == null) return (tile: null, bounds: null, refused: 'not_drawable');
+    if (ink.colors.length > _maxRuns) return (tile: null, bounds: null, refused: 'too_many_runs');
     final blends = [
       for (final layer in ink.layers)
         for (var f = layer.fillStart; f < layer.fillEnd; f++) layer.blend,
@@ -1398,15 +1444,19 @@ class VelloTexture implements PictureHolder {
     var highX = double.negativeInfinity, highY = double.negativeInfinity;
     for (var i = 0; i + 1 < ink.points.length; i += 2) {
       final x = ink.points[i], y = ink.points[i + 1];
+      if (!x.isFinite || !y.isFinite) return (tile: null, bounds: null, refused: 'bounds_not_finite');
       if (x < lowX) lowX = x;
       if (y < lowY) lowY = y;
       if (x > highX) highX = x;
       if (y > highY) highY = y;
     }
-    if (!lowX.isFinite || !lowY.isFinite || !highX.isFinite || !highY.isFinite) return null;
+    if (!lowX.isFinite || !lowY.isFinite || !highX.isFinite || !highY.isFinite) {
+      return (tile: null, bounds: null, refused: 'bounds_not_finite');
+    }
     return (
-      VelloInkTile(id: tile.id, points: ink.points, counts: ink.counts, runs: runs),
-      ui.Rect.fromLTRB(lowX, lowY, highX, highY),
+      tile: VelloInkTile(id: tile.id, points: ink.points, counts: ink.counts, runs: runs),
+      bounds: ui.Rect.fromLTRB(lowX, lowY, highX, highY),
+      refused: null,
     );
   }
 
@@ -2057,6 +2107,12 @@ class DirectVelloTiles extends VelloTiles {
     _cpuReadbackDraws += fb.debugCpuDraws - cpuBefore;
     return true;
   }
+
+  @override
+  void beginScreen() => fallback?.beginScreen();
+
+  @override
+  void markScreenImperfect() => fallback?.markScreenImperfect();
 
   @override
   bool paint(ui.Canvas canvas, VisibleTile tile, double ratio, {bool interim = false}) {
