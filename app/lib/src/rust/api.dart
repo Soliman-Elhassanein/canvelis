@@ -748,20 +748,6 @@ Future<PreviewOut> previewStrokes({
 List<CheckResult> deepZoomChecks() =>
     RustLib.instance.api.crateApiDeepZoomChecks();
 
-Future<VelloRaster?> rasterizeInk({
-  required List<double> points,
-  required List<int> counts,
-  required int color,
-  required double scale,
-  required bool preferGpu,
-}) => RustLib.instance.api.crateApiRasterizeInk(
-  points: points,
-  counts: counts,
-  color: color,
-  scale: scale,
-  preferGpu: preferGpu,
-);
-
 Future<VelloRaster?> rasterizeInkFills({
   required List<double> points,
   required List<int> counts,

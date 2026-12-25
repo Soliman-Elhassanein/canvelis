@@ -1,6 +1,6 @@
 name: canvelis
-description: "A new Flutter project."
-publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+description: "Handwriting and drawing on a canvas with no edges, that you can zoom into forever."
+publish_to: 'none'
 
 version: 0.1.0+1
 
@@ -11,7 +11,6 @@ dependencies:
   flutter:
     sdk: flutter
 
-  cupertino_icons: ^1.0.8
   canvelis_core:
     path: rust_builder
   flutter_rust_bridge: 2.13.0

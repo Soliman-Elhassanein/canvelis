@@ -70,7 +70,6 @@ class PreviewCache {
 
   Future<PreviewResult> getPreview(
     String canvasPath, {
-    int maxPoints = 600,
     HighlighterOverlap overlap = HighlighterOverlap.blend,
     String? title,
   }) async {
@@ -123,7 +122,7 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final preview = await FileStore.preview(bytes, maxPoints: maxPoints);
+    final preview = await FileStore.preview(bytes, maxPoints: 600);
     if (preview.newerVersion) {
       return const PreviewResult(status: PreviewStatus.newerVersion);
     }

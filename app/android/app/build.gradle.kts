@@ -37,8 +37,6 @@ android {
 
     buildTypes {
         release {
-            // Release builds use the Canvelis key when the release workflow provides it, and the
-            // debug key otherwise, so `flutter run --release` works on any machine.
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
