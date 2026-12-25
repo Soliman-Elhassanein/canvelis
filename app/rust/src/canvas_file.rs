@@ -1080,50 +1080,34 @@ mod linux {
                 }
                 MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
             }
-            match move_noreplace(&sidecar, &dest, caps).0 {
-                MoveResult::Ok => {
-                    let _ = fsync_dir(parent);
-                    let Some((stamp, mode)) = lstat_stamp(&dest)
-                        .map_err(|e| RenameError::Failed(e.to_string()))?
-                    else {
-                        return Err(RenameError::Failed("renamed file vanished".into()));
-                    };
-                    return Ok(CanvasHandle { path: dest_str, stamp, mode });
-                }
-                MoveResult::Exists => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Taken);
-                }
-                MoveResult::Unsupported => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Unsupported);
-                }
-                MoveResult::NotFound => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Failed("staged file vanished".into()));
-                }
-                MoveResult::Failed(msg) => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Failed(msg));
-                }
+            let moved = move_noreplace(&sidecar, &dest, caps).0;
+            if !matches!(moved, MoveResult::Ok) {
+                let _ = move_noreplace(&sidecar, target, caps);
+            }
+            match moved {
+                MoveResult::Ok => {}
+                MoveResult::Exists => return Err(RenameError::Taken),
+                MoveResult::Unsupported => return Err(RenameError::Unsupported),
+                MoveResult::NotFound => return Err(RenameError::Failed("staged file vanished".into())),
+                MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
+            }
+        } else {
+            match move_noreplace(target, &dest, caps).0 {
+                MoveResult::Ok => {}
+                MoveResult::Exists => return Err(RenameError::Taken),
+                MoveResult::Unsupported => return Err(RenameError::Unsupported),
+                MoveResult::NotFound => return Err(RenameError::Failed("canvas file vanished".into())),
+                MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
             }
         }
 
-        match move_noreplace(target, &dest, caps).0 {
-            MoveResult::Ok => {
-                let _ = fsync_dir(parent);
-                let Some((stamp, mode)) = lstat_stamp(&dest)
-                    .map_err(|e| RenameError::Failed(e.to_string()))?
-                else {
-                    return Err(RenameError::Failed("renamed file vanished".into()));
-                };
-                Ok(CanvasHandle { path: dest_str, stamp, mode })
-            }
-            MoveResult::Exists => Err(RenameError::Taken),
-            MoveResult::Unsupported => Err(RenameError::Unsupported),
-            MoveResult::NotFound => Err(RenameError::Failed("canvas file vanished".into())),
-            MoveResult::Failed(msg) => Err(RenameError::Failed(msg)),
-        }
+        let _ = fsync_dir(parent);
+        let Some((stamp, mode)) = lstat_stamp(&dest)
+            .map_err(|e| RenameError::Failed(e.to_string()))?
+        else {
+            return Err(RenameError::Failed("renamed file vanished".into()));
+        };
+        Ok(CanvasHandle { path: dest_str, stamp, mode })
     }
 
     pub fn move_noreplace_path(from: &Path, to: &Path) -> Result<(), MovePathError> {

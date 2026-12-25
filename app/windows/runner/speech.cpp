@@ -24,7 +24,7 @@ const T* Find(const flutter::EncodableMap& map, const char* key) {
   return it == map.end() ? nullptr : std::get_if<T>(&it->second);
 }
 
-}  // namespace
+}
 
 Speech::Speech(flutter::BinaryMessenger* messenger, HWND window)
     : channel_(messenger, "canvelis/speech",

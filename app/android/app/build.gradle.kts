@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -37,8 +36,6 @@ android {
 
     buildTypes {
         release {
-            // Release builds use the Canvelis key when the release workflow provides it, and the
-            // debug key otherwise, so `flutter run --release` works on any machine.
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }

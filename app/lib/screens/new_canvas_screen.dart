@@ -160,8 +160,14 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     if (w == null || h == null || w <= 0 || h <= 0) {
       return 'Enter positive numbers for width and height.';
     }
-    if (w < 50.0 || w > 2000.0 || h < 50.0 || h > 2000.0) {
-      return 'Width and height must be between 50 and 2000 mm (about 2.0 to 78.7 in).';
+    if (w < PaperPalette.minPageMm ||
+        w > PaperPalette.maxPageMm ||
+        h < PaperPalette.minPageMm ||
+        h > PaperPalette.maxPageMm) {
+      return 'Width and height must be between ${PaperPalette.minPageMm.round()} and '
+          '${PaperPalette.maxPageMm.round()} mm (about '
+          '${(PaperPalette.minPageMm / _mmPerInch).toStringAsFixed(1)} to '
+          '${(PaperPalette.maxPageMm / _mmPerInch).toStringAsFixed(1)} in).';
     }
     return null;
   }
@@ -170,7 +176,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     if (_preset == PageSizePreset.custom) {
       final w = _parseMm(_customWController.text) ?? 210.0;
       final h = _parseMm(_customHController.text) ?? 297.0;
-      return (w.clamp(50.0, 2000.0), h.clamp(50.0, 2000.0));
+      return (
+        w.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm),
+        h.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm),
+      );
     }
     return resolvePageSizeMm(
       _preset,
@@ -243,17 +252,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     pickImagePath: widget.pickImagePath,
     apply: (_) => null,
     onAccepted: () {
-      _paper = PaperSpecOut(
-        pattern: PaperPattern.customImage,
-        paperColor: _paper.paperColor,
-        basePattern: _paper.basePattern,
-        spacingMm: _paper.spacingMm,
-        marginEnabled: _paper.marginEnabled,
-        marginMm: _paper.marginMm,
-        lineColor: _paper.lineColor,
-        imageAssetId: _paperTempAssetId,
-        imageCoverFit: _paper.imageCoverFit,
-      );
+      _paper = copyPaper(_paper, pattern: PaperPattern.customImage, imageAssetId: _paperTempAssetId);
     },
   );
 
@@ -262,14 +261,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     final (wMm, hMm) = _resolvedSizeMm;
     final effectivePaper = _spaceKind == SpaceKind.infinite &&
             _paper.pattern == PaperPattern.customImage
-        ? PaperSpecOut(
+        ? copyPaper(
+            _paper,
             pattern: PaperPattern.blank,
-            paperColor: _paper.paperColor,
-            basePattern: _paper.basePattern,
-            spacingMm: _paper.spacingMm,
             marginEnabled: false,
-            marginMm: _paper.marginMm,
-            lineColor: _paper.lineColor,
             imageCoverFit: false,
           )
         : _paper;
