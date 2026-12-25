@@ -288,9 +288,6 @@ class CanvasEmbeds {
     frames: _host.frames,
   );
 
-  static const _doublePressTime = Duration(milliseconds: 400);
-  static const _doublePressSlop = 24.0;
-
   List<EmbedFrame> _pinned = const [];
   PointerDownEvent? _lastPress;
 
@@ -321,8 +318,8 @@ class CanvasEmbeds {
     _lastPress = null;
     final tool = _host.controller;
     if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < _doublePressTime &&
-        (event.position - last.position).distance < _doublePressSlop;
+    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
+        (event.position - last.position).distance < embedDoublePressSlop;
     if (!again) {
       _lastPress = event;
       return false;

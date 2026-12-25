@@ -25,5 +25,9 @@ void main() {
     expect(lined.imageAssetId, isNull);
     expect(core.setPaper(spec: lined, allPages: true), isNull);
     expect(paperWithPattern(image, core.PaperPattern.customImage).imageAssetId, 7);
+    expect(copyPaper(image, imageAssetId: 9).imageAssetId, 9);
+    expect(copyPaper(image, pattern: core.PaperPattern.blank, imageAssetId: 9).imageAssetId, isNull);
+    expect(paperPatternLabel(core.PaperPattern.customImage), 'Image');
+    expect(const CanvasSetupDefaults(paperPattern: core.PaperPattern.customImage).shortSummary(), endsWith('· Blank'));
   });
 }

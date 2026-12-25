@@ -220,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
+  VelloPicture dco_decode_box_autoadd_vello_picture(dynamic raw);
+
+  @protected
   VelloRaster dco_decode_box_autoadd_vello_raster(dynamic raw);
 
   @protected
@@ -467,6 +470,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VelloInkTile> dco_decode_list_vello_ink_tile(dynamic raw);
+
+  @protected
+  List<VelloPage> dco_decode_list_vello_page(dynamic raw);
 
   @protected
   List<VelloPlacement> dco_decode_list_vello_placement(dynamic raw);
@@ -772,6 +778,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VelloInkTile dco_decode_vello_ink_tile(dynamic raw);
 
   @protected
+  VelloPage dco_decode_vello_page(dynamic raw);
+
+  @protected
+  VelloPicture dco_decode_vello_picture(dynamic raw);
+
+  @protected
   VelloPlacement dco_decode_vello_placement(dynamic raw);
 
   @protected
@@ -988,6 +1000,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  VelloPicture sse_decode_box_autoadd_vello_picture(
+    SseDeserializer deserializer,
+  );
 
   @protected
   VelloRaster sse_decode_box_autoadd_vello_raster(SseDeserializer deserializer);
@@ -1275,6 +1292,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VelloInkTile> sse_decode_list_vello_ink_tile(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<VelloPage> sse_decode_list_vello_page(SseDeserializer deserializer);
 
   @protected
   List<VelloPlacement> sse_decode_list_vello_placement(
@@ -1624,6 +1644,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VelloInkTile sse_decode_vello_ink_tile(SseDeserializer deserializer);
 
   @protected
+  VelloPage sse_decode_vello_page(SseDeserializer deserializer);
+
+  @protected
+  VelloPicture sse_decode_vello_picture(SseDeserializer deserializer);
+
+  @protected
   VelloPlacement sse_decode_vello_placement(SseDeserializer deserializer);
 
   @protected
@@ -1888,6 +1914,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_vello_picture(
+    VelloPicture self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_vello_raster(
@@ -2268,6 +2300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_vello_ink_tile(
     List<VelloInkTile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_vello_page(
+    List<VelloPage> self,
     SseSerializer serializer,
   );
 
@@ -2697,6 +2735,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_vello_ink_tile(VelloInkTile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vello_page(VelloPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vello_picture(VelloPicture self, SseSerializer serializer);
 
   @protected
   void sse_encode_vello_placement(

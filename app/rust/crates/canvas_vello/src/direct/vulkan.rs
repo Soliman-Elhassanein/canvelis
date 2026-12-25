@@ -5,7 +5,7 @@ use ash::vk;
 use vello_gpu::{RenderSize, RenderTargetConfig, Renderer, Resources};
 use wgpu::hal::api::Vulkan;
 
-use super::ink::Tiles;
+use super::ink::{draw_scenes, Tiles};
 use super::ring::{Owed, Ring};
 use super::{image_bytes, residency, Frame, Limits, Refusal, Rendered, Shared, TargetInfo, TargetResidency, SLOTS};
 
@@ -232,15 +232,12 @@ impl Target {
             return Err(Refusal::Invalid);
         }
         let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
-        for tile in frame.changed {
-            gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
-        }
-        gpu.tiles.keep(frame.keep);
-        let scene = gpu.tiles.fill_scene(frame.width, frame.height, frame.placements)?;
+        gpu.tiles.update(frame.changed, frame.keep)?;
+        let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.pages, frame.placements)?;
         let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
             Ok(pair) => pair,
             Err(refusal) => {
-                gpu.tiles.recycle_scene(scene);
+                gpu.tiles.recycle_scenes(scenes);
                 return Err(refusal);
             }
         };
@@ -261,13 +258,13 @@ impl Target {
             )
         };
         if let Err(refusal) = reserved {
-            gpu.tiles.recycle_scene(scene);
+            gpu.tiles.recycle_scenes(scenes);
             self.shares.lock().map_err(|_| Refusal::Lost)?.ring.finish(slot, frame.generation, Err(owed));
             return Err(refusal);
         }
         self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
-        let done = self.draw(&mut gpu, slot, owed, frame, &scene);
-        gpu.tiles.recycle_scene(scene);
+        let done = self.draw(&mut gpu, slot, owed, frame, &scenes);
+        gpu.tiles.recycle_scenes(scenes);
         {
             let (live_slots, live_depth) = gpu.live_bytes();
             if let Ok(mut global) = residency().lock() {
@@ -292,7 +289,7 @@ impl Target {
         }
     }
 
-    fn draw(&self, gpu: &mut Gpu, slot: usize, owed: Owed, frame: &Frame, scene: &vello_gpu::Scene)
+    fn draw(&self, gpu: &mut Gpu, slot: usize, owed: Owed, frame: &Frame, scenes: &[vello_gpu::Scene])
         -> Result<Handles, (Refusal, Owed)> {
         let size = (frame.width, frame.height);
         let old = gpu.images[slot].take_if(|image| (image.texture.width(), image.texture.height()) != size);
@@ -319,15 +316,8 @@ impl Target {
         let handles = image.handles;
         let draw = gpu.draw.as_mut().expect("made above");
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        draw.renderer
-            .render(
-                scene,
-                &mut draw.resources,
-                &mut encoder,
-                vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) },
-                &vello_gpu::TextureBindings::new(),
-                Default::default(),
-            )
+        let onto = vello_gpu::RenderTarget { view: &image.view, depth_view: Some(&draw.depth) };
+        draw_scenes(&mut draw.renderer, &mut draw.resources, &mut encoder, onto, scenes)
             .map_err(|_| (Refusal::Lost, owed))?;
         let mut take = (!fresh).then(|| self.device.create_command_encoder(&Default::default()));
         let mut give = self.device.create_command_encoder(&Default::default());
@@ -561,6 +551,10 @@ mod tests {
         }
     }
 
+    fn flat(tile: u64, page: Option<u32>) -> Placement {
+        Placement { tile, scale: 1., angle: 0., dx: 0., dy: 0., page }
+    }
+
     fn open() -> Option<Target> {
         match Target::open(0) {
             Ok(target) => Some(target),
@@ -664,7 +658,7 @@ mod tests {
 
     fn frame<'a>(generation: u64, size: (u32, u32), changed: &'a [TileInk], keep: &'a [u64], at: &'a [Placement])
         -> Frame<'a> {
-        Frame { generation, width: size.0, height: size.1, changed, keep, placements: at }
+        Frame { generation, width: size.0, height: size.1, changed, keep, pages: &[], placements: at }
     }
 
     #[test]
@@ -691,7 +685,7 @@ mod tests {
                 generation += 1;
                 let ids: Vec<u64> = tiles.iter().map(|tile| tile.id).collect();
                 let at: Vec<Placement> =
-                    ids.iter().map(|&tile| Placement { tile, scale: 1., angle: 0., dx: 0., dy: 0. }).collect();
+                    ids.iter().map(|&tile| flat(tile, None)).collect();
                 let done = target.render(&frame(generation, (40, 20), &tiles, &ids, &at)).unwrap();
                 target.take(done.slot, generation, 0);
                 let data = target.consume(done.slot, generation);
@@ -710,7 +704,7 @@ mod tests {
     #[test]
     fn ink_lands_upright_in_shared_images() {
         let Some(target) = open() else { return };
-        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. }];
+        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2., page: None }];
         let done = target.render(&frame(1, (40, 30), &[boxed(7)], &[7], &at)).unwrap();
         assert_eq!((done.width, done.height, done.generation), (40, 30, 1));
         target.take(done.slot, 1, 0);
@@ -738,15 +732,306 @@ mod tests {
     }
 
     #[test]
+    fn thin_strokes_stay_whole_above_thousands_of_others() {
+        let _gpu = crate::gpu::testing::shared();
+        let Some(target) = open() else { return };
+        const SIZE: (u32, u32) = (4096, 1024);
+        const LINES: u32 = 1000;
+        let run = |argb, n: u32| InkRun { argb, tint: None, outline_start: n, outline_count: 1, point_start: n * 8 };
+        let slanted = |id: u64, count: u32, argb| TileInk {
+            id,
+            points: (0..count)
+                .flat_map(|n| {
+                    let top = (n * 37 % 700) as f32;
+                    [0., top, 4096., top + 300., 4096., top + 301.5, 0., top + 1.5]
+                })
+                .collect(),
+            counts: vec![4; count as usize],
+            runs: (0..count).map(|n| run(argb, n)).collect(),
+        };
+        let cover = TileInk {
+            id: 8,
+            points: vec![0., 0., 4096., 0., 4096., 1024., 0., 1024.],
+            counts: vec![4],
+            runs: vec![run(0xffffffff, 0)],
+        };
+        let mut tiles: Vec<TileInk> = (1..=3).map(|id| slanted(id, LINES, 0xffd93025)).collect();
+        tiles.extend([cover, slanted(9, 20, 0xff1e64e8)]);
+        let draw = |generation, ids: &[u64]| {
+            let at: Vec<Placement> =
+                ids.iter().map(|&tile| flat(tile, None)).collect();
+            let done = target.render(&frame(generation, SIZE, &tiles, ids, &at)).unwrap();
+            target.take(done.slot, generation, 0);
+            target.consume(done.slot, generation)
+        };
+        let (above, alone) = (draw(1, &[1, 2, 3, 8, 9]), draw(2, &[8, 9]));
+        let off = above.as_chunks::<4>().0.iter().zip(alone.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+        assert_eq!(off, 0, "pixels changed by the strokes hidden below");
+    }
+
+    #[test]
+    fn a_split_frame_keeps_every_pen_stroke_with_its_highlighters() {
+        let _gpu = crate::gpu::testing::shared();
+        let Some(target) = open() else { return };
+        const SIZE: (u32, u32) = (1000, 1000);
+        const LINES: u32 = 340;
+        const PEN: u32 = 0xff409020;
+        const BAR: usize = 250;
+        let bars = [
+            (Tint::Darken, 0xff80ff40, 0xff409020),
+            (Tint::Multiply, 0xffc08040, 0xff304808),
+            (Tint::Normal, 0x80ffffff, 0xffa0c890),
+        ];
+        let run = |argb, tint, n: u32| InkRun { argb, tint, outline_start: n, outline_count: 1, point_start: n * 8 };
+        let pens = TileInk {
+            id: 1,
+            points: (0..LINES)
+                .flat_map(|n| {
+                    let top = n as f32 * 2.5;
+                    [0., top, 1000., top + 145., 1000., top + 146., 0., top + 1.]
+                })
+                .collect(),
+            counts: vec![4; LINES as usize],
+            runs: (0..LINES).map(|n| run(PEN, None, n)).collect(),
+        };
+        let glow = TileInk {
+            id: 2,
+            points: (1..=bars.len())
+                .flat_map(|n| {
+                    let (left, right) = ((n * BAR) as f32, ((n + 1) * BAR) as f32);
+                    [left, 0., right, 0., right, 1000., left, 1000.]
+                })
+                .collect(),
+            counts: vec![4; bars.len()],
+            runs: (0..).zip(&bars).map(|(n, &(tint, argb, _))| run(argb, Some(tint), n)).collect(),
+        };
+        let wants: Vec<_> = [PEN].into_iter().chain(bars.map(|(.., want)| want))
+            .map(|argb| crate::rasterize(&pens.points, &pens.counts, argb, 1., false).unwrap())
+            .collect();
+        let at = [1, 2].map(|tile| flat(tile, None));
+        let tiles = [pens, glow];
+        let mut split = super::super::ink::Tiles::default();
+        for tile in &tiles {
+            split.set(tile.id, &tile.points, &tile.counts, &tile.runs).unwrap();
+        }
+        let scenes = split.fill_scenes(SIZE.0, SIZE.1, &[], &at).unwrap().len();
+        assert!(scenes > 1, "the frame must be split to prove anything");
+
+        let done = target.render(&frame(1, SIZE, &tiles, &[1, 2], &at)).unwrap();
+        target.take(done.slot, 1, 0);
+        let data = target.consume(done.slot, 1);
+        let mut off = [0; 4];
+        for (i, got) in data.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % SIZE.0 as usize, i / SIZE.0 as usize);
+            let want = &wants[x / BAR];
+            let (column, row) = (x as i64 - want.left as i64, y as i64 - want.top as i64);
+            let inside = (0..i64::from(want.width)).contains(&column) && (0..i64::from(want.height)).contains(&row);
+            let expect = if inside {
+                want.pixels.as_chunks::<4>().0[row as usize * usize::from(want.width) + column as usize]
+            } else {
+                [0; 4]
+            };
+            off[x / BAR] += usize::from(got.iter().zip(expect).any(|(a, b)| a.abs_diff(b) > 2));
+        }
+        assert_eq!(off, [0; 4], "wrong pixels with no highlighter, darken, multiply and see-through, {scenes} scenes");
+    }
+
+    struct Sheet {
+        rect: [f64; 4],
+        paper: u32,
+        ink: Vec<(u32, Option<Tint>, Vec<f32>)>,
+    }
+
+    const PEN: u32 = 0xff409020;
+    const DARKEN: (u32, Option<Tint>) = (0xff80ff40, Some(Tint::Darken));
+    const MULTIPLY: (u32, Option<Tint>) = (0xffc08040, Some(Tint::Multiply));
+    const GLOW: (u32, Option<Tint>) = (0x60ffe060, Some(Tint::Normal));
+
+    fn block(left: f32, top: f32, right: f32, bottom: f32) -> Vec<f32> {
+        vec![left, top, right, top, right, bottom, left, bottom]
+    }
+
+    fn painted(size: (u32, u32), sheets: &[Sheet], whole: bool) -> Vec<[u8; 4]> {
+        use crate::compose::{compose, Blend, Composition, Op};
+        let fill = |argb| Op::Fill { argb, contours: 1, transform: [1., 0., 0., 1., 0., 0.] };
+        let screen = block(0., 0., size.0 as f32, size.1 as f32);
+        let (mut ops, mut points) = (vec![fill(0xffe0e4ea)], screen.clone());
+        let ink = |ops: &mut Vec<Op>, points: &mut Vec<f32>, sheet: &Sheet, pens: bool| {
+            for (argb, tint, outline) in sheet.ink.iter().filter(|(_, tint, _)| pens || tint.is_some()) {
+                let mode = match tint {
+                    Some(Tint::Darken) => Some(Blend::Darken),
+                    Some(Tint::Multiply) => Some(Blend::Multiply),
+                    _ => None,
+                };
+                ops.extend(mode.map(|mode| Op::Blend { mode }));
+                ops.push(fill(*argb));
+                ops.extend(mode.map(|_| Op::Pop));
+                points.extend(outline);
+            }
+        };
+        for sheet in sheets.iter().filter(|_| whole) {
+            ops.push(Op::Opacity { alpha: 0.32 });
+            ink(&mut ops, &mut points, sheet, true);
+            ops.push(Op::Pop);
+        }
+        for sheet in sheets {
+            ops.extend([Op::Clip { rect: sheet.rect, radius: 0. }, fill(sheet.paper)]);
+            points.extend(&screen);
+            ink(&mut ops, &mut points, sheet, whole);
+            ops.push(Op::Pop);
+        }
+        let counts = vec![4; points.len() / 8];
+        let (width, height) = (size.0 as u16, size.1 as u16);
+        let drawing = Composition { width, height, ops: &ops, points: &points, counts: &counts };
+        compose(&drawing, false).unwrap().pixels.as_chunks::<4>().0.to_vec()
+    }
+
+    fn wrong_pixels(size: (u32, u32), sheets: &[Sheet]) -> Option<(usize, Vec<(usize, usize)>)> {
+        let _gpu = crate::gpu::testing::shared();
+        let target = open()?;
+        let (mut tiles, mut at) = (Vec::new(), Vec::new());
+        for (page, sheet) in (0..).zip(sheets) {
+            for ink in sheet.ink.chunks(1000) {
+                let tile = tiles.len() as u64 + 1;
+                tiles.push(TileInk {
+                    id: tile,
+                    points: ink.iter().flat_map(|(.., outline)| outline.clone()).collect(),
+                    counts: vec![4; ink.len()],
+                    runs: (0..).zip(ink)
+                        .map(|(n, &(argb, tint, _))| {
+                            InkRun { argb, tint, outline_start: n, outline_count: 1, point_start: n * 8 }
+                        })
+                        .collect(),
+                });
+                at.push(flat(tile, Some(page)));
+            }
+        }
+        let ids: Vec<u64> = tiles.iter().map(|tile| tile.id).collect();
+        let pages: Vec<[f64; 4]> = sheets.iter().map(|sheet| sheet.rect).collect();
+        let mut alone = Tiles::default();
+        for tile in &tiles {
+            alone.set(tile.id, &tile.points, &tile.counts, &tile.runs).unwrap();
+        }
+        let scenes = alone.fill_scenes(size.0, size.1, &pages, &at).unwrap().len();
+        let done = target.render(&Frame { pages: &pages, ..frame(1, size, &tiles, &ids, &at) }).unwrap();
+        target.take(done.slot, 1, 0);
+        let picture = target.consume(done.slot, 1);
+        let (under, want) = (painted(size, sheets, false), painted(size, sheets, true));
+        let off = |n: usize| {
+            let ink = picture.as_chunks::<4>().0[n];
+            (0..4).any(|c| {
+                let shown = f64::from(ink[c]) + f64::from(under[n][c]) * f64::from(255 - ink[3]) / 255.;
+                (shown - f64::from(want[n][c])).abs() > 4.
+            })
+        };
+        let wrong = (0..want.len()).filter(|&n| off(n)).map(|n| (n % size.0 as usize, n / size.0 as usize)).collect();
+        Some((scenes, wrong))
+    }
+
+    fn slants(count: u32, size: (f32, f32)) -> impl Iterator<Item = (u32, Option<Tint>, Vec<f32>)> {
+        (0..count).map(move |n| {
+            let top = (n * 37 % 800) as f32;
+            let (left, right) = if n % 2 == 0 { (top, top + 145.) } else { (top + 145., top) };
+            let argb = [PEN, 0xffd93025, 0xff1e64e8][n as usize % 3];
+            (argb, None, vec![0., left, size.0, right, size.0, right + 2., 0., left + 2.])
+        })
+    }
+
+    #[test]
+    fn pages_clip_their_ink_and_show_the_rest_faintly() {
+        let pen = |outline| (PEN, None, outline);
+        let lit = |(argb, tint): (u32, Option<Tint>), outline| (argb, tint, outline);
+        let light = Sheet {
+            rect: [20., 10., 100., 60.],
+            paper: 0xffffffff,
+            ink: vec![
+                pen(block(10., 20., 110., 26.)),
+                pen(block(60., 5., 66., 90.)),
+                lit(DARKEN, block(12., 15., 40., 50.)),
+                lit(MULTIPLY, block(55., 18., 115., 75.)),
+                pen(block(30., 40., 36., 72.)),
+                pen(block(70., 30., 80., 34.)),
+            ],
+        };
+        let dark = Sheet {
+            rect: [20., 80., 100., 130.],
+            paper: 0xff20242c,
+            ink: vec![
+                pen(block(5., 90., 70., 96.)),
+                lit(GLOW, block(8., 85., 45., 125.)),
+                pen(block(75., 62., 82., 120.)),
+                lit(GLOW, block(72., 66., 110., 100.)),
+            ],
+        };
+        let above = Sheet {
+            rect: [20., -80., 100., -5.],
+            paper: 0xffffffff,
+            ink: vec![pen(block(84., -50., 96., 14.)), lit(MULTIPLY, block(80., -60., 90., 8.))],
+        };
+        let Some((scenes, wrong)) = wrong_pixels((120, 140), &[above, light, dark]) else { return };
+        assert_eq!((scenes, wrong), (1, vec![]));
+    }
+
+    #[test]
+    fn faint_ink_of_two_pages_shows_through_where_it_meets() {
+        let sheet = |left: f64, argb, bar: Vec<f32>, under: Vec<f32>| Sheet {
+            rect: [left, 0., left + 40., 60.],
+            paper: 0xffffffff,
+            ink: vec![(PEN, None, under), (argb, None, bar)],
+        };
+        let one = sheet(0., 0xffd93025, block(10., 20., 80., 30.), block(20., 15., 70., 25.));
+        let two = sheet(60., 0xff1e64e8, block(30., 24., 90., 40.), block(35., 26., 65., 32.));
+        let Some((scenes, wrong)) = wrong_pixels((100, 60), &[one, two]) else { return };
+        assert_eq!((scenes, wrong), (1, vec![]));
+    }
+
+    fn check_split(rect: [f64; 4], count: u32) {
+        let mut ink: Vec<_> = slants(count, (1000., 1000.)).collect();
+        ink.push((MULTIPLY.0, MULTIPLY.1, block(40., 300., 500., 420.)));
+        let page = Sheet { rect, paper: 0xffffffff, ink };
+        let next = Sheet {
+            rect: [20., 960., 80., 1000.],
+            paper: 0xff20242c,
+            ink: vec![(PEN, None, block(10., 100., 60., 980.))],
+        };
+        let Some((scenes, wrong)) = wrong_pixels((1000, 1000), &[page, next]) else { return };
+        assert!(scenes > 1, "the picture must be split to prove anything");
+        assert_eq!(wrong.len(), 0, "{scenes} scenes, first at {:?}", wrong.first());
+    }
+
+    #[test]
+    fn a_picture_split_inside_a_page_keeps_its_clip() {
+        check_split([100., 50., 900., 950.], 600);
+    }
+
+    #[test]
+    fn a_picture_split_inside_faint_ink_keeps_its_tone() {
+        check_split([450., 0., 550., 1000.], 950);
+    }
+
+    #[test]
+    fn a_page_edge_between_pixels_is_soft() {
+        let page = Sheet {
+            rect: [10.4, 10.7, 50.3, 50.6],
+            paper: 0xffffffff,
+            ink: vec![(PEN, None, block(0., 20., 60., 30.)), (0xff1e64e8, None, block(20., 0., 30., 60.))],
+        };
+        let Some((_, wrong)) = wrong_pixels((60, 60), &[page]) else { return };
+        let edge = |v: usize| [10, 50].contains(&v);
+        let inner: Vec<_> = wrong.into_iter().filter(|&(x, y)| !edge(x) && !edge(y)).collect();
+        assert_eq!(inner, vec![]);
+    }
+
+    #[test]
     fn a_tile_placed_twice_draws_both_instances_in_order_and_turned() {
         let Some(target) = open() else { return };
         let mut red = boxed(2);
         red.runs[0].argb = 0xffff0000;
         let quarter = std::f64::consts::FRAC_PI_2;
         let at = [
-            Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. },
-            Placement { tile: 7, scale: 2., angle: quarter, dx: 40., dy: 2. },
-            Placement { tile: 2, scale: 1., angle: 0., dx: 4., dy: 2. },
+            Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2., page: None },
+            Placement { tile: 7, scale: 2., angle: quarter, dx: 40., dy: 2., page: None },
+            Placement { tile: 2, scale: 1., angle: 0., dx: 4., dy: 2., page: None },
         ];
         let done = target.render(&frame(1, (48, 24), &[boxed(7), red], &[7, 2], &at)).unwrap();
         target.take(done.slot, 1, 0);
@@ -767,7 +1052,7 @@ mod tests {
     #[test]
     fn frames_cycle_through_acquire_release_discard_and_resize() {
         let Some(target) = open() else { return };
-        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let at = [flat(1, None)];
         let first = target.render(&frame(1, (16, 16), &[boxed(1)], &[1], &at)).unwrap();
         let shared = target.acquire(first.slot as usize, 1, 0).unwrap();
         let fds = shared.fds.expect("a new image comes with its descriptors");
@@ -819,7 +1104,7 @@ mod tests {
             Err(_) => None,
         };
         let Some(id) = opened("at first") else { return };
-        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2. }];
+        let at = [Placement { tile: 7, scale: 2., angle: 0., dx: 4., dy: 2., page: None }];
         let shown = render(id, &frame(1, (40, 30), &[boxed(7)], &[7], &at)).unwrap();
         super::super::target(id).unwrap().device.destroy();
         assert_eq!(render(id, &frame(2, (40, 30), &[], &[7], &at)), Err(Refusal::Lost));
@@ -842,7 +1127,7 @@ mod tests {
     #[test]
     fn oversized_frame_is_refused_before_allocating_and_drop_releases_residency() {
         let Some(target) = open() else { return };
-        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let at = [flat(1, None)];
         let too_wide = target.info.limits.max_side + 1;
         assert_eq!(target.render(&frame(1, (too_wide, 16), &[boxed(1)], &[1], &at)), Err(Refusal::Invalid));
         assert_eq!(target.reserved_bytes.load(Ordering::Acquire), 0);
@@ -859,7 +1144,7 @@ mod tests {
     #[test]
     fn mixed_slot_shrink_and_busy_do_not_prematurely_credit_residency() {
         let Some(target) = open() else { return };
-        let at = [Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
+        let at = [flat(1, None)];
         let large = (128u32, 128u32);
         let small = (16u32, 16u32);
         let large_img = u64::from(large.0 * large.1 * 4);
@@ -934,9 +1219,10 @@ mod tests {
                 angle: 0.0,
                 dx: (id % 10) as f64 * 40.0,
                 dy: (id / 10) as f64 * 40.0,
+                page: None,
             });
         }
-        let first = render_owned(info.id, 1, 1200, 800, changed, keep.clone(), places.clone()).unwrap();
+        let first = render_owned(info.id, 1, (1200, 800), changed, keep.clone(), vec![], places.clone()).unwrap();
         discard(info.id, first.slot, 1).unwrap();
         let before = rss_kb();
 
@@ -950,7 +1236,8 @@ mod tests {
             handles.push(std::thread::spawn(move || {
                 for k in 0..3u64 {
                     let g = 10 + t * 10 + k;
-                    let done = render_owned(id, g, 1200, 800, Vec::new(), (*keep).clone(), (*places).clone()).unwrap();
+                    let (keep, places) = ((*keep).clone(), (*places).clone());
+                    let done = render_owned(id, g, (1200, 800), vec![], keep, vec![], places).unwrap();
                     discard(id, done.slot, g).unwrap();
                 }
             }));
@@ -974,26 +1261,26 @@ mod tests {
             Err(_) => return,
         };
         let weak = Arc::downgrade(&super::super::target(info.id).unwrap());
-        let at = vec![Placement { tile: 1, scale: 1., angle: 0., dx: 0., dy: 0. }];
-        let done = render_owned(info.id, 1, 64, 64, vec![boxed(1)], vec![1], at.clone()).unwrap();
+        let at = vec![flat(1, None)];
+        let done = render_owned(info.id, 1, (64, 64), vec![boxed(1)], vec![1], vec![], at.clone()).unwrap();
         discard(info.id, done.slot, 1).unwrap();
         assert_eq!(weak.strong_count(), 1);
         assert!(weak.upgrade().unwrap().reserved_bytes.load(Ordering::Acquire) > 0);
 
         close(info.id);
         assert_eq!(weak.strong_count(), 0);
-        assert_eq!(render_owned(info.id, 2, 64, 64, vec![], vec![1], at.clone()), Err(Refusal::Gone));
+        assert_eq!(render_owned(info.id, 2, (64, 64), vec![], vec![1], vec![], at.clone()), Err(Refusal::Gone));
 
         for round in 0..4u64 {
             let opened = open_global().unwrap();
             let id = opened.id;
             let round_weak = Arc::downgrade(&super::super::target(id).unwrap());
-            let done = render_owned(id, 1, 64, 64, vec![boxed(1)], vec![1], at.clone()).unwrap();
+            let done = render_owned(id, 1, (64, 64), vec![boxed(1)], vec![1], vec![], at.clone()).unwrap();
             discard(id, done.slot, 1).unwrap();
             let at_t = at.clone();
             let h = std::thread::spawn(move || {
                 for g in 2..=6u64 {
-                    match render_owned(id, g, 64, 64, vec![], vec![1], at_t.clone()) {
+                    match render_owned(id, g, (64, 64), vec![], vec![1], vec![], at_t.clone()) {
                         Ok(d) => {
                             let _ = discard(id, d.slot, g);
                         }

@@ -141,17 +141,7 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
           heightPx: picked.heightPx,
           mimeIsJpeg: picked.mimeIsJpeg,
         );
-        final next = PaperSpecOut(
-          pattern: PaperPattern.customImage,
-          paperColor: _paper.paperColor,
-          basePattern: _paper.basePattern,
-          spacingMm: _paper.spacingMm,
-          marginEnabled: _paper.marginEnabled,
-          marginMm: _paper.marginMm,
-          lineColor: _paper.lineColor,
-          imageAssetId: assetId,
-          imageCoverFit: _paper.imageCoverFit,
-        );
+        final next = copyPaper(_paper, pattern: PaperPattern.customImage, imageAssetId: assetId);
         return widget.engine.setPaper(next, allPages: _applyAllPages);
       },
       onAccepted: _syncFromCore,

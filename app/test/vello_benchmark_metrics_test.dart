@@ -56,9 +56,9 @@ class _AdapterCore implements DirectCore {
       );
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height,
-          List<VelloInkTile> changed, List<BigInt> keep, List<VelloPlacement> placements) async =>
-      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: width, height: height);
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
+          VelloPicture picture) async =>
+      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: picture.width, height: picture.height);
 
   @override
   VelloDirectStatus discard(int target, int slot, int generation) => VelloDirectStatus.ready;

@@ -254,8 +254,12 @@ enum PageSizePreset {
   required double customHeightMm,
 }) {
   if (preset == PageSizePreset.custom) {
-    final w = customWidthMm.isFinite ? customWidthMm.clamp(50.0, 2000.0) : 210.0;
-    final h = customHeightMm.isFinite ? customHeightMm.clamp(50.0, 2000.0) : 297.0;
+    final w = customWidthMm.isFinite
+        ? customWidthMm.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 210.0;
+    final h = customHeightMm.isFinite
+        ? customHeightMm.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 297.0;
     return (w, h);
   }
   return landscape ? (preset.longMm, preset.shortMm) : (preset.shortMm, preset.longMm);
@@ -278,6 +282,12 @@ String describePageDimensions(double widthMm, double heightMm) {
 
 abstract final class PaperPalette {
   static const darkCharcoal = 0xFF23262E;
+  static const minPageMm = 50.0;
+  static const maxPageMm = 2000.0;
+  static const minSpacingMm = 3.0;
+  static const maxSpacingMm = 25.0;
+  static const minMarginMm = 10.0;
+  static const maxMarginMm = 60.0;
 
   static const List<(String, int)> colors = [
     ('White', 0xFFFFFFFF),
@@ -313,6 +323,17 @@ abstract final class PaperPalette {
     showTitle: false,
   );
 }
+
+String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
+  core.PaperPattern.blank => 'Blank',
+  core.PaperPattern.lined => 'Lined',
+  core.PaperPattern.grid => 'Grid',
+  core.PaperPattern.dotted => 'Dotted',
+  core.PaperPattern.cornell => 'Cornell',
+  core.PaperPattern.music => 'Music',
+  core.PaperPattern.customPattern => 'Custom',
+  core.PaperPattern.customImage => 'Image',
+};
 
 class CanvasSetupDefaults {
   const CanvasSetupDefaults({
@@ -388,9 +409,9 @@ class CanvasSetupDefaults {
     pattern: paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
     paperColor: paperColor,
     basePattern: customBasePattern,
-    spacingMm: customSpacingMm.clamp(3.0, 25.0),
+    spacingMm: customSpacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm),
     marginEnabled: customMarginEnabled,
-    marginMm: customMarginMm.clamp(10.0, 60.0),
+    marginMm: customMarginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm),
     lineColor: customLineColor,
     imageCoverFit: false,
   );
@@ -421,16 +442,9 @@ class CanvasSetupDefaults {
   }
 
   String shortSummary() {
-    final patternName = switch (paperPattern) {
-      core.PaperPattern.blank => 'Blank',
-      core.PaperPattern.lined => 'Lined',
-      core.PaperPattern.grid => 'Grid',
-      core.PaperPattern.dotted => 'Dotted',
-      core.PaperPattern.cornell => 'Cornell',
-      core.PaperPattern.music => 'Music',
-      core.PaperPattern.customPattern => 'Custom',
-      core.PaperPattern.customImage => 'Blank',
-    };
+    final patternName = paperPatternLabel(
+      paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
+    );
     if (spaceKind == core.SpaceKind.infinite) {
       return 'Infinite · $patternName';
     }
@@ -467,8 +481,12 @@ class CanvasSetupDefaults {
     final pagePreset = PageSizePreset.values.asNameMap()[raw['pagePreset']] ?? PageSizePreset.a4;
     final rawW = raw['customWidthMm'];
     final rawH = raw['customHeightMm'];
-    final customWidthMm = rawW is num && rawW.isFinite ? rawW.toDouble().clamp(50.0, 2000.0) : 210.0;
-    final customHeightMm = rawH is num && rawH.isFinite ? rawH.toDouble().clamp(50.0, 2000.0) : 297.0;
+    final customWidthMm = rawW is num && rawW.isFinite
+        ? rawW.toDouble().clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 210.0;
+    final customHeightMm = rawH is num && rawH.isFinite
+        ? rawH.toDouble().clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 297.0;
     final landscape = raw['landscape'] is bool ? raw['landscape'] as bool : false;
     var paperPattern =
         core.PaperPattern.values.asNameMap()[raw['paperPattern']] ?? core.PaperPattern.blank;
@@ -487,13 +505,15 @@ class CanvasSetupDefaults {
       basePattern = core.PaperPattern.grid;
     }
     final rawSpacing = raw['customSpacingMm'];
-    final customSpacingMm =
-        rawSpacing is num && rawSpacing.isFinite ? rawSpacing.toDouble().clamp(3.0, 25.0) : 8.0;
+    final customSpacingMm = rawSpacing is num && rawSpacing.isFinite
+        ? rawSpacing.toDouble().clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm)
+        : 8.0;
     final customMarginEnabled =
         raw['customMarginEnabled'] is bool ? raw['customMarginEnabled'] as bool : false;
     final rawMargin = raw['customMarginMm'];
-    final customMarginMm =
-        rawMargin is num && rawMargin.isFinite ? rawMargin.toDouble().clamp(10.0, 60.0) : 25.0;
+    final customMarginMm = rawMargin is num && rawMargin.isFinite
+        ? rawMargin.toDouble().clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm)
+        : 25.0;
     final rawLine = raw['customLineColor'];
     final customLineColor = rawLine is int ? rawLine : 0xFFCBD5E1;
     final rawCover = raw['coverDesignId'];
@@ -667,22 +687,20 @@ class DeviceSettings {
   final ExportRange? exportRange;
   final String? exportDirectory;
 
-  static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
-
   DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
     entry,
     ...recent.where((r) => r.id != entry.id),
   ].take(RecentCanvas.maxEntries)));
 
-  ToolPosition effectiveDefaultPosition(double width) =>
-      defaultToolPosition ?? defaultPositionForWidth(width);
+  ToolPosition get effectiveDefaultPosition =>
+      defaultToolPosition ?? ToolPosition.bottom;
 
-  ToolPosition effectivePosition({required String? canvasIdHex, required double width}) {
+  ToolPosition effectivePosition({required String? canvasIdHex}) {
     if (canvasIdHex != null) {
       final override = perCanvasPositions[canvasIdHex];
       if (override != null) return override;
     }
-    return effectiveDefaultPosition(width);
+    return effectiveDefaultPosition;
   }
 
   DeviceSettings copyWith({

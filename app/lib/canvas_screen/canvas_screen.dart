@@ -681,7 +681,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
         final minimized = CanvasEmbeds.minimizedIn(frame);
-        final toolPosition = _view.toolPosition(viewport.width);
+        final toolPosition = _view.toolPosition;
         final layout = CanvasChromeLayout(
           viewport: viewport,
           padding: MediaQuery.paddingOf(context),

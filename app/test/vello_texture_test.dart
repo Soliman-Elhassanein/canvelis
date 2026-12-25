@@ -5,11 +5,14 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
+import 'package:canvelis/src/rust/api.dart' as rust;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/src/rust/scene.dart' as core_scene show Transform;
 import 'package:canvelis/src/rust/scene.dart' show StyleRun, VisibleTile;
 import 'package:canvelis/src/rust/stroke.dart' show Mesh;
 import 'package:flutter/foundation.dart';
@@ -18,19 +21,21 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show infinite, paged, pinned, selected, spread, square, tile, triangles, wide;
+import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, tile, triangles, white, wide;
 
 class _Render {
-  _Render(this.target, this.generation, this.width, this.height, this.changed, this.keep, this.placements);
+  _Render(this.target, this.generation, this.changed, this.keep, this.picture);
 
   final int target;
   final int generation;
-  final int width;
-  final int height;
   final List<VelloInkTile> changed;
   final List<BigInt> keep;
-  final List<VelloPlacement> placements;
+  final VelloPicture picture;
   final done = Completer<VelloDirectFrame>();
+
+  int get width => picture.width;
+  int get height => picture.height;
+  List<VelloPlacement> get placements => picture.placements;
 }
 
 class _Core implements DirectCore {
@@ -66,9 +71,8 @@ class _Core implements DirectCore {
   }
 
   @override
-  Future<VelloDirectFrame> render(int target, int generation, int width, int height, List<VelloInkTile> changed,
-      List<BigInt> keep, List<VelloPlacement> placements) {
-    final call = _Render(target, generation, width, height, changed, keep, placements);
+  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep, VelloPicture picture) {
+    final call = _Render(target, generation, changed, keep, picture);
     renders.add(call);
     final status = answer?.call(call);
     if (status != null) finish(call, status);
@@ -204,6 +208,12 @@ VisibleTile _ink(int id, {double x = 0, double y = 0, int? color, bool highlight
     bounds: base.bounds,
   );
 }
+
+core_scene.Transform _at(double x, double y) => core_scene.Transform(scale: 1, translateX: x, translateY: y);
+
+Mesh _both(Mesh a, Mesh b) => Mesh(vertices: Float32List(0), indices: Uint32List(0),
+    outlinePoints: Float32List.fromList([...a.outlinePoints, ...b.outlinePoints]),
+    outlineCounts: Uint32List.fromList([...a.outlineCounts, ...b.outlineCounts]));
 
 int _darkest(int a, int b) => [for (final shift in [0, 8, 16, 24]) math.min((a >> shift) & 0xff, (b >> shift) & 0xff) << shift]
     .reduce((x, y) => x | y);
@@ -426,6 +436,34 @@ void main() {
         [(0xff1565c0, null), (0x70f5c518, VelloTint.normal)], reason: 'so does dark paper');
   });
 
+  test('a copied highlighter tile goes by its own paper and its own id', () async {
+    final one = BigInt.one, two = BigInt.two;
+    for (final (name, paper, wanted) in [
+      ('dark', {one, two}, VelloTint.normal),
+      ('light', {one}, VelloTint.darken),
+    ]) {
+      final texture = await opened();
+      VisibleTile copy({BigInt? of}) =>
+          VisibleTile(id: two, transform: tile(2).transform, bounds: Float32List(4), base: one, clonedFrom: of);
+      Future<VelloInkTile> sent(List<VisibleTile> tiles, VelloStyle style) async {
+        texture.show(tiles, 1, style: style);
+        await pumpEventQueue();
+        return core.renders.expand((render) => render.changed).last;
+      }
+
+      await sent([_ink(1, highlighter: true)], VelloStyle(darkPaper: {one}));
+      final copied = await sent([tile(1), copy(of: one)], VelloStyle(darkPaper: paper));
+      expect((copied.id, copied.runs.single.tint), (two, wanted), reason: 'copied to $name paper');
+      final alone = await sent([copy()], VelloStyle(darkPaper: {...paper}..remove(one)));
+      expect((alone.id, alone.runs.single.tint), (two, wanted), reason: 'on $name paper once the first has gone');
+      final again = await sent([copy()], VelloStyle(overlap: HighlighterOverlap.darken, darkPaper: {...paper}..remove(one)));
+      expect((again.id, again.runs.single.tint), (two, name == 'dark' ? VelloTint.normal : VelloTint.multiply),
+          reason: 'a new overlap on $name paper');
+      expect(core.renders.last.keep, [two]);
+      await texture.dispose();
+    }
+  });
+
   test('a tile with hundreds of highlighter strokes still goes to the texture', () async {
     final texture = await opened();
     VisibleTile crowded(int strokes) => VisibleTile(
@@ -447,13 +485,59 @@ void main() {
     expect(texture.eligible, isFalse, reason: 'the GPU takes at most 1,024 runs in a tile');
   });
 
-  test('order holds only on the infinite canvas without live ink or a selection', () {
+  test('order holds without live ink or a selection', () {
     final still = infinite([tile(1)]);
     expect(VelloTexture.keepsOrder(still), isTrue);
     expect(VelloTexture.keepsOrder(infinite([tile(1)], live: triangles([0, 0, 1, 0, 0, 1]))), isFalse);
     expect(VelloTexture.keepsOrder(infinite([tile(1)], selection: selected(bounds: [0, 0, 1, 1], pivot: [0, 0]))),
         isFalse);
-    expect(VelloTexture.keepsOrder(paged(const [])), isFalse);
+    PageFrameOut sheet({Mesh? live}) => page(1, [0, 0, 60, 60], [tile(1)], live: live);
+    final writing = paged([sheet(), sheet(live: triangles([0, 0, 1, 0, 0, 1]))]);
+    expect(VelloTexture.keepsOrder(paged([sheet()])), isTrue);
+    expect(VelloTexture.keepsOrder(writing), isFalse);
+    expect(VelloTexture.keepsOrder(writing, liveAbove: true), isTrue);
+    final dragging = selected(bounds: [0, 0, 1, 1], pivot: [0, 0]);
+    expect(VelloTexture.keepsOrder(paged([sheet()], selection: dragging), liveAbove: true), isTrue);
+    expect(VelloTexture.keepsOrder(paged(writing.pages, selection: dragging), liveAbove: true), isFalse);
+  });
+
+  test('each tile is drawn on its own page, and a new page needs a new image', () async {
+    final texture = await opened();
+    InkPages sheets(List<ui.Rect> rects) => (rects: rects, of: {BigInt.one: 0, BigInt.two: 1});
+    const first = ui.Rect.fromLTRB(1, 2, 30, 20), second = ui.Rect.fromLTRB(1, 24, 30, 48);
+    texture.show([_ink(1), _ink(2, y: 24)], 2, pages: sheets([first, second]));
+    await pumpEventQueue();
+    final picture = core.renders.single.picture;
+    expect([for (final p in picture.placements) (p.tile, p.page)], [(BigInt.one, 0), (BigInt.two, 1)]);
+    expect([for (final p in picture.pages) (p.left, p.top, p.right, p.bottom)], [(2, 4, 60, 40), (2, 48, 60, 96)]);
+
+    texture.show([tile(1), tile(2, y: 24)], 2, pages: sheets([first, second]));
+    expect(texture.exactCovering, isTrue);
+    texture.show([tile(1), tile(2, y: 24)], 2, pages: sheets([first, second, const ui.Rect.fromLTRB(1, 49, 30, 50)]));
+    expect((texture.covering, texture.exactCovering), (true, false));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(core.renders.last.picture.pages, hasLength(3));
+  });
+
+  test('scrolling from highlighters on light paper to dark paper keeps the image, and new paper under them does not', () async {
+    final texture = await opened();
+    VelloStyle dark(Set<int> ids) => VelloStyle(darkPaper: {for (final id in ids) BigInt.from(id)});
+    final top = _ink(1, y: -5, highlighter: true), low = _ink(2, y: 30, highlighter: true);
+    texture.show([top, low], 1, style: dark({2}));
+    await pumpEventQueue();
+    texture.show([tile(1, y: -5), tile(2, y: 30)], 1, style: dark({2}));
+    expect(texture.exactCovering, isTrue);
+    texture.show([tile(2, y: 10)], 1, mark: mark(1, 0, -25), style: dark({2}));
+    expect(texture.covering, isTrue, reason: 'the light page only left the view');
+    texture.show([tile(2, y: 10)], 1, mark: mark(1, 0, -25), style: dark({}));
+    expect(texture.covering, isFalse, reason: 'the highlighter has another colour now');
+  });
+
+  test('a tile with thousands of outlines goes to the image', () async {
+    final texture = await opened();
+    texture.show([tile(1, mesh: square(0, 0, 10, 10, copies: 5000))], 1);
+    await pumpEventQueue();
+    expect(core.renders.single.changed.single.counts, hasLength(5000));
   });
 
   test('a busy GPU is retried and the tiles are not sent twice', () async {
@@ -1146,6 +1230,370 @@ void main() {
       final box = (((texture.layer! as IgnorePointer).child! as ClipRect).child! as Transform).child! as OverflowBox;
       expect((box.maxWidth, box.maxHeight, box.alignment), (100, 50, Alignment.topLeft));
       expect((core.renders.last.width, core.renders.last.height), (140, 70));
+    });
+  });
+
+  group('pages on the image', () {
+    const size = ui.Size(120, 120), first = [10.0, 5.0, 90.0, 55.0], second = [10.0, 60.0, 90.0, 110.0];
+    const pen = 0xff1565c0, red = 0xffc62828, marker = 0xfff5c518;
+    const night = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xff14161a, basePattern: PaperPattern.blank,
+        spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xff3a4150, imageCoverFit: true);
+    late EmbedImages images;
+    late VelloTexture texture;
+    late TilePictures presenter, painter;
+
+    setUp(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const ui.Color(0xff3aa06a), ui.BlendMode.src);
+      final png = (await (await recorder.endRecording().toImage(8, 8)).toByteData(format: ui.ImageByteFormat.png))!;
+      images = EmbedImages((_) => png.buffer.asUint8List());
+      texture = await opened()
+        ..viewport = size;
+      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
+      painter = TilePictures(embeds: images)..viewport = size;
+    });
+
+    tearDown(() {
+      presenter.dispose();
+      painter.dispose();
+      images.dispose();
+    });
+
+    VisibleTile box(int id, double l, double t, double r, double b,
+        {int color = pen, bool marks = false, double x = 0, double y = 0, bool send = true, double? then, BigInt? base}) {
+      final key = BigInt.from(id);
+      final whole = then == null ? square(l, t, r, b) : _both(square(l, t, r, b), square(l, then, r, then + 6));
+      final added = then == null ? null : square(l, then, r, then + 6);
+      StyleRun run(Mesh mesh) => StyleRun(color: color, isHighlighter: marks, indexStart: 0, indexCount: 0, outlineStart: 0,
+          outlineCount: mesh.outlineCounts.length, outlinePointStart: 0, bounds: Float32List(4));
+      final old = BigInt.one, now = then == null ? old : BigInt.two;
+      return VisibleTile(id: key, transform: _at(x, y), changedMesh: send ? whole : null, changedStyles: send ? [run(whole)] : null,
+          bounds: Float32List(4), base: base ?? (send && then != null ? old : now), addedMesh: send ? added : null,
+          addedStyles: send && added != null ? [run(added)] : null, addedAfter: 0);
+    }
+
+    void outlines(ui.Canvas canvas, _Render render, int? page, {required bool marks}) {
+      final sent = {for (final call in core.renders) if (call.target == render.target && call.generation <= render.generation) for (final tile in call.changed) tile.id: tile};
+      for (final placement in render.placements.where((placement) => placement.page == page)) {
+        final tile = sent[placement.tile]!;
+        canvas
+          ..save()
+          ..translate(placement.dx, placement.dy)
+          ..scale(placement.scale);
+        for (final run in tile.runs) {
+          if (run.tint != null && !marks) continue;
+          var at = run.outlinePointStart;
+          final path = ui.Path();
+          for (final count in tile.counts.skip(run.outlineStart).take(run.outlineCount)) {
+            path.addPolygon([for (var i = at; i < at + count * 2; i += 2) ui.Offset(tile.points[i], tile.points[i + 1])], true);
+            at += count * 2;
+          }
+          canvas.drawPath(path, ui.Paint()
+            ..color = ui.Color(run.color)
+            ..blendMode = switch (run.tint) {
+              VelloTint.darken => ui.BlendMode.darken,
+              VelloTint.multiply => ui.BlendMode.multiply,
+              _ => ui.BlendMode.srcOver,
+            });
+        }
+        canvas.restore();
+      }
+    }
+
+    void image(ui.Canvas canvas, _Render render) {
+      final sheets = [for (final page in render.picture.pages) ui.Rect.fromLTRB(page.left, page.top, page.right, page.bottom)];
+      outlines(canvas, render, null, marks: false);
+      for (var page = 0; page < sheets.length; page++) {
+        canvas.save();
+        for (final sheet in sheets) {
+          canvas.clipRect(sheet, clipOp: ui.ClipOp.difference);
+        }
+        canvas.saveLayer(null, ui.Paint()..color = const ui.Color(0xffffffff).withValues(alpha: 0.32));
+        outlines(canvas, render, page, marks: true);
+        canvas
+          ..restore()
+          ..restore()
+          ..save()
+          ..clipRect(sheets[page]);
+        outlines(canvas, render, page, marks: false);
+        canvas.restore();
+      }
+    }
+
+    Future<ByteData> screen(TilePictures from, FrameOut frame, {Set<int> live = const {}}) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder)..clipRect(ui.Offset.zero & size);
+      from.vello == null ? from.paintExportScreen(canvas, frame, pixelRatio: 1) : from.paint(canvas, frame, pixelRatio: 1);
+      for (final id in live) {
+        canvas
+          ..save()
+          ..clipRRect(frame.pinned.firstWhere((embed) => embed.id == id).card(size))
+          ..drawColor(const ui.Color(0xff8040a0), ui.BlendMode.src);
+        from.paintOnPage(canvas, frame.pinned, id);
+        canvas.restore();
+      }
+      if (from.leftOver) from.paintOver(canvas);
+      if (from.vello case final DirectVelloTiles tiles when tiles.usedInLastPaint) {
+        _Render shown(int target) => core.renders.lastWhere((call) =>
+            call.target == target && transport.presented.any((frame) => frame.generation == call.generation));
+        if (texture.layer != null) {
+          canvas.save();
+          if (texture.kept case final kept?) canvas.clipRect(kept);
+          if (texture.moved case final moved?) canvas.transform(moved.storage);
+          image(canvas, shown(7));
+          canvas.restore();
+        }
+        void layer(void Function(ui.Canvas) paint) {
+          final recorder = ui.PictureRecorder();
+          paint(ui.Canvas(recorder));
+          canvas.drawPicture(recorder.endRecording());
+        }
+
+        if (from.leftBetween) layer(from.paintBetween);
+        if (texture.showsFloating) image(canvas, shown(8));
+        if (from.leftAbove) layer(from.paintAbove);
+      }
+      final shot = await recorder.endRecording().toImage(size.width.toInt(), size.height.toInt());
+      final bytes = (await shot.toByteData())!;
+      shot.dispose();
+      return bytes;
+    }
+
+    Future<void> looksPainted(FrameOut frame, String what, {Set<int> live = const {}, int within = 4}) async {
+      expect(texture.covering, isTrue, reason: '$what: the image stays (${texture.lastMotionRejectReason})');
+      final shown = await screen(presenter, frame, live: live);
+      expect((presenter.vello! as DirectVelloTiles).usedInLastPaint, isTrue, reason: '$what: the image is used');
+      painter.livePages = live;
+      final wanted = await screen(painter, frame, live: live);
+      final off = [
+        for (var i = 0; i < shown.lengthInBytes; i += 4)
+          if ([for (var c = i; c < i + 3; c++) (shown.getUint8(c) - wanted.getUint8(c)).abs()].reduce(math.max) case final by when by > within)
+            '(${i ~/ 4 % 120}, ${i ~/ 480}) ${(shown.getUint32(i) >>> 8).toRadixString(16)} for ${(wanted.getUint32(i) >>> 8).toRadixString(16)}',
+      ];
+      expect(off.length, 0, reason: '$what is off at ${off.take(4)} … ${off.reversed.take(4)}');
+    }
+
+    void both(FrameOut frame) {
+      presenter.update(frame);
+      painter.update(frame);
+    }
+
+    Future<void> settled(FrameOut Function({bool send}) of) async {
+      both(of(send: true));
+      await pumpEventQueue();
+      final still = of(send: false);
+      both(still);
+      while (still.pinned.any((embed) => images.lookup(embed.assetId, 12, 1) == null)) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+    }
+
+    test('ink past an edge is faint beside the page, and the edge line lies over ink', () async {
+      FrameOut frame({bool send = false}) => paged([
+        page(1, first, [box(1, 70, 20, 100, 30, send: send), box(2, 20, 50, 30, 58, color: red, send: send)], overflow: true),
+        page(2, second, [box(3, 20, 57, 40, 70, send: send)], overflow: true),
+      ]);
+      await settled(frame);
+      await looksPainted(frame(), 'ink past an edge');
+    });
+
+    for (final (name, card) in [('', [70.0, 30.0, 28.0, 40.0]), (' that ends between pixels', [70.4, 30.4, 28.2, 40.1])]) {
+      test('a card past an edge$name keeps the ink of both pages that lies on it', () async {
+        FrameOut frame({bool send = false}) => paged([
+          page(1, first, [box(1, 75, 45, 94, 57, send: send)], images: [pinned(1, 5, card)], overflow: true),
+          page(2, second, [box(2, 80, 50, 96, 75, color: red, send: send)], overflow: true),
+        ]);
+        await settled(frame);
+        await looksPainted(frame(), 'a card past an edge');
+      });
+    }
+
+    for (final grabbed in [false, true]) {
+      test('ink ${grabbed ? 'picked up from' : 'erased on'} a card past an edge leaves all of the card at once', () async {
+        FrameOut frame({bool send = false, bool gone = false, Mesh? mesh}) => paged([
+          page(1, first, [
+            gone ? box(1, 20, 10, 30, 14, send: send, base: BigInt.two) : box(1, 75, 45, 96, 50, send: send),
+            box(2, 75, 55, 96, 60, color: red, send: send && !gone),
+          ], images: [pinned(1, 5, [70, 30, 28, 40])], overflow: true),
+        ], view: 1, selection: grabbed
+            ? selected(mesh: mesh, bounds: [75, 45, 96, 50], pivot: gone ? [85, 47] : [], dy: gone ? -20 : 0)
+            : null);
+        await settled(frame);
+        both(frame());
+        expect(texture.exactCovering, isTrue);
+        final before = await screen(presenter, frame());
+        core.answer = null;
+        both(frame(send: true, gone: true, mesh: grabbed ? square(75, 45, 96, 50) : null));
+        expect((texture.covering, texture.exactCovering, texture.holdsScreen), (true, false, grabbed));
+        final held = await screen(presenter, frame(gone: true)), after = await screen(painter, frame(gone: true));
+        int apart(ByteData a, ByteData b, int x) => [
+          for (var c = (47 * 120 + x) * 4, i = 0; i < 3; i++) (a.getUint8(c + i) - b.getUint8(c + i)).abs(),
+        ].reduce(math.max);
+        expect(apart(held, before, 80), 0, reason: 'the old image stays on the page');
+        expect(apart(before, after, 93), greaterThan(20), reason: 'the ink shows past the edge');
+        expect(apart(held, before, 93), lessThan(apart(held, after, 93)), reason: 'and so it stays past the edge');
+        if (grabbed) return;
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        both(frame(gone: true));
+        expect(texture.exactCovering, isTrue);
+        await looksPainted(frame(gone: true), 'the next image');
+      });
+    }
+
+    test('highlighters keep to their page on light and dark paper', () async {
+      FrameOut frame({bool send = false}) => paged([
+        page(1, first, [box(1, 70, 20, 100, 30, color: marker, marks: true, send: send)], overflow: true),
+        page(2, second, [
+          box(2, 70, 70, 100, 80, color: marker, marks: true, send: send),
+          box(3, 20, 70, 30, 80, color: 0xffe8eaf0, send: send),
+        ], overflow: true, paper: night),
+      ]);
+      await settled(frame);
+      await looksPainted(frame(), 'highlighters');
+    });
+
+    test('ink lies on a live website past an edge', () async {
+      presenter.livePages = {1};
+      FrameOut frame({bool send = false}) => paged([
+        page(1, first, [box(1, 60, 46, 97, 50, send: send), box(2, 86, 40, 97, 44, color: marker, marks: true, send: send)],
+            images: [pinned(1, 5, [70, 30, 28, 22])], overflow: true),
+        page(2, second, [box(3, 20, 70, 30, 80, send: send)]),
+      ]);
+      await settled(frame);
+      await looksPainted(frame(), 'a live website', live: {1}, within: 8);
+    });
+
+    for (final card in [false, true]) {
+      test('while writing over an edge${card ? ' and a card' : ''}, each stroke shows once and keeps to its page', () async {
+        final pictures = [if (card) pinned(1, 5, [70, 30, 28, 40])];
+        FrameOut frame({bool send = false, Mesh? live, double? then}) => paged([
+          page(1, first, [box(1, 80, 10, 96, 20, send: send || then != null, then: then)], images: pictures, live: live, overflow: true),
+          page(2, second, [box(2, 20, 57, 40, 70, color: red, send: send)], overflow: true),
+        ]);
+        await settled(frame);
+        core.answer = null;
+        final writing = frame(live: square(78, 32, 95, 38));
+        both(writing);
+        await looksPainted(writing, 'the live stroke');
+        final written = frame(then: 32);
+        both(written);
+        await looksPainted(written, 'the new stroke');
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        final after = FrameOut(mark: written.mark, floatingEmbeds: const [], pinnedEmbeds: const [], tiles: const [],
+            activeMesh: triangles([]), spaceKind: SpaceKind.pages, activePageIndex: 0, pageCount: 2, pages: [
+          page(1, first, [VisibleTile(id: BigInt.one, transform: _at(0, 0), bounds: Float32List(4), base: BigInt.two)],
+              images: pictures, overflow: true),
+          written.pages.last,
+        ]);
+        both(after);
+        expect(texture.exactCovering, isTrue);
+        await looksPainted(after, 'the next image');
+      });
+    }
+
+    test('scrolled ink fills the strip that comes in, page by page', () async {
+      FrameOut frame({bool send = false, double y = 0}) => paged([
+        page(1, [10, 5 + y, 90, 55 + y], [box(1, 70, 20, 100, 30, y: y, send: send), box(2, 20, 50, 30, 58, y: y, color: red, send: send)],
+            overflow: true),
+        page(2, [10, 60 + y, 90, 110 + y], [box(3, 20, 57, 40, 135, y: y, send: send), box(4, 60, 112, 80, 140, y: y, color: marker, marks: true, send: send)],
+            overflow: true, paper: night),
+      ], mark: mark(1, 0, y));
+      await settled(frame);
+      core.answer = null;
+      final scrolled = frame(y: -20);
+      both(scrolled);
+      expect(texture.kept, isNotNull);
+      await looksPainted(scrolled, 'a scrolled page');
+    });
+
+    test('dragged ink lies over the edge lines', () async {
+      FrameOut frame({bool send = false, SelectionOut? selection}) => paged([
+        page(1, first, [box(1, 70, 20, 100, 30, send: send)], overflow: true),
+        page(2, second, [box(2, 20, 57, 40, 70, color: red, send: send)], overflow: true),
+      ], selection: selection);
+      await settled(frame);
+      SelectionOut drag({Mesh? mesh}) =>
+          selected(mesh: mesh, bounds: [50, 35, 70, 65], pivot: [0, 0]);
+      for (var i = 0; i < 4; i++) {
+        both(frame(selection: drag(mesh: i == 0 ? square(50, 35, 70, 65) : null)));
+        await pumpEventQueue();
+      }
+      expect(texture.showsFloating, isTrue);
+      await looksPainted(frame(selection: drag()), 'dragged ink');
+    });
+
+    test('no image of the pages before shows once a page with ink has come or gone at the end', () async {
+      const view = ui.Size(800, 600);
+      final sheets = await opened()
+        ..viewport = view;
+      final shown = TilePictures(vello: DirectVelloTiles(Frames())..texture = sheets,
+          onRetainedAcks: (acks) => rust.acknowledgeRetainedTiles(acks: acks))..viewport = view;
+      addTearDown(shown.dispose);
+      rust.loadScene(seed: BigInt.zero, strokes: 0);
+      rust.newConfiguredCanvas(config: const NewCanvasConfig(spaceKind: SpaceKind.pages, pageWidthMm: 100, pageHeightMm: 60,
+          infiniteZoom: true, defaultPaper: white, cover: CoverSpecOut(hasCover: false, showTitle: false), assets: []));
+      rust.acknowledgeRetainedTiles(acks: const []);
+      void show() => shown.update(rust.frame(width: view.width, height: view.height, frameIntervalUs: BigInt.from(16000)));
+      Future<void> settle() async {
+        core.answer = (_) => VelloDirectStatus.ready;
+        show();
+        for (var i = 0; i < 100 && !sheets.exactCovering; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          show();
+        }
+        expect(sheets.exactCovering, isTrue);
+      }
+
+      show();
+      rust.pointerDown(id: BigInt.one, x: 380, y: 285, pressure: 0.5, tUs: BigInt.from(100000));
+      rust.pointerMove(id: BigInt.one, x: 420, y: 285, pressure: 0.5, tUs: BigInt.from(108000));
+      rust.pointerUp(id: BigInt.one, tUs: BigInt.from(116000));
+      await settle();
+      for (final (what, act, stays) in <(String, void Function(), bool)>[
+        ('an empty page added', () => rust.addPage(afterActive: false), true),
+        ('the empty page deleted', () => rust.deletePage(index: 1), false),
+        ('the page with ink copied', () => rust.duplicatePage(index: 0), false),
+        ('the copy undone', rust.undo, false),
+        ('the copy back', rust.redo, false),
+        ('the copy deleted', () => rust.deletePage(index: 1), false),
+        ('the deleted copy back', rust.undo, false),
+      ]) {
+        rust.home();
+        await settle();
+        core.answer = null;
+        rust.zoomAt(x: 400, y: 300, factor: 0.9);
+        show();
+        await Future<void>.delayed(sheets.motionSettleDelay * 1.5);
+        final late = core.renders.last, before = transport.presented.length;
+        expect(late.done.isCompleted, isFalse, reason: 'an image is under way before: $what');
+        act();
+        rust.home();
+        rust.zoomAt(x: 400, y: 300, factor: 0.9);
+        show();
+        expect(sheets.covering, stays, reason: what);
+        core.finish(late);
+        await pumpEventQueue();
+        show();
+        expect(sheets.covering, stays, reason: '$what, with the image that was under way');
+        if (!stays) expect(transport.presented, hasLength(before), reason: what);
+        for (final render in core.renders.where((render) => !render.done.isCompleted)) {
+          core.finish(render);
+        }
+      }
+    });
+
+    test('a page with nothing past its edge opens no faint layer', () {
+      FrameOut frame({bool send = false, Mesh? live, bool past = false}) => paged([
+        page(1, first, [box(1, 20, 20, past ? 100 : 40, 30, send: send)], live: live, overflow: true),
+      ]);
+      for (final (past, live, wanted) in [(false, null, 0), (false, square(30, 30, 40, 40), 0), (true, null, 1), (false, square(80, 30, 99, 40), 1)]) {
+        final sent = frame(send: true, live: live, past: past), before = painter.debugFaintLayers;
+        painter.update(sent);
+        painter.paintExportScreen(ui.Canvas(ui.PictureRecorder()), sent, pixelRatio: 1);
+        expect(painter.debugFaintLayers - before, wanted, reason: 'ink past the edge: $past, live: ${live?.outlinePoints}');
+      }
     });
   });
 
