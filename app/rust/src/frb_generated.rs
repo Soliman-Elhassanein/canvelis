@@ -8118,6 +8118,7 @@ impl SseDecode for crate::api::VelloDirectStatus {
             3 => crate::api::VelloDirectStatus::Gone,
             4 => crate::api::VelloDirectStatus::Stale,
             5 => crate::api::VelloDirectStatus::Invalid,
+            6 => crate::api::VelloDirectStatus::Full,
             _ => unreachable!("Invalid variant for VelloDirectStatus: {}", inner),
         };
     }
@@ -10415,6 +10416,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::VelloDirectStatus {
             Self::Gone => 3.into_dart(),
             Self::Stale => 4.into_dart(),
             Self::Invalid => 5.into_dart(),
+            Self::Full => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -12775,6 +12777,7 @@ impl SseEncode for crate::api::VelloDirectStatus {
                 crate::api::VelloDirectStatus::Gone => 3,
                 crate::api::VelloDirectStatus::Stale => 4,
                 crate::api::VelloDirectStatus::Invalid => 5,
+                crate::api::VelloDirectStatus::Full => 6,
                 _ => {
                     unimplemented!("");
                 }

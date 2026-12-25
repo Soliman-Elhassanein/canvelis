@@ -2374,7 +2374,7 @@ class VelloDirectFrame {
           height == other.height;
 }
 
-enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid }
+enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid, full }
 
 class VelloDirectTarget {
   final PlatformInt64 id;
