@@ -135,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
 
   @protected
+  ChangedInk dco_decode_box_autoadd_changed_ink(dynamic raw);
+
+  @protected
   CoverSpecOut dco_decode_box_autoadd_cover_spec_out(dynamic raw);
 
   @protected
@@ -233,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasSpaceInfo dco_decode_canvas_space_info(dynamic raw);
+
+  @protected
+  ChangedInk dco_decode_changed_ink(dynamic raw);
 
   @protected
   CheckResult dco_decode_check_result(dynamic raw);
@@ -533,6 +539,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
+
+  @protected
+  ChangedInk? dco_decode_opt_box_autoadd_changed_ink(dynamic raw);
 
   @protected
   DecodeImage? dco_decode_opt_box_autoadd_decode_image(dynamic raw);
@@ -900,6 +909,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ChangedInk sse_decode_box_autoadd_changed_ink(SseDeserializer deserializer);
+
+  @protected
   CoverSpecOut sse_decode_box_autoadd_cover_spec_out(
     SseDeserializer deserializer,
   );
@@ -1020,6 +1032,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasSpaceInfo sse_decode_canvas_space_info(SseDeserializer deserializer);
+
+  @protected
+  ChangedInk sse_decode_changed_ink(SseDeserializer deserializer);
 
   @protected
   CheckResult sse_decode_check_result(SseDeserializer deserializer);
@@ -1360,6 +1375,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChangedInk? sse_decode_opt_box_autoadd_changed_ink(
     SseDeserializer deserializer,
   );
 
@@ -1784,6 +1804,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_changed_ink(
+    ChangedInk self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_cover_spec_out(
     CoverSpecOut self,
     SseSerializer serializer,
@@ -1947,6 +1973,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     CanvasSpaceInfo self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_changed_ink(ChangedInk self, SseSerializer serializer);
 
   @protected
   void sse_encode_check_result(CheckResult self, SseSerializer serializer);
@@ -2397,6 +2426,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_canvas_handle(
     CanvasHandle? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_changed_ink(
+    ChangedInk? self,
     SseSerializer serializer,
   );
 

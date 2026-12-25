@@ -5696,6 +5696,24 @@ impl SseDecode for crate::api::CanvasSpaceInfo {
     }
 }
 
+impl SseDecode for crate::api::ChangedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_left = <f64>::sse_decode(deserializer);
+        let mut var_top = <f64>::sse_decode(deserializer);
+        let mut var_right = <f64>::sse_decode(deserializer);
+        let mut var_bottom = <f64>::sse_decode(deserializer);
+        let mut var_onlyAdded = <bool>::sse_decode(deserializer);
+        return crate::api::ChangedInk {
+            left: var_left,
+            top: var_top,
+            right: var_right,
+            bottom: var_bottom,
+            only_added: var_onlyAdded,
+        };
+    }
+}
+
 impl SseDecode for crate::api::CheckResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6219,6 +6237,7 @@ impl SseDecode for crate::export::FontPart {
 impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_changed = <Option<crate::api::ChangedInk>>::sse_decode(deserializer);
         let mut var_mark = <Option<crate::api::InkMark>>::sse_decode(deserializer);
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_viewRevision = <Option<u32>>::sse_decode(deserializer);
@@ -6241,6 +6260,7 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
+            changed: var_changed,
             mark: var_mark,
             presentation_epoch: var_presentationEpoch,
             view_revision: var_viewRevision,
@@ -7122,6 +7142,17 @@ impl SseDecode for Option<crate::canvas_file::CanvasHandle> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::canvas_file::CanvasHandle>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::ChangedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::ChangedInk>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -8773,6 +8804,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CanvasSpaceInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ChangedInk {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.left.into_into_dart().into_dart(),
+            self.top.into_into_dart().into_dart(),
+            self.right.into_into_dart().into_dart(),
+            self.bottom.into_into_dart().into_dart(),
+            self.only_added.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ChangedInk {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ChangedInk> for crate::api::ChangedInk {
+    fn into_into_dart(self) -> crate::api::ChangedInk {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::CheckResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -9364,6 +9414,7 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::FontPart>>
 impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.changed.into_into_dart().into_dart(),
             self.mark.into_into_dart().into_dart(),
             self.presentation_epoch.into_into_dart().into_dart(),
             self.view_revision.into_into_dart().into_dart(),
@@ -10897,6 +10948,17 @@ impl SseEncode for crate::api::CanvasSpaceInfo {
     }
 }
 
+impl SseEncode for crate::api::ChangedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.left, serializer);
+        <f64>::sse_encode(self.top, serializer);
+        <f64>::sse_encode(self.right, serializer);
+        <f64>::sse_encode(self.bottom, serializer);
+        <bool>::sse_encode(self.only_added, serializer);
+    }
+}
+
 impl SseEncode for crate::api::CheckResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11287,6 +11349,7 @@ impl SseEncode for crate::export::FontPart {
 impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::ChangedInk>>::sse_encode(self.changed, serializer);
         <Option<crate::api::InkMark>>::sse_encode(self.mark, serializer);
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
         <Option<u32>>::sse_encode(self.view_revision, serializer);
@@ -11992,6 +12055,16 @@ impl SseEncode for Option<crate::canvas_file::CanvasHandle> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::canvas_file::CanvasHandle>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::ChangedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::ChangedInk>::sse_encode(value, serializer);
         }
     }
 }

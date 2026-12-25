@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -979,6 +979,41 @@ class CanvasSpaceInfo {
           cover == other.cover;
 }
 
+class ChangedInk {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final bool onlyAdded;
+
+  const ChangedInk({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.onlyAdded,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      onlyAdded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChangedInk &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          onlyAdded == other.onlyAdded;
+}
+
 class CheckResult {
   final String name;
   final String depth;
@@ -1323,6 +1358,7 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final ChangedInk? changed;
   final InkMark? mark;
   final BigInt? presentationEpoch;
   final int? viewRevision;
@@ -1345,6 +1381,7 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.changed,
     this.mark,
     this.presentationEpoch,
     this.viewRevision,
@@ -1369,6 +1406,7 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      changed.hashCode ^
       mark.hashCode ^
       presentationEpoch.hashCode ^
       viewRevision.hashCode ^
@@ -1395,6 +1433,7 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          changed == other.changed &&
           mark == other.mark &&
           presentationEpoch == other.presentationEpoch &&
           viewRevision == other.viewRevision &&

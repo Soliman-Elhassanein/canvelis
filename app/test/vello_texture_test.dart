@@ -990,6 +990,91 @@ void main() {
       expect(await above(still, at), [false, false, false]);
     });
 
+    for (final outlines in [2000, 2001]) {
+      test('changed ink at $outlines outlines respects the patch limit', () async {
+        await settle(seen([_ink(1)]));
+        final count = core.renders.length;
+        presenter.update(infinite([tile(1, mesh: square(0, 0, 9, 9, copies: outlines))],
+            changed: const ChangedInk(left: 0, top: 0, right: 10, bottom: 10, onlyAdded: false)));
+        expect(texture.covering, isTrue);
+        expect(core.renders.length, count + (outlines > 2000 ? 1 : 0));
+      });
+    }
+
+    testWidgets('a late picture drops only the area it already holds', (tester) async {
+      final view = mark(1, 0, 0);
+      presenter.update(infinite([_ink(1), _ink(2, x: 75, y: 30), _ink(3, x: 40)], mark: view));
+      await tester.pump();
+      core.answer = null;
+      presenter.update(infinite([tile(2, x: 75, y: 30), tile(3, x: 40)], mark: view,
+          changed: const ChangedInk(left: 0, top: 0, right: 10, bottom: 10, onlyAdded: false)));
+      await tester.pump(const Duration(milliseconds: 250));
+      final late = core.renders.last;
+      presenter.update(infinite([tile(3, x: 40)], mark: view,
+          changed: const ChangedInk(left: 75.2, top: 30.1, right: 84.8, bottom: 39.9, onlyAdded: false)));
+      expect(texture.patch, isNull);
+      core.finish(late);
+      await tester.pump();
+      presenter.update(infinite([tile(3, x: 40)], mark: view));
+      expect(texture.patch, const ui.Rect.fromLTRB(73, 28, 87, 42));
+      presenter.dispose();
+    });
+
+    testWidgets('changed ink asks for a picture as soon as the 65th piece arrives', (tester) async {
+      final initial = _ink(1);
+      presenter.update(seen([initial]));
+      await tester.pump();
+      for (var i = 0; i < 65; i++) {
+        expect(core.renders, hasLength(1));
+        presenter.update(infinite([grown(1, 0, base: initial.base!.toInt(), after: i)], mark: mark(1, 0, 0),
+            changed: const ChangedInk(left: 0, top: 20, right: 10, bottom: 30, onlyAdded: true)));
+      }
+      expect(core.renders, hasLength(2));
+      await tester.pump();
+    });
+
+    testWidgets('changed ink waits 250 ms after ten quick additions for one picture', (tester) async {
+      final initial = _ink(1);
+      presenter.update(seen([initial]));
+      await tester.pump();
+      presenter.update(seen([tile(1)]));
+      for (var i = 0; i < 10; i++) {
+        presenter.update(infinite([grown(1, 0, base: initial.base!.toInt(), after: i)], mark: mark(1, 0, 0),
+            changed: const ChangedInk(left: 0, top: 20, right: 10, bottom: 30, onlyAdded: true)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(const Duration(milliseconds: 229));
+      expect(core.renders, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(core.renders, hasLength(2));
+    });
+
+    for (final (name, wait, view) in [
+      ('250 ms after the edit', 250, (int step) => mark(1, step * 0.5, 0)),
+      ('at once when ink comes in past an edge', 16, (int step) => mark(1, step * 10.0, 0)),
+      ('at once when zoomed far', 16, (int step) => mark(1.0 + step * 2, 0, 0)),
+    ]) {
+      testWidgets('changed ink asks for a picture $name while the view keeps moving', (tester) async {
+        FrameOut frame(InkMark at, {bool send = false, ChangedInk? changed}) {
+          VisibleTile placed(int id, double x) => tile(id,
+              x: at.x + x * at.scale, y: at.y + 40 * at.scale, scale: at.scale, mesh: send ? square(0, 0, 10, 10) : null);
+          return infinite([if (send) placed(1, 40), placed(2, 60), placed(3, -5)], mark: at, changed: changed);
+        }
+        presenter.update(frame(mark(1, 0, 0), send: true));
+        await tester.pump();
+        core.answer = null;
+        presenter.update(frame(mark(1, 0, 0), changed: const ChangedInk(left: 40, top: 40, right: 50, bottom: 50, onlyAdded: false)));
+        expect(texture.patch, isNotNull);
+        expect(core.renders, hasLength(1));
+        for (var step = 1; step * 10 <= wait + 10; step++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          presenter.update(frame(view(step)));
+        }
+        expect(core.renders, hasLength(2));
+        presenter.dispose();
+      });
+    }
+
     test('added ink moves with the image and never reaches past its part of the screen', () async {
       await settle(seen([_ink(1), _ink(2, x: 90)]));
       presenter.update(seen([tile(1), grown(2, 90)]));
@@ -1339,6 +1424,10 @@ void main() {
             call.target == target && transport.presented.any((frame) => frame.generation == call.generation));
         if (texture.layer != null) {
           canvas.save();
+          if (texture.layer case IgnorePointer(child: ClipPath(:final clipper, :final clipBehavior))) {
+            expect(clipBehavior, Clip.hardEdge);
+            canvas.clipPath(clipper!.getClip(size), doAntiAlias: false);
+          }
           if (texture.kept case final kept?) canvas.clipRect(kept);
           if (texture.moved case final moved?) canvas.transform(moved.storage);
           image(canvas, shown(7));
@@ -1388,6 +1477,56 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
     }
+
+    for (final pages in [false, true]) {
+      for (final undo in [false, true]) {
+        test('changed ink shows ${undo ? 'undo' : 'erase'} immediately on ${pages ? 'two pages' : 'dark paper'}', () async {
+          FrameOut frame({bool send = false, bool edit = false, double x = 0}) {
+            final tiles = [
+              box(1, 15, 20, 45, 28, x: x, send: send),
+              if (!edit || !undo)
+                box(2, 21, 17, edit ? 25 : 33, 31, marks: true, color: marker, x: x, send: send || edit && x == 0,
+                    base: edit ? BigInt.two : BigInt.one),
+            ];
+            final other = [box(3, 20, 70, 40, 80, x: x, send: send)];
+            final change = edit && x == 0 ? const ChangedInk(left: 21, top: 17, right: 33, bottom: 31, onlyAdded: false) : null;
+            final view = mark(1, x, 0);
+            return pages ? paged([
+              page(1, [10 + x, 5, 90 + x, 55], tiles, paper: night),
+              page(2, [10 + x, 60, 90 + x, 110], other),
+            ], mark: view, changed: change) : infinite([...tiles, ...other], paper: night, mark: view, changed: change);
+          }
+          await settled(frame);
+          core.answer = null;
+          final edited = frame(edit: true);
+          both(edited);
+          await looksPainted(edited, 'first frame');
+          final moved = frame(edit: true, x: 7);
+          both(moved);
+          await looksPainted(moved, 'moved');
+        });
+      }
+    }
+
+    test('changed ink joins distant edits even when the first frame was never painted', () async {
+      FrameOut frame({bool send = false, int step = 0}) => infinite([
+        if (step < 1) box(1, 10, 10, 20, 20, send: send),
+        if (step < 2) box(2, 80, 80, 90, 90, send: send),
+        box(3, 50, 50, 55, 55, send: send),
+      ], mark: mark(1, 0, 0), changed: switch (step) {
+        1 => const ChangedInk(left: 10, top: 10, right: 20, bottom: 20, onlyAdded: false),
+        2 => const ChangedInk(left: 80, top: 80, right: 90, bottom: 90, onlyAdded: false),
+        _ => null,
+      });
+      await settled(frame);
+      core.answer = null;
+      final before = await screen(presenter, frame());
+      both(frame(step: 1));
+      expect(core.renders, hasLength(1));
+      both(frame(step: 2));
+      expect(core.renders, hasLength(2));
+      expect((await screen(presenter, frame(step: 2))).buffer.asUint8List(), before.buffer.asUint8List());
+    });
 
     test('ink past an edge is faint beside the page, and the edge line lies over ink', () async {
       FrameOut frame({bool send = false}) => paged([
@@ -1524,6 +1663,32 @@ void main() {
       expect(texture.showsFloating, isTrue);
       await looksPainted(frame(selection: drag()), 'dragged ink');
     });
+
+    for (final width in [375.0, 768.0, 1280.0]) {
+      test('changed ink survives a real undo at width $width', () async {
+        final view = ui.Size(width, 720);
+        presenter.viewport = view;
+        rust.loadScene(seed: BigInt.zero, strokes: 0);
+        FrameOut read() => rust.frame(width: width, height: view.height, frameIntervalUs: BigInt.from(16000));
+        read();
+        for (final i in [1, 2]) {
+          final id = BigInt.from(i), time = BigInt.from(i * 100000);
+          rust.pointerDown(id: id, x: 100, y: i * 100.0, pressure: 0.5, tUs: time);
+          rust.pointerMove(id: id, x: 140, y: i * 100.0, pressure: 0.5, tUs: time + BigInt.from(8000));
+          rust.pointerUp(id: id, tUs: time + BigInt.from(16000));
+        }
+        presenter.update(read());
+        await pumpEventQueue();
+        presenter.update(read());
+        expect(texture.exactCovering, isTrue);
+        core.answer = null;
+        rust.undo();
+        final undone = read();
+        expect(undone.changed?.onlyAdded, isFalse);
+        presenter.update(undone);
+        expect(texture.layer, isA<IgnorePointer>().having((layer) => layer.child, 'clip', isA<ClipPath>()));
+      });
+    }
 
     test('no image of the pages before shows once a page with ink has come or gone at the end', () async {
       const view = ui.Size(800, 600);
@@ -2749,9 +2914,24 @@ void main() {
     await texture.dispose();
   });
 
+  test('a large card reserves at most half the picture limit', () async {
+    final memory = PictureMemory();
+    final texture = VelloTexture(frames: Frames(), core: _Core(budgetBytes: (24576 << 20) ~/ 16),
+        transport: _Transport(), memory: memory)
+      ..orderAllows = true
+      ..viewport = const ui.Size(6016, 3384);
+    await texture.open();
+    texture.show([_ink(1)], 1);
+    await pumpEventQueue();
+    expect(memory.limit, 1024 << 20);
+    expect(memory.gpuShare, 6016 * 3384 * 16);
+    expect(memory.gpuShare, lessThanOrEqualTo(memory.limit ~/ 2));
+    await texture.dispose();
+  });
+
   testWidgets('its images count in the shared memory, and those of the last drag go before a photo turns away', (tester) async {
     const lane = 100 * 50 * 4 * 4;
-    final memory = PictureMemory(limit: 3 * lane);
+    final memory = PictureMemory(limit: 4 * lane);
     core = _Core();
     transport = _Transport();
     final texture = VelloTexture(frames: Frames(), core: core, transport: transport, memory: memory)
@@ -2768,9 +2948,9 @@ void main() {
       await tester.pump();
     }
     expect((memory.used, memory.gpuShare), (2 * lane, 2 * lane));
-    expect(memory.room(2 * lane, Kept.shown), isFalse, reason: 'a drag keeps its image');
+    expect(memory.room(3 * lane, Kept.shown), isFalse, reason: 'a drag keeps its image');
     texture.show([_ink(1)], 1);
-    expect(memory.room(2 * lane, Kept.shown), isTrue);
+    expect(memory.room(3 * lane, Kept.shown), isTrue);
     expect((memory.used, texture.opened), (lane, true));
     expect(transport.closed, [8]);
     texture.orderAllows = false;
@@ -3956,6 +4136,154 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect((texture.opened, texture.failure, core.opens), (false, null, 2));
     expect(core.closed, [7]);
+  });
+
+  test('every view refusal reason is recorded without touching unrelated probes', () async {
+    final unopened = VelloTexture(frames: Frames(), core: _Core(), transport: _Transport())
+      ..orderAllows = true
+      ..viewport = const ui.Size(100, 50);
+    unopened.show([_ink(1)], 1);
+    expect(unopened.lastRefuseReason, 'not_opened');
+    expect(unopened.refuseReasons['not_opened'], 1);
+    await unopened.dispose();
+
+    final tiny = await opened(withCore: _Core(budgetBytes: 1024));
+    tiny.show([_ink(1)], 1);
+    expect(tiny.lastRefuseReason, 'over_budget');
+    await tiny.dispose();
+
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    void expectReason(String reason, void Function() act) {
+      texture.lastRefuseReason = null;
+      act();
+      expect(texture.lastRefuseReason, reason);
+      expect(texture.refuseReasons[reason], greaterThan(0));
+    }
+
+    expectReason('order_not_allowed', () {
+      texture.orderAllows = false;
+      texture.show([_ink(1)], 1);
+    });
+    texture.orderAllows = true;
+    expectReason('empty_size', () {
+      texture.viewport = ui.Size.zero;
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_not_finite', () {
+      texture.viewport = const ui.Size(double.infinity, 50);
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_not_whole', () {
+      texture.viewport = const ui.Size(100.5, 50);
+      texture.show([_ink(1)], 1);
+    });
+    expectReason('size_too_large', () {
+      texture.viewport = const ui.Size(9000, 50);
+      texture.show([_ink(1)], 1);
+    });
+    texture.viewport = const ui.Size(100, 50);
+    expectReason('no_tiles', () => texture.show(const [], 1));
+    expect(core.renders, isEmpty);
+    texture.show([_ink(1)], 1);
+    expectReason('extreme_zoom', () => texture.show([tile(1, scale: 1e6)], 1));
+    expectReason('extreme_offset', () => texture.show([tile(1, x: 1e7)], 1));
+    expect(core.renders, hasLength(1));
+  });
+
+  test('every tile refusal reason is recorded', () async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    StyleRun run({int color = 0xff000000, int start = 0, int count = 1, int points = 0, bool highlighter = false}) =>
+        StyleRun(
+          color: color,
+          isHighlighter: highlighter,
+          indexStart: 0,
+          indexCount: 0,
+          outlineStart: start,
+          outlineCount: count,
+          outlinePointStart: points,
+          bounds: Float32List(4),
+        );
+    VisibleTile custom(int id, Mesh mesh, List<StyleRun>? styles, {BigInt? gen}) => VisibleTile(
+          id: BigInt.from(id),
+          transform: _at(0, 0),
+          changedMesh: mesh,
+          changedStyles: styles,
+          bounds: Float32List(4),
+          contentGeneration: gen,
+        );
+    void expectReason(String reason, List<VisibleTile> tiles) {
+      texture.lastRefuseReason = null;
+      texture.show(tiles, 1);
+      expect(texture.lastRefuseReason, reason);
+      expect(texture.refuseReasons[reason], greaterThan(0));
+    }
+
+    expectReason('no_styles', [custom(1, square(0, 0, 10, 10), const [])]);
+    expectReason('translucent_color', [_ink(2, color: 0x80112233)]);
+    final emptyMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List(0),
+      outlineCounts: Uint32List(0),
+    );
+    expectReason('not_drawable', [custom(3, emptyMesh, [run()])]);
+    expectReason('not_drawable', [
+      custom(4, square(0, 0, 4, 4, copies: 1025), [
+        for (var i = 0; i < 1025; i++) run(color: 0xfff5c518, highlighter: true, start: i, points: i * 8),
+      ]),
+    ]);
+    final manyFloats = Float32List(400002);
+    final manyMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: manyFloats,
+      outlineCounts: Uint32List.fromList([200001]),
+    );
+    expectReason('not_drawable', [custom(5, manyMesh, [run()])]);
+    final badMesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List.fromList([0, 0, double.infinity, 0, 4, 4, 0, 4]),
+      outlineCounts: Uint32List.fromList([4]),
+    );
+    expectReason('bounds_not_finite', [custom(6, badMesh, [run()])]);
+    texture.show([custom(7, square(0, 0, 10, 10), [run()], gen: BigInt.one)], 1);
+    expectReason('old_content', [
+      VisibleTile(
+        id: BigInt.from(7),
+        transform: _at(0, 0),
+        bounds: Float32List(4),
+        contentGeneration: BigInt.two,
+      ),
+    ]);
+    expectReason('missing_ink', [tile(99)]);
+  });
+
+  test('too many tiles are refused before calling Rust and keep the GPU target open', () async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    final tiles = <VisibleTile>[
+      _ink(1),
+      for (var i = 2; i <= VelloTexture.maxTiles + 1; i++)
+        VisibleTile(
+          id: BigInt.from(i),
+          transform: _at(0, 0),
+          bounds: Float32List(4),
+          clonedFrom: BigInt.one,
+        ),
+    ];
+    texture.show(tiles, 1);
+    await pumpEventQueue();
+    expect(texture.lastRefuseReason, 'too_many_tiles');
+    expect(core.renders, isEmpty);
+    expect(texture.opened, isTrue);
+    expect(texture.failure, isNull);
+
+    texture.show([tile(1)], 1);
+    await pumpEventQueue();
+    expect(core.renders, hasLength(1));
   });
 }
 

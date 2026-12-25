@@ -15,7 +15,7 @@ use canvas_model::scene::{embeds_touch, large_enough, tile_touches_embed, Scene}
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
-use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, InkMark, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
+use crate::api::{ChangedInk, EmbedFrame, FloatingEmbedOut, FrameOut, InkMark, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
@@ -429,6 +429,10 @@ impl Frames {
         let view_revision = Some(self.view_revision(&read.view));
         let rested = read.interaction.rested.map(|Rest { at: [x, y], linear: [xx, xy, yx, yy] }| RestedInk { x, y, xx, xy, yx, yy });
         let plan = self.scheduler.plan(&read.input());
+        let changed = plan.changed.map(|area| {
+            let [left, top, right, bottom] = area.bounds;
+            ChangedInk { left, top, right, bottom, only_added: area.only_added }
+        });
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
         let drag = interaction.drag.as_ref().map(|drag| (drag.pivot, drag.scale, drag.moved));
@@ -446,6 +450,7 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(interaction);
             return FrameOut {
+                changed,
                 mark: Some(self.mark(&view.camera, view.viewport)),
                 presentation_epoch,
                 view_revision,
@@ -569,6 +574,7 @@ impl Frames {
 
         let selection = self.selection_out(interaction);
         FrameOut {
+            changed,
             mark: Some(self.mark(cam, view.viewport)),
             presentation_epoch,
             view_revision,

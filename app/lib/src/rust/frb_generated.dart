@@ -5447,6 +5447,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChangedInk dco_decode_box_autoadd_changed_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_changed_ink(raw);
+  }
+
+  @protected
   CoverSpecOut dco_decode_box_autoadd_cover_spec_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_cover_spec_out(raw);
@@ -5660,6 +5666,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       activePageIndex: dco_decode_u_32(arr[5]),
       defaultPaper: dco_decode_paper_spec_out(arr[6]),
       cover: dco_decode_cover_spec_out(arr[7]),
+    );
+  }
+
+  @protected
+  ChangedInk dco_decode_changed_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ChangedInk(
+      left: dco_decode_f_64(arr[0]),
+      top: dco_decode_f_64(arr[1]),
+      right: dco_decode_f_64(arr[2]),
+      bottom: dco_decode_f_64(arr[3]),
+      onlyAdded: dco_decode_bool(arr[4]),
     );
   }
 
@@ -6034,31 +6055,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut dco_decode_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return FrameOut(
-      mark: dco_decode_opt_box_autoadd_ink_mark(arr[0]),
-      presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[1]),
-      viewRevision: dco_decode_opt_box_autoadd_u_32(arr[2]),
-      rested: dco_decode_opt_box_autoadd_rested_ink(arr[3]),
-      pinnedEmbeds: dco_decode_list_embed_frame(arr[4]),
-      floatingEmbeds: dco_decode_list_floating_embed_out(arr[5]),
-      tiles: dco_decode_list_visible_tile(arr[6]),
-      activeMesh: dco_decode_mesh(arr[7]),
-      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[8]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[9]),
-      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[10]),
-      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[11]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[12]),
-      spaceKind: dco_decode_space_kind(arr[13]),
-      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[14]),
+      changed: dco_decode_opt_box_autoadd_changed_ink(arr[0]),
+      mark: dco_decode_opt_box_autoadd_ink_mark(arr[1]),
+      presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[2]),
+      viewRevision: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      rested: dco_decode_opt_box_autoadd_rested_ink(arr[4]),
+      pinnedEmbeds: dco_decode_list_embed_frame(arr[5]),
+      floatingEmbeds: dco_decode_list_floating_embed_out(arr[6]),
+      tiles: dco_decode_list_visible_tile(arr[7]),
+      activeMesh: dco_decode_mesh(arr[8]),
+      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[9]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[10]),
+      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[11]),
+      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[12]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[13]),
+      spaceKind: dco_decode_space_kind(arr[14]),
+      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[15]),
       infinitePattern: dco_decode_opt_box_autoadd_infinite_pattern_frame(
-        arr[15],
+        arr[16],
       ),
-      pages: dco_decode_list_page_frame_out(arr[16]),
-      activePageIndex: dco_decode_u_32(arr[17]),
-      pageCount: dco_decode_u_32(arr[18]),
-      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[19]),
+      pages: dco_decode_list_page_frame_out(arr[17]),
+      activePageIndex: dco_decode_u_32(arr[18]),
+      pageCount: dco_decode_u_32(arr[19]),
+      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[20]),
     );
   }
 
@@ -6622,6 +6644,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_canvas_handle(raw);
+  }
+
+  @protected
+  ChangedInk? dco_decode_opt_box_autoadd_changed_ink(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_changed_ink(raw);
   }
 
   @protected
@@ -7722,6 +7750,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChangedInk sse_decode_box_autoadd_changed_ink(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_changed_ink(deserializer));
+  }
+
+  @protected
   CoverSpecOut sse_decode_box_autoadd_cover_spec_out(
     SseDeserializer deserializer,
   ) {
@@ -7962,6 +7996,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       activePageIndex: var_activePageIndex,
       defaultPaper: var_defaultPaper,
       cover: var_cover,
+    );
+  }
+
+  @protected
+  ChangedInk sse_decode_changed_ink(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_left = sse_decode_f_64(deserializer);
+    var var_top = sse_decode_f_64(deserializer);
+    var var_right = sse_decode_f_64(deserializer);
+    var var_bottom = sse_decode_f_64(deserializer);
+    var var_onlyAdded = sse_decode_bool(deserializer);
+    return ChangedInk(
+      left: var_left,
+      top: var_top,
+      right: var_right,
+      bottom: var_bottom,
+      onlyAdded: var_onlyAdded,
     );
   }
 
@@ -8417,6 +8468,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_changed = sse_decode_opt_box_autoadd_changed_ink(deserializer);
     var var_mark = sse_decode_opt_box_autoadd_ink_mark(deserializer);
     var var_presentationEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
     var var_viewRevision = sse_decode_opt_box_autoadd_u_32(deserializer);
@@ -8444,6 +8496,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pageCount = sse_decode_u_32(deserializer);
     var var_lastPageBottomY = sse_decode_opt_box_autoadd_f_32(deserializer);
     return FrameOut(
+      changed: var_changed,
       mark: var_mark,
       presentationEpoch: var_presentationEpoch,
       viewRevision: var_viewRevision,
@@ -9338,6 +9391,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_canvas_handle(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ChangedInk? sse_decode_opt_box_autoadd_changed_ink(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_changed_ink(deserializer));
     } else {
       return null;
     }
@@ -10700,6 +10766,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_changed_ink(
+    ChangedInk self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_changed_ink(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_cover_spec_out(
     CoverSpecOut self,
     SseSerializer serializer,
@@ -10967,6 +11042,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.activePageIndex, serializer);
     sse_encode_paper_spec_out(self.defaultPaper, serializer);
     sse_encode_cover_spec_out(self.cover, serializer);
+  }
+
+  @protected
+  void sse_encode_changed_ink(ChangedInk self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self.left, serializer);
+    sse_encode_f_64(self.top, serializer);
+    sse_encode_f_64(self.right, serializer);
+    sse_encode_f_64(self.bottom, serializer);
+    sse_encode_bool(self.onlyAdded, serializer);
   }
 
   @protected
@@ -11270,6 +11355,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_changed_ink(self.changed, serializer);
     sse_encode_opt_box_autoadd_ink_mark(self.mark, serializer);
     sse_encode_opt_box_autoadd_u_64(self.presentationEpoch, serializer);
     sse_encode_opt_box_autoadd_u_32(self.viewRevision, serializer);
@@ -12076,6 +12162,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_canvas_handle(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_changed_ink(
+    ChangedInk? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_changed_ink(self, serializer);
     }
   }
 

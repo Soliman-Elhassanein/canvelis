@@ -325,7 +325,17 @@ pub struct InkMark {
 }
 
 #[derive(Clone, Debug)]
+pub struct ChangedInk {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub only_added: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct FrameOut {
+    pub changed: Option<ChangedInk>,
     pub mark: Option<InkMark>,
     pub presentation_epoch: Option<u64>,
     pub view_revision: Option<u32>,
