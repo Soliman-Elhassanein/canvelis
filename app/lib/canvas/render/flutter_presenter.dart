@@ -130,6 +130,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final Map<BigInt, ({BigInt generation, bool darkPaper, HighlighterOverlap overlap})> _retained = {};
   final Map<BigInt, BigInt> _lastAcked = {};
   bool _retainedDirty = false;
+  bool _inkLost = false;
   int _picturesRecorded = 0;
   int _liftedReused = 0;
   int _clonedReused = 0;
@@ -313,6 +314,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _onVelloRetainedLost() {
     if (_disposed) return;
+    _inkLost = true;
     _retainedDirty = true;
     _syncRetainedAcks();
   }
@@ -441,6 +443,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   void update(FrameOut frame) {
     _alive();
+    _inkLost = false;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
@@ -597,6 +600,16 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   @override
   FrameOut? screenFrame;
+
+  @override
+  bool settled(FrameOut frame) =>
+      !_inkLost && !(vello?.moving ?? false) && (texts.sharp || !frame.pinned.any((embed) => embed.text));
+
+  @override
+  List<Object?> get ownInputs => [
+    pixelRatio, deskColor, pageWidthMm, pageHeightMm, texts.typed,
+    for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
+  ];
 
   @override
   void invalidateScreen() {

@@ -13,6 +13,7 @@ fn status(refusal: Refusal) -> VelloDirectStatus {
         Refusal::Gone => VelloDirectStatus::Gone,
         Refusal::Stale => VelloDirectStatus::Stale,
         Refusal::Invalid => VelloDirectStatus::Invalid,
+        Refusal::Full => VelloDirectStatus::Full,
     }
 }
 

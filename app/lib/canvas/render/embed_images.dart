@@ -3,12 +3,14 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/painting.dart';
 
 import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut;
 import '../../theme/brand.dart';
 import 'frame_owner.dart';
+import 'picture_memory.dart';
 import 'vello_scheduler.dart';
 
 extension PinnedPicture on EmbedFrame {
@@ -46,20 +48,31 @@ extension FloatingPicture on FloatingEmbedOut {
   int get picture => pdf ? ~id : assetId;
 }
 
-class EmbedImages {
-  EmbedImages(this._read, {this.frames, this.budget = defaultBudget});
+class EmbedImages implements PictureHolder {
+  EmbedImages(this._read, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
+    this.memory.join(this);
+  }
 
-  static const defaultBudget = 256 * 1024 * 1024;
+  static const _largest = 4096;
+  static const _smallest = 256;
+  static const _still = Duration(milliseconds: 300);
+
   final FrameOwner? frames;
-  final int budget;
+  final PictureMemory memory;
   final Uint8List? Function(int) _read;
   final _images = <(int, int), ui.Image>{};
   final _pending = <int, int>{};
   final _failed = <int>{};
   final _stored = <int, int>{};
+  final _least = <int, int>{};
   int _bytes = 0;
+  int _making = 0;
   late final _work = VelloScheduler<int>(frames?.work ?? WorkOrder(), _fill, maxActive: 1);
-  Set<int>? _inView;
+  Map<int, ui.Size>? _inView;
+  int _cap = _largest;
+  int? _limit;
+  Timer? _rise;
+  int? _shrinking;
   Set<int> _listed = const {};
   bool _disposed = false;
   final _drawnAgain = <int>{};
@@ -92,21 +105,130 @@ class EmbedImages {
     image.dispose();
   }
 
-  void follow(Set<int> inView, {Set<int> listed = const {}}) {
-    _inView = inView;
+  void follow(Map<int, ui.Size> inView, {Set<int> listed = const {}}) {
     _listed = listed;
+    if (!mapEquals(inView, _inView) || memory.photoLimit != _limit) {
+      _inView = inView;
+      _limit = memory.photoLimit;
+      _fit();
+    }
+    if (_making == 0 && memory.used > memory.limit) _shrinkOne();
     _startWaiting();
   }
 
-  bool _isInView(int id) => _inView?.contains(id) ?? true;
+  bool _isInView(int id) => _inView?.containsKey(id) ?? true;
 
   void _startWaiting() => _work.want(
-    _pending.keys.where(_isInView),
+    [?_shrinking, ..._pending.keys.where(_isInView)],
     later: _pending.keys.where(_listed.contains),
   );
 
-  void _announce(int id) {
-    frames?.changed(id < 0 ? FrameReason.pdfPage : FrameReason.image);
+  void _fit() {
+    _rise?.cancel();
+    final cap = _capOfView();
+    if (cap <= _cap) {
+      _cap = cap;
+    } else {
+      _rise = Timer(_still, () {
+        _cap = _capOfView();
+        memory.photoNeed = _bytesInView(_cap);
+        _tell(FrameReason.image);
+      });
+    }
+    memory.photoNeed = _bytesInView(_cap);
+  }
+
+  int _capOfView() {
+    var cap = _largest;
+    while (cap > _smallest && _bytesInView(cap) > memory.photoLimit) {
+      cap ~/= 2;
+    }
+    return cap;
+  }
+
+  int _bytesInView(int cap) => (_inView ?? const {}).keys
+      .where((id) => !failed(id))
+      .fold(0, (sum, id) => sum + _bytesOf(id, _need(id, cap)));
+
+  int _need(int id, int cap) =>
+      math.max(math.min(_side(_inView![id]!.longestSide, _stored[id] ?? _largest), cap), _least[id] ?? 0);
+
+  int _bytesOf(int id, int side) {
+    final shown = _inView?[id] ?? const ui.Size.square(1);
+    return shown.isEmpty ? 0 : (side * side * 4 * shown.shortestSide / shown.longestSide).ceil();
+  }
+
+  static int _side(double pixels, int limit) {
+    var side = 1;
+    while (side < pixels && side < limit) {
+      side *= 2;
+    }
+    return math.min(side, limit);
+  }
+
+  int _capOf(int id) => _inView != null && _isInView(id) ? _cap : _largest;
+
+  int _best(int id, int target) {
+    var best = 0;
+    for (final (asset, size) in _images.keys) {
+      if (asset != id) continue;
+      if (best < target ? size > best : size >= target && size < best) {
+        best = size;
+      }
+    }
+    return best;
+  }
+
+  bool _tooLarge(int id) =>
+      _inView != null && _isInView(id) && !failed(id) && _best(id, _need(id, _cap)) > _need(id, _cap);
+
+  Kept _rankOf(int id) => _inView?.containsKey(id) ?? false
+      ? Kept.shown
+      : _inView != null && _listed.contains(id)
+      ? Kept.near
+      : Kept.spare;
+
+  @override
+  int get bytes => _bytes + _making;
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    final most = _bytes - bytes;
+    for (final (id, size) in _images.keys.toList()) {
+      if (_bytes <= most) return;
+      final kept = switch (_rankOf(id)) {
+        Kept.shown when size != _best(id, _need(id, _cap)) => Kept.spare,
+        Kept.near when size != _best(id, 1) => Kept.spare,
+        final kept => kept,
+      };
+      if (kept == rank) _drop((id, size));
+    }
+  }
+
+  bool _shrinkOne() {
+    final other = _inView?.keys.where(_tooLarge).firstOrNull;
+    if (other == null) return false;
+    _shrinking = other;
+    _pending[other] = _need(other, _cap);
+    return true;
+  }
+
+  bool _makeRoom(int id, int bytes) {
+    final rank = _rankOf(id);
+    if (memory.room(bytes, rank) || _inView == null) return true;
+    if (rank != Kept.shown) return false;
+    if (_tooLarge(id)) return true;
+    if (_shrinkOne()) {
+      _startWaiting();
+      return false;
+    }
+    return _bytesInView(_cap) <= memory.photoLimit;
+  }
+
+  void _announce(int id) => _tell(id < 0 ? FrameReason.pdfPage : FrameReason.image);
+
+  void _tell(FrameReason reason) {
+    frames?.changed(reason);
     onChanged?.call();
     for (final listener in List<void Function()>.of(_listeners)) {
       listener();
@@ -115,19 +237,8 @@ class EmbedImages {
 
   ui.Image? lookup(int id, double side, double pixelRatio) {
     if (_disposed || failed(id)) return null;
-    final limit = _stored[id] ?? 4096;
-    var target = 1;
-    while (target < side * pixelRatio && target < limit) {
-      target *= 2;
-    }
-    target = math.min(target, limit);
-    var best = 0;
-    for (final (asset, size) in _images.keys) {
-      if (asset != id) continue;
-      if (best < target ? size > best : size >= target && size < best) {
-        best = size;
-      }
-    }
+    final target = math.min(_side(side * pixelRatio, _stored[id] ?? _largest), _capOf(id));
+    final best = _best(id, target);
     if (best < target || _outdated.contains(id)) {
       _pending[id] = math.max(target, _pending[id] ?? 0);
       _startWaiting();
@@ -183,20 +294,30 @@ class EmbedImages {
   }
 
   Future<void> _fill(int id) async {
+    if (id == _shrinking) _shrinking = null;
     while (_isInView(id) || _listed.contains(id)) {
-      final target = _pending[id];
-      if (target == null) return;
+      if (_pending[id] == null) return;
+      final target = math.min(_pending[id]!, _capOf(id));
+      if (!_outdated.contains(id) && _images.containsKey((id, target))) {
+        _pending.remove(id);
+        return;
+      }
+      final bytes = _bytesOf(id, target);
+      if (!_makeRoom(id, bytes)) return;
+      _making = bytes;
+      final known = _stored.containsKey(id);
       ui.Image? image;
       try {
         image = id < 0 ? await _drawPdf(id, target) : await _decode(id, target);
       } catch (_) {
         _failed.add(id);
       }
+      _making = 0;
       if (_disposed) {
         image?.dispose();
         return;
       }
-      if (_drawnAgain.remove(id) || (_outdated.contains(id) && _pending[id]! > target)) {
+      if (_drawnAgain.remove(id) || (_outdated.contains(id) && math.min(_pending[id]!, _capOf(id)) > target)) {
         image?.dispose();
         _failed.remove(id);
         continue;
@@ -204,21 +325,22 @@ class EmbedImages {
       if (image != null) {
         if (_outdated.remove(id)) _held(id).forEach(_drop);
         final size = math.max(image.width, image.height);
+        if (size > target) _least[id] = size;
         _images[(id, size)] = image;
         _bytes += image.width * image.height * 4;
-        while (_bytes > budget) {
-          _drop(_images.keys.first);
-        }
+        memory.room(0, Kept.shown);
       }
-      if (failed(id) || _pending[id]! <= target || target >= _stored[id]!) {
+      if (failed(id) || math.min(_pending[id]!, _capOf(id)) <= target || target >= _stored[id]!) {
         _pending.remove(id);
       }
+      if (!known) _fit();
+      _startWaiting();
       _announce(id);
     }
   }
 
   Future<ui.Image?> _drawPdf(int id, int target) async {
-    _stored[id] = 4096;
+    _stored[id] = _largest;
     final image = await drawPdf?.call(~id, target);
     if (image == null) _failed.add(id);
     return image;
@@ -248,6 +370,7 @@ class EmbedImages {
 
   void dispose() {
     _disposed = true;
+    _rise?.cancel();
     onChanged = null;
     _work.close();
     _listeners.clear();
@@ -256,5 +379,8 @@ class EmbedImages {
       image.dispose();
     }
     _images.clear();
+    memory
+      ..photoNeed = 0
+      ..leave(this);
   }
 }

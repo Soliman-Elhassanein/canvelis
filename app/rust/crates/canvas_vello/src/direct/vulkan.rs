@@ -307,6 +307,7 @@ impl Target {
         }
         let owed_on = old.as_ref().or(gpu.images[slot].as_ref()).map(|image| image.handles);
         if gpu.draw.as_ref().is_none_or(|d| d.size != size) {
+            gpu.draw = None;
             let config = RenderTargetConfig { format: FORMAT, width: size.0 as u16, height: size.1 as u16 };
             let (renderer, resources) = Renderer::new(&self.device, &self.queue, &config);
             let depth = renderer.create_depth_texture_view(&RenderSize { width: config.width, height: config.height });
