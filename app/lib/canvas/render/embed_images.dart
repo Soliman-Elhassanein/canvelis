@@ -70,6 +70,7 @@ class EmbedImages implements PictureHolder {
   late final _work = VelloScheduler<int>(frames?.work ?? WorkOrder(), _fill, maxActive: 1);
   Map<int, ui.Size>? _inView;
   int _cap = _largest;
+  int? _limit;
   Timer? _rise;
   int? _shrinking;
   Set<int> _listed = const {};
@@ -106,10 +107,12 @@ class EmbedImages implements PictureHolder {
 
   void follow(Map<int, ui.Size> inView, {Set<int> listed = const {}}) {
     _listed = listed;
-    if (!mapEquals(inView, _inView)) {
+    if (!mapEquals(inView, _inView) || memory.photoLimit != _limit) {
       _inView = inView;
+      _limit = memory.photoLimit;
       _fit();
     }
+    if (_making == 0 && memory.used > memory.limit) _shrinkOne();
     _startWaiting();
   }
 
@@ -128,14 +131,16 @@ class EmbedImages implements PictureHolder {
     } else {
       _rise = Timer(_still, () {
         _cap = _capOfView();
+        memory.photoNeed = _bytesInView(_cap);
         _tell(FrameReason.image);
       });
     }
+    memory.photoNeed = _bytesInView(_cap);
   }
 
   int _capOfView() {
     var cap = _largest;
-    while (cap > _smallest && _bytesInView(cap) > memory.limit) {
+    while (cap > _smallest && _bytesInView(cap) > memory.photoLimit) {
       cap ~/= 2;
     }
     return cap;
@@ -200,18 +205,24 @@ class EmbedImages implements PictureHolder {
     }
   }
 
+  bool _shrinkOne() {
+    final other = _inView?.keys.where(_tooLarge).firstOrNull;
+    if (other == null) return false;
+    _shrinking = other;
+    _pending[other] = _need(other, _cap);
+    return true;
+  }
+
   bool _makeRoom(int id, int bytes) {
     final rank = _rankOf(id);
     if (memory.room(bytes, rank) || _inView == null) return true;
     if (rank != Kept.shown) return false;
     if (_tooLarge(id)) return true;
-    if (_inView!.keys.where(_tooLarge).firstOrNull case final other?) {
-      _shrinking = other;
-      _pending[other] = _need(other, _cap);
+    if (_shrinkOne()) {
       _startWaiting();
       return false;
     }
-    return _bytesInView(_cap) <= memory.limit;
+    return _bytesInView(_cap) <= memory.photoLimit;
   }
 
   void _announce(int id) => _tell(id < 0 ? FrameReason.pdfPage : FrameReason.image);
@@ -368,6 +379,8 @@ class EmbedImages implements PictureHolder {
       image.dispose();
     }
     _images.clear();
-    memory.leave(this);
+    memory
+      ..photoNeed = 0
+      ..leave(this);
   }
 }

@@ -6,6 +6,7 @@ import '../../src/rust/api.dart' show RetainedTileAck;
 import 'embed_images.dart';
 import 'flutter_presenter.dart';
 import 'frame_owner.dart';
+import 'picture_memory.dart';
 import 'vello_compose.dart';
 import 'vello_screen_upload.dart';
 import 'vello_texture.dart';
@@ -105,12 +106,13 @@ class RendererPolicy {
     EmbedImages? embeds,
     void Function(List<RetainedTileAck>)? onRetainedAcks,
   }) {
-    final readback = VelloTiles(frames, preferGpu: readbackPreferGpu);
+    final memory = embeds?.memory ?? PictureMemory();
+    final readback = VelloTiles(frames, preferGpu: readbackPreferGpu, memory: memory);
     final tiles = directMode == DirectMode.off
         ? readback
         : (DirectVelloTiles(frames, fallback: readback)
-          ..texture = VelloTexture(frames: frames, mode: directMode));
-    final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu, memory: embeds?.memory) : null;
+          ..texture = VelloTexture(frames: frames, mode: directMode, memory: memory));
+    final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu, memory: memory) : null;
     return TilePictures(
       embeds: embeds,
       vello: tiles,

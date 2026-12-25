@@ -382,6 +382,7 @@ void main() {
     addTearDown(images.dispose);
     addTearDown(presenter.dispose);
     expect(presenter.composer!.memory, same(images.memory));
+    expect(presenter.vello!.memory, same(images.memory));
   });
 
   test('photos in view are asked at the size they fill on the screen, the largest of each', () {
@@ -404,11 +405,71 @@ void main() {
     ], 2), {1: const ui.Size(200, 100), ~2: const ui.Size(80, 160), 5: const ui.Size(120, 60)});
   });
 
-  test('one photo of 4096 px stays that sharp at the lowest total', () async {
-    final photo = await _photo(4096, 4096);
-    final canvas = _Canvas(192 * mb, (_) => photo);
-    await canvas.rest(_view([1], 9000, 9000));
-    expect(canvas.shown[1], 4096);
+  test('the total is twice what the card gives the GPU picture, from 192 MB to 1 GB', () {
+    final memory = PictureMemory();
+    expect(memory.limit, 512 * mb, reason: 'without a card');
+    for (final (budget, total) in [(16, 192), (96, 192), (128, 256), (256, 512), (1024, 1024)]) {
+      memory.cardBudget = budget * mb;
+      expect(memory.limit, total * mb);
+    }
+    expect((PictureMemory(limit: 7)..cardBudget = 256 * mb).limit, 7, reason: 'a set limit stays');
+  });
+
+  test('photos get what the GPU picture and the ink in view leave, and never less than half', () {
+    final memory = PictureMemory(limit: 100);
+    expect((memory.photoLimit, memory.inkLimit), (100, 100));
+    memory.gpuShare = 20;
+    expect((memory.photoLimit, memory.inkLimit), (80, 80));
+    memory.inkNeed = 10;
+    expect(memory.photoLimit, 70);
+    memory
+      ..gpuShare = 0
+      ..inkNeed = 500;
+    expect(memory.photoLimit, 50);
+    memory.photoNeed = 50;
+    expect(memory.inkLimit, 50);
+    memory
+      ..gpuShare = 90
+      ..inkNeed = 0;
+    expect((memory.photoLimit, memory.inkLimit), (50, 0));
+  });
+
+  for (final gpu in [false, true]) {
+    test('one photo of 4096 px stays that sharp at the lowest total${gpu ? ' beside the largest GPU picture' : ''}', () async {
+      final photo = await _photo(4096, 4096);
+      final canvas = _Canvas(192 * mb, (_) => photo);
+      if (gpu) canvas.memory.gpuShare = 96 * mb;
+      canvas.memory.inkNeed = 500 * mb;
+      await canvas.rest(_view([1], 9000, 9000));
+      expect(canvas.shown[1], 4096);
+    });
+  }
+
+  test('photos in view turn softer when the GPU picture opens and sharper when it goes', () async {
+    final photo = await _photo(1024, 1024);
+    final canvas = _Canvas(6 * 4 * mb, (_) => photo);
+    final view = _view([1, 2, 3, 4], 1024, 1024);
+    await canvas.rest(view);
+    expect(canvas.shown.values, everyElement(1024));
+    final gpu = _Holder('gpu', [], {Kept.shown: 3 * 4 * mb});
+    canvas.memory
+      ..gpuShare = gpu.bytes
+      ..join(gpu);
+    await canvas.rest(view);
+    await canvas.rest(view);
+    expect(canvas.memory.used, lessThanOrEqualTo(canvas.memory.limit));
+    expect(canvas.shown.values, contains(512));
+    final reads = canvas.reads.length;
+    await canvas.rest(view);
+    expect(canvas.reads, hasLength(reads));
+    expect(canvas.vanished, isEmpty);
+    canvas.memory
+      ..gpuShare = 0
+      ..leave(gpu);
+    canvas.images.follow(view);
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await canvas.rest(view);
+    expect(canvas.shown.values, everyElement(1024));
   });
 
   test('photos and their copies for the composer share one total, and the copies go first', () async {

@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -11,12 +12,33 @@ abstract interface class PictureHolder {
 }
 
 class PictureMemory {
-  PictureMemory({int? limit}) : limit = limit ?? _limitOfDevice;
+  PictureMemory({int? limit}) : _limit = limit ?? _limitWithoutCard, _fixed = limit != null;
 
-  static int get _limitOfDevice => kIsWeb || Platform.isAndroid || Platform.isIOS ? 256 << 20 : 512 << 20;
+  static const _least = 192 << 20;
+  static const _most = 1024 << 20;
 
-  final int limit;
+  static int get _limitWithoutCard =>
+      kIsWeb || Platform.isAndroid || Platform.isIOS ? 256 << 20 : 512 << 20;
+
+  final bool _fixed;
   final _holders = <PictureHolder>{};
+  int _limit;
+
+  int gpuShare = 0;
+  int inkNeed = 0;
+  int photoNeed = 0;
+
+  int get limit => _limit;
+
+  set cardBudget(int bytes) {
+    if (!_fixed) _limit = (bytes * 2).clamp(_least, _most);
+  }
+
+  int get _besideGpu => math.max(0, limit - gpuShare);
+
+  int get photoLimit => math.max(limit ~/ 2, _besideGpu - math.min(inkNeed, _besideGpu ~/ 2));
+
+  int get inkLimit => math.max(0, _besideGpu - photoNeed);
 
   int get used => _holders.fold(0, (sum, holder) => sum + holder.bytes);
 
