@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
+import 'library_paths.dart';
 import 'src/rust/api.dart' as core;
 
 enum FolderEntryKind { folder, canvas, corrupt, cantAccess, newerVersion }
@@ -79,9 +80,9 @@ class SearchMatch {
 }
 
 class _CopiedFile {
-  const _CopiedFile({required this.relPath, required this.sourcePath, required this.isCanvas});
+  const _CopiedFile({required this.relParts, required this.sourcePath, required this.isCanvas});
 
-  final String relPath;
+  final List<String> relParts;
   final String sourcePath;
   final bool isCanvas;
 }
@@ -97,23 +98,41 @@ class CanvasFolder {
     return buf.toString();
   }
 
-  static String normalizeDir(String path) {
-    final clean = path.replaceAll(RegExp(r'/+$'), '');
-    return clean.isEmpty ? '/' : clean;
-  }
-
   static String resolveDir(String path) => _resolveDir(path);
 
   static String _resolveDir(String path) {
+    if (path.isEmpty) return '';
+    final ctx = LibraryPaths.context;
     try {
-      return normalizeDir(Directory(path).resolveSymbolicLinksSync());
+      return ctx.normalize(Directory(path).resolveSymbolicLinksSync());
     } on FileSystemException {
-      return normalizeDir(path);
+      return ctx.normalize(path);
     }
   }
 
+  static Future<String> resolveRealDir(String path) async =>
+      LibraryPaths.context.normalize(await Directory(path).resolveSymbolicLinks());
+
+  static Future<({String realRoot, String realDir})> _resolveDirInsideRoot(
+    String rootPath,
+    String dirPath, {
+    String outsideMessage = 'folder is outside the canvas folder',
+  }) async {
+    if (!LibraryPaths.isFullAbsolute(rootPath) || !LibraryPaths.isFullAbsolute(dirPath)) {
+      throw StateError(outsideMessage);
+    }
+    final realRoot = await resolveRealDir(rootPath);
+    final realDir = await resolveRealDir(dirPath);
+    if (!LibraryPaths.isInsideOrSame(realRoot, realDir)) {
+      throw StateError(outsideMessage);
+    }
+    return (realRoot: realRoot, realDir: realDir);
+  }
+
   static bool isInsideRoot(String rootPath, String candidatePath) =>
-      _isInsideOrSame(_resolveDir(rootPath), _resolveDir(candidatePath));
+      LibraryPaths.isFullAbsolute(rootPath) &&
+      LibraryPaths.isFullAbsolute(candidatePath) &&
+      LibraryPaths.isInsideOrSame(_resolveDir(rootPath), _resolveDir(candidatePath));
 
   static bool isReadable(String path) {
     try {
@@ -129,7 +148,8 @@ class CanvasFolder {
   static const cannotSaveMessage = "Canvelis isn't allowed to save in that folder. Choose another folder.";
 
   static bool canSaveIn(String path) {
-    final probe = File('${normalizeDir(path)}/.canvelis-${randomToken()}.tmp');
+    final ctx = LibraryPaths.context;
+    final probe = File(ctx.join(ctx.normalize(path), '.canvelis-${randomToken()}.tmp'));
     try {
       probe.createSync(exclusive: true);
       probe.deleteSync();
@@ -139,41 +159,13 @@ class CanvasFolder {
     }
   }
 
-  static bool isInsideOrSameDir(String root, String candidate) => _isInsideOrSame(root, candidate);
+  static String titleFromPath(String path) =>
+      stripCanvasExtension(LibraryPaths.basename(path));
 
-  static bool _isInsideOrSame(String root, String candidate) {
-    final r = normalizeDir(root);
-    final c = normalizeDir(candidate);
-    if (r == '/') return c.startsWith('/');
-    return c == r || c.startsWith('$r/');
-  }
-
-  static bool _isSameOrAncestor(String candidate, String current) {
-    final cand = normalizeDir(candidate);
-    final curr = normalizeDir(current);
-    if (cand == '/') return true;
-    return curr == cand || curr.startsWith('$cand/');
-  }
-
-  static String basename(String path) {
-    final clean = normalizeDir(path);
-    final idx = clean.lastIndexOf('/');
-    return idx < 0 ? clean : clean.substring(idx + 1);
-  }
-
-  static String? rawParent(String path) {
-    final clean = normalizeDir(path);
-    if (clean == '/') return null;
-    final idx = clean.lastIndexOf('/');
-    return idx <= 0 ? '/' : clean.substring(0, idx);
-  }
-
-  static String relativePathFrom(String realRoot, String realTarget) {
-    final r = normalizeDir(realRoot);
-    final t = normalizeDir(realTarget);
-    if (r == t) return '';
-    if (r == '/') return t.substring(1);
-    return t.startsWith('$r/') ? t.substring(r.length + 1) : '';
+  static String relativePathInRoot(String rootPath, String candidatePath) {
+    final direct = LibraryPaths.relativePathFrom(rootPath, candidatePath);
+    if (direct.isNotEmpty || LibraryPaths.equals(rootPath, candidatePath)) return direct;
+    return LibraryPaths.relativePathFrom(_resolveDir(rootPath), _resolveDir(candidatePath));
   }
 
   static bool isCanvasFileName(String name) => name.toLowerCase().endsWith('.cnvl');
@@ -206,15 +198,6 @@ class CanvasFolder {
     return n;
   }
 
-  static String nextAvailableName(
-    Iterable<String> existingNames,
-    String baseName, {
-    String extension = '',
-  }) {
-    final n = _firstFreeIndex(existingNames, baseName, extension);
-    return n == 1 ? '$baseName$extension' : '$baseName $n$extension';
-  }
-
   static String _accessReason(Object error) {
     if (error is FileSystemException) {
       final code = error.osError?.errorCode;
@@ -226,69 +209,108 @@ class CanvasFolder {
     return 'unreadable';
   }
 
-  static Future<String> _resolveEntryRealParent(
+  static Future<String> resolveEntryInsideRoot(
     String realRoot,
     String entryPath, {
     bool rejectRoot = true,
+    String? trashMessage,
   }) async {
-    final parent = rawParent(entryPath);
+    if (!LibraryPaths.isFullAbsolute(realRoot) || !LibraryPaths.isFullAbsolute(entryPath)) {
+      throw StateError('item is outside the canvas folder');
+    }
+    final ctx = LibraryPaths.context;
+    final parent = LibraryPaths.rawParent(entryPath);
     if (parent == null) {
       throw StateError('item is outside the canvas folder');
     }
-    final realParent = normalizeDir(await Directory(parent).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realParent)) {
+    final realParent = await resolveRealDir(parent);
+    if (!LibraryPaths.isInsideOrSame(realRoot, realParent)) {
       throw StateError('item is outside the canvas folder');
     }
-    final base = basename(entryPath);
+    final base = LibraryPaths.basename(entryPath);
     if (base.isEmpty || base == '.' || base == '..') {
       throw StateError('invalid item path');
     }
-    final cleanEntry = '${realParent == '/' ? '' : realParent}/$base';
-    if (rejectRoot && cleanEntry == realRoot) {
+    final cleanEntry = ctx.join(realParent, base);
+    if (rejectRoot && LibraryPaths.equals(cleanEntry, realRoot)) {
       throw StateError('cannot operate on the canvas root folder');
+    }
+    if (trashMessage != null && LibraryPaths.isInsideOrSame(_trashRoot(realRoot), cleanEntry)) {
+      throw StateError(trashMessage);
     }
     if (FileSystemEntity.isLinkSync(cleanEntry)) {
       final resolved = _tryResolveLinkTarget(cleanEntry);
-      if (resolved == null || !_isInsideOrSame(realRoot, resolved)) {
+      if (resolved == null || !LibraryPaths.isInsideOrSame(realRoot, resolved)) {
         throw StateError('symbolic links outside the canvas folder are not allowed');
       }
     }
     return cleanEntry;
   }
 
+  static Future<({String realRoot, String cleanSource, FileSystemEntityType sourceType, String realDest})>
+      _resolveTransfer(
+    String rootPath,
+    String sourcePath,
+    String destinationFolderPath, {
+    required String trashMessage,
+  }) async {
+    final realRoot = await resolveRealDir(rootPath);
+    final cleanSource = await resolveEntryInsideRoot(
+      realRoot,
+      sourcePath,
+      trashMessage: trashMessage,
+    );
+    final sourceType = FileSystemEntity.typeSync(cleanSource, followLinks: false);
+    if (sourceType == FileSystemEntityType.notFound) {
+      throw FileSystemException('Item could not be found.', sourcePath);
+    }
+    final (realRoot: _, realDir: realDest) = await _resolveDirInsideRoot(
+      realRoot,
+      destinationFolderPath,
+      outsideMessage: 'destination folder is outside the canvas folder',
+    );
+    if (LibraryPaths.isInsideOrSame(_trashRoot(realRoot), realDest)) {
+      throw StateError('destination folder is outside the canvas folder');
+    }
+    return (realRoot: realRoot, cleanSource: cleanSource, sourceType: sourceType, realDest: realDest);
+  }
+
   static String? _tryResolveLinkTarget(String linkPath) {
     try {
-      return normalizeDir(File(linkPath).resolveSymbolicLinksSync());
+      return LibraryPaths.context.normalize(File(linkPath).resolveSymbolicLinksSync());
     } on FileSystemException {
       return null;
     }
   }
 
   static String _trashRoot(String realRoot) =>
-      '${realRoot == '/' ? '' : realRoot}/.canvelis-trash';
+      LibraryPaths.context.join(LibraryPaths.context.normalize(realRoot), '.canvelis-trash');
 
   static const pdfFolderName = 'PDFs';
 
-  static String pdfFolder(String rootPath) {
-    final root = normalizeDir(rootPath);
-    return '${root == '/' ? '' : root}/$pdfFolderName';
-  }
+  static String pdfFolder(String rootPath) =>
+      LibraryPaths.context.join(LibraryPaths.context.normalize(rootPath), pdfFolderName);
 
   static Future<List<String>> unusedPdfs(String rootPath) async {
+    final ctx = LibraryPaths.context;
     final folder = pdfFolder(rootPath);
     if (!Directory(folder).existsSync()) return const [];
-    return [for (final name in await core.unusedPdfs(root: rootPath, folder: folder)) '$folder/$name'];
+    return [for (final name in await core.unusedPdfs(root: rootPath, folder: folder)) ctx.join(folder, name)];
   }
 
-  static bool isPdfCopy(String realRoot, String path) =>
-      rawParent(path) == pdfFolder(realRoot) && path.toLowerCase().endsWith('.pdf');
+  static bool isPdfCopy(String realRoot, String path) {
+    final parent = LibraryPaths.rawParent(path);
+    return parent != null &&
+        LibraryPaths.equals(parent, pdfFolder(realRoot)) &&
+        path.toLowerCase().endsWith('.pdf');
+  }
 
   static bool _holdsOnlyPdfs(String realRoot, String path) {
-    if (path != pdfFolder(realRoot)) return false;
+    if (!LibraryPaths.equals(path, pdfFolder(realRoot))) return false;
     try {
       final names = [
         for (final entity in Directory(path).listSync(followLinks: false))
-          if (basename(entity.path) case final name when !name.startsWith('.')) name.toLowerCase(),
+          if (LibraryPaths.basename(entity.path) case final name when !name.startsWith('.')) name.toLowerCase(),
       ];
       return names.isNotEmpty && names.every((name) => name.endsWith('.pdf'));
     } on FileSystemException {
@@ -300,32 +322,27 @@ class CanvasFolder {
     String rootPath,
     String currentPath,
   ) async {
-    final rootDir = Directory(rootPath);
-    final currentDir = Directory(currentPath);
-    final realRoot = normalizeDir(await rootDir.resolveSymbolicLinks());
-    final realCurrent = normalizeDir(await currentDir.resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realCurrent)) {
-      throw StateError('folder is outside the canvas folder');
-    }
+    final ctx = LibraryPaths.context;
+    final (:realRoot, realDir: realCurrent) = await _resolveDirInsideRoot(rootPath, currentPath);
 
     final folders = <FolderEntry>[];
     final canvasFiles = <(String, String)>[];
 
     await for (final entity in Directory(realCurrent).list(followLinks: false)) {
-      final base = basename(entity.path);
+      final base = LibraryPaths.basename(entity.path);
       if (base.isEmpty || base.startsWith('.')) continue;
 
       if (entity is Link) {
         final String resolved;
         try {
-          resolved = normalizeDir(await File(entity.path).resolveSymbolicLinks());
+          resolved = ctx.normalize(await File(entity.path).resolveSymbolicLinks());
         } catch (_) {
           continue;
         }
-        if (!_isInsideOrSame(realRoot, resolved)) continue;
+        if (!LibraryPaths.isInsideOrSame(realRoot, resolved)) continue;
         final targetType = FileSystemEntity.typeSync(resolved, followLinks: true);
         if (targetType == FileSystemEntityType.directory) {
-          if (_isSameOrAncestor(resolved, realCurrent)) continue;
+          if (LibraryPaths.isInsideOrSame(resolved, realCurrent)) continue;
           final stat = await Directory(resolved).stat();
           folders.add(FolderEntry(
             name: base,
@@ -387,15 +404,11 @@ class CanvasFolder {
   }
 
   static Future<List<FolderEntry>> listSubfolders(String rootPath, String currentPath) async {
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final realCurrent = normalizeDir(await Directory(currentPath).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realCurrent)) {
-      throw StateError('folder is outside the canvas folder');
-    }
+    final (:realRoot, realDir: realCurrent) = await _resolveDirInsideRoot(rootPath, currentPath);
 
     final folders = <FolderEntry>[];
     await for (final entity in Directory(realCurrent).list(followLinks: false)) {
-      final base = basename(entity.path);
+      final base = LibraryPaths.basename(entity.path);
       if (base.isEmpty || base.startsWith('.')) continue;
       if (entity is Directory && !_holdsOnlyPdfs(realRoot, entity.path)) {
         folders.add(FolderEntry(
@@ -460,38 +473,44 @@ class CanvasFolder {
 
   static List<Breadcrumb> breadcrumbs(String rootPath, String currentPath) {
     final root = _resolveDir(rootPath);
-    final curr = _resolveDir(currentPath);
     final crumbs = [Breadcrumb(label: 'Canvases', path: root)];
-    if (!_isInsideOrSame(root, curr) || root == curr) return crumbs;
+    if (!LibraryPaths.isFullAbsolute(rootPath) || !LibraryPaths.isFullAbsolute(currentPath)) {
+      return crumbs;
+    }
+    final ctx = LibraryPaths.context;
+    final curr = _resolveDir(currentPath);
+    final parts = LibraryPaths.relativeSegments(root, curr);
+    if (parts == null || parts.isEmpty) return crumbs;
 
-    final rel = root == '/' ? curr.substring(1) : curr.substring(root.length + 1);
-    var built = root == '/' ? '' : root;
-    for (final part in rel.split('/')) {
-      if (part.isEmpty) continue;
-      built = '$built/$part';
+    var built = root;
+    for (final part in parts) {
+      built = ctx.join(built, part);
       crumbs.add(Breadcrumb(label: part, path: built));
     }
     return crumbs;
   }
 
   static String? parentPath(String rootPath, String currentPath) {
+    if (!LibraryPaths.isFullAbsolute(rootPath) || !LibraryPaths.isFullAbsolute(currentPath)) {
+      return null;
+    }
     final root = _resolveDir(rootPath);
     final curr = _resolveDir(currentPath);
-    if (curr == root || !_isInsideOrSame(root, curr)) return null;
-    final idx = curr.lastIndexOf('/');
-    if (idx <= 0) return root;
-    final parent = curr.substring(0, idx);
-    return _isInsideOrSame(root, parent) ? parent : root;
+    if (LibraryPaths.equals(curr, root) || !LibraryPaths.isInsideOrSame(root, curr)) return null;
+    final parent = LibraryPaths.rawParent(curr);
+    if (parent == null) return root;
+    return LibraryPaths.isInsideOrSame(root, parent) ? parent : root;
   }
 
   static Future<String> nextCanvasPath(String folderPath, {String base = 'Untitled canvas'}) async {
-    final dir = normalizeDir(folderPath);
-    var candidate = '$dir/$base.cnvl';
+    final ctx = LibraryPaths.context;
+    final cleanFolder = ctx.normalize(folderPath);
+    var candidate = ctx.join(cleanFolder, '$base.cnvl');
     if (FileSystemEntity.typeSync(candidate, followLinks: false) == FileSystemEntityType.notFound) {
       return candidate;
     }
     for (var n = 2; ; n++) {
-      candidate = '$dir/$base $n.cnvl';
+      candidate = ctx.join(cleanFolder, '$base $n.cnvl');
       if (FileSystemEntity.typeSync(candidate, followLinks: false) == FileSystemEntityType.notFound) {
         return candidate;
       }
@@ -513,12 +532,8 @@ class CanvasFolder {
     if (!isValidEntryName(name)) {
       throw const FormatException('Enter a valid folder name');
     }
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final realCurrent = normalizeDir(await Directory(currentPath).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realCurrent)) {
-      throw StateError('folder is outside the canvas folder');
-    }
-    final dest = '$realCurrent/${name.trim()}';
+    final (realRoot: _, realDir: realCurrent) = await _resolveDirInsideRoot(rootPath, currentPath);
+    final dest = LibraryPaths.context.join(realCurrent, name.trim());
     if (FileSystemEntity.typeSync(dest, followLinks: false) != FileSystemEntityType.notFound) {
       throw const FileSystemException('A folder or file with that name already exists');
     }
@@ -541,20 +556,21 @@ class CanvasFolder {
     if (!isValidEntryName(newName)) {
       throw const FormatException('Use a valid name without / or \\.');
     }
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final normalizedTarget = await _resolveEntryRealParent(realRoot, folderPath);
-    if (_isInsideOrSame(_trashRoot(realRoot), normalizedTarget)) {
-      throw StateError('cannot rename Trash');
-    }
+    final realRoot = await resolveRealDir(rootPath);
+    final normalizedTarget = await resolveEntryInsideRoot(
+      realRoot,
+      folderPath,
+      trashMessage: 'cannot rename Trash',
+    );
     final type = FileSystemEntity.typeSync(normalizedTarget, followLinks: false);
     if (type != FileSystemEntityType.directory) {
       throw const FileSystemException('Folder could not be found');
     }
     final trimmed = newName.trim();
-    if (trimmed == basename(normalizedTarget)) return normalizedTarget;
+    if (trimmed == LibraryPaths.basename(normalizedTarget)) return normalizedTarget;
 
-    final dest = '${normalizeDir(rawParent(normalizedTarget)!)}/$trimmed';
-    if (platform.isLinuxCanvasFileSupported) {
+    final dest = LibraryPaths.context.join(LibraryPaths.rawParent(normalizedTarget)!, trimmed);
+    if (!LibraryPaths.isWindows && platform.isLinuxCanvasFileSupported) {
       final result = await core.canvasFileRenamePath(path: normalizedTarget, newName: trimmed);
       switch (result.status) {
         case core.RenameStatus.ok:
@@ -583,10 +599,11 @@ class CanvasFolder {
     String storedName, {
     required bool isCanvasFile,
   }) async {
-    final cleanDestDir = normalizeDir(destDirReal);
+    final ctx = LibraryPaths.context;
+    final cleanDestDir = ctx.normalize(destDirReal);
     final existingNames = <String>[];
     for (final entity in Directory(cleanDestDir).listSync(followLinks: false)) {
-      final name = basename(entity.path);
+      final name = LibraryPaths.basename(entity.path);
       if (name.isNotEmpty) existingNames.add(name);
     }
     final (base, ext) = _splitName(storedName, isCanvasFile: isCanvasFile);
@@ -594,8 +611,8 @@ class CanvasFolder {
 
     for (var attempts = 0; attempts < 10000; attempts++) {
       final candidateName = n == 1 ? '$base$ext' : '$base $n$ext';
-      final destPath = '${cleanDestDir == '/' ? '' : cleanDestDir}/$candidateName';
-      if (platform.isLinuxCanvasFileSupported) {
+      final destPath = ctx.join(cleanDestDir, candidateName);
+      if (!LibraryPaths.isWindows && platform.isLinuxCanvasFileSupported) {
         final out = await core.canvasFileMoveNoreplace(from: sourcePath, to: destPath);
         switch (out.status) {
           case core.MovePathStatus.ok:
@@ -640,32 +657,23 @@ class CanvasFolder {
     String sourcePath,
     String destinationFolderPath,
   ) async {
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final cleanSource = await _resolveEntryRealParent(realRoot, sourcePath);
-    if (_isInsideOrSame(_trashRoot(realRoot), cleanSource)) {
-      throw StateError('cannot move Trash directly');
-    }
-
-    final sourceType = FileSystemEntity.typeSync(cleanSource, followLinks: false);
-    if (sourceType == FileSystemEntityType.notFound) {
-      throw FileSystemException('Item could not be found.', sourcePath);
-    }
-
-    final realDest = normalizeDir(await Directory(destinationFolderPath).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realDest) || _isInsideOrSame(_trashRoot(realRoot), realDest)) {
-      throw StateError('destination folder is outside the canvas folder');
-    }
+    final (:realRoot, :cleanSource, :sourceType, :realDest) = await _resolveTransfer(
+      rootPath,
+      sourcePath,
+      destinationFolderPath,
+      trashMessage: 'cannot move Trash directly',
+    );
 
     if (sourceType == FileSystemEntityType.directory) {
-      final realSource = normalizeDir(await Directory(cleanSource).resolveSymbolicLinks());
-      if (_isInsideOrSame(realSource, realDest)) {
+      final realSource = await resolveRealDir(cleanSource);
+      if (LibraryPaths.isInsideOrSame(realSource, realDest)) {
         throw const FormatException("You can't move a folder into itself.");
       }
     }
 
-    final sourceBase = basename(cleanSource);
-    final sourceParentReal = normalizeDir(rawParent(cleanSource)!);
-    if (sourceParentReal == realDest) {
+    final sourceBase = LibraryPaths.basename(cleanSource);
+    final sourceParentReal = LibraryPaths.context.normalize(LibraryPaths.rawParent(cleanSource)!);
+    if (LibraryPaths.equals(sourceParentReal, realDest)) {
       return MoveResult(
         path: cleanSource,
         finalName: sourceBase,
@@ -705,30 +713,22 @@ class CanvasFolder {
     String sourcePath,
     String destinationFolderPath,
   ) async {
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final cleanSource = await _resolveEntryRealParent(realRoot, sourcePath);
-    if (_isInsideOrSame(_trashRoot(realRoot), cleanSource)) {
-      throw StateError('cannot copy Trash');
-    }
+    final ctx = LibraryPaths.context;
+    final (:realRoot, :cleanSource, sourceType: _, :realDest) = await _resolveTransfer(
+      rootPath,
+      sourcePath,
+      destinationFolderPath,
+      trashMessage: 'cannot copy Trash',
+    );
 
-    final sourceType = FileSystemEntity.typeSync(cleanSource, followLinks: false);
-    if (sourceType == FileSystemEntityType.notFound) {
-      throw FileSystemException('Item could not be found.', sourcePath);
-    }
-
-    final realDest = normalizeDir(await Directory(destinationFolderPath).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realDest) || _isInsideOrSame(_trashRoot(realRoot), realDest)) {
-      throw StateError('destination folder is outside the canvas folder');
-    }
-
-    final sourceBase = basename(cleanSource);
+    final sourceBase = LibraryPaths.basename(cleanSource);
     final token = '${DateTime.now().microsecondsSinceEpoch}-${randomToken()}';
     final isDir =
         FileSystemEntity.typeSync(cleanSource, followLinks: true) == FileSystemEntityType.directory;
 
     if (!isDir) {
       final (_, ext) = _splitName(sourceBase, isCanvasFile: true);
-      final stagePath = '${realDest == '/' ? '' : realDest}/.canvelis-copy-$token$ext';
+      final stagePath = ctx.join(realDest, '.canvelis-copy-$token$ext');
       try {
         final (outBytes, reIdentified) = await _prepareCopyBytes(
           cleanSource,
@@ -754,22 +754,22 @@ class CanvasFolder {
       }
     }
 
-    final relDirs = <String>[];
+    final relDirs = <List<String>>[];
     final files = <_CopiedFile>[];
-    final queue = <(String dirPath, String relPrefix)>[(cleanSource, '')];
+    final queue = <(String dirPath, List<String> relParts)>[(cleanSource, const [])];
     while (queue.isNotEmpty) {
-      final (dirPath, relPrefix) = queue.removeAt(0);
+      final (dirPath, relParts) = queue.removeAt(0);
       await for (final entity in Directory(dirPath).list(followLinks: false)) {
-        final base = basename(entity.path);
+        final base = LibraryPaths.basename(entity.path);
         if (base.isEmpty || base.startsWith('.')) continue;
         if (entity is Link) continue;
-        final rel = relPrefix.isEmpty ? base : '$relPrefix/$base';
+        final rel = [...relParts, base];
         if (entity is Directory) {
           relDirs.add(rel);
           queue.add((entity.path, rel));
         } else if (entity is File) {
           files.add(_CopiedFile(
-            relPath: rel,
+            relParts: rel,
             sourcePath: entity.path,
             isCanvas: isCanvasFileName(base),
           ));
@@ -777,17 +777,17 @@ class CanvasFolder {
       }
     }
 
-    final stageRoot = '${realDest == '/' ? '' : realDest}/.canvelis-copy-$token';
+    final stageRoot = ctx.join(realDest, '.canvelis-copy-$token');
     var copiedCanvases = 0;
     try {
       await Directory(stageRoot).create();
       for (final relDir in relDirs) {
-        await Directory('$stageRoot/$relDir').create(recursive: true);
+        await Directory(ctx.joinAll([stageRoot, ...relDir])).create(recursive: true);
       }
       for (final file in files) {
         final (outBytes, reIdentified) = await _prepareCopyBytes(file.sourcePath, file.isCanvas);
         if (reIdentified) copiedCanvases++;
-        await File('$stageRoot/${file.relPath}').writeAsBytes(outBytes, flush: true);
+        await File(ctx.joinAll([stageRoot, ...file.relParts])).writeAsBytes(outBytes, flush: true);
       }
       final placed = await moveNoReplaceWithNumbering(
         stageRoot,
@@ -809,35 +809,64 @@ class CanvasFolder {
   }
 
   static Future<void> safeDeleteInside(String boundaryRealPath, String targetPath) async {
-    final realBoundary = _resolveDir(boundaryRealPath);
-    final cleanTarget = normalizeDir(targetPath);
-    if (!_isInsideOrSame(realBoundary, cleanTarget) || cleanTarget == realBoundary) {
+    if (!LibraryPaths.isFullAbsolute(boundaryRealPath) ||
+        !LibraryPaths.isFullAbsolute(targetPath) ||
+        LibraryPaths.hasParentTraversal(targetPath)) {
       throw StateError('target is outside the allowed folder');
     }
-    final parent = rawParent(cleanTarget);
-    if (parent == null || !_isInsideOrSame(realBoundary, _resolveDir(parent))) {
+    final ctx = LibraryPaths.context;
+    final realBoundary = _resolveDir(boundaryRealPath);
+    final cleanTarget = ctx.normalize(targetPath);
+    if (!LibraryPaths.isInsideOrSame(realBoundary, cleanTarget) ||
+        LibraryPaths.equals(cleanTarget, realBoundary)) {
+      throw StateError('target is outside the allowed folder');
+    }
+    final parent = LibraryPaths.rawParent(targetPath);
+    if (parent == null) {
       throw StateError('target parent is outside the allowed folder');
     }
+    final String realParent;
+    try {
+      realParent = ctx.normalize(Directory(parent).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      if (!LibraryPaths.isInsideOrSame(realBoundary, parent)) {
+        throw StateError('target parent is outside the allowed folder');
+      }
+      return;
+    }
+    if (!LibraryPaths.isInsideOrSame(realBoundary, realParent)) {
+      throw StateError('target parent is outside the allowed folder');
+    }
+    final base = LibraryPaths.basename(targetPath);
+    if (base.isEmpty || base == '.' || base == '..') {
+      throw StateError('target is outside the allowed folder');
+    }
+    final verifiedTarget = ctx.join(realParent, base);
+    if (!LibraryPaths.isInsideOrSame(realBoundary, verifiedTarget) ||
+        LibraryPaths.equals(verifiedTarget, realBoundary)) {
+      throw StateError('target is outside the allowed folder');
+    }
 
-    final type = FileSystemEntity.typeSync(cleanTarget, followLinks: false);
+    final type = FileSystemEntity.typeSync(verifiedTarget, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
     if (type == FileSystemEntityType.link) {
-      await Link(cleanTarget).delete();
+      await Link(verifiedTarget).delete();
       return;
     }
     if (type == FileSystemEntityType.file) {
-      await File(cleanTarget).delete();
+      await File(verifiedTarget).delete();
       return;
     }
     if (type == FileSystemEntityType.directory) {
-      final realTargetDir = _resolveDir(cleanTarget);
-      if (!_isInsideOrSame(realBoundary, realTargetDir) || realTargetDir == realBoundary) {
+      final realTargetDir = _resolveDir(verifiedTarget);
+      if (!LibraryPaths.isInsideOrSame(realBoundary, realTargetDir) ||
+          LibraryPaths.equals(realTargetDir, realBoundary)) {
         throw StateError('target resolves outside the allowed folder');
       }
-      await for (final child in Directory(cleanTarget).list(followLinks: false)) {
+      await for (final child in Directory(verifiedTarget).list(followLinks: false)) {
         await safeDeleteInside(realBoundary, child.path);
       }
-      await Directory(cleanTarget).delete(recursive: false);
+      await Directory(verifiedTarget).delete(recursive: false);
     }
   }
 
@@ -851,19 +880,16 @@ class CanvasFolder {
     if (trimmedQuery.isEmpty) return const [];
     final needle = trimmedQuery.toLowerCase();
 
-    final realRoot = normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final ctx = LibraryPaths.context;
     final startPath = searchAll ? rootPath : scopePath;
-    final realStart = normalizeDir(await Directory(startPath).resolveSymbolicLinks());
-    if (!_isInsideOrSame(realRoot, realStart)) {
-      throw StateError('folder is outside the canvas folder');
-    }
+    final (:realRoot, realDir: realStart) = await _resolveDirInsideRoot(rootPath, startPath);
     final trashRoot = _trashRoot(realRoot);
-    if (_isInsideOrSame(trashRoot, realStart)) return const [];
+    if (LibraryPaths.isInsideOrSame(trashRoot, realStart)) return const [];
 
     final matches = <SearchMatch>[];
-    final visitedDirs = <String>{realStart};
+    final visitedDirs = <String>{ctx.canonicalize(realStart)};
     final queue = <({String realDir, String relParent})>[
-      (realDir: realStart, relParent: relativePathFrom(realRoot, realStart)),
+      (realDir: realStart, relParent: LibraryPaths.relativePathFrom(realRoot, realStart)),
     ];
 
     void addMatchIfMatched({
@@ -899,14 +925,14 @@ class CanvasFolder {
       }
 
       for (final entity in children) {
-        final base = basename(entity.path);
+        final base = LibraryPaths.basename(entity.path);
         if (base.isEmpty || base.startsWith('.')) continue;
 
         if (entity is Link) {
           final resolved = _tryResolveLinkTarget(entity.path);
           if (resolved == null ||
-              !_isInsideOrSame(realRoot, resolved) ||
-              _isInsideOrSame(trashRoot, resolved)) {
+              !LibraryPaths.isInsideOrSame(realRoot, resolved) ||
+              LibraryPaths.isInsideOrSame(trashRoot, resolved)) {
             continue;
           }
           final targetType = FileSystemEntity.typeSync(resolved, followLinks: true);
@@ -918,7 +944,7 @@ class CanvasFolder {
               isFolder: true,
               entity: Directory(resolved),
             );
-            if (visitedDirs.add(resolved)) {
+            if (visitedDirs.add(ctx.canonicalize(resolved))) {
               final nextRel = current.relParent.isEmpty ? base : '${current.relParent}/$base';
               queue.add((realDir: resolved, relParent: nextRel));
             }
@@ -944,9 +970,9 @@ class CanvasFolder {
             entity: entity,
           );
           final realSub = _resolveDir(entity.path);
-          if (_isInsideOrSame(realRoot, realSub) &&
-              !_isInsideOrSame(trashRoot, realSub) &&
-              visitedDirs.add(realSub)) {
+          if (LibraryPaths.isInsideOrSame(realRoot, realSub) &&
+              !LibraryPaths.isInsideOrSame(trashRoot, realSub) &&
+              visitedDirs.add(ctx.canonicalize(realSub))) {
             final nextRel = current.relParent.isEmpty ? base : '${current.relParent}/$base';
             queue.add((realDir: realSub, relParent: nextRel));
           }

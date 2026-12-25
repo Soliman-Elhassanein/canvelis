@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
+import '../library_paths.dart';
 import 'canvases.dart';
 import '../theme/brand.dart';
 
@@ -64,13 +65,12 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
   bool get _isSameAsCurrentParent =>
       widget.isMove &&
       widget.currentParentPath != null &&
-      CanvasFolder.normalizeDir(_resolvePath(_browsingPath)) ==
-          CanvasFolder.normalizeDir(_resolvePath(widget.currentParentPath!));
+      LibraryPaths.equals(_resolvePath(_browsingPath), _resolvePath(widget.currentParentPath!));
 
   bool get _isInsideBlocked {
     final blocked = widget.blockedFolderPath;
     if (!widget.isMove || blocked == null) return false;
-    return CanvasFolder.isInsideOrSameDir(_resolvePath(blocked), _resolvePath(_browsingPath));
+    return LibraryPaths.isInsideOrSame(_resolvePath(blocked), _resolvePath(_browsingPath));
   }
 
   static String _resolvePath(String path) => CanvasFolder.resolveDir(path);

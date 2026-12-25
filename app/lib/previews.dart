@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show Colors;
 import 'canvas/render/preview_ink.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas_folder.dart';
+import 'library_paths.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'screens/cover_painter.dart';
 import 'screens/image_import.dart';
@@ -54,7 +55,7 @@ class PreviewCache {
 
   static String? _defaultCacheDirectory() {
     final base = platform.cacheDirectory();
-    return base == null ? null : '$base/previews';
+    return base == null ? null : LibraryPaths.context.join(base, 'previews');
   }
 
   static String _fnv64(String text) {
@@ -83,13 +84,13 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final resolvedTitle =
-        title ?? CanvasFolder.stripCanvasExtension(canvasPath.split(Platform.pathSeparator).last);
+    final ctx = LibraryPaths.context;
+    final resolvedTitle = title ?? CanvasFolder.titleFromPath(canvasPath);
     final key =
         'v5_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
-    final cacheFile = cacheDir == null ? null : File('$cacheDir/$key.png');
-    final metaFile = cacheDir == null ? null : File('$cacheDir/$key.meta');
+    final cacheFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.png'));
+    final metaFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.meta'));
     if (cacheFile != null &&
         metaFile != null &&
         await cacheFile.exists() &&

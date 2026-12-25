@@ -23,6 +23,7 @@ dependencies:
   hooks: ^2.0.2
   code_assets: ^1.2.1
   crypto: ^3.0.8
+  path: ^1.9.1
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
   webview_flutter_wkwebview: ^3.26.2
