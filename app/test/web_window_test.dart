@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
+import 'package:canvelis/canvas/adapters/windows_web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
@@ -20,6 +23,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_windows/webview_windows.dart';
 
 import 'support/frames.dart';
 import 'support/pump.dart';
@@ -89,6 +93,65 @@ class _Sites implements MicrophoneSites {
   @override
   void set(String origin, {required bool allowed}) =>
       allowed ? this.allowed.add(origin) : this.allowed.remove(origin);
+}
+
+class _WindowsWebView {
+  _WindowsWebView() {
+    _messenger.setMockMethodCallHandler(_channel, _handle);
+  }
+
+  static const _channel = MethodChannel('io.jns.webview.win');
+  static var _environmentStarted = false;
+
+  final _messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final _channels = <MethodChannel>[];
+  final loaded = <String>[];
+  var _lastId = 0;
+  var starts = 0;
+  var failStart = false;
+  Completer<void>? holdStart;
+
+  Future<Object?> _handle(MethodCall call) async {
+    switch (call.method) {
+      case 'initializeEnvironment':
+        if (failStart) {
+          starts++;
+          throw PlatformException(code: 'environment_creation_failed');
+        }
+        if (_environmentStarted) throw PlatformException(code: 'environment_already_initialized');
+        _environmentStarted = true;
+        return null;
+      case 'initialize':
+        starts++;
+        if (holdStart case final hold?) {
+          holdStart = null;
+          await hold.future;
+        }
+        if (failStart) {
+          throw PlatformException(code: 'webview_creation_failed');
+        }
+        final id = ++_lastId;
+        final page = MethodChannel('io.jns.webview.win/$id');
+        final events = MethodChannel('io.jns.webview.win/$id/events');
+        _channels.addAll([page, events]);
+        _messenger.setMockMethodCallHandler(page, (call) async {
+          if (call.method == 'loadUrl') loaded.add(call.arguments as String);
+          return null;
+        });
+        _messenger.setMockMethodCallHandler(events, (_) async => null);
+        return {'textureId': id};
+      default:
+        return null;
+    }
+  }
+
+  void tearDown() {
+    _messenger.setMockMethodCallHandler(_channel, null);
+    for (final channel in _channels) {
+      _messenger.setMockMethodCallHandler(channel, null);
+    }
+    _channels.clear();
+  }
 }
 
 EmbedTitle _title(String name) => EmbedTitle(name: name, onRename: (_) {});
@@ -356,5 +419,135 @@ void main() {
     expect(find.text('Open a.example first, then pin it.'), findsOneWidget);
     expect(core.listEmbeds().single.floating, isTrue);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('a Windows website', () {
+    late _WindowsWebView windows;
+    late WebTab tab;
+    late bool closed;
+
+    Future<void> show(WidgetTester tester) async {
+      windows = _WindowsWebView();
+      closed = false;
+      addTearDown(windows.tearDown);
+      tab = WebTab(address: 'https://a.example/', start: WindowsWebPage.new, sites: _Sites(), onSettled: (_) {});
+      addTearDown(() {
+        if (!closed) tab.dispose();
+      });
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example')),
+      ));
+    }
+
+    Future<void> finish(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      closed = true;
+      tab.dispose();
+      await tester.pump();
+    }
+
+    Future<void> typeAddress(WidgetTester tester, String address) async {
+      await tester.tap(find.byKey(const ValueKey('web-address')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const ValueKey('web-address-field')), address);
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+    }
+
+    testWidgets('restarts and opens a new address typed after failing to start', (tester) async {
+      await show(tester);
+      windows.failStart = true;
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 1);
+      expect(find.textContaining('Microsoft Edge WebView2'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.byTooltip('Reload'), findsOneWidget);
+      expect(find.byTooltip('Stop loading'), findsNothing);
+      expect(windows.loaded, isEmpty);
+
+      final hold = Completer<void>();
+      windows
+        ..failStart = false
+        ..holdStart = hold;
+      await typeAddress(tester, 'b.example');
+      await tester.pump();
+      expect(find.textContaining('Microsoft Edge WebView2'), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+      expect(windows.starts, 2);
+
+      hold.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Webview), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(windows.loaded, ['https://b.example']);
+      expect(tab.address, 'https://b.example');
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('brings back the notice and Reload when the restart after typing a new address fails too', (tester) async {
+      await show(tester);
+      windows.failStart = true;
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 1);
+      expect(find.textContaining('Microsoft Edge WebView2'), findsOneWidget);
+      expect(find.byTooltip('Reload'), findsOneWidget);
+      expect(find.byTooltip('Stop loading'), findsNothing);
+
+      await typeAddress(tester, 'b.example');
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 2);
+      expect(find.textContaining('Microsoft Edge WebView2'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.byTooltip('Stop loading'), findsNothing);
+      expect(find.byTooltip('Reload'), findsOneWidget);
+      expect(windows.loaded, isEmpty);
+      expect(tab.address, 'https://b.example');
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('opens a new address typed while starting without starting twice', (tester) async {
+      await show(tester);
+      final hold = Completer<void>();
+      windows.holdStart = hold;
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 1);
+
+      await typeAddress(tester, 'b.example');
+      await tester.pump();
+      expect(windows.starts, 1);
+
+      hold.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(windows.loaded, ['https://b.example']);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Try again restarts and opens the original address after failing to start', (tester) async {
+      await show(tester);
+      windows.failStart = true;
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 1);
+      expect(find.text('Try again'), findsOneWidget);
+
+      windows.failStart = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      await tester.pump();
+      expect(windows.starts, 2);
+      expect(find.text('Try again'), findsNothing);
+      expect(windows.loaded, ['https://a.example/']);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 }
