@@ -1049,6 +1049,32 @@ void main() {
       expect(core.renders, hasLength(2));
     });
 
+    for (final (name, wait, view) in [
+      ('250 ms after the edit', 250, (int step) => mark(1, step * 0.5, 0)),
+      ('at once when ink comes in past an edge', 16, (int step) => mark(1, step * 10.0, 0)),
+      ('at once when zoomed far', 16, (int step) => mark(1.0 + step * 2, 0, 0)),
+    ]) {
+      testWidgets('changed ink asks for a picture $name while the view keeps moving', (tester) async {
+        FrameOut frame(InkMark at, {bool send = false, ChangedInk? changed}) {
+          VisibleTile placed(int id, double x) => tile(id,
+              x: at.x + x * at.scale, y: at.y + 40 * at.scale, scale: at.scale, mesh: send ? square(0, 0, 10, 10) : null);
+          return infinite([if (send) placed(1, 40), placed(2, 60), placed(3, -5)], mark: at, changed: changed);
+        }
+        presenter.update(frame(mark(1, 0, 0), send: true));
+        await tester.pump();
+        core.answer = null;
+        presenter.update(frame(mark(1, 0, 0), changed: const ChangedInk(left: 40, top: 40, right: 50, bottom: 50, onlyAdded: false)));
+        expect(texture.patch, isNotNull);
+        expect(core.renders, hasLength(1));
+        for (var step = 1; step * 10 <= wait + 10; step++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          presenter.update(frame(view(step)));
+        }
+        expect(core.renders, hasLength(2));
+        presenter.dispose();
+      });
+    }
+
     test('added ink moves with the image and never reaches past its part of the screen', () async {
       await settle(seen([_ink(1), _ink(2, x: 90)]));
       presenter.update(seen([tile(1), grown(2, 90)]));

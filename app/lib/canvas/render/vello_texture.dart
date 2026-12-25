@@ -335,7 +335,7 @@ class _Shown {
   bool used = false;
 }
 
-typedef _Motion = ({Matrix4? transform, ui.FilterQuality filter, ui.Rect? kept, Set<BigInt> wrong, bool urgent});
+typedef _Motion = ({Matrix4? transform, ui.FilterQuality filter, ui.Rect? kept, Set<BigInt> wrong, bool exposed, bool urgent});
 
 typedef _Piece = ({VisibleTile tile, InkMark mark, int turn, BigInt? base});
 
@@ -987,11 +987,11 @@ class VelloTexture implements PictureHolder {
         shownFrames++;
         final moved = _lastMotionWanted == null || !main.wanted!.same(_lastMotionWanted);
         _lastMotionWanted = main.wanted;
-        if (editing ? !fits || _added.length > 64 : motion.urgent) {
+        if (editing ? !fits || motion.exposed || _added.length > 64 : motion.urgent) {
           _mainSettle?.cancel();
           _mainSettle = null;
           _pump(main);
-        } else if (moved || changed != null || (_mainSettle == null && !main.busy)) {
+        } else if ((editing ? changed != null : moved) || (_mainSettle == null && !main.busy)) {
           _mainSettle?.cancel();
           _mainSettle = Timer(editing ? const Duration(milliseconds: 250) : motionSettleDelay, () {
             _mainSettle = null;
@@ -1237,6 +1237,7 @@ class VelloTexture implements PictureHolder {
     if (cut && kept.isEmpty) return _reject('nothing_kept', record);
     if (wrong.isNotEmpty && from.turn < _paintedTurn) return _reject('older_than_screen', record);
 
+    final exposed = cut || s > _farZoom || s < 1 / _farZoom;
     final still = s == 1 && ox.abs() < slack && oy.abs() < slack;
     final wholePx = s == 1 && (ox - ox.roundToDouble()).abs() < slack && (oy - oy.roundToDouble()).abs() < slack;
     return (
@@ -1244,7 +1245,8 @@ class VelloTexture implements PictureHolder {
       filter: wholePx ? ui.FilterQuality.none : ui.FilterQuality.low,
       kept: cut ? ui.Rect.fromLTRB(kept.left / ratio, kept.top / ratio, kept.right / ratio, kept.bottom / ratio) : null,
       wrong: wrong,
-      urgent: cut || wrong.isNotEmpty || _added.isNotEmpty || s > _farZoom || s < 1 / _farZoom,
+      exposed: exposed,
+      urgent: exposed || wrong.isNotEmpty || _added.isNotEmpty,
     );
   }
 
