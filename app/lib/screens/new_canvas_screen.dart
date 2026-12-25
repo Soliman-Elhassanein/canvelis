@@ -650,7 +650,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   child: IconButton(
                     key: const ValueKey('setup-orient-portrait'),
                     onPressed: () => _toggleOrientation(false),
-                    style: _orientButtonStyle(!_landscape),
+                    style: selectedButtonStyle(context, selected: !_landscape),
                     icon: const Icon(Icons.crop_portrait),
                   ),
                 ),
@@ -666,7 +666,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   child: IconButton(
                     key: const ValueKey('setup-orient-landscape'),
                     onPressed: () => _toggleOrientation(true),
-                    style: _orientButtonStyle(_landscape),
+                    style: selectedButtonStyle(context, selected: _landscape),
                     icon: const Icon(Icons.crop_landscape),
                   ),
                 ),
@@ -761,7 +761,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 child: OutlinedButton(
                   key: const ValueKey('setup-tab-pages'),
                   onPressed: () => setState(() => _tab = _SetupTab.pages),
-                  style: _modeButtonStyle(_tab == _SetupTab.pages),
+                  style: selectedButtonStyle(context, selected: _tab == _SetupTab.pages, minimumSize: const Size(0, 48)),
                   child: const Text('Paper'),
                 ),
               ),
@@ -770,7 +770,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 child: OutlinedButton(
                   key: const ValueKey('setup-tab-cover'),
                   onPressed: () => setState(() => _tab = _SetupTab.cover),
-                  style: _modeButtonStyle(_tab == _SetupTab.cover),
+                  style: selectedButtonStyle(context, selected: _tab == _SetupTab.cover, minimumSize: const Size(0, 48)),
                   child: const Text('Cover'),
                 ),
               ),
@@ -810,30 +810,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       ],
     );
   }
-
-  ButtonStyle _modeButtonStyle(bool selected) => OutlinedButton.styleFrom(
-    visualDensity: VisualDensity.standard,
-    minimumSize: const Size(0, 48),
-    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-    side: BorderSide(
-      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-      width: selected ? 1.5 : 1.0,
-    ),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  );
-
-  ButtonStyle _orientButtonStyle(bool selected) => IconButton.styleFrom(
-    visualDensity: VisualDensity.standard,
-    minimumSize: const Size(48, 48),
-    backgroundColor: selected ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
-    foregroundColor: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
-    side: BorderSide(
-      color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
-      width: selected ? 1.5 : 1.0,
-    ),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  );
 
   @override
   Widget build(BuildContext context) {

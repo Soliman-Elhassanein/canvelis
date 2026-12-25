@@ -118,10 +118,14 @@ class CanvasImageActions extends ChangeNotifier {
     return selected;
   }
 
-  void clearFocus() {
-    focused = null;
+  void _clearMenus() {
     actionsFor = null;
     layerMenu = null;
+  }
+
+  void clearFocus() {
+    focused = null;
+    _clearMenus();
     _changed();
   }
 
@@ -186,8 +190,7 @@ class CanvasImageActions extends ChangeNotifier {
         return false;
       }
       focused = null;
-      actionsFor = null;
-      layerMenu = null;
+      _clearMenus();
       focusCanvas();
       if (!wide) closeInspector();
       toast('Showing ${image.name}.', actionLabel: 'Previous view', onAction: () => navigate(controller.viewBack));
@@ -212,8 +215,7 @@ class CanvasImageActions extends ChangeNotifier {
     } else if (focused == id) {
       _leave();
     }
-    actionsFor = null;
-    layerMenu = null;
+    _clearMenus();
     _changed();
     if (opening) _focusPicture(id);
     if (state == FloatingImageState.closed) {
@@ -233,8 +235,7 @@ class CanvasImageActions extends ChangeNotifier {
     if (image == null || !controller.floatImage(id)) return;
     if (image.kind == EmbedKind.web) openWebsite(id);
     focused = id;
-    actionsFor = null;
-    layerMenu = null;
+    _clearMenus();
     _changed();
     closeStyle();
     _focusPicture(id);
@@ -273,8 +274,7 @@ class CanvasImageActions extends ChangeNotifier {
   void _pinned(EmbedListItem image) {
     final id = image.id;
     if (focused == id) _leave();
-    actionsFor = null;
-    layerMenu = null;
+    _clearMenus();
     _changed();
     final page = item(id)?.pageIndex;
     announce('${image.name} is pinned to the canvas${page == null ? '' : ', page ${page + 1}'}.');
@@ -292,8 +292,7 @@ class CanvasImageActions extends ChangeNotifier {
     final copy = controller.cloneImage(id);
     if (copy == null) return;
     focused = copy;
-    actionsFor = null;
-    layerMenu = null;
+    _clearMenus();
     _changed();
     _focusPicture(copy);
     final image = item(copy);
@@ -322,8 +321,7 @@ class CanvasImageActions extends ChangeNotifier {
     if (toSystem) unawaited(EmbedClipboard.system.copied());
     if (cut) {
       focused = null;
-      actionsFor = null;
-      layerMenu = null;
+      _clearMenus();
       _changed();
       focusCanvas();
     }

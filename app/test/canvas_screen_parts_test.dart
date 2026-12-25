@@ -2,17 +2,23 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:canvelis/canvas/app/canvas_controller.dart';
+import 'package:canvelis/canvas/app/values.dart' show FloatingImageState;
 import 'package:canvelis/canvas_prefs.dart';
+import 'package:canvelis/embeds/floating_layer.dart' show FloatingBarPlace, FloatingFit;
 import 'package:canvelis/embeds/image_actions.dart';
 import 'package:canvelis/input.dart';
+import 'package:canvelis/screens/canvas_controls.dart' show DockMoreOptionsPopover;
 import 'package:canvelis/screens/canvas_pulls.dart';
 import 'package:canvelis/screens/hold_to_paste.dart';
 import 'package:canvelis/screens/minimap.dart';
 import 'package:canvelis/screens/pages_panel.dart' show PullToAddPageIndicator;
 import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
-import 'package:canvelis/src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
+import 'package:canvelis/src/rust/api.dart'
+    show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
+import 'package:canvelis/theme/brand.dart' show CanvelisTheme;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Clip, Material, MaterialApp, Scaffold, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_engine.dart';
@@ -342,4 +348,200 @@ void main() {
     snapshots.clear();
     expect(snapshots.take((BigInt.two, 1.5, 800.0, 600.0), take).rev, BigInt.from(3));
   });
+
+  test('CanvasImageActions clears both menus in joined actions without over-clearing single-field calls', () {
+    const pinnedItem = EmbedListItem(
+      id: 1,
+      name: 'pinned.png',
+      floating: false,
+      pageIndex: 0,
+      assetId: 1,
+      kind: EmbedKind.image,
+      damaged: false,
+      layerIndex: 0,
+      layerCount: 1,
+    );
+    const floatingItem = EmbedListItem(
+      id: 2,
+      name: 'float.png',
+      floating: true,
+      state: FloatingState.open,
+      assetId: 2,
+      kind: EmbedKind.image,
+      damaged: false,
+      layerIndex: 0,
+      layerCount: 1,
+    );
+    const clonedItem = EmbedListItem(
+      id: 99,
+      name: 'copy.png',
+      floating: true,
+      state: FloatingState.open,
+      assetId: 2,
+      kind: EmbedKind.image,
+      damaged: false,
+      layerIndex: 0,
+      layerCount: 2,
+    );
+    final openEmbed = FloatingEmbedOut(
+      id: 2,
+      assetId: 2,
+      name: 'float.png',
+      rect: Float64List.fromList([0, 0, 100, 80]),
+      state: FloatingState.open,
+      kind: EmbedKind.image,
+      pageWidth: 100,
+      damaged: false,
+    );
+    final engine = _AllowEmbedsEngine();
+    final actions = CanvasImageActions(
+      controller: CanvasController(engine),
+      list: () => const [pinnedItem, floatingItem, clonedItem],
+      announce: (_) {},
+      toast: (_, {actionLabel, onAction}) {},
+      navigate: (change) => change(),
+      selectTool: () {},
+      focusCanvas: () {},
+      closeInspector: () {},
+      closeStyle: () {},
+      keyText: (_) => '',
+      viewport: () => const Size(800, 600),
+      openWebsite: (_) {},
+      websitePicture: (_, _) async => null,
+    )..floating = [openEmbed];
+    const anchor = Rect.fromLTWH(10, 10, 48, 48);
+    void seed({int focused = 2, int actionsFor = 2, int menuId = 2}) {
+      actions
+        ..focused = focused
+        ..actionsFor = actionsFor
+        ..layerMenu = (id: menuId, anchor: anchor);
+    }
+
+    seed();
+    actions.clearFocus();
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (null, null, null));
+
+    seed();
+    actions.goTo(pinnedItem);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (null, null, null));
+
+    seed();
+    actions.setFloating(2, FloatingImageState.open);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (2, null, null));
+
+    seed();
+    actions.setFloating(2, FloatingImageState.closed);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (null, null, null));
+
+    seed(focused: 99);
+    actions.setFloating(2, FloatingImageState.closed);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (99, null, null));
+
+    seed();
+    actions.float(1);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (1, null, null));
+
+    const FloatingFit fit = (
+      rect: Rect.fromLTWH(0, 0, 100, 80),
+      width: 100.0,
+      strip: null,
+      bar: FloatingBarPlace.above,
+    );
+    seed();
+    actions.pin(2, fit);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (null, null, null));
+
+    seed();
+    actions.clone(2);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (99, null, null));
+
+    seed();
+    actions.copy(2, cut: false, toSystem: false);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu?.id), (2, 2, 2));
+
+    seed();
+    actions.copy(2, cut: true, toSystem: false);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (null, null, null));
+
+    seed();
+    expect(actions.unfocus(), isTrue);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu?.id), (null, 2, 2));
+
+    seed();
+    actions.hideActions(2);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu?.id), (2, null, 2));
+
+    seed();
+    actions.dismissLayerMenu();
+    expect((actions.focused, actions.actionsFor, actions.layerMenu), (2, 2, null));
+
+    seed();
+    actions.delete(1);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu?.id), (2, 2, 2));
+
+    seed();
+    actions.showFrame(const [], area: Rect.zero, withoutInspector: Rect.zero, selected: null);
+    expect((actions.focused, actions.actionsFor, actions.layerMenu?.id), (null, null, 2));
+
+    actions.dispose();
+  });
+
+  testWidgets('DockMoreOptionsPopover clips anti-aliased and wires all three add rows', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final tapped = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Scaffold(
+        body: DockMoreOptionsPopover(
+          onAddImage: () => tapped.add('image'),
+          onAddPdf: () => tapped.add('pdf'),
+          onAddWebsite: () => tapped.add('website'),
+          floatingPaletteVisible: true,
+          onFloatingPaletteChanged: (_) {},
+        ),
+      ),
+    ));
+    final card = tester.widget<Material>(
+      find.descendant(of: find.byType(DockMoreOptionsPopover), matching: find.byType(Material)).first,
+    );
+    expect(card.clipBehavior, Clip.antiAlias);
+    for (final (key, label, name) in const [
+      ('dock-add-image', 'Add image', 'image'),
+      ('dock-add-pdf', 'Add PDF', 'pdf'),
+      ('dock-add-website', 'Add website', 'website'),
+    ]) {
+      final row = find.byKey(ValueKey(key));
+      final node = tester.getSemantics(row);
+      expect(node.label, label);
+      expect(node.flagsCollection.isButton, isTrue);
+      await tester.tap(row);
+      await tester.pump();
+      expect(tapped.last, name);
+    }
+    expect(tapped, const ['image', 'pdf', 'website']);
+    semantics.dispose();
+  });
+}
+
+class _AllowEmbedsEngine extends FakeEngine {
+  @override
+  bool goToEmbed(int id, double width, double height, double dx, double dy) => true;
+
+  @override
+  bool setFloatingEmbedState(int id, FloatingImageState state) => true;
+
+  @override
+  bool floatEmbed(int id) => true;
+
+  @override
+  bool pinEmbed(int id, List<double> shown, {double? width}) => true;
+
+  @override
+  int? cloneEmbed(int id) => 99;
+
+  @override
+  bool deleteEmbed(int id) => true;
+
+  @override
+  bool copyFloatingEmbed(int id, {required bool cut}) => true;
 }

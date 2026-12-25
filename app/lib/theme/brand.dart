@@ -333,3 +333,23 @@ abstract final class CanvelisTheme {
     );
   }
 }
+
+class PopoverCard extends StatelessWidget {
+  const PopoverCard({super.key, this.clipBehavior = Clip.none, required this.child});
+
+  final Clip clipBehavior;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      clipBehavior: clipBehavior,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      child: child,
+    );
+  }
+}
