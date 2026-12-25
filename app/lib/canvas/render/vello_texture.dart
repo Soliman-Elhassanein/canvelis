@@ -461,7 +461,7 @@ class VelloTexture implements PictureHolder {
   bool writing = false;
 
   int get _effectiveMaxSide => maxSideLimit == null ? _maxSide : math.min(_maxSide, maxSideLimit!);
-  int get _effectiveBudgetBytes => budgetBytesLimit == null ? _budgetBytes : math.min(_budgetBytes, budgetBytesLimit!);
+  int get _effectiveBudgetBytes => math.min(_budgetBytes, memory.limit ~/ 2);
   int _laneBytes(int width, int height) => width * height * 4 * (_slots + 1);
   int _heldBy(_Lane lane) => switch (lane.size) {
     (final width, final height) => _laneBytes(width, height),
@@ -658,8 +658,9 @@ class VelloTexture implements PictureHolder {
       if (!lane.floating) {
         _slots = target.slots;
         _maxSide = target.maxSide;
-        _budgetBytes = target.budgetBytes.toInt();
-        memory.cardBudget = _effectiveBudgetBytes;
+        final budget = target.budgetBytes.toInt();
+        _budgetBytes = math.min(budget, budgetBytesLimit ?? budget);
+        memory.cardBudget = _budgetBytes;
         adapter = target.adapter;
       }
       lane

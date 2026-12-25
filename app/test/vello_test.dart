@@ -1114,6 +1114,50 @@ void main() {
     expect(updates, greaterThan(before), reason: 'settling triggers a repaint even without a new raster');
   });
 
+  for (final ahead in [false, true]) {
+    test('a ${ahead ? 'prefetched' : 'visible'} raster retries when the ink limit rises', () async {
+      final fake = _Fake(hold: true);
+      const cell = 518 * 518 * 4;
+      final memory = PictureMemory(limit: 6 * cell);
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory)..viewport = const ui.Size(500, 400);
+      addTearDown(cache.dispose);
+      cache.update([tile(1, mesh: ahead ? square(0, 0, 2000, 400) : square(0, 0, 390, 390))], 1);
+      await pumpEventQueue();
+      if (ahead) {
+        fake.finish(0);
+        await pumpEventQueue();
+      }
+      memory.photoNeed = memory.limit - (ahead ? cell * 5 ~/ 4 : 0);
+      fake.finish(ahead ? 1 : 0);
+      await pumpEventQueue();
+      final view = tile(1, x: ahead ? -300 : 0);
+      expect(cache.canPaint(view, 1), isFalse);
+      final calls = fake.calls.length;
+      memory.photoNeed = 0;
+      cache.update([tile(1)], 1);
+      await pumpEventQueue();
+      expect(fake.calls, hasLength(calls + 1));
+      fake.finish(calls);
+      await pumpEventQueue();
+      expect(cache.canPaint(view, 1), isTrue);
+    });
+  }
+
+  test('a raster error stays failed when the ink limit rises', () async {
+    final fake = _Fake(hold: true);
+    final memory = PictureMemory()..photoNeed = 1024;
+    final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+    addTearDown(cache.dispose);
+    cache.update([tile(1, mesh: square(0, 0, 12, 12))], 1);
+    await pumpEventQueue();
+    fake.calls.single.$2.complete(null);
+    await pumpEventQueue();
+    memory.photoNeed = 0;
+    cache.update([tile(1)], 1);
+    await pumpEventQueue();
+    expect(fake.calls, hasLength(1));
+  });
+
   test('a raster larger than the whole budget is dropped and not asked for again', () async {
     final big = _Fake();
     final cache = VelloTiles(Frames(), rasterizer: _Oversized(big), memory: PictureMemory(limit: 19 * 19 * 4));
