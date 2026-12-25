@@ -63,6 +63,7 @@ class EmbedImages {
   Set<int> _listed = const {};
   bool _disposed = false;
   final _drawnAgain = <int>{};
+  final _outdated = <int>{};
   void Function()? onChanged;
   Future<ui.Image?> Function(int id, int side)? drawPdf;
   final _listeners = <void Function()>[];
@@ -73,15 +74,15 @@ class EmbedImages {
 
   bool failed(int id) => _failed.contains(id);
 
-  bool has(int id) => _images.keys.any((key) => key.$1 == id);
+  bool has(int id) => !_outdated.contains(id) && _held(id).isNotEmpty;
+
+  List<(int, int)> _held(int id) => _images.keys.where((key) => key.$1 == id).toList();
 
   void forgetPdf(int id) {
     final picture = ~id;
     _failed.remove(picture);
     if (_work.isRunning(picture)) _drawnAgain.add(picture);
-    for (final key in _images.keys.where((key) => key.$1 == picture).toList()) {
-      _drop(key);
-    }
+    if (_held(picture).isNotEmpty) _outdated.add(picture);
     _announce(picture);
   }
 
@@ -127,7 +128,7 @@ class EmbedImages {
         best = size;
       }
     }
-    if (best < target) {
+    if (best < target || _outdated.contains(id)) {
       _pending[id] = math.max(target, _pending[id] ?? 0);
       _startWaiting();
     }
@@ -195,12 +196,13 @@ class EmbedImages {
         image?.dispose();
         return;
       }
-      if (_drawnAgain.remove(id)) {
+      if (_drawnAgain.remove(id) || (_outdated.contains(id) && _pending[id]! > target)) {
         image?.dispose();
         _failed.remove(id);
         continue;
       }
       if (image != null) {
+        if (_outdated.remove(id)) _held(id).forEach(_drop);
         final size = math.max(image.width, image.height);
         _images[(id, size)] = image;
         _bytes += image.width * image.height * 4;

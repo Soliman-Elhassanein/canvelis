@@ -341,7 +341,7 @@ impl Tiles {
             })
             .sum();
         if whole > MAX_SCENE_EDGE_TILES {
-            for ink in sheets.iter_mut().flatten() {
+            for ink in sheets.iter_mut().flatten().filter(|ink| !screen.contains_rect(ink.bounds)) {
                 ink.edges = edge_tiles(&ink.fill.path, ink.at, screen) + cut_tiles(ink.bounds, &pages);
             }
         }

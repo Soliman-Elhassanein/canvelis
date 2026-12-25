@@ -4,7 +4,24 @@ import 'package:flutter_test/flutter_test.dart';
 
 final _privateReference = RegExp(r'\b(SC|FR)-\d{3}\b|research R\d|specs/\d{3}-|\bprivate/');
 final _namedRouteContext = RegExp(r'builder: \((\w+Context)\b');
+final _libraryRawPathOp = RegExp(r'''Platform\.pathSeparator|\.lastIndexOf\(['"]\/['"]\)''');
+const _libraryPathFiles = [
+  'lib/canvas_folder.dart',
+  'lib/trash_store.dart',
+  'lib/main.dart',
+  'lib/previews.dart',
+  'lib/screens/canvases.dart',
+  'lib/screens/folder_picker.dart',
+  'lib/screens/trash.dart',
+  'lib/screens/canvas_commands.dart',
+];
 const _binary = {'.png', '.ico', '.ttf', '.otf', '.woff', '.woff2', '.jpg', '.cnvl', '.pdf'};
+
+List<String> _libraryPathErrors(Map<String, String> sources) => [
+  for (final MapEntry(key: path, value: text) in sources.entries)
+    for (final (i, line) in text.split('\n').indexed)
+      if (_libraryRawPathOp.hasMatch(line)) '$path:${i + 1}: ${line.trim()}',
+];
 
 List<String> _trackedFiles() {
   final result = Process.runSync('git', ['ls-files'], workingDirectory: '..');
@@ -127,5 +144,24 @@ void main() {
     expect(hits, isEmpty,
         reason: 'Run records are a developer tool. Pass their export callback as '
             '`kReleaseMode ? null : () => ...` so release builds show no button for it.');
+  });
+
+  test('library files use LibraryPaths instead of raw path separators or slash splitting', () {
+    final errors = _libraryPathErrors({
+      for (final path in _libraryPathFiles) path: File(path).readAsStringSync(),
+    });
+    expect(errors, isEmpty,
+        reason: 'Library code must go through lib/library_paths.dart so Windows and POSIX paths both work. '
+            'Replace Platform.pathSeparator and lastIndexOf(\'/\') with LibraryPaths.');
+    expect(
+      _libraryPathErrors({
+        'lib/sample.dart': "final name = path.split(Platform.pathSeparator).last;\n"
+            "final cut = path.lastIndexOf('/');\n",
+      }),
+      [
+        'lib/sample.dart:1: final name = path.split(Platform.pathSeparator).last;',
+        "lib/sample.dart:2: final cut = path.lastIndexOf('/');",
+      ],
+    );
   });
 }

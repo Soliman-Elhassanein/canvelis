@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -204,7 +205,32 @@ class PdfWindows {
     await _until(() => images.has(~id) || images.failed(~id), images.addListener, images.removeListener);
   }
 
+  final _looks = <int, List<Object?>>{};
+  final _fileChanges = <(String, int?), int>{};
+
+  List<Object?>? _lookOf(int id) {
+    final embed = engine.pdfEmbed(id);
+    if (embed == null) return null;
+    final (path, parts) = (_pathOf(embed), _partsOf(embed));
+    bool shows(int page) => parts.any((part) => page >= part.first && page < part.first + part.count);
+    return [
+      path, embed.width, embed.height, _placeOf(embed), ...parts,
+      for (final MapEntry(key: (changed, page), value: times) in _fileChanges.entries)
+        if (changed == path && (page == null || shows(page))) (page, times),
+      for (final PdfChange(:page, :mark) in engine.pdfMarks(id)) ...[
+        (page, mark.color),
+        ...switch (mark) {
+          PdfTextMark(:final kind, :final lines) => [kind, ...lines],
+          PdfInkMark(:final width, :final highlighter, :final strokes) =>
+            [width, highlighter, for (final stroke in strokes) ...[stroke.length, ...stroke]],
+          PdfNoteMark(:final at) => [at],
+        },
+      ],
+    ];
+  }
+
   void redrawLater(int id) {
+    if (listEquals(_looks[id], _lookOf(id))) return;
     if (inUse(id) || _scrolled.containsKey(id)) {
       _outdated.add(id);
     } else {
@@ -300,11 +326,16 @@ class PdfWindows {
 
   void _record(String path, List<PdfChange> changes) {
     _steps[controller.recordOutsideChange()] = (path: path, changes: changes);
-    _forgetPictures(path);
+    _forgetPictures(path, changes);
     frames.changed(FrameReason.pdfPage);
   }
 
-  void _forgetPictures(String path) => _embedsAt(path).forEach(redrawLater);
+  void _forgetPictures(String path, [List<PdfChange>? changes]) {
+    for (final page in changes?.map((change) => change.page).toSet() ?? {null}) {
+      _fileChanges.update((path, page), (times) => times + 1, ifAbsent: () => 1);
+    }
+    _embedsAt(path).forEach(redrawLater);
+  }
 
   List<int> _embedsAt(String path) => [
     for (final item in engine.listEmbeds())
@@ -396,7 +427,7 @@ class PdfWindows {
         return;
       }
       pdf.change(changes);
-      _forgetPictures(path);
+      _forgetPictures(path, changes);
     } finally {
       _shelf.giveBack(pdf);
     }
@@ -440,6 +471,8 @@ class PdfWindows {
   Future<ui.Image?> _picture(int id, int side) async {
     final embed = engine.pdfEmbed(id);
     if (embed == null) return null;
+    _looks[id] = _lookOf(id)!;
+    final marks = engine.pdfMarks(id);
     final pdf = _shelf.take(_pathOf(embed));
     try {
       await pdf.ready;
@@ -448,7 +481,7 @@ class PdfWindows {
       final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), readingOf(id)?.place ?? _placeOf(embed),
           width: embed.width, height: embed.height);
       _pictured[id] = scroll.currentPage;
-      return await _draw(pdf, scroll, side / math.max(embed.width, embed.height), engine.pdfMarks(id));
+      return await _draw(pdf, scroll, side / math.max(embed.width, embed.height), marks);
     } finally {
       _shelf.giveBack(pdf);
     }
