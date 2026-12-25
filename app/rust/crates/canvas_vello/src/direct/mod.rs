@@ -41,6 +41,7 @@ pub struct Placement {
     pub angle: f64,
     pub dx: f64,
     pub dy: f64,
+    pub page: Option<u32>,
 }
 
 pub const SLOTS: usize = 3;
@@ -242,6 +243,7 @@ pub struct Frame<'a> {
     pub height: u32,
     pub changed: &'a [TileInk],
     pub keep: &'a [u64],
+    pub pages: &'a [[f64; 4]],
     pub placements: &'a [Placement],
 }
 
@@ -287,10 +289,10 @@ pub fn close(id: u64) {
 pub fn render_owned(
     id: u64,
     generation: u64,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     changed: Vec<TileInk>,
     keep: Vec<u64>,
+    pages: Vec<[f64; 4]>,
     placements: Vec<Placement>,
 ) -> Result<Rendered, Refusal> {
     DIRECT_WORKER.run(move || {
@@ -300,6 +302,7 @@ pub fn render_owned(
             height,
             changed: &changed,
             keep: &keep,
+            pages: &pages,
             placements: &placements,
         };
         render(id, &frame)

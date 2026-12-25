@@ -60,9 +60,9 @@ pub(crate) fn render(target: i64, generation: i64, width: u32, height: u32, chan
         }).collect(),
     }).collect();
     let placements: Vec<direct::Placement> = placements.iter()
-        .map(|p| direct::Placement { tile: p.tile, scale: p.scale, angle: p.angle, dx: p.dx, dy: p.dy })
+        .map(|p| direct::Placement { tile: p.tile, scale: p.scale, angle: p.angle, dx: p.dx, dy: p.dy, page: None })
         .collect();
-    match direct::render_owned(target as u64, generation as u64, width, height, changed, keep, placements) {
+    match direct::render_owned(target as u64, generation as u64, (width, height), changed, keep, vec![], placements) {
         Ok(done) => VelloDirectFrame {
             status: VelloDirectStatus::Ready, slot: done.slot, generation, width: done.width, height: done.height,
         },

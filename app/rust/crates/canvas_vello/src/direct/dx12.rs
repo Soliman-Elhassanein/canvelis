@@ -185,7 +185,7 @@ impl Target {
             gpu.tiles.set(tile.id, &tile.points, &tile.counts, &tile.runs)?;
         }
         gpu.tiles.keep(frame.keep);
-        let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.placements)?;
+        let scenes = gpu.tiles.fill_scenes(frame.width, frame.height, frame.pages, frame.placements)?;
         let (slot, owed) = match self.ring(|ring| ring.begin().ok_or(Refusal::Busy)) {
             Ok(pair) => pair,
             Err(refusal) => {
