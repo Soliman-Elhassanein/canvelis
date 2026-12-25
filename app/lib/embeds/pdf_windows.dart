@@ -13,6 +13,7 @@ import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/render/embed_images.dart';
+import '../canvas/render/frame_owner.dart';
 import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
 import '../theme/brand.dart';
@@ -29,7 +30,7 @@ import 'pdf_tool_button.dart' show PdfToolChoice;
 import 'pdf_window.dart';
 
 class PdfWindows {
-  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.refresh,
+  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.frames,
       required this.press, required this.cursor, required this.pen, required this.tool, required this.chooseTool, required this.saveFailed,
       required this.find, required this.cannotSpeak}) {
     images.drawPdf = _picture;
@@ -39,7 +40,7 @@ class PdfWindows {
   final CanvasController controller;
   final EmbedImages images;
   final String? Function() folder;
-  final VoidCallback refresh;
+  final FrameOwner frames;
   final PdfPress Function(int id, PointerDownEvent event) press;
   final MouseCursor Function(int id) cursor;
   final PdfPen Function(int id) pen;
@@ -51,7 +52,7 @@ class PdfWindows {
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
-  late final _shelf = PdfShelf(saveFailed: saveFailed, opened: _opened);
+  late final _shelf = PdfShelf(frames.work, saveFailed: saveFailed, opened: _opened);
   final _windows = <int, PdfReading>{};
   final _built = <int, PdfWindow>{};
 
@@ -82,6 +83,7 @@ class PdfWindows {
   PdfReading _start(int id) {
     final embed = engine.pdfEmbed(id)!;
     late final PdfReading reading;
+    var picked = false;
     return reading = PdfReading(
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
@@ -91,7 +93,12 @@ class PdfWindows {
       },
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
-    );
+    )..addListener(() {
+      final now = _hasPick(reading);
+      if (now == picked) return;
+      picked = now;
+      frames.changed(FrameReason.pdfPage);
+    });
   }
 
   VoidCallback _findOf(int id) => () => find(id, _pathOf(engine.pdfEmbed(id)!));
@@ -121,7 +128,7 @@ class PdfWindows {
   Widget _restingBar(int id, EmbedTitle title, PinnedUse pinned, {required PdfReading? scrolled}) => ListenableBuilder(
     listenable: Listenable.merge([scrolled]),
     builder: (_, _) => PdfRestingBar(title: title, page: scrolled?.page ?? _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned,
-        reading: () => readingOf(id)),
+        reading: () => readingOf(id), drawn: () => frames.drawn),
   );
 
   final _pictured = <int, int>{};
@@ -130,7 +137,8 @@ class PdfWindows {
   final _outdated = <int>{};
   final _leaving = <int>{};
   int? _focused;
-  bool _disposed = false;
+  final _gone = Completer<void>();
+  bool get _disposed => _gone.isCompleted;
 
   int? get focused => _focused;
 
@@ -159,10 +167,15 @@ class PdfWindows {
   }
 
   Future<void> _showScrolled(int id, PdfReading reading) async {
-    await _framesUntil(() => reading.drawn);
+    frames.changed(FrameReason.pdfPage);
+    await frames.drawn;
+    await reading.pdf.ready;
+    if (reading.pdf.rasters case final rasters?) {
+      await _until(() => reading.drawn, rasters.addListener, rasters.removeListener);
+    }
     if (!_scrolled.containsKey(id)) return;
     _drawn.add(id);
-    refresh();
+    frames.changed(FrameReason.pdfPage);
   }
 
   Future<void> _restScrolled(int id) async {
@@ -170,20 +183,25 @@ class PdfWindows {
     await _renewPicture(id);
     if (_scrolled[id]?.isActive ?? true) return;
     _rest(id);
-    refresh();
+    frames.changed(FrameReason.pdfPage);
   }
 
-  Future<void> _framesUntil(bool Function() done) async {
-    for (var frames = 0; frames < _pictureFrames && !_disposed && !done(); frames++) {
-      refresh();
-      await WidgetsBinding.instance.endOfFrame;
+  Future<void> _until(bool Function() done, void Function(VoidCallback) listen, void Function(VoidCallback) leave) async {
+    final ready = Completer<void>();
+    void look() {
+      if (done() && !ready.isCompleted) ready.complete();
     }
+
+    listen(look);
+    look();
+    await Future.any([ready.future, _gone.future]).timeout(_pictureWait, onTimeout: () {});
+    leave(look);
   }
 
   Future<void> _renewPicture(int id) async {
     if (!_outdated.remove(id)) return;
     images.forgetPdf(id);
-    await _framesUntil(() => images.has(~id) || images.failed(~id));
+    await _until(() => images.has(~id) || images.failed(~id), images.addListener, images.removeListener);
   }
 
   void redrawLater(int id) {
@@ -201,7 +219,7 @@ class PdfWindows {
     if (_focused != id) controller.clearSelection();
     _focused = id;
     (_windows[id] ??= _start(id)).focus.requestFocus();
-    refresh();
+    frames.changed(FrameReason.pdfPage);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_focused == id) _windows[id]?.focus.requestFocus();
     });
@@ -212,7 +230,7 @@ class PdfWindows {
     if (_focused == null) return;
     _focused = null;
     if (focus != null && focus.hasFocus) focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
-    refresh();
+    frames.changed(FrameReason.pdfPage);
   }
 
   Future<void> leave(int id) async {
@@ -225,7 +243,7 @@ class PdfWindows {
     if (_disposed || !inUse(id)) return;
     if (_focused == id) release();
     _rest(id);
-    refresh();
+    frames.changed(FrameReason.pdfPage);
   }
 
   void _forgetScroll(int id) {
@@ -246,7 +264,7 @@ class PdfWindows {
     }
   }
 
-  static const _pictureFrames = 60;
+  static const _pictureWait = Duration(seconds: 1);
 
   PdfReading? _picked;
 
@@ -283,6 +301,7 @@ class PdfWindows {
   void _record(String path, List<PdfChange> changes) {
     _steps[controller.recordOutsideChange()] = (path: path, changes: changes);
     _forgetPictures(path);
+    frames.changed(FrameReason.pdfPage);
   }
 
   void _forgetPictures(String path) => _embedsAt(path).forEach(redrawLater);
@@ -320,7 +339,7 @@ class PdfWindows {
       final pdf = _shelf.take(path);
       unawaited(pdf.ready.whenComplete(() => _shelf.giveBack(pdf)));
     }
-    refresh();
+    frames.changed(FrameReason.pdfPage);
   }
 
   void relink(String path, {required String link, required bool original, List<PdfChange> keep = const []}) {
@@ -480,7 +499,7 @@ class PdfWindows {
   }
 
   void dispose() {
-    _disposed = true;
+    _gone.complete();
     images.drawPdf = null;
     _scrolled.keys.toList().forEach(_forgetScroll);
     for (final reading in _windows.values) {
@@ -509,7 +528,11 @@ class _MarkStore implements PdfMarkStore {
       remove: [for (final change in changes.whereType<RemovePdfMark>()) int.parse(change.mark.id)],
       add: changes.whereType<AddPdfMark>().toList(),
     );
-    if (changed) _windows.redrawLater(_id);
+    if (changed) {
+      _windows
+        ..redrawLater(_id)
+        ..frames.changed(FrameReason.pdfPage);
+    }
     return changed;
   }
 

@@ -959,6 +959,7 @@ void main() {
             core.pointerMove(id: id, x: 260, y: 200 + n * 3.0, tUs: BigInt.from(t + 4000));
             core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
           }
+          window._rebuild();
           await tester.pump(const Duration(milliseconds: 20));
           final duringLossPath = window.actualInkPath;
 
@@ -1281,9 +1282,11 @@ void main() {
               y: y0 + (s.isEven ? 6.0 : -6.0),
               tUs: BigInt.from(tBase + s * 4000),
             );
+            window._rebuild();
             await tester.pump(window.cadence);
           }
           core.pointerUp(id: id, tUs: BigInt.from(tBase + 28000));
+          window._rebuild();
           await tester.pump(window.cadence);
           if (balanced && (!core.canUndo() || core.canRedo())) {
             throw StateError('Balanced soak must commit a fresh stroke each cycle');
@@ -1291,25 +1294,31 @@ void main() {
 
           for (var i = 0; i < 6; i++) {
             core.pan(dx: i < 3 ? 18.0 : -18.0, dy: i < 3 ? 9.0 : -9.0);
+            window._rebuild();
             await tester.pump(window.cadence);
           }
 
           core.zoomAt(x: center.dx, y: center.dy, factor: 1.25);
+          window._rebuild();
           await tester.pump(window.cadence);
           core.zoomAt(x: center.dx, y: center.dy, factor: 0.8);
+          window._rebuild();
           await tester.pump(window.cadence);
 
           if (balanced || cycle % 10 == 0) {
             core.undo();
+            window._rebuild();
             await tester.pump(window.cadence);
           }
           if (balanced || cycle % 40 == 0) {
             core.redo();
+            window._rebuild();
             await tester.pump(window.cadence);
           }
 
           if (balanced) {
             core.undo();
+            window._rebuild();
             await tester.pump(window.cadence);
             if (core.canUndo() || !core.canRedo()) {
               throw StateError('Balanced soak must end each cycle with one redoable edit');
@@ -1409,6 +1418,7 @@ void main() {
         final afterPressureMem = _linuxMemory();
         final platformStats = platformStatsBeforeRelieve;
         core.newCanvas();
+        window._rebuild();
         await tester.pump(window.cadence);
         await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
         final afterCloseMem = _linuxMemory();

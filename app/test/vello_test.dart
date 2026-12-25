@@ -12,6 +12,7 @@ import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
 import 'render_contract_test.dart' show infinite, page, paged, selected, spread, square, styled, tile, triangles, wide;
 
 class _Surface implements VelloSurface {
@@ -204,7 +205,7 @@ void main() {
   setUpAll(() => RustLib.init());
 
   test('live ink remains visible when the full CPU raster exceeds its pixel budget', () async {
-    final cache = VelloTiles(() {}, rasterizer: _CommittedOnlyRasterizer());
+    final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     final frame = infinite([tile(1, mesh: square(5, 5, 15, 15))], live: square(0, 0, 1280, 720));
@@ -228,8 +229,8 @@ void main() {
 
   test('ink being stretched shows its new shape without the direct texture', () async {
     final presenter = TilePictures(
-      vello: VelloTiles(() {}, rasterizer: _Fake(hold: true)),
-      screenUpload: ScreenUpload(_DelayedCompositor(), () {}),
+      vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+      screenUpload: ScreenUpload(_DelayedCompositor()),
     )..viewport = const ui.Size(200, 100);
     addTearDown(presenter.dispose);
     final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
@@ -253,8 +254,8 @@ void main() {
   ]) {
     test('$name on a screen too large to draw sharp at once shows its first frame without the direct texture', () async {
       final presenter = TilePictures(
-        vello: VelloTiles(() {}, rasterizer: _Fake(hold: true)),
-        screenUpload: ScreenUpload(_DelayedCompositor(), () {}),
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
       )..viewport = wide;
       addTearDown(presenter.dispose);
       presenter.update(frame);
@@ -268,7 +269,7 @@ void main() {
 
   test('unchanged screen upload retries a transient composition failure', () async {
     final compositor = _FailOnceCompositor();
-    final upload = ScreenUpload(compositor, () {});
+    final upload = ScreenUpload(compositor);
     final frame = infinite([tile(1, mesh: square(5, 5, 15, 15))]);
     final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
     sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
@@ -285,7 +286,7 @@ void main() {
 
   test('duplicate submits during a delayed retry do not spend failure attempts', () async {
     final compositor = _RetryDelayedCompositor();
-    final upload = ScreenUpload(compositor, () {});
+    final upload = ScreenUpload(compositor);
     final frame = infinite(const []);
     final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
     sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
@@ -309,7 +310,7 @@ void main() {
 
   test('persistent upload failure is bounded and disposal cancels a pending result', () async {
     final failing = _AlwaysFailCompositor();
-    final upload = ScreenUpload(failing, () {});
+    final upload = ScreenUpload(failing);
     final frame = infinite(const []);
     final sceneCanvas = VelloCanvas(const ui.Size(64, 64), 1, (_) => 0);
     sceneCanvas.drawRect(const ui.Rect.fromLTRB(5, 5, 15, 15), ui.Paint()..color = const ui.Color(0xFFC62828));
@@ -329,7 +330,7 @@ void main() {
     upload.dispose();
 
     final delayed = _DelayedCompositor();
-    final cancelled = ScreenUpload(delayed, () => fail('disposed upload published'));
+    final cancelled = ScreenUpload(delayed, frames: Frames(() => fail('disposed upload published')));
     cancelled.submit(request());
     await _until(() => delayed.releases.length == 1);
     cancelled.dispose();
@@ -340,7 +341,7 @@ void main() {
   final dense = square(-5, 0, 5, 10, copies: 64);
 
   test('readback cannot acknowledge a generation it has not received', () {
-    final cache = VelloTiles(() {}, rasterizer: _Fake());
+    final cache = VelloTiles(Frames(), rasterizer: _Fake());
     addTearDown(cache.dispose);
     final id = BigInt.one;
     final initial = tile(1, mesh: dense);
@@ -370,7 +371,7 @@ void main() {
   });
 
   test('fractional screen origins use ready Vello readback', () async {
-    final cache = VelloTiles(() {}, rasterizer: _Fake());
+    final cache = VelloTiles(Frames(), rasterizer: _Fake());
     final presenter = TilePictures(vello: cache)
       ..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
@@ -397,7 +398,7 @@ void main() {
     () async {
     final compositor = _DelayedCompositor();
     var ready = 0;
-    final upload = ScreenUpload(compositor, () => ready++);
+    final upload = ScreenUpload(compositor, frames: Frames(() => ready++));
       final presenter = TilePictures(screenUpload: upload, screenRasterOnMiss: false)
         ..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
@@ -455,7 +456,7 @@ void main() {
     () async {
     final compositor = _DelayedCompositor();
       final presenter = TilePictures(
-        screenUpload: ScreenUpload(compositor, () {}),
+        screenUpload: ScreenUpload(compositor),
         screenRasterOnMiss: true,
       )..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
@@ -502,9 +503,9 @@ void main() {
     'lifted geometry survives readback eviction and release without resending the mesh',
     () async {
     final compositor = _DelayedCompositor();
-    final upload = ScreenUpload(compositor, () {});
+    final upload = ScreenUpload(compositor);
     final acknowledgments = <BigInt, BigInt>{};
-    final cache = VelloTiles(() {}, rasterizer: _Fake(hold: true));
+    final cache = VelloTiles(Frames(), rasterizer: _Fake(hold: true));
     final presenter = TilePictures(
       vello: cache,
       screenUpload: upload,
@@ -594,7 +595,7 @@ void main() {
 
   for (final gpu in [false, true]) {
     test('dense ink reaches screen and exports independently, prefer GPU $gpu', () async {
-      final cache = VelloTiles(() {}, preferGpu: gpu);
+      final cache = VelloTiles(Frames(), preferGpu: gpu);
       final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
       addTearDown(presenter.dispose);
       presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
@@ -631,7 +632,7 @@ void main() {
   }
 
   test('new content supersedes a pending tile and translucent triangles stay vector', () async {
-    final cache = VelloTiles(() {}, preferGpu: false);
+    final cache = VelloTiles(Frames(), preferGpu: false);
     addTearDown(cache.dispose);
     final overlapping = triangles([for (var i = 0; i < 64; i++) ...[0, 0, 10, 0, 0, 10]]);
     cache.update([tile(1, mesh: dense)], 1);
@@ -650,7 +651,7 @@ void main() {
   });
 
   test('more than eight visible tiles all reach Vello', () async {
-    final cache = VelloTiles(() {}, preferGpu: false);
+    final cache = VelloTiles(Frames(), preferGpu: false);
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     final ids = [for (var i = 1; i <= 12; i++) i];
@@ -667,7 +668,7 @@ void main() {
 
   test('one ready tile keeps the kept-image path until every tile is covered', () async {
     final fake = _Fake(hold: true);
-    final cache = VelloTiles(() {}, rasterizer: fake, maxActive: 4);
+    final cache = VelloTiles(Frames(), rasterizer: fake, maxActive: 4);
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 10), tile(2, mesh: dense, x: 40)]));
@@ -693,7 +694,7 @@ void main() {
 
   test('pan reuses rasters and zoom shows nearby scales, then refines once settled', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
+    final cache = VelloTiles(Frames(), rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
@@ -732,7 +733,7 @@ void main() {
 
   test('a new device pixel ratio draws the old raster until the exact one is ready', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
+    final cache = VelloTiles(Frames(), rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
@@ -750,7 +751,7 @@ void main() {
   });
 
   test('deep zoom rasterizes only clipped cells near the view, with exact edges', () async {
-    final cache = VelloTiles(() {}, preferGpu: false);
+    final cache = VelloTiles(Frames(), preferGpu: false);
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     const scale = 1000.0;
@@ -793,7 +794,7 @@ void main() {
   test('content replaced while rendering is discarded, and the new content shows', () async {
     final fake = _Fake(hold: true);
     var notified = 0;
-    final cache = VelloTiles(() => notified++, rasterizer: fake);
+    final cache = VelloTiles(Frames(() => notified++), rasterizer: fake);
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: dense)], 1);
     cache.update([tile(1, mesh: square(0, 0, 4, 4, copies: 64))], 1);
@@ -813,7 +814,7 @@ void main() {
   test('cache pressure evicts hidden rasters first and stays within budget', () async {
     final fake = _Fake();
     const budget = 3 * 14 * 14 * 4;
-    final cache = VelloTiles(() {}, rasterizer: fake, byteBudget: budget);
+    final cache = VelloTiles(Frames(), rasterizer: fake, byteBudget: budget);
     addTearDown(cache.dispose);
     final ink = square(0, 0, 10, 10, copies: 64);
     List<int> visible(List<int> ids, {bool mesh = true}) {
@@ -841,7 +842,7 @@ void main() {
   test('memory pressure keeps only the rasters the settled view shows, and the rest render again', () async {
     final fake = _Fake();
     var ready = 0;
-    final cache = VelloTiles(() => ready++, rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
+    final cache = VelloTiles(Frames(() => ready++), rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
     addTearDown(cache.dispose);
     final ink = square(0, 0, 10, 10, copies: 64);
     cache.viewport = const ui.Size(64, 64);
@@ -871,7 +872,7 @@ void main() {
 
   test('a tile scrolled back with the same content reuses its raster', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake);
+    final cache = VelloTiles(Frames(), rasterizer: fake);
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: dense)], 1);
     await pumpEventQueue();
@@ -885,7 +886,7 @@ void main() {
   test('disposal releases rasters and late results', () async {
     final fake = _Fake(hold: true);
     var notified = 0;
-    final cache = VelloTiles(() => notified++, rasterizer: fake, maxActive: 1);
+    final cache = VelloTiles(Frames(() => notified++), rasterizer: fake, maxActive: 1);
     cache.update([tile(1, mesh: dense), tile(2, mesh: dense, x: 20)], 1);
     fake.finish(0);
     await pumpEventQueue();
@@ -903,7 +904,7 @@ void main() {
 
   test('lifted ink leaves rasters to the selection and reuses them when dropped', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake);
+    final cache = VelloTiles(Frames(), rasterizer: fake);
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
@@ -924,7 +925,7 @@ void main() {
 
   test('a cell request holds only its clipped ink and margin', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake);
+    final cache = VelloTiles(Frames(), rasterizer: fake);
     addTearDown(cache.dispose);
     cache.viewport = const ui.Size(64, 64);
     cache.update([tile(1, mesh: square(0, 0, 10, 10, copies: 64), scale: 200, x: -900, y: -900)], 1);
@@ -939,7 +940,7 @@ void main() {
 
   test('a settled zoom refines when the exact raster fits alone but not beside the preview', () async {
     final fake = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: fake, byteBudget: 19 * 19 * 4,
+    final cache = VelloTiles(Frames(), rasterizer: fake, byteBudget: 19 * 19 * 4,
         settleDelay: const Duration(milliseconds: 10));
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: square(0, 0, 10, 10, copies: 64))], 1);
@@ -959,7 +960,7 @@ void main() {
   test('under pressure a settled view refines the tiles that fit and then stays put', () async {
     final fake = _Fake();
     const budget = 2 * 19 * 19 * 4 + 12 * 12 * 4;
-    final cache = VelloTiles(() {}, rasterizer: fake, byteBudget: budget,
+    final cache = VelloTiles(Frames(), rasterizer: fake, byteBudget: budget,
         settleDelay: const Duration(milliseconds: 10));
     addTearDown(cache.dispose);
     final ink = square(0, 0, 10, 10, copies: 64);
@@ -983,7 +984,7 @@ void main() {
 
   test('a settled tile too large for the cache returns to sharp vectors', () async {
     var updates = 0;
-    final cache = VelloTiles(() => updates++, rasterizer: _Fake(), byteBudget: 14 * 14 * 4,
+    final cache = VelloTiles(Frames(() => updates++), rasterizer: _Fake(), byteBudget: 14 * 14 * 4,
         settleDelay: const Duration(milliseconds: 10));
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
@@ -1003,7 +1004,7 @@ void main() {
 
   test('a raster larger than the whole budget is dropped and not asked for again', () async {
     final big = _Fake();
-    final cache = VelloTiles(() {}, rasterizer: _Oversized(big), byteBudget: 19 * 19 * 4);
+    final cache = VelloTiles(Frames(), rasterizer: _Oversized(big), byteBudget: 19 * 19 * 4);
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: square(0, 0, 10, 10, copies: 64))], 1);
     await pumpEventQueue();
@@ -1018,7 +1019,7 @@ void main() {
   test('an old zoom level finishing after the exact raster cannot evict it', () async {
     final fake = _Fake(hold: true);
     const budget = 44 * 44 * 4;
-    final cache = VelloTiles(() {}, rasterizer: fake, byteBudget: budget, maxActive: 4,
+    final cache = VelloTiles(Frames(), rasterizer: fake, byteBudget: budget, maxActive: 4,
         settleDelay: const Duration(milliseconds: 10));
     addTearDown(cache.dispose);
     cache.update([tile(1, mesh: square(0, 0, 10, 10, copies: 64))], 1);
@@ -1041,7 +1042,7 @@ void main() {
 
   test('cells finishing in reverse order all land', () async {
     final fake = _Fake(hold: true);
-    final cache = VelloTiles(() {}, rasterizer: fake, maxActive: 16);
+    final cache = VelloTiles(Frames(), rasterizer: fake, maxActive: 16);
     addTearDown(cache.dispose);
     cache.viewport = const ui.Size(64, 64);
     cache.update([tile(1, mesh: square(0, 0, 10, 10, copies: 64), scale: 200, x: -1000 + 32, y: -1000 + 32)], 1);
@@ -1059,7 +1060,7 @@ void main() {
     final one = square(0, 0, 20, 20);
     final budget = (24 * 24 * 4) * 2 + 512;
     final cache = VelloTiles(
-      () {},
+      Frames(),
       rasterizer: fake,
       byteBudget: budget,
       settleDelay: const Duration(milliseconds: 20),
@@ -1105,7 +1106,7 @@ void main() {
     final one = square(0, 0, 20, 20);
     final oneBytes = 24 * 24 * 4;
     final cache = VelloTiles(
-      () {},
+      Frames(),
       rasterizer: fake,
       byteBudget: oneBytes * 10,
       settleDelay: const Duration(milliseconds: 20),

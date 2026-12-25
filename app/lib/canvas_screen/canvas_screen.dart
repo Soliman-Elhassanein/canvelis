@@ -17,8 +17,10 @@ import '../canvas/app/ports.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/renderer_policy.dart';
+import '../canvas/render/vello_scheduler.dart';
 import '../canvas/render/vello_texture.dart';
 import '../canvas_feed.dart';
 import '../canvas_prefs.dart';
@@ -103,7 +105,6 @@ class CanvasScreen extends StatefulWidget {
 }
 
 class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver {
-  static const _awakeAfterPointer = Duration(seconds: 2);
   static const _quitSaveTimeout = Duration(seconds: 5);
   static const _rust = RustEngine();
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
@@ -112,11 +113,18 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   late final CanvasController _controller;
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
-  late int _nextFrame;
-  bool _refreshing = true;
-  bool _pointerSeen = false;
-  Duration _awakeUntil = Duration.zero;
-  bool _onScreen = true;
+  late final FrameOwner _frames = FrameOwner(
+    redraw: () {
+      if (mounted) setState(() {});
+    },
+    everyFrame: () {
+      _feed.align(_host.stackKey);
+      _view.remeasure();
+      _drawing.remeasure();
+    },
+    penDown: () => _host.input.drawing,
+  );
+  late final _saves = VelloScheduler<Autosave>(_frames.work, (autosave) => autosave.saveNow(), maxActive: 1);
 
   late final CanvasBookmarks _bookmarks = CanvasBookmarks(
     _host,
@@ -196,35 +204,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _ => null,
   };
 
-  void _refresh() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void setState(VoidCallback fn) {
-    super.setState(fn);
-    _refreshing = true;
-    SchedulerBinding.instance.scheduleFrame();
-  }
-
-  void _pointed(PointerEvent event) {
-    if (!_onScreen) return;
-    _pointerSeen = true;
-    _refresh();
-  }
-
-  void _frameStarted(Duration time) {
-    if (_pointerSeen) _awakeUntil = time + _awakeAfterPointer;
-    final settle = _refreshing;
-    final awake = settle || _onScreen && time < _awakeUntil;
-    _refreshing = _pointerSeen = false;
-    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted,
-        rescheduling: true, scheduleNewFrame: awake);
-    if (!_onScreen && !settle) return;
-    _feed.tick(time);
-    if (!awake) _feed.pause(away: false);
-    super.setState(() {});
-  }
+  void _pointed(PointerEvent event) => _frames.pointed();
 
   @override
   void initState() {
@@ -236,19 +216,20 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       highlighting: () => _controller.tool == CanvasTool.highlight,
       writers: () => (enqueue: widget.onEnqueueSettings, update: widget.onUpdateSettings),
     );
-    final images = EmbedImages((id) => _rust.imageAssetBytes(id))..onChanged = _refresh;
+    final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames);
     final records = widget.records ?? RunRecords(
       maxLines: const bool.fromEnvironment('CANVELIS_FULL_RUN_RECORDS')
           ? null
           : 4096,
     );
     _host = CanvasHost(
+      frames: _frames,
       controller: _controller,
       engine: _rust,
       prefs: _prefs,
       images: images,
       presenter: widget.presenter?.call(images) ?? _rendererPolicy.createPresenter(
-        onChange: _refresh,
+        frames: _frames,
         embeds: images,
         onRetainedAcks: _rust.acknowledgeRetainedTiles,
       ),
@@ -256,7 +237,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ink: InkLayer(records.nativeSamples),
       context: () => context,
       mounted: () => mounted,
-      refresh: _refresh,
       settle: _settle,
       spaceChanged: _spaceChanged,
       closePopovers: () => _drawing.closePopovers(),
@@ -266,7 +246,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       if (mounted) _host.focus.requestFocus();
     });
     for (final shown in [_host.announcer, _host.toasts]) {
-      shown.addListener(_refresh);
+      shown.addListener(() => _frames.changed(FrameReason.tools));
     }
     _host.readSpace();
     _host.input = CanvasInput(
@@ -274,6 +254,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _controller,
         _host.ink,
         _texts,
+        frames: _frames,
         drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
@@ -288,6 +269,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       onPanCancel: _pages.resetPull,
     );
     _feed = _host.feed = CanvasFeed(
+      frames: _frames,
       controller: _controller,
       input: _host.input,
       records: records,
@@ -296,14 +278,16 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       frameOf: _rust.frame,
       onStrokeStart: _view.strokeStarted,
     );
-    widget.autosave?.beforeSave = _beforeSave;
+    widget.autosave
+      ?..beforeSave = _beforeSave
+      ..saveLater = _saveLater;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
     SchedulerBinding.instance.addTimingsCallback(records.timings);
     SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
-    _nextFrame = SchedulerBinding.instance.scheduleFrameCallback(_frameStarted);
+    _frames.open();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
     _openDirect();
   }
@@ -312,6 +296,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _texts.keep();
     unawaited(_embeds.savePdfs());
   }
+
+  void _saveLater() => _saves.want(const [], save: [widget.autosave!]);
 
   void _openDirect() {
     final texture = _direct?.texture;
@@ -325,8 +311,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   void didChangeDependencies() {
     super.didChangeDependencies();
     _drawing.scaled(AppScale.of(context));
-    _onScreen = TickerMode.valuesOf(context).enabled;
-    _refresh();
+    _frames
+      ..shown = TickerMode.valuesOf(context).enabled
+      ..changed(FrameReason.window);
   }
 
   @override
@@ -345,7 +332,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _host.input.palmRejection = _settings.palmRejection;
       _host.input.fingerToPan = _settings.fingerToPan;
     }
-    _refresh();
+    _frames.changed(FrameReason.tools);
   }
 
   void _settle() {
@@ -353,7 +340,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _pointers.drain();
     _host.ink.clear();
     _pages.resetPull();
-    _refresh();
+    _frames.changed(FrameReason.ink);
   }
 
   void _spaceChanged() {
@@ -362,7 +349,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (!mounted) return;
     _host.space.revision++;
     _host.readSpace();
-    _refresh();
+    _frames.changed(FrameReason.paper);
   }
 
   Future<void> _handleBack() async {
@@ -394,13 +381,19 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   void _openInspector(InspectorSection section) {
     _drawing.closePopovers();
-    setState(() => _inspector = section);
+    _showSection(section);
+  }
+
+  void _showSection(InspectorSection section) {
+    _inspector = section;
+    _frames.changed(FrameReason.tools);
   }
 
   void _closeInspector() {
     if (_inspector == null) return;
     _embeds.actions.layerMenu = null;
-    setState(() => _inspector = null);
+    _inspector = null;
+    _frames.changed(FrameReason.tools);
   }
 
   Widget _inspectorBody(InspectorSection section, ToolPosition toolPosition) => switch (section) {
@@ -458,7 +451,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         drawPdf: _host.images.drawPdf,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
-        onPrefsChanged: () => setState(() {}));
+        onPrefsChanged: () => _frames.changed(FrameReason.tools));
   }
 
   void _openCommandBar() {
@@ -510,7 +503,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _pages.resetPull();
     _host.space.revision++;
     _bookmarks.reread();
-    _refresh();
+    _frames.changed(FrameReason.history);
     _drawing.closePopovers();
   }
 
@@ -577,7 +570,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   @override
-  void didChangeMetrics() => _refresh();
+  void didChangeMetrics() => _frames.changed(FrameReason.window);
 
   @override
   void didHaveMemoryPressure() {
@@ -598,7 +591,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
       unawaited(_controller.flush());
-      _refresh();
+      _frames.changed(FrameReason.window);
     }
   }
 
@@ -625,7 +618,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     widget.onRegisterQuitFlush?.call(null);
-    if (widget.autosave case final autosave? when autosave.beforeSave == _beforeSave) autosave.beforeSave = null;
+    if (widget.autosave case final autosave? when autosave.beforeSave == _beforeSave) {
+      autosave
+        ..beforeSave = null
+        ..saveLater = null;
+    }
+    _saves.close();
+    _frames.close();
     _pointers.cancelHold();
     _embeds.cancelIntake();
     _pointers.dispose();
@@ -643,7 +642,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..clear()
       ..followPalette(null)
       ..dispose();
-    SchedulerBinding.instance.cancelFrameCallbackWithId(_nextFrame);
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
     _pointers.drain();
     unawaited(_controller.flush());
@@ -669,7 +667,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _drawing.followShift();
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
-        _feed.alignTo(_host.stackKey, View.of(context).devicePixelRatio, changed: _refresh);
+        final reasons = _frames.take();
         _navigation.finishPinchExit(taken.samples);
         final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
         final frame = _embeds.fitPhone(first, viewport);
@@ -679,12 +677,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _embeds.layer(frame);
         _feed
           ..present(frame, viewport, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
-          ..record(frame, taken, refreshHz: refreshRate, prediction: _prefs.prediction);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _view.remeasure();
-          _drawing.remeasure();
-        });
+          ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
         final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition(viewport.width);
@@ -706,7 +699,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
-        _embeds.follow(frame, layout, selected: _selection.onePicture);
+        _embeds.follow(frame, layout, selected: _selection.onePicture,
+            listOpen: _inspector == InspectorSection.embeds);
         final popoverOpen = _drawing.popoverOpen;
         final cursor = _drawing.cursor(
           context,
@@ -807,7 +801,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                   section: section,
                   isPages: _host.space.pages,
                   wide: layout.wide,
-                  onSection: (next) => setState(() => _inspector = next),
+                  onSection: _showSection,
                   onClose: _closeInspector,
                   builder: (s) => _inspectorBody(s, toolPosition),
                 ),
@@ -834,19 +828,25 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
 class _CanvasInputSink implements InputSink {
   _CanvasInputSink(this._controller, this._ink, this._texts,
-      {required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
+      {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
   final CanvasTexts _texts;
+  final FrameOwner frames;
   final CanvasDrawing drawing;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy)? onPan;
   final _steps = DevicePixelPan();
 
+  void _touched() => frames.changed(_texts.chosen
+      ? FrameReason.text
+      : _controller.tool == CanvasTool.select ? FrameReason.selection : FrameReason.ink);
+
   @override
   void cancel() {
+    _touched();
     _texts.cancel();
     _controller.cancelStroke();
     _ink.clear();
@@ -855,6 +855,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void down(InputSample sample) {
+    _touched();
     if (_texts.chosen) return _texts.down(_point(sample));
     _controller.pointerDown(_point(sample));
     drawing.strokeStarted(Offset(sample.x, sample.y));
@@ -862,6 +863,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void move(InputSample sample) {
+    _touched();
     if (_texts.chosen) return _texts.move(_point(sample));
     _controller.pointerMove(_point(sample));
     drawing.hold.move(Offset(sample.x, sample.y));
@@ -869,6 +871,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void up(InputSample sample) {
+    _touched();
     if (_texts.chosen) return _texts.up();
     if (sample.kind == InputKind.cancel && _controller.tool == CanvasTool.shape) return cancel();
     _controller.pointerUp(sample.pointer, sample.timeUs);
@@ -877,6 +880,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void finish() {
+    _touched();
     _texts.up();
     _controller.finishStroke();
     drawing.strokeEnded();
@@ -884,6 +888,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void pan(double dx, double dy) {
+    frames.changed(FrameReason.view);
     final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
     if (x != 0 || y != 0) _controller.pan(x, y);
     _steps.moved(_controller.navigationRevision);
@@ -892,6 +897,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void zoom(double x, double y, double factor) {
+    frames.changed(FrameReason.view);
     _controller.zoomAt(x, y, factor);
     onZoom?.call();
   }

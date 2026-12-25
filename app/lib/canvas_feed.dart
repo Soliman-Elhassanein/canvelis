@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'canvas/app/canvas_controller.dart';
+import 'canvas/render/frame_owner.dart';
 import 'canvas/render/frame_presenter.dart';
 import 'input.dart';
 import 'ink_layer.dart';
@@ -17,6 +18,7 @@ typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, int
 
 class CanvasFeed {
   CanvasFeed({
+    required this.frames,
     required this.controller,
     required this.input,
     required this.records,
@@ -26,6 +28,7 @@ class CanvasFeed {
     required this.onStrokeStart,
   });
 
+  final FrameOwner frames;
   final CanvasController controller;
   final CanvasInput input;
   final RunRecords records;
@@ -63,19 +66,11 @@ class CanvasFeed {
   BigInt? _presentationEpoch;
   bool _onDevicePixel = false;
   bool get onDevicePixel => _onDevicePixel;
-  Duration? _previousTick;
-  int _tickIntervalUs = 0;
   final _coreWatch = Stopwatch();
   final _drawWatch = Stopwatch();
 
-  void tick(Duration elapsed) {
-    final previous = _previousTick;
-    if (previous != null) _tickIntervalUs = (elapsed - previous).inMicroseconds;
-    _previousTick = elapsed;
-  }
-
   void pause({required bool away}) {
-    _previousTick = null;
+    frames.restarted();
     if (!away) return;
     ink.clear();
     _finishedCutoffs.clear();
@@ -166,7 +161,7 @@ class CanvasFeed {
     if (ink.enabled && samples.any((sample) => sample.kind == InputKind.up || sample.kind == InputKind.cancel)) {
       _finishedCutoffs.add(cutoffUs);
     }
-    final intervalUs = refreshRate > 0 ? (Duration.microsecondsPerSecond / refreshRate).round() : _tickIntervalUs;
+    final intervalUs = refreshRate > 0 ? (Duration.microsecondsPerSecond / refreshRate).round() : frames.intervalUs;
     this.pixelRatio = pixelRatio;
     _coreWatch.reset();
     _drawWatch.reset();
@@ -196,16 +191,17 @@ class CanvasFeed {
     }
   }
 
-  void alignTo(GlobalKey key, double windowRatio, {required VoidCallback changed}) {
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      final box = key.currentContext?.findRenderObject();
-      final origin = box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) * windowRatio : null;
-      final aligned = origin != null &&
-          (origin - Offset(origin.dx.roundToDouble(), origin.dy.roundToDouble())).distanceSquared < 1e-6;
-      if (aligned == _onDevicePixel) return;
-      _onDevicePixel = aligned;
-      changed();
-    });
+  void align(GlobalKey key) {
+    final context = key.currentContext;
+    final box = context?.findRenderObject();
+    final origin = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) * View.of(context!).devicePixelRatio
+        : null;
+    final aligned = origin != null &&
+        (origin - Offset(origin.dx.roundToDouble(), origin.dy.roundToDouble())).distanceSquared < 1e-6;
+    if (aligned == _onDevicePixel) return;
+    _onDevicePixel = aligned;
+    frames.changed(FrameReason.window);
   }
 
   T core<T>(T Function() run) {
@@ -271,7 +267,7 @@ class CanvasFeed {
     visibleFrame = null;
   }
 
-  void record(FrameOut frame, FrameInput taken, {required double refreshHz, required bool prediction}) {
+  void record(FrameOut frame, FrameInput taken, {required Set<FrameReason> reasons, required double refreshHz, required bool prediction}) {
     final FrameInput(:samples, :gestures) = taken;
     for (final sample in samples) {
       if (_firstStroke && sample.kind == InputKind.down && gestures[sample.id] == 'draw') {
@@ -292,6 +288,7 @@ class CanvasFeed {
       memoryBytes: records.recordFrameMemory ? residentBytes() : null,
       firstUse: firstStroke ? 'first_stroke' : null,
       inkPath: inkPath,
+      reasons: [for (final reason in reasons) reason.name],
       activeTip: _xy(frame.activeTip), activeLast: _xy(frame.activeLast));
   }
 

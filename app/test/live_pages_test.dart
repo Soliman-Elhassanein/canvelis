@@ -82,8 +82,10 @@ Future<void> main() async {
         await canvas.press(_outside);
         expect(core.debugSessionStats().undoLen.toInt(), drawn + 1);
         core.undo();
+        coreChanged(tester);
         await tester.pump();
         core.redo();
+        coreChanged(tester);
         await tester.pump();
         core.pan(dx: 3000, dy: 0);
         await tester.pump(const Duration(seconds: 2));
@@ -188,6 +190,7 @@ Future<void> main() async {
 
       Future<void> pan(WidgetTester tester, double dx) async {
         core.pan(dx: dx, dy: 0);
+        coreChanged(tester);
         await tester.pump();
       }
 
@@ -282,6 +285,7 @@ Future<void> main() async {
         await canvas.wheel(_onPage - const Offset(0, 60), after: 1000);
         expect(page.all('wheel'), isEmpty, reason: 'the bar of the picture lies there');
         final high = core.addWeb(name: 'high.example', address: 'https://high.example/', rect: [_place.left, _place.top, 400, 300])!;
+        coreChanged(tester);
         await tester.pump();
         before = place();
         await canvas.wheel(_onPage, after: 1000);
@@ -366,6 +370,7 @@ Future<void> main() async {
       expect(card().pictureRect.topLeft - before.topLeft, within(distance: 1, from: const Offset(70, 50)));
       expect(find.byTooltip('Float on screen'), findsOneWidget);
       core.undo();
+      coreChanged(tester);
       await tester.pump();
       expect(card().pictureRect.topLeft, within(distance: 1, from: before.topLeft), reason: 'a move is one undo step');
       await canvas.tool('Select');
@@ -383,10 +388,12 @@ Future<void> main() async {
       expect(core.listEmbeds().single.floating, isTrue);
       expect(canvas.pages.single.playing, isTrue);
       core.undo();
+      coreChanged(tester);
       await tester.pump();
       await tester.pump();
       expect(core.listEmbeds().single.floating, isFalse);
       core.selectEmbeds(ids: [id]);
+      coreChanged(tester);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await tester.pump();
@@ -415,7 +422,7 @@ Future<void> main() async {
       await canvas.show(paged: paged);
       if (paged) {
         core.jumpToPage(index: 0, fitMode: 2);
-        tester.binding.scheduleFrame();
+        coreChanged(tester);
         await tester.pump();
       }
       await canvas.pin('low.example', _place);

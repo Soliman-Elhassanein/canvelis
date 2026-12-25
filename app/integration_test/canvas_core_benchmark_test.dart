@@ -21,6 +21,7 @@ import 'package:flutter/material.dart' hide Transform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
 import 'canvas_core_benchmark.dart';
 import 'raster_regions.dart';
 import 'stroke_replay.dart';
@@ -163,6 +164,7 @@ class _Window with WidgetsBindingObserver {
         throw StateError('Raster cache was not ready after 30 s');
       }
       await tester.runAsync(() => Future<void>.delayed(cadence));
+      coreChanged(tester);
       await tester.pump(cadence);
       verifyGeometry();
       audit.frame(frame, verifyGeometry: false);
@@ -628,6 +630,7 @@ void main() {
           if (raster.ready) break;
           if (frames > 600) throw StateError('Raster cache was not ready during swap check');
           await tester.runAsync(() => Future<void>.delayed(window.cadence));
+          coreChanged(tester);
           await tester.pump(window.cadence);
           audit.frame(window.frame, verifyGeometry: false);
         }
@@ -639,6 +642,7 @@ void main() {
             const Offset(0.49, 0.49), step, step * 5, step * 17]) {
           core.pan(dx: target.dx - at.dx, dy: target.dy - at.dy);
           at = target;
+          coreChanged(tester);
           await tester.pump();
           audit.frame(window.frame, verifyGeometry: false);
           final shift = raster.shift(window.frame);
@@ -769,6 +773,7 @@ void main() {
       Future<Map<String, Object?>> pan(_Window window, Offset delta, int start) async {
         final mark = developer.Timeline.now;
         core.pan(dx: delta.dx, dy: delta.dy);
+        coreChanged(tester);
         await tester.pump();
         final fromCache = window.raster!.ready && window.raster!.shift(window.frame) != null;
         return {...timed(await frameAfter(mark), start), 'from_cache': fromCache};
@@ -778,6 +783,7 @@ void main() {
         for (var frames = 0; !raster.ready; frames++) {
           if (frames > 600) throw StateError('Raster cache was not ready');
           await tester.runAsync(() => Future<void>.delayed(cadence));
+          coreChanged(tester);
           await tester.pump(cadence);
         }
       }
@@ -993,6 +999,7 @@ void main() {
         final exactBefore = (reload['parity']! as Map)['exact_ink_pixels'] as int;
         final editStart = developer.Timeline.now;
         raster.edited(drawEdit(box));
+        coreChanged(tester);
         await tester.pump();
         final touched = raster.patches.length;
         await untilReady(raster, reopened.cadence);
@@ -1035,6 +1042,7 @@ void main() {
         while (panned.raster!.deferred.isNotEmpty) {
           if (++warmFrames > 600) throw StateError('Deferred meshes never warmed up');
           await tester.runAsync(() => Future<void>.delayed(panned.cadence));
+          coreChanged(tester);
           await tester.pump(panned.cadence);
         }
         final panRows = await timedRows(panned, 0, panStart);
@@ -1106,6 +1114,7 @@ void main() {
         for (var frames = 0; !closing.raster!.inFlight; frames++) {
           if (frames > 600) throw StateError('Patched region refresh never started');
           await tester.runAsync(() => Future<void>.delayed(closing.cadence));
+          coreChanged(tester);
           await tester.pump(closing.cadence);
         }
         closeOpen['refresh_in_flight_at_close'] = closing.raster!.inFlight;
@@ -1121,6 +1130,7 @@ void main() {
           atFirstFrame: (window) => firstGesture(window, draw: true));
         final center = zoomed.clip.center;
         core.zoomAt(x: center.dx, y: center.dy, factor: 1.01);
+        coreChanged(tester);
         await tester.pump();
         zoomOpen['from_cache_after_zoom'] = zoomed.raster!.shift(zoomed.frame) != null;
         zoomOpen['deferred_after_zoom'] = zoomed.raster!.deferred.length;

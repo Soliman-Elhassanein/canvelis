@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../canvas/render/frame_owner.dart';
 import '../screens/canvas_controls.dart' show CanvasTopBar;
 import '../screens/canvas_layout.dart';
 import '../settings.dart';
@@ -38,11 +39,11 @@ class CanvasViewOptions {
     final idHex = canvasIdHex();
     if (idHex == null) {
       _localToolPosition = position;
-      _host.refresh();
+      _host.frames.changed(FrameReason.tools);
       return;
     }
     final saved = _host.prefs.setCanvasToolPosition(idHex, position);
-    _host.refresh();
+    _host.frames.changed(FrameReason.tools);
     await saved;
   }
 
@@ -90,13 +91,13 @@ class CanvasViewOptions {
         onRevealBack: hides && _backHidden
             ? () {
                 _backHidden = false;
-                _host.refresh();
+                _host.frames.changed(FrameReason.tools);
               }
             : null,
         onRevealSettings: hides && _settingsHidden
             ? () {
                 _settingsHidden = false;
-                _host.refresh();
+                _host.frames.changed(FrameReason.tools);
               }
             : null,
         onMore: onMore,

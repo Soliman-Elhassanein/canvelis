@@ -12,6 +12,8 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/frames.dart';
+
 const _size = ui.Size(120, 120);
 const _id = Transform(scale: 1, translateX: 0, translateY: 0);
 final _zeroBounds = Float32List(4);
@@ -284,7 +286,7 @@ void main() {
   });
 
   test('VelloTiles protects >64 lifted tiles, keeps lifted geometry after relief and un-acks on overlap change', () async {
-    final vello = VelloTiles(() {}, preferGpu: false);
+    final vello = VelloTiles(Frames(), preferGpu: false);
     final ackLog = <List<RetainedTileAck>>[];
     final presenter = TilePictures(vello: vello, onRetainedAcks: ackLog.add)..viewport = _size;
     addTearDown(presenter.dispose);
@@ -338,10 +340,10 @@ void main() {
   });
 
   test('DirectVelloTiles keeps fallback ink intact when falling back immediately after retained drop', () async {
-    final fallback = VelloTiles(() {}, preferGpu: false);
-    final direct = DirectVelloTiles(() {}, fallback: fallback);
+    final fallback = VelloTiles(Frames(), preferGpu: false);
+    final direct = DirectVelloTiles(Frames(), fallback: fallback);
     final texture = VelloTexture(
-      onChange: () {},
+      frames: Frames(),
       core: _DirectTestCore(),
       transport: _DirectTestTransport(),
     );
@@ -510,7 +512,7 @@ void main() {
   test('VelloTexture composites main and floating textures on exact pure drop until merged main settles', () async {
     final core = _HoldDirectCore();
     final transport = _DirectTestTransport();
-    final texture = VelloTexture(onChange: () {}, core: core, transport: transport)
+    final texture = VelloTexture(frames: Frames(), core: core, transport: transport)
       ..orderAllows = true
       ..viewport = _size;
     addTearDown(() async => texture.dispose());

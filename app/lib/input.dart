@@ -108,6 +108,7 @@ class CanvasInput {
 
   final Map<int, InputSample> _touches = {};
   InputSample? _drawing;
+  bool get drawing => _drawing != null;
   InputSample? _panning;
   bool _handPan = false;
   bool get handPanning => _panning != null && _handPan;

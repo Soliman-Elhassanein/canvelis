@@ -4,6 +4,7 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
+import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas_feed.dart';
 import '../canvas_prefs.dart';
@@ -44,6 +45,7 @@ class CanvasSpace {
 
 class CanvasHost {
   CanvasHost({
+    required this.frames,
     required this.controller,
     required this.engine,
     required this.prefs,
@@ -53,12 +55,12 @@ class CanvasHost {
     required this.ink,
     required this.context,
     required this.mounted,
-    required this.refresh,
     required this.settle,
     required this.spaceChanged,
     required this.closePopovers,
   });
 
+  final FrameOwner frames;
   final CanvasController controller;
   final RustEngine engine;
   final CanvasPrefs prefs;
@@ -71,7 +73,6 @@ class CanvasHost {
 
   final BuildContext Function() context;
   final bool Function() mounted;
-  final VoidCallback refresh;
   final VoidCallback settle;
   final VoidCallback spaceChanged;
   final VoidCallback closePopovers;
@@ -101,7 +102,7 @@ class CanvasHost {
 
   void navigate(bool Function() action) {
     settle();
-    if (action()) refresh();
+    if (action()) frames.changed(FrameReason.view);
   }
 
   void announce(String text) {
@@ -110,12 +111,12 @@ class CanvasHost {
 
   Future<void> keep(DeviceSettings next) {
     final saved = prefs.keep(next);
-    refresh();
+    frames.changed(FrameReason.tools);
     return saved;
   }
 
   void dismissHint(String id) {
-    if (prefs.dismissHint(id)) refresh();
+    if (prefs.dismissHint(id)) frames.changed(FrameReason.tools);
   }
 
   String keyText(KeyboardShortcut shortcut) {

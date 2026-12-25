@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
 import 'vello_parity.dart';
 
 final _policy = RendererPolicy.fromEnvironment();
@@ -66,6 +67,7 @@ void main() {
             await tester.pump(const Duration(milliseconds: 50));
           }
           final draws = cache.debugDraws;
+          coreChanged(tester);
           await tester.pump();
           expect(cache.ready, greaterThan(0), reason: '$step at $size');
           expect(cache.debugDraws, greaterThan(draws), reason: '$step at $size draws rasters');
@@ -80,16 +82,19 @@ void main() {
         final jobs = cache.debugJobs;
         for (var i = 0; i < 10; i++) {
           core.pan(dx: 4, dy: 2.5);
+          coreChanged(tester);
           await tester.pump();
         }
         await settled('pan');
         expect(cache.debugJobs, jobs, reason: 'panning at $size reuses rasters');
         core.zoomAt(x: 215, y: 355, factor: 1.5);
+        coreChanged(tester);
         await tester.pump();
         expect(cache.moving, isTrue);
         await settled('zoom');
         expect(cache.debugJobs, greaterThan(jobs), reason: 'a settled zoom at $size refines');
         core.zoomAt(x: 215, y: 355, factor: 8);
+        coreChanged(tester);
         await tester.pump();
         await settled('deep zoom in cells');
         await tester.pumpWidget(const SizedBox.shrink());
@@ -137,6 +142,7 @@ void main() {
         core.setTool(tool: core.Tool.draw);
         core.setPenStyle(color: 0xff202020, widthPx: 3);
         stroke(115, 330, 225, 345);
+        coreChanged(tester);
         Future<void> settled(String step) async {
           for (var i = 0; i < 150 && (cache.ready == 0 || cache.moving || cache.debugPending > 0); i++) {
             await tester.pump(const Duration(milliseconds: 50));
@@ -163,6 +169,7 @@ void main() {
         core.setPrediction(on_: true);
         core.setPenStyle(color: 0xff2e7d32, widthPx: 4);
         stroke(110, 380, 160, 360, lift: false);
+        coreChanged(tester);
         await tester.pump();
         await compare('a moving live stroke');
         await tester.pump();
@@ -170,12 +177,14 @@ void main() {
         final held = await compare('a held live stroke');
         expect(held.draws, greaterThan(layered.draws), reason: 'the held live stroke comes from Vello at $size');
         core.pointerUp(id: BigInt.from(t), tUs: BigInt.from(t * 20000 + 15000));
+        coreChanged(tester);
         await tester.pump();
         core.setPrediction(on_: false);
 
         final jobs = cache.debugJobs;
         core.setTool(tool: core.Tool.erasePart);
         stroke(160, 290, 175, 400);
+        coreChanged(tester);
         await tester.pump();
         await settled('erased ink');
         expect(cache.debugJobs, greaterThan(jobs), reason: 'erasing at $size rasterizes the changed tile');
@@ -183,6 +192,7 @@ void main() {
 
         core.setTool(tool: core.Tool.draw);
         core.zoomAt(x: 170, y: 330, factor: 12);
+        coreChanged(tester);
         await tester.pump();
         await settled('deep zoom');
         await compare('deep zoom');

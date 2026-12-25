@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/values.dart';
+import '../canvas/render/frame_owner.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
 import 'pdf_marking.dart' show PdfPen;
@@ -14,14 +15,14 @@ import 'pdf_pages_view.dart' show PdfPress;
 
 class PdfTools {
   PdfTools({required this.engine, required this.controller, required this.prefs, required this.canvasIdHex, required this.accepts,
-      required this.refresh});
+      required this.frames});
 
   final RustEngine engine;
   final CanvasController controller;
   final CanvasPrefs prefs;
   final String? Function() canvasIdHex;
   final bool Function(PointerDownEvent event) accepts;
-  final VoidCallback refresh;
+  final FrameOwner frames;
 
   late Map<int, PdfTool> _own = _here(_kept);
 
@@ -37,7 +38,7 @@ class PdfTools {
   void choose(int id, PdfTool tool) {
     _own[id] = tool;
     _keep();
-    refresh();
+    frames.changed(FrameReason.tools);
   }
 
   void forgetDeleted() {

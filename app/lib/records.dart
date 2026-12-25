@@ -172,7 +172,7 @@ class RunRecords {
   int frame({required Map<String, Object?> common, required int vsyncUs,
       required int cutoffUs, required Map<int, String> inputs,
       required int inputUs, required int coreUs, required int drawUs,
-      required int? memoryBytes, String? firstUse, String? inkPath,
+      required int? memoryBytes, String? firstUse, String? inkPath, List<String>? reasons,
       List<double>? activeTip, List<double>? activeLast}) {
     final id = _nextFrame++;
     _totalFrames++;
@@ -206,6 +206,7 @@ class RunRecords {
       'last_x': activeLast?[0], 'last_y': activeLast?[1],
       'tip_lag_px': null, 'overshoot_px': null,
       'ink_path': ?inkPath,
+      'reasons': ?reasons,
     };
     _append(line);
     _frames[id] = [line, ...joined];

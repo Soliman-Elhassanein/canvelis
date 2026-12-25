@@ -14,6 +14,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 final _boundary = GlobalKey();
 
 const _clear = Rect.fromLTRB(20, 345, 240, 520);
@@ -255,6 +257,7 @@ void main() {
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'settled_initial', maxFarFraction: 0.02);
 
         core.pan(dx: 7.3, dy: -4.7);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(direct.usedInLastPaint, isTrue, reason: 'transformed pan uses gpuDirect at $size');
         expect(texture.exactCovering, isFalse, reason: 'transformed pan is non-exact before settle at $size');
@@ -263,12 +266,14 @@ void main() {
         final minimapWhilePanning = await _captureMinimap(tester, size);
 
         core.pan(dx: -7.3, dy: 4.7);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(direct.usedInLastPaint, isTrue, reason: 'camera reversal uses gpuDirect at $size');
         widthReport['transformed_reversal'] =
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'transformed_reversal', maxFarFraction: 0.08);
 
         core.zoomAt(x: 125, y: 410, factor: 1.2);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(direct.usedInLastPaint, isTrue, reason: 'transformed zoom uses gpuDirect at $size');
         expect(texture.exactCovering, isFalse, reason: 'transformed zoom is non-exact before settle at $size');
@@ -281,6 +286,7 @@ void main() {
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'settled_after_zoom', maxFarFraction: 0.02);
 
         core.pan(dx: 5, dy: 3);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         for (var n = 0; n < 24; n++) {
           final id = BigInt.from(500 + n);
@@ -288,6 +294,7 @@ void main() {
           core.pointerMove(id: id, x: 190, y: 460 + n * 1.0, tUs: BigInt.from((500 + n) * 10000 + 4000));
           core.pointerUp(id: id, tUs: BigInt.from((500 + n) * 10000 + 8000));
         }
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(texture.covering, isFalse, reason: 'mid-motion edit invalidates transform reuse at $size');
         await waitExact('settled after mid-motion edit');
@@ -295,15 +302,19 @@ void main() {
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'settled_after_edit', maxFarFraction: 0.02);
 
         core.pan(dx: -120, dy: 0);
+        coreChanged(tester);
         await waitExact('settled clipped edge');
         core.pan(dx: 120, dy: 0);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(texture.kept?.left, closeTo(121, 1), reason: 'the revealed strip is drawn afresh at $size');
         widthReport['clipped_edge_pan'] =
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'clipped_edge_pan', maxFarFraction: 0.02);
         core.pan(dx: -120, dy: 0);
+        coreChanged(tester);
         await waitExact('settled clipped edge again');
         core.zoomAt(x: 187, y: 410, factor: 0.8);
+        coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
         expect(texture.kept, isNotNull, reason: 'zooming out reveals the cut off ink at $size');
         widthReport['clipped_edge_zoom'] =
