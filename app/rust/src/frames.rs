@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use canvas_editor::{SceneEvent, Session};
@@ -11,7 +12,7 @@ use canvas_model::scene::{large_enough, Scene};
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, Scheduler};
 
-use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
+use crate::api::{EmbedFrame, FloatingEmbedOut, FrameOut, InkMark, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
@@ -137,6 +138,8 @@ pub(crate) struct Frames {
     presentation_scene_epoch: u64,
     shown_view: Option<(Camera, [f64; 2])>,
     view_revision: u32,
+    history_epoch: u64,
+    mark: Option<(u64, CanvasPos)>,
 }
 
 impl Frames {
@@ -164,6 +167,7 @@ impl Frames {
                 SceneEvent::Replaced => {
                     self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
                     self.scheduler.clear();
+                    self.mark = None;
                 }
                 SceneEvent::PageRemoved(id) => {
                     self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
@@ -232,8 +236,27 @@ impl Frames {
         self.view_revision
     }
 
+    fn mark(&mut self, camera: &Camera, [width, height]: [f64; 2]) -> InkMark {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        const FAR: f64 = 1e9;
+        let place = |id: u64, at: &CanvasPos| {
+            let [x, y] = camera.canvas_to_screen(at, width, height);
+            InkMark { id, scale: cell_scale(at.level, camera.view_level, camera.zoom), x, y }
+        };
+        if let Some(mark) = self.mark.as_ref().map(|(id, at)| place(*id, at)) {
+            if mark.x.abs() < FAR && mark.y.abs() < FAR && mark.scale > 1.0 / FAR && mark.scale < FAR {
+                return mark;
+            }
+        }
+        let (id, at) = self.mark.insert((NEXT.fetch_add(1, Ordering::Relaxed), camera.pos.at_level(camera.view_level)));
+        place(*id, at)
+    }
+
     pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64) -> FrameOut {
         self.catch_up(&read.events);
+        if std::mem::replace(&mut self.history_epoch, read.presentation_history_epoch) != read.presentation_history_epoch {
+            self.scheduler.history_stepped();
+        }
         let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
         let view_revision = Some(self.view_revision(&read.view));
         let rested = read.interaction.rested.map(|Rest { at: [x, y], linear: [xx, xy, yx, yy] }| RestedInk { x, y, xx, xy, yx, yy });
@@ -254,6 +277,7 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(interaction);
             return FrameOut {
+                mark: Some(self.mark(&view.camera, view.viewport)),
                 presentation_epoch,
                 view_revision,
                 rested,
@@ -368,6 +392,7 @@ impl Frames {
 
         let selection = self.selection_out(interaction);
         FrameOut {
+            mark: None,
             presentation_epoch,
             view_revision,
             rested,
@@ -432,8 +457,11 @@ impl FrameOut {
     pub(crate) fn keep_outlines_only(&mut self) {
         let tiles = self.tiles.iter_mut().chain(self.pages.iter_mut().flat_map(|page| &mut page.tiles));
         for tile in tiles {
-            if let (Some(mesh), Some(styles)) = (&mut tile.changed_mesh, &tile.changed_styles) {
-                keep_outlines_only(mesh, styles);
+            let parts = [(&mut tile.changed_mesh, &tile.changed_styles), (&mut tile.added_mesh, &tile.added_styles)];
+            for (mesh, styles) in parts {
+                if let (Some(mesh), Some(styles)) = (mesh, styles) {
+                    keep_outlines_only(mesh, styles);
+                }
             }
         }
         if let Some(SelectionOut { mesh: Some(mesh), styles: Some(styles), .. }) = &mut self.selection {

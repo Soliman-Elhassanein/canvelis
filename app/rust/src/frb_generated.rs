@@ -6225,6 +6225,7 @@ impl SseDecode for crate::export::FontPart {
 impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_mark = <Option<crate::api::InkMark>>::sse_decode(deserializer);
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_viewRevision = <Option<u32>>::sse_decode(deserializer);
         let mut var_rested = <Option<crate::api::RestedInk>>::sse_decode(deserializer);
@@ -6246,6 +6247,7 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
+            mark: var_mark,
             presentation_epoch: var_presentationEpoch,
             view_revision: var_viewRevision,
             rested: var_rested,
@@ -6315,6 +6317,22 @@ impl SseDecode for crate::scene::InfinitePatternFrame {
             fine_alpha: var_fineAlpha,
             phase_x_px: var_phaseXPx,
             phase_y_px: var_phaseYPx,
+        };
+    }
+}
+
+impl SseDecode for crate::api::InkMark {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <u64>::sse_decode(deserializer);
+        let mut var_scale = <f64>::sse_decode(deserializer);
+        let mut var_x = <f64>::sse_decode(deserializer);
+        let mut var_y = <f64>::sse_decode(deserializer);
+        return crate::api::InkMark {
+            id: var_id,
+            scale: var_scale,
+            x: var_x,
+            y: var_y,
         };
     }
 }
@@ -7156,6 +7174,17 @@ impl SseDecode for Option<crate::scene::InfinitePatternFrame> {
             return Some(<crate::scene::InfinitePatternFrame>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::InkMark> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::InkMark>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -8248,6 +8277,10 @@ impl SseDecode for crate::scene::VisibleTile {
         let mut var_bounds = <Vec<f32>>::sse_decode(deserializer);
         let mut var_contentGeneration = <Option<u64>>::sse_decode(deserializer);
         let mut var_clonedFrom = <Option<u64>>::sse_decode(deserializer);
+        let mut var_base = <Option<u64>>::sse_decode(deserializer);
+        let mut var_addedMesh = <Option<crate::stroke::Mesh>>::sse_decode(deserializer);
+        let mut var_addedStyles = <Option<Vec<crate::scene::StyleRun>>>::sse_decode(deserializer);
+        let mut var_addedAfter = <Option<u32>>::sse_decode(deserializer);
         return crate::scene::VisibleTile {
             id: var_id,
             transform: var_transform,
@@ -8256,6 +8289,10 @@ impl SseDecode for crate::scene::VisibleTile {
             bounds: var_bounds,
             content_generation: var_contentGeneration,
             cloned_from: var_clonedFrom,
+            base: var_base,
+            added_mesh: var_addedMesh,
+            added_styles: var_addedStyles,
+            added_after: var_addedAfter,
         };
     }
 }
@@ -9270,6 +9307,7 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::FontPart>>
 impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.mark.into_into_dart().into_dart(),
             self.presentation_epoch.into_into_dart().into_dart(),
             self.view_revision.into_into_dart().into_dart(),
             self.rested.into_into_dart().into_dart(),
@@ -9344,6 +9382,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::scene::InfinitePatternFrame>
     for crate::scene::InfinitePatternFrame
 {
     fn into_into_dart(self) -> crate::scene::InfinitePatternFrame {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::InkMark {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.scale.into_into_dart().into_dart(),
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::InkMark {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::InkMark> for crate::api::InkMark {
+    fn into_into_dart(self) -> crate::api::InkMark {
         self
     }
 }
@@ -10501,6 +10557,10 @@ impl flutter_rust_bridge::IntoDart for crate::scene::VisibleTile {
             self.bounds.into_into_dart().into_dart(),
             self.content_generation.into_into_dart().into_dart(),
             self.cloned_from.into_into_dart().into_dart(),
+            self.base.into_into_dart().into_dart(),
+            self.added_mesh.into_into_dart().into_dart(),
+            self.added_styles.into_into_dart().into_dart(),
+            self.added_after.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11108,6 +11168,7 @@ impl SseEncode for crate::export::FontPart {
 impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::InkMark>>::sse_encode(self.mark, serializer);
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
         <Option<u32>>::sse_encode(self.view_revision, serializer);
         <Option<crate::api::RestedInk>>::sse_encode(self.rested, serializer);
@@ -11163,6 +11224,16 @@ impl SseEncode for crate::scene::InfinitePatternFrame {
         <f32>::sse_encode(self.fine_alpha, serializer);
         <f32>::sse_encode(self.phase_x_px, serializer);
         <f32>::sse_encode(self.phase_y_px, serializer);
+    }
+}
+
+impl SseEncode for crate::api::InkMark {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.id, serializer);
+        <f64>::sse_encode(self.scale, serializer);
+        <f64>::sse_encode(self.x, serializer);
+        <f64>::sse_encode(self.y, serializer);
     }
 }
 
@@ -11844,6 +11915,16 @@ impl SseEncode for Option<crate::scene::InfinitePatternFrame> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::scene::InfinitePatternFrame>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::InkMark> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::InkMark>::sse_encode(value, serializer);
         }
     }
 }
@@ -12743,6 +12824,10 @@ impl SseEncode for crate::scene::VisibleTile {
         <Vec<f32>>::sse_encode(self.bounds, serializer);
         <Option<u64>>::sse_encode(self.content_generation, serializer);
         <Option<u64>>::sse_encode(self.cloned_from, serializer);
+        <Option<u64>>::sse_encode(self.base, serializer);
+        <Option<crate::stroke::Mesh>>::sse_encode(self.added_mesh, serializer);
+        <Option<Vec<crate::scene::StyleRun>>>::sse_encode(self.added_styles, serializer);
+        <Option<u32>>::sse_encode(self.added_after, serializer);
     }
 }
 

@@ -77,6 +77,7 @@ export function parseArgs(argv) {
     timeoutSec: null,
     repeat: 1,
     device: null,
+    fullScenes: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -95,6 +96,7 @@ export function parseArgs(argv) {
     else if (a === '--timeout-sec') opts.timeoutSec = Number(argv[++i]);
     else if (a === '--repeat') opts.repeat = Number(argv[++i]);
     else if (a === '--device') opts.device = argv[++i];
+    else if (a === '--full-scenes') opts.fullScenes = true;
   }
   if (!opts.out) {
     throw new Error('--out <scratch-dir> is required (keep raw logs outside the public repo)');
@@ -107,6 +109,7 @@ export function parseArgs(argv) {
   opts.timeoutSec ??= heavy ? 5400 : 1800;
   if (!Number.isInteger(opts.repeat) || opts.repeat < 1) throw new Error('--repeat needs a whole number of runs');
   if (opts.device && !heavy) throw new Error(`--device runs only these suites: ${[...HEAVY_SUITES].join(', ')}`);
+  if (opts.fullScenes && !heavy) throw new Error(`--full-scenes runs only these suites: ${[...HEAVY_SUITES].join(', ')}`);
   if (opts.targets.length === 0) {
     opts.targets.push({ name: 'default_gpu', env: {} });
   }
@@ -196,6 +199,7 @@ function runOnHyprland({ modeName, target, bundleDir, opts, run }) {
     `export CANVELIS_BENCH_OUT=${JSON.stringify(jsonOut)}`,
     `export CANVELIS_BENCH_LOG=${JSON.stringify(rawLog)}`,
     `export CANVELIS_BENCH_EXIT="1"`,
+    `export CANVELIS_HEAVY_FULL_SCENES="${opts.fullScenes}"`,
     `export CANVELIS_SOAK_MINUTES=${JSON.stringify(String(opts.soakMinutes))}`,
     `export CANVELIS_SOAK_WORKLOAD=${JSON.stringify(String(opts.soakWorkload))}`,
   ];
@@ -414,6 +418,7 @@ function runOnAndroid({ modeName, opts, run }) {
     CANVELIS_BENCH_OUT: `${folder}/result.json`,
     CANVELIS_BENCH_LOG: `${folder}/frames.jsonl`,
     CANVELIS_BENCH_EXIT: '1',
+    CANVELIS_HEAVY_FULL_SCENES: `${opts.fullScenes}`,
   };
   if (!opts.skipBuild && run === 1) buildApk(modeName, apk, settings, opts);
   fs.rmSync(jsonOut, { force: true });
@@ -495,6 +500,7 @@ export function heavyRows(datas) {
           missing_samples: Math.max(...scores.map((score) => score.missing_samples)),
           ink_paths: total('ink_paths'),
           reasons: { ...total('recorded_reasons'), ...total('worked_out_reasons') },
+          change_shown_p95_us: middle(scores.map((score) => score.change_shown?.p95_us ?? null).filter((us) => us !== null)),
           p95_spread: p95s.length > 1 ? (Math.max(...p95s) - Math.min(...p95s)) / Math.min(...p95s) : null,
         });
       }
@@ -513,11 +519,12 @@ export function heavyTable(rows) {
       .join(', ') || '–';
   };
   const head = ['Canvas', 'Content', 'Action', 'Frames', 'Middle ms', '95% ms', '99% ms', 'Longest ms', 'Late', 'Memory MB', 'Blank', 'Path',
-    'Why not the fast path', '95% between runs'];
+    'Why not the fast path', '95% between runs', 'Change shown 95% ms'];
   const lines = rows.map((row) => [
     row.space, row.content, row.action, row.frames, ms(row.p50_us), ms(row.p95_us), ms(row.p99_us), ms(row.max_us), row.late_frames,
     row.memory_peak_bytes === null ? '–' : Math.round(row.memory_peak_bytes / 1048576), row.blank_frames, shares(row.ink_paths),
     shares(row.reasons), row.p95_spread === null ? '–' : `${(row.p95_spread * 100).toFixed(1)}%`,
+    ms(row.change_shown_p95_us),
   ]);
   return [head, head.map(() => '---'), ...lines].map((cells) => `| ${cells.join(' | ')} |`).join('\n') + '\n';
 }
