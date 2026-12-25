@@ -7,7 +7,6 @@ import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
-import '../theme/brand.dart';
 import 'open_pdf.dart';
 import 'pdf_import.dart';
 import 'pdf_password.dart';
@@ -31,8 +30,6 @@ class PdfTroubles {
         context: context(),
         barrierDismissible: false,
         builder: (context) => AlertDialog(
-          backgroundColor: BrandTokens.of(context).surface,
-          surfaceTintColor: Colors.transparent,
           title: Text(title),
           content: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 400), child: Text(body)),
           actions: [

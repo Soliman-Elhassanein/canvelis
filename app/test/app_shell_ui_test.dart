@@ -14,6 +14,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/storage_access.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -579,6 +580,7 @@ void main() {
       tester.view.physicalSize = vp.size;
 
       await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
         home: FirstRunScreen(onChooseFolder: () async {}),
       ));
       await tester.pump();
@@ -594,6 +596,7 @@ void main() {
       await tester.pump();
 
       await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
         home: Scaffold(
           body: SettingsSheetContent(
             initialSettings: DeviceSettings(canvasFolder: folder.path),
@@ -608,6 +611,7 @@ void main() {
       checkMinTargets(find.byType(IconButton));
 
       await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.light(),
         home: CanvasesScreen(
           rootPath: folder.path,
           settings: DeviceSettings(canvasFolder: folder.path),
@@ -630,6 +634,7 @@ void main() {
           penPopupShown: true,
         );
         await tester.pumpWidget(MaterialApp(
+          theme: CanvelisTheme.light(),
           home: CanvasScreen(
             inkLayer: false,
             title: 'My Drawing Canvas',

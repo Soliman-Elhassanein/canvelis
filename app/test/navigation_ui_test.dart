@@ -638,6 +638,7 @@ void main() {
           core.fitAll();
 
           await tester.pumpWidget(MaterialApp(
+            theme: CanvelisTheme.light(),
             home: CanvasScreen(
               key: ValueKey('$size-$pos'),
               inkLayer: false,

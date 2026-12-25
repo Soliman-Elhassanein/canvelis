@@ -241,7 +241,6 @@ class PaperPickerControls extends StatelessWidget {
             key: const ValueKey('paper-import-image-button'),
             onPressed: pickingImage ? null : onPickImage,
             style: OutlinedButton.styleFrom(
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(160, 48),
               foregroundColor: BrandTokens.of(context).ink,
               side: BorderSide(color: BrandTokens.of(context).line),
@@ -374,7 +373,6 @@ class CoverPickerControls extends StatelessWidget {
           key: const ValueKey('cover-import-image-button'),
           onPressed: pickingImage ? null : onPickImage,
           style: OutlinedButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(160, 48),
             foregroundColor: BrandTokens.of(context).ink,
             side: BorderSide(color: BrandTokens.of(context).line),
@@ -593,7 +591,6 @@ ButtonStyle selectedButtonStyle(
 }) {
   final t = BrandTokens.of(context);
   return OutlinedButton.styleFrom(
-    visualDensity: VisualDensity.standard,
     minimumSize: minimumSize,
     padding: padding,
     backgroundColor: selected ? t.desk : t.surface,

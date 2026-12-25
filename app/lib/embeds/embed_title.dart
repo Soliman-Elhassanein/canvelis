@@ -145,8 +145,6 @@ Future<String?> askEmbedName(BuildContext context, String name) {
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       title: const Text('Rename'),
       content: SizedBox(
         width: 360,

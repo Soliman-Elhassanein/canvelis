@@ -216,7 +216,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 if (phone && section != null)
                   IconButton(
                     tooltip: 'Back',
-                    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
                     onPressed: () => setState(() => _section = null),
                     icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
                   ),
@@ -227,10 +226,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 if (!phone || section == null)
                   IconButton(
                     tooltip: 'Close',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     onPressed: widget.onClose,
                     icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
                   ),

@@ -49,6 +49,7 @@ Future<void> openCanvas(WidgetTester tester, {Size size = desktop, DeviceSetting
   await tester.pumpWidget(const SizedBox.shrink());
   core.loadScene(seed: BigInt.zero, strokes: 0);
   await tester.pumpWidget(MaterialApp(
+    theme: CanvelisTheme.light(),
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(inkLayer: false, settings: deviceSettings, onUpdateSettings: (next) async => next),
   ));
