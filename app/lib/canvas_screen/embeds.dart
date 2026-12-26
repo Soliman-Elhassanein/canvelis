@@ -115,7 +115,7 @@ class CanvasEmbeds {
   final WebPage Function(String address) startPage;
   final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
-  final void Function(PointerEvent) canvasInput;
+  final void Function(PointerEvent, {bool draw}) canvasInput;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;

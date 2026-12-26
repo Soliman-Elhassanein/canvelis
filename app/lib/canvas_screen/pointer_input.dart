@@ -171,6 +171,17 @@ class CanvasPointerInput {
     if (alone) _startLongPress(event);
   }
 
+  void drawFromVisual(PointerEvent event) {
+    switch (event) {
+      case PointerDownEvent():
+        _down(event);
+      case PointerMoveEvent():
+        _move(event);
+      default:
+        _release(event);
+    }
+  }
+
   void hold(PointerEvent event, {required VoidCallback select}) {
     switch (event) {
       case PointerDownEvent():
