@@ -27,6 +27,7 @@ import android.view.PointerIcon
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import androidx.graphics.surface.SurfaceControlCompat
 import androidx.input.motionprediction.MotionEventPredictor
@@ -44,6 +45,7 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_STORAGE_ACCESS = 4502
         private const val REQUEST_PICK_PDF = 4503
         private const val REQUEST_MICROPHONE = 4504
+        private const val REQUEST_WEB_FILES = 4505
     }
 
     private data class Point(val x: Float, val y: Float, val pressure: Float)
@@ -60,6 +62,7 @@ class MainActivity : FlutterActivity() {
     private var speech: Speech? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
+    private var pendingWebFiles: MethodChannel.Result? = null
     private var pendingPdf: MethodChannel.Result? = null
     private var pendingMicrophone: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
@@ -145,6 +148,26 @@ class MainActivity : FlutterActivity() {
                         pendingStorageAccess = result
                         requestStorageAccess()
                     }
+                    "pickWebFiles" -> {
+                        if (pendingWebFiles != null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val types = webFileTypes(call.argument<List<String>>("types").orEmpty())
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = types.singleOrNull() ?: "*/*"
+                            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.argument<Boolean>("multiple") == true)
+                        }
+                        pendingWebFiles = result
+                        try {
+                            startActivityForResult(intent, REQUEST_WEB_FILES)
+                        } catch (error: ActivityNotFoundException) {
+                            pendingWebFiles = null
+                            result.success(null)
+                        }
+                    }
                     "pickPdf" -> {
                         pendingPdf?.success(null)
                         pendingPdf = result
@@ -173,6 +196,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerPageOptions(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/web_page")
             .setMethodCallHandler { call, result ->
                 val page = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())
@@ -369,9 +393,28 @@ class MainActivity : FlutterActivity() {
         return "other"
     }
 
+    private fun webFileTypes(accepted: List<String>): List<String> = accepted.map { entry ->
+        val type = entry.trim().lowercase()
+        when {
+            type.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1)) ?: return emptyList()
+            '/' in type -> type
+            else -> return emptyList()
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQUEST_STORAGE_ACCESS) {
             finishStorageAccess()
+            return
+        }
+        if (requestCode == REQUEST_WEB_FILES) {
+            val pending = pendingWebFiles ?: return
+            pendingWebFiles = null
+            val selection = data.takeIf { resultCode == Activity.RESULT_OK }
+            val files = selection?.clipData?.let { clip ->
+                List(clip.itemCount) { clip.getItemAt(it).uri }
+            } ?: listOfNotNull(selection?.data)
+            pending.success(files.filter { it?.scheme == "content" }.map { it.toString() })
             return
         }
         if (requestCode == REQUEST_PICK_PDF) {
