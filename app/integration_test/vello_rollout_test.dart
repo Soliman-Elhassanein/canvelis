@@ -347,7 +347,7 @@ void main() {
 
         final session = FileStore(journalDirectory: journalDir);
         expect(await session.openPath(cnvlPath), CanvasOpenResult.opened);
-        expect(core.minimapSnapshot(aspect: 1).strokes.length, 10);
+        expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, 10);
 
         await tester.pumpWidget(Align(
           alignment: Alignment.topLeft,
@@ -393,11 +393,11 @@ void main() {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         final reopened = FileStore(journalDirectory: journalDir);
         expect(await reopened.openPath(cnvlPath), CanvasOpenResult.opened);
-        expect(core.minimapSnapshot(aspect: 1).strokes.length, 15);
+        expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, 15);
 
         report['cnvl_roundtrip_and_export'] = {
           'initial_strokes': 10,
-          'reopened_strokes': core.minimapSnapshot(aspect: 1).strokes.length,
+          'reopened_strokes': core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length,
           'screen_png_bytes': screenPngBytes.length,
           'screen_png_fnv1a': _fnv1aHex(screenPngBytes),
           'export_png_bytes': pngBytes.length,

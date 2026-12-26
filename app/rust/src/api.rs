@@ -971,10 +971,6 @@ pub fn can_view_back() -> bool { session().can_view_back() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn navigation_revision() -> u64 { session().navigation_revision() }
 #[flutter_rust_bridge::frb(sync)]
-pub fn minimap_snapshot(aspect: f64) -> MinimapSnapshot {
-    session().minimap_snapshot(aspect)
-}
-#[flutter_rust_bridge::frb(sync)]
 pub fn minimap_update(aspect: f64, known_ink_rev: u64) -> MinimapUpdate {
     session().minimap_update(aspect, known_ink_rev)
 }
@@ -1285,6 +1281,7 @@ pub struct RenameFileOut {
 }
 
 pub fn canvas_file_open(path: String) -> OpenFileOut {
+    let error = |status, message| OpenFileOut { status, bytes: Vec::new(), handle: None, message };
     match canvas_file::open(Path::new(&path)) {
         Ok(opened) => OpenFileOut {
             status: OpenStatus::Ok,
@@ -1292,24 +1289,9 @@ pub fn canvas_file_open(path: String) -> OpenFileOut {
             handle: Some(opened.handle),
             message: None,
         },
-        Err(OpenError::NotFound) => OpenFileOut {
-            status: OpenStatus::NotFound,
-            bytes: Vec::new(),
-            handle: None,
-            message: None,
-        },
-        Err(OpenError::Denied) => OpenFileOut {
-            status: OpenStatus::Denied,
-            bytes: Vec::new(),
-            handle: None,
-            message: Some("permission denied".into()),
-        },
-        Err(OpenError::Other(msg)) => OpenFileOut {
-            status: OpenStatus::Other,
-            bytes: Vec::new(),
-            handle: None,
-            message: Some(msg),
-        },
+        Err(OpenError::NotFound) => error(OpenStatus::NotFound, None),
+        Err(OpenError::Denied) => error(OpenStatus::Denied, Some("permission denied".into())),
+        Err(OpenError::Other(msg)) => error(OpenStatus::Other, Some(msg)),
     }
 }
 
@@ -1361,66 +1343,49 @@ pub fn save_canvas(target: SaveTarget, canvas_id: Vec<u8>) -> SaveFileOut {
 }
 
 pub fn canvas_file_create(path: String, bytes: Vec<u8>, journal_dir: String) -> CreateFileOut {
+    let error = |status, message| CreateFileOut { status, handle: None, message };
     match canvas_file::create(Path::new(&path), &bytes, Path::new(&journal_dir)) {
         Ok(handle) => CreateFileOut {
             status: CreateStatus::Ok,
             handle: Some(handle),
             message: None,
         },
-        Err(CreateError::Exists) => CreateFileOut {
-            status: CreateStatus::Exists,
-            handle: None,
-            message: None,
-        },
-        Err(CreateError::Unsupported) => CreateFileOut {
-            status: CreateStatus::Unsupported,
-            handle: None,
-            message: None,
-        },
-        Err(CreateError::Failed(msg)) => CreateFileOut {
-            status: CreateStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        Err(CreateError::Exists) => error(CreateStatus::Exists, None),
+        Err(CreateError::Unsupported) => error(CreateStatus::Unsupported, None),
+        Err(CreateError::Failed(msg)) => error(CreateStatus::Failed, Some(msg)),
     }
 }
 
 pub fn canvas_file_save(handle: CanvasHandle, bytes: Vec<u8>, journal_dir: String) -> SaveFileOut {
+    let error = |status, message| SaveFileOut { status, handle: None, message };
     match canvas_file::save(&handle, &bytes, Path::new(&journal_dir)) {
         SaveOutcome::Saved(updated) => SaveFileOut {
             status: SaveStatus::Saved,
             handle: Some(updated),
             message: None,
         },
-        SaveOutcome::Gone => SaveFileOut { status: SaveStatus::Gone, handle: None, message: None },
-        SaveOutcome::Replaced => SaveFileOut { status: SaveStatus::Replaced, handle: None, message: None },
-        SaveOutcome::Modified => SaveFileOut { status: SaveStatus::Modified, handle: None, message: None },
-        SaveOutcome::ReadOnly => SaveFileOut { status: SaveStatus::ReadOnly, handle: None, message: None },
-        SaveOutcome::Conflict => SaveFileOut { status: SaveStatus::Conflict, handle: None, message: None },
-        SaveOutcome::Unsupported => SaveFileOut { status: SaveStatus::Unsupported, handle: None, message: None },
-        SaveOutcome::Failed(msg) => SaveFileOut {
-            status: SaveStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        SaveOutcome::Gone => error(SaveStatus::Gone, None),
+        SaveOutcome::Replaced => error(SaveStatus::Replaced, None),
+        SaveOutcome::Modified => error(SaveStatus::Modified, None),
+        SaveOutcome::ReadOnly => error(SaveStatus::ReadOnly, None),
+        SaveOutcome::Conflict => error(SaveStatus::Conflict, None),
+        SaveOutcome::Unsupported => error(SaveStatus::Unsupported, None),
+        SaveOutcome::Failed(msg) => error(SaveStatus::Failed, Some(msg)),
     }
 }
 
 fn rename_out(res: Result<CanvasHandle, RenameError>) -> RenameFileOut {
+    let error = |status, message| RenameFileOut { status, handle: None, message };
     match res {
         Ok(updated) => RenameFileOut {
             status: RenameStatus::Ok,
             handle: Some(updated),
             message: None,
         },
-        Err(RenameError::Taken) => RenameFileOut { status: RenameStatus::Taken, handle: None, message: None },
-        Err(RenameError::Invalid) => RenameFileOut { status: RenameStatus::Invalid, handle: None, message: None },
-        Err(RenameError::Unsupported) => RenameFileOut { status: RenameStatus::Unsupported, handle: None, message: None },
-        Err(RenameError::Failed(msg)) => RenameFileOut {
-            status: RenameStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        Err(RenameError::Taken) => error(RenameStatus::Taken, None),
+        Err(RenameError::Invalid) => error(RenameStatus::Invalid, None),
+        Err(RenameError::Unsupported) => error(RenameStatus::Unsupported, None),
+        Err(RenameError::Failed(msg)) => error(RenameStatus::Failed, Some(msg)),
     }
 }
 
@@ -1466,17 +1431,14 @@ pub struct MovePathOut {
 }
 
 pub fn canvas_file_move_noreplace(from: String, to: String) -> MovePathOut {
-    match canvas_file::move_noreplace_path(Path::new(&from), Path::new(&to)) {
-        Ok(()) => MovePathOut { status: MovePathStatus::Ok, message: None },
-        Err(MovePathError::Exists) => MovePathOut { status: MovePathStatus::Exists, message: None },
-        Err(MovePathError::NotFound) => MovePathOut { status: MovePathStatus::NotFound, message: None },
-        Err(MovePathError::Unsupported) => {
-            MovePathOut { status: MovePathStatus::Unsupported, message: None }
-        }
-        Err(MovePathError::Failed(msg)) => {
-            MovePathOut { status: MovePathStatus::Failed, message: Some(msg) }
-        }
-    }
+    let status = match canvas_file::move_noreplace_path(Path::new(&from), Path::new(&to)) {
+        Ok(()) => MovePathStatus::Ok,
+        Err(MovePathError::Exists) => MovePathStatus::Exists,
+        Err(MovePathError::NotFound) => MovePathStatus::NotFound,
+        Err(MovePathError::Unsupported) => MovePathStatus::Unsupported,
+        Err(MovePathError::Failed(msg)) => return MovePathOut { status: MovePathStatus::Failed, message: Some(msg) },
+    };
+    MovePathOut { status, message: None }
 }
 
 pub fn replace_canvas_id(bytes: Vec<u8>, new_id: Vec<u8>) -> Option<Vec<u8>> {
@@ -3465,7 +3427,7 @@ mod selection_tests {
         core.restyle_selection(false, Some(0xD93025), None, true);
         assert!(core.navigation_revision() > rev_before_restyle);
         assert!(
-            core.minimap_snapshot(168.0 / 120.0).strokes.iter().any(|s| s.color == 0xFFD9_3025),
+            core.minimap_update(168.0 / 120.0, 0).snapshot.unwrap().strokes.iter().any(|s| s.color == 0xFFD9_3025),
             "merged restyle invalidates minimap cache cleanly",
         );
         core.undo();
@@ -3483,7 +3445,7 @@ mod selection_tests {
         }
         assert_eq!(core.view.view_history.len(), MAX_VIEW_HISTORY, "view history caps cleanly at 20");
         assert_eq!(core.history.undo.len(), ink_undo, "navigation never changes drawing undo");
-        let snapshot = core.minimap_snapshot(168.0 / 120.0);
+        let snapshot = core.minimap_update(168.0 / 120.0, 0).snapshot.unwrap();
         assert!(snapshot.has_ink);
         assert!(snapshot.can_view_back);
         assert!(snapshot.strokes.iter().any(|s| s.color == 0xFF1E_64E8));
@@ -3535,12 +3497,12 @@ mod selection_tests {
         let screen = reopened.view.camera.canvas_to_screen(&target_pos, 375.0, 740.0);
         near([screen[0], screen[1], 0.0, 0.0], [187.5, 370.0, 0.0, 0.0]);
 
-        let snap = reopened.minimap_snapshot(140.0 / 100.0);
+        let snap = reopened.minimap_update(140.0 / 100.0, 0).snapshot.unwrap();
         assert_eq!(snap.pins.len(), 1);
         assert_eq!(snap.pins[0].name, "Formulas");
         reopened.fit_all();
         assert!(
-            reopened.minimap_snapshot(140.0 / 100.0).pins.iter().any(|p| p.name == "Formulas"),
+            reopened.minimap_update(140.0 / 100.0, 0).snapshot.unwrap().pins.iter().any(|p| p.name == "Formulas"),
             "bookmark pin stays within minimap extent even after Fit all frames ink elsewhere",
         );
         assert!(reopened.delete_bookmark(0));
@@ -3555,13 +3517,13 @@ mod selection_tests {
         core.set_pen_style(0xD93025, 4.0);
         gesture(&mut core, &[[400.0, 300.0], [700.0, 300.0], [700.0, 500.0]]);
 
-        let above = core.minimap_snapshot(1.4);
+        let above = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(above.strokes.len(), 1);
         assert_eq!(above.strokes[0].points.len(), 6, "L-shape polyline keeps all 3 vertices");
         let w_above = above.vp_right - above.vp_left;
 
         core.zoom_at(720.0, 450.0, 1.0 / 1.02);
-        let below_tiny = core.minimap_snapshot(1.4);
+        let below_tiny = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(core.view.camera.view_level, -1);
         let w_below_tiny = below_tiny.vp_right - below_tiny.vp_left;
         assert!(
@@ -3573,7 +3535,7 @@ mod selection_tests {
         core.home();
         core.zoom_at(720.0, 450.0, 1.0 / 1.5);
         assert_eq!(core.view.camera.view_level, -1);
-        let out_1_5x = core.minimap_snapshot(1.4);
+        let out_1_5x = core.minimap_update(1.4, 0).snapshot.unwrap();
         let stroke_span_x = out_1_5x.strokes[0].points[2] - out_1_5x.strokes[0].points[0];
         assert!(stroke_span_x > 0.12, "stroke must stay full-scale at -1.5x, got span {stroke_span_x}");
         let vp_w = out_1_5x.vp_right - out_1_5x.vp_left;
@@ -3607,7 +3569,7 @@ mod selection_tests {
             core.view.camera.view_level = view_level;
             core.view.camera.zoom = zoom;
             core.bump_nav();
-            let snap = core.minimap_snapshot(1.4);
+            let snap = core.minimap_update(1.4, 0).snapshot.unwrap();
             assert!(snap.has_ink);
             assert_eq!(
                 snap.strokes.len(),
@@ -3844,7 +3806,7 @@ mod pages_paper_tests {
 
         stroke_points(&mut core, 1, &[[r[0] as f64 - 25.0, 400.0], [r[2] as f64 - 10.0, 400.0]]);
         assert!(!core.can_undo());
-        assert!(!core.minimap_snapshot(1.4).has_ink);
+        assert!(!core.minimap_update(1.4, 0).snapshot.unwrap().has_ink);
 
         let cx = f64::from((r[0] + r[2]) * 0.5);
         let cy = f64::from((r[1] + r[3]) * 0.5);
@@ -4439,7 +4401,7 @@ mod pages_paper_tests {
         assert_eq!(core.list_pages()[0].page_id, red_bm_page_id);
         assert_eq!(core.bookmarks().len(), 1);
 
-        let snap = core.minimap_snapshot(1.4);
+        let snap = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(snap.page_rects.len(), 3);
         assert_eq!(snap.pins.len(), 1);
     }

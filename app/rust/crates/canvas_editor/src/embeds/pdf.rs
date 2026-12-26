@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
-use canvas_model::order::OrderKey;
+use canvas_model::embed::{EmbedContent, EmbedKind, EmbedPlace};
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfView, MAX_PDF_MARKS};
 
 use crate::embeds::{embed_lists, pinned_part};
@@ -97,29 +96,15 @@ impl Session {
     pub fn add_pdf(&mut self, name: &str, link: PdfLink, pages: Vec<PageRange>, rect: [f64; 4]) -> Option<u32> {
         let page = pages.first()?.first;
         let pdf = PdfEmbed { link, pages, view: PdfView { page, down: 0.0, across: 0.0, zoom: 1.0 }, marks: Arc::default(), marks_stay: false };
-        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Pdf]) || !pdf.is_valid()
-            || !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]])
-        {
-            return None;
-        }
-        let id = self.next_embed_id as u32;
-        self.next_embed_id += 1;
-        let embed = Embed {
-            id, name: embed_name("PDF", name, id), content: EmbedContent::Pdf(Arc::new(pdf)),
-            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open },
-            order: OrderKey::default(), damaged: false,
-        };
-        let floating = &mut self.document.floating_embeds;
-        let added = EmbedChange::Added(None, floating.len(), embed.clone());
-        floating.push(embed);
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![added] });
-        Some(id)
+        if !self.can_add_floating(EmbedKind::Pdf, rect) || !pdf.is_valid() { return None; }
+        let content = EmbedContent::Pdf(Arc::new(pdf));
+        Some(self.add_floating("PDF", name, content, rect))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use canvas_model::embed::MAX_EMBEDS;
+    use canvas_model::embed::{FloatingState, MAX_EMBEDS};
     use canvas_model::pdf::PdfShape;
 
     use super::*;

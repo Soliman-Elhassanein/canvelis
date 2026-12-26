@@ -322,13 +322,13 @@ mod tests {
         session.pointer_down(1, 10.0, 10.0, None, 0);
         for i in 1..3000 { session.pointer_move(1, 10.0 + f64::from(i % 900), 10.0 + f64::from(i % 700), None, i as u64 * 1000); }
         session.pointer_up(1, 4_000_000);
-        let ink = |session: &mut Session| session.minimap_snapshot(1.4).strokes.iter()
+        let ink = |session: &mut Session| session.minimap_update(1.4, 0).snapshot.unwrap().strokes.iter()
             .filter(|s| s.color != 0xFF80_8080).map(|s| s.points.len()).sum::<usize>();
         let alone = ink(&mut session);
         for i in 0..2000 {
             assert!(add(&mut session, "a", [f64::from(i % 50) * 20.0, f64::from(i / 50) * 20.0, 18.0, 18.0]).is_some());
         }
-        let strokes = session.minimap_snapshot(1.4).strokes;
+        let strokes = session.minimap_update(1.4, 0).snapshot.unwrap().strokes;
         assert_eq!(strokes.iter().filter(|s| s.color == 0xFF80_8080).count(), 2000);
         assert!(ink(&mut session) * 2 >= alone, "{alone}");
     }

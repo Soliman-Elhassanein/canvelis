@@ -6,11 +6,12 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/highlighter.dart' show darkPaperHighlighterAlpha, highlighterInk;
 import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
+import 'export_canvas.dart';
 import 'text_export.dart';
 
 class PdfImage {
@@ -475,7 +476,7 @@ class _PageWriter {
     } else if (darkPaper) {
       ops
         ..fill(run.color)
-        ..raw('/${_state(fill: (overlap == HighlighterOverlap.blend ? 96 : 112) / 255)} gs\n');
+        ..raw('/${_state(fill: darkPaperHighlighterAlpha(overlap) / 255)} gs\n');
     } else {
       ops
         ..fill(highlighterInk(run.color).toARGB32())
@@ -525,89 +526,44 @@ class _Ops {
 String _rgb(int argb) =>
     [16, 8, 0].map((shift) => _n(((argb >> shift) & 0xFF) / 255)).join(' ');
 
-String _n(double value) {
-  if (!value.isFinite) return '0';
-  final thousandths = (value * 1000).round();
-  if (thousandths == 0) return '0';
-  final sign = thousandths < 0 ? '-' : '';
-  final magnitude = thousandths.abs();
-  final whole = magnitude ~/ 1000;
-  final fraction = magnitude % 1000;
-  if (fraction == 0) return '$sign$whole';
-  var digits = fraction.toString().padLeft(3, '0');
-  while (digits.endsWith('0')) {
-    digits = digits.substring(0, digits.length - 1);
-  }
-  return '$sign$whole.$digits';
-}
+const _n = exportNumber;
 
-class _PdfCanvas implements ui.Canvas {
-  _PdfCanvas(this._ops, this._state, ui.Rect clip) : _clip = clip;
+class _PdfCanvas extends ExportCanvas {
+  _PdfCanvas(this._ops, this._state, super.initialClip);
 
   final _Ops _ops;
   final String Function({double fill, double line, String blend}) _state;
-  ui.Rect _clip;
-  double _k = 1;
-  double _dx = 0;
-  double _dy = 0;
-  final _stack = <(double, double, double, ui.Rect)>[];
-
-  ui.Offset _map(ui.Offset p) => ui.Offset(p.dx * _k + _dx, p.dy * _k + _dy);
-
-  ui.Rect _mapRect(ui.Rect r) => ui.Rect.fromPoints(_map(r.topLeft), _map(r.bottomRight));
 
   void _paint(ui.Paint paint, {required bool stroke}) {
     final argb = paint.color.toARGB32();
     stroke ? _ops.stroke(argb) : _ops.fill(argb);
     final alpha = paint.color.a;
     _ops.raw('/${alpha < 1 ? _state(fill: alpha, line: alpha) : _state()} gs\n');
-    if (stroke) _ops.raw('${_n(math.max(paint.strokeWidth, 0) * _k)} w\n');
+    if (stroke) _ops.raw('${_n(math.max(paint.strokeWidth, 0) * scaleFactor)} w\n');
   }
 
   @override
   void save() {
-    _stack.add((_k, _dx, _dy, _clip));
+    super.save();
     _ops.raw('q\n');
   }
 
   @override
   void restore() {
-    if (_stack.isEmpty) return;
-    final (k, dx, dy, clip) = _stack.removeLast();
-    _k = k;
-    _dx = dx;
-    _dy = dy;
-    _clip = clip;
+    if (!hasSavedState) return;
+    super.restore();
     _ops.raw('Q\n');
   }
 
   @override
-  void translate(double dx, double dy) {
-    _dx += dx * _k;
-    _dy += dy * _k;
-  }
-
-  @override
-  void scale(double sx, [double? sy]) {
-    assert(sy == null || sy == sx, 'paper is only scaled evenly');
-    _k *= sx;
-  }
-
-  @override
-  void clipRect(ui.Rect rect, {ui.ClipOp clipOp = ui.ClipOp.intersect, bool doAntiAlias = true}) {
-    _clip = _clip.intersect(_mapRect(rect));
-    if (_clip.isEmpty) _clip = ui.Rect.zero;
+  void writeClip(ui.Rect rect) {
     _ops
-      ..rect(_clip)
+      ..rect(rect)
       ..raw('W n\n');
   }
 
   @override
-  void drawRect(ui.Rect rect, ui.Paint paint) {
-    final stroke = paint.style == ui.PaintingStyle.stroke;
-    final r = _mapRect(rect);
-    final shown = stroke ? r : r.intersect(_clip);
-    if (!shown.overlaps(_clip.inflate(1)) || shown.width < 0 || shown.height < 0) return;
+  void writeRect(ui.Rect shown, ui.Paint paint, bool stroke) {
     _paint(paint, stroke: stroke);
     _ops
       ..rect(shown)
@@ -616,7 +572,7 @@ class _PdfCanvas implements ui.Canvas {
 
   @override
   void drawLine(ui.Offset p1, ui.Offset p2, ui.Paint paint) {
-    final cut = _cutLine(_map(p1), _map(p2), _clip.inflate(paint.strokeWidth * _k));
+    final cut = cutLine(p1, p2, paint.strokeWidth * scaleFactor);
     if (cut == null) return;
     _paint(paint, stroke: true);
     _ops
@@ -628,8 +584,7 @@ class _PdfCanvas implements ui.Canvas {
 
   @override
   void drawPoints(ui.PointMode pointMode, List<ui.Offset> points, ui.Paint paint) {
-    final reach = _clip.inflate(paint.strokeWidth * _k);
-    final shown = [for (final p in points.map(_map)) if (reach.contains(p)) p];
+    final shown = visiblePoints(points, paint.strokeWidth * scaleFactor);
     if (shown.isEmpty) return;
     _paint(paint, stroke: true);
     _ops.raw('1 J\n');
@@ -644,29 +599,4 @@ class _PdfCanvas implements ui.Canvas {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Paper painting into a PDF does not support ${invocation.memberName}');
-}
-
-(ui.Offset, ui.Offset)? _cutLine(ui.Offset a, ui.Offset b, ui.Rect box) {
-  var t0 = 0.0, t1 = 1.0;
-  final d = b - a;
-  for (final (p, q) in [
-    (-d.dx, a.dx - box.left),
-    (d.dx, box.right - a.dx),
-    (-d.dy, a.dy - box.top),
-    (d.dy, box.bottom - a.dy),
-  ]) {
-    if (p == 0) {
-      if (q < 0) return null;
-      continue;
-    }
-    final t = q / p;
-    if (p < 0) {
-      if (t > t1) return null;
-      if (t > t0) t0 = t;
-    } else {
-      if (t < t0) return null;
-      if (t < t1) t1 = t;
-    }
-  }
-  return (a + d * t0, a + d * t1);
 }
