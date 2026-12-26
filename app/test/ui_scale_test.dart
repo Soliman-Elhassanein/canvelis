@@ -60,7 +60,8 @@ void main() {
 
   test('uiScale normalizes to 5% steps, clamps range, and persists through SettingsStore', () async {
     expect(const DeviceSettings().uiScale, 1.0);
-    expect(normalizeUiScale(0.2), 0.75);
+    expect(normalizeUiScale(0.2), 0.50);
+    expect(normalizeUiScale(0.54), 0.55);
     expect(normalizeUiScale(0.77), 0.75);
     expect(normalizeUiScale(0.78), 0.8);
     expect(normalizeUiScale(1.23), 1.25);
@@ -240,6 +241,9 @@ void main() {
     await tester.runAsync(() => _writeBlankCanvas(canvasPath));
 
     final cases = <(Size, double, ThemeChoice, double, double)>[
+      (const Size(375, 740), 1.0, ThemeChoice.light, 0.50, 0.50),
+      (const Size(820, 1180), 1.0, ThemeChoice.dark, 0.50, 0.50),
+      (const Size(1280, 800), 1.0, ThemeChoice.light, 0.50, 0.50),
       (const Size(375, 740), 1.0, ThemeChoice.light, 0.75, 0.75),
       (const Size(375, 740), 1.0, ThemeChoice.dark, 1.50, 1.25),
       (const Size(820, 1180), 1.0, ThemeChoice.light, 1.25, 1.25),
@@ -279,6 +283,17 @@ void main() {
       final ctx = tester.element(find.byType(CanvasesScreen));
       expect(AppScale.of(ctx), expectedEffective);
       expect(MediaQuery.sizeOf(ctx).width, closeTo(size.width / expectedEffective, 0.05));
+
+      if (requestedScale == 0.50) {
+        await tester.tap(find.byTooltip('Settings'));
+        final slider = find.byKey(const ValueKey('settings-ui-scale-slider'));
+        await pumpUntilFound(tester, slider);
+        expect(tester.widget<Slider>(slider).divisions, 20);
+        expect(find.text('50%'), findsOneWidget);
+        expect(tester.getRect(slider).intersect(Offset.zero & size), tester.getRect(slider));
+        await tester.tap(find.byTooltip('Close'));
+        await pumpUntilGone(tester, slider);
+      }
 
       if (size.width == 375 && (requestedScale - 1.50).abs() < 1e-4) {
         await tester.tap(find.byTooltip('More options'));

@@ -44,7 +44,7 @@ enum PdfTool {
 
 enum ThemeChoice { system, light, dark }
 
-const double minUiScale = 0.75;
+const double minUiScale = 0.50;
 
 const double maxUiScale = 1.50;
 
@@ -55,8 +55,8 @@ const double uiScaleStep = 0.05;
 double normalizeUiScale(double scale) {
   if (!scale.isFinite) return defaultUiScale;
   final clamped = scale.clamp(minUiScale, maxUiScale).toDouble();
-  final pct = ((clamped - minUiScale) / uiScaleStep).round() * 5 + 75;
-  return pct.clamp(75, 150) / 100.0;
+  const steps = 1 / uiScaleStep;
+  return (clamped * steps).round() / steps;
 }
 
 double parseUiScale(Object? raw) =>

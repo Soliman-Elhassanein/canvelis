@@ -422,7 +422,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                       value: displayScale,
                       min: minUiScale,
                       max: maxUiScale,
-                      divisions: 15,
+                      divisions: ((maxUiScale - minUiScale) / uiScaleStep).round(),
                       label: '$pct%',
                       semanticFormatterCallback: (value) => '${(value * 100).round()}%',
                       onChangeStart: (value) {
