@@ -89,6 +89,7 @@ class CanvasEmbeds {
     required this.closeInspector,
     required this.startPage,
     required this.startVisual,
+    required this.canvasInput,
     required this.openAiSettings,
     required this.canvasHeld,
     required this.onHandle,
@@ -114,6 +115,7 @@ class CanvasEmbeds {
   final WebPage Function(String address) startPage;
   final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
+  final void Function(PointerEvent) canvasInput;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
@@ -594,6 +596,8 @@ class CanvasEmbeds {
 
   late final _visuals = VisualWindows(
     start: startVisual,
+    hand: () => _host.controller.handSelected,
+    canvasInput: canvasInput,
     openAiSettings: openAiSettings,
     focusCanvas: _host.focus.requestFocus,
     engine: _host.engine,

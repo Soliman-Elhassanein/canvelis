@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
-import '../src/rust/api.dart' show EmbedFrame;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'pdf_reading.dart';
 import 'pinned_in_use.dart';
 
@@ -26,7 +26,7 @@ class PagePresses {
   bool _maybePinch = false;
 
   int? _selecting;
-  bool owns(PointerEvent event) => _selecting == event.pointer || _held.containsKey(event.pointer);
+  bool owns(PointerEvent event) => inUse.visuals?.pad == event.pointer || _selecting == event.pointer || _held.containsKey(event.pointer);
 
   EmbedFrame? _pressedAt(Offset at) => switch (pageAt(at)) {
     final page? when inUse.takesPresses(page) => page,
@@ -133,6 +133,19 @@ class PagePresses {
 
   void _handle(PointerEvent event, _PageHit hit) {
     final page = hit.page;
+    if (page != null && page.kind == EmbedKind.visual) {
+      if (event is PointerSignalEvent || event is PointerPanZoomStartEvent ||
+          event is PointerPanZoomUpdateEvent || event is PointerPanZoomEndEvent) {
+        hit.send(event);
+        return;
+      }
+      if (event is PointerDownEvent && inUse.visuals?.id != page.id && inUse.visuals?.editing != page.id &&
+          (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus ||
+          event.kind == PointerDeviceKind.touch && !inUse.pdfs.controller.handSelected &&
+          inUse.visuals?.prefs.settings.fingerToPan == false)) {
+        return;
+      }
+    }
     if (page != null && page.fullLength) return _column(event, hit, page.id);
     switch (event) {
       case PointerDownEvent():
