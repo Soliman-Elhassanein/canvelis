@@ -2830,24 +2830,24 @@ void main() {
     });
   }
 
-  test('recovery is bounded: targets that will not open leave the ink to the painter for good', () async {
-    final texture = await opened(recoveryDelay: Duration.zero);
+  testWidgets('recovery is bounded: targets that will not open leave the ink to the painter for good', (tester) async {
+    final texture = await opened();
     texture.show([_ink(1)], 1);
-    await pumpEventQueue();
+    await tester.pump();
     core
       ..fails = true
       ..answer = (_) => VelloDirectStatus.lost;
     texture.show([_ink(1, x: 2)], 1);
-    await pumpEventQueue(times: 200);
+    await tester.pump(const Duration(seconds: 3));
     expect(texture.recoveries, VelloTexture.maxRecoveries);
     expect(core.opens, 1 + VelloTexture.maxRecoveries);
     expect(texture.failure, contains('no Vulkan device'));
     expect(texture.opened, isFalse);
     core.fails = false;
-    await pumpEventQueue(times: 200);
+    await tester.pump(const Duration(seconds: 3));
     expect(core.opens, 1 + VelloTexture.maxRecoveries, reason: 'no more attempts');
     texture.show([_ink(1)], 1);
-    await pumpEventQueue();
+    await tester.pump();
     expect(core.renders, hasLength(2));
     await texture.dispose();
   });
