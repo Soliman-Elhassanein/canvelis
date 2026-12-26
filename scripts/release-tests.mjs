@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,8 +24,9 @@ const options = {
 const root = mkdtempSync(path.join(tmpdir(), 'canvelis-release-'));
 const rows = [];
 try {
-  const build = path.join(root, 'canvelis-build');
-  mkdirSync(build);
+  const cache = process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache');
+  const build = path.resolve(cache, 'canvelis-build');
+  mkdirSync(build, { recursive: true });
   for (const file of selected) {
     const env = { ...process.env };
     const home = mkdtempSync(path.join(root, file));
