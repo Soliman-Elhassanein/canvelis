@@ -30,6 +30,8 @@ jobs:
       TEST_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+        if: matrix.part
       - uses: jdx/mise-action@v2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
