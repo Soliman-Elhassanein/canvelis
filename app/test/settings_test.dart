@@ -20,13 +20,26 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('old settings retain the effective finger mode and new choices survive before pen setup', () {
+    for (final shown in [false, true]) {
+      for (final pan in [false, true]) {
+        final old = DeviceSettings.fromJson({'penPopupShown': shown, 'fingerToPan': pan});
+        expect(old.fingerToPan, shown && pan);
+        final saved = old.copyWith(fingerToPan: pan).toJson();
+        expect(saved['fingerToPan'], pan);
+        expect(DeviceSettings.fromJson(saved).fingerToPan, pan);
+        expect(DeviceSettings.fromJson(saved).penPopupShown, shown);
+      }
+    }
+  });
+
   test('defaults match clarify-questions and restart keeps defaults and per-canvas overrides', () async {
     final store = SettingsStore(directory: root.path);
     final initial = await store.load();
     expect(initial.canvasFolder, isNull);
     expect(initial.defaultToolPosition, isNull);
     expect(initial.palmRejection, isTrue);
-    expect(initial.fingerToPan, isTrue);
+    expect(initial.fingerToPan, isFalse);
     expect(initial.penPopupShown, isFalse);
     expect(initial.effectiveDefaultPosition, ToolPosition.bottom);
     expect(initial.themeChoice, ThemeChoice.system);
@@ -92,7 +105,7 @@ void main() {
     final loaded = await store.load();
     expect(loaded.canvasFolder, isNull);
     expect(loaded.palmRejection, isTrue);
-    expect(loaded.fingerToPan, isTrue);
+    expect(loaded.fingerToPan, isFalse);
     expect(File(store.path!).readAsStringSync(), corrupt);
   });
 
