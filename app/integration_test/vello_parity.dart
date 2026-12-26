@@ -4,8 +4,93 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/embed_corner.dart';
+import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' show FrameOut, SelectionOut;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const clearOfControls = Rect.fromLTRB(20, 345, 210, 500);
+
+final _screenBoundary = GlobalKey();
+
+Widget appAt(Size size) => OverflowBox(
+  alignment: Alignment.topLeft,
+  minWidth: 0,
+  maxWidth: size.width,
+  minHeight: 0,
+  maxHeight: size.height,
+  child: RepaintBoundary(key: _screenBoundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+);
+
+final canvasFinder = find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter is CanvasPainter);
+
+CanvasPainter canvasPainter(WidgetTester tester) =>
+    tester.widget<CustomPaint>(canvasFinder).painter! as CanvasPainter;
+
+Future<ByteData> screenPixels(double ratio) async {
+  final image = await (_screenBoundary.currentContext!.findRenderObject()! as RenderRepaintBoundary)
+      .toImage(pixelRatio: ratio);
+  final bytes = (await image.toByteData())!;
+  image.dispose();
+  return bytes;
+}
+
+Future<ByteData> picturePixels(ui.Picture picture, Size size, double ratio) async {
+  final image = await picture.toImage((size.width * ratio).round(), (size.height * ratio).round());
+  final bytes = (await image.toByteData())!;
+  image.dispose();
+  picture.dispose();
+  return bytes;
+}
+
+int channelGap(int a, int b) {
+  var most = 0;
+  for (var shift = 8; shift < 32; shift += 8) {
+    most = math.max(most, (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs());
+  }
+  return most;
+}
+
+typedef InkMatch = ({int ink, int lowerInk, int far, int stray, ByteData shown});
+
+Future<InkMatch> matchInk(WidgetTester tester, Size size, {bool selection = false, double lowerFrom = double.infinity}) async {
+  final ratio = tester.view.devicePixelRatio;
+  final CanvasPainter(:frame, :presenter) = canvasPainter(tester);
+  final pictures = presenter as TilePictures;
+  final width = (size.width * ratio).round();
+  final shown = await screenPixels(ratio);
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)..scale(ratio);
+  pictures.paint(canvas, frame, selectionChrome: selection);
+  if (selection) paintShownSelection(pictures, canvas, frame);
+  final vector = await picturePixels(recorder.endRecording(), size, ratio);
+  final paper = vector.getUint32(0);
+  final marks = selection ? cornerMarks(tester) : const <Rect>[];
+  var ink = 0, lowerInk = 0, far = 0, stray = 0;
+  for (var y = (clearOfControls.top * ratio).round(); y < (clearOfControls.bottom * ratio).round(); y++) {
+    for (var x = (clearOfControls.left * ratio).round(); x < (clearOfControls.right * ratio).round(); x++) {
+      if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
+      final i = (y * width + x) * 4;
+      final gap = channelGap(shown.getUint32(i), vector.getUint32(i));
+      if (channelGap(vector.getUint32(i), paper) > 64) {
+        ink++;
+        if (y >= lowerFrom * ratio) lowerInk++;
+        if (gap > 64) far++;
+      } else if (gap > 64) {
+        stray++;
+      }
+    }
+  }
+  return (ink: ink, lowerInk: lowerInk, far: far, stray: stray, shown: shown);
+}
+
+void expectInkMatch(InkMatch match, String step, {int oneIn = 100}) {
+  final (:ink, lowerInk: _, :far, :stray, shown: _) = match;
+  expect(ink, greaterThan(1000), reason: step);
+  expect(far / ink, lessThan(1 / oneIn), reason: '$step: $far of $ink ink pixels differ from vectors');
+  expect(stray, lessThan(ink ~/ oneIn), reason: '$step: $stray stray pixels');
+}
 
 Future<Uint8List> shot(
   TilePictures presenter,
