@@ -5,7 +5,7 @@ use canvas_editor::{pages_margin_fraction, Selecting};
 use canvas_model::asset::{ImageMime, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+use canvas_model::embed::{Embed, EmbedContent, EmbedPlace, MAX_EMBED_BYTES};
 use canvas_model::paper::MAX_PAGES;
 use crate::frames::Canvas;
 use sha2::{Digest, Sha256};
@@ -1142,7 +1142,10 @@ fn paper_and_embeds_share_storage_but_have_separate_limits() {
         pattern: PaperPattern::CustomImage, image_asset_id: Some(id), ..PaperSpecOut::default()
     };
     assert!(core.set_paper(paper, true).is_none());
-    add_centered(&mut core, &[item.clone(), sized_item(MAX_TOTAL_ASSET_BYTES)]);
+    assert_eq!(core.add_budget().bytes_left as usize, MAX_EMBED_BYTES);
+    let result = add_centered(&mut core, &[item.clone(), item.clone(), sized_item(MAX_TOTAL_ASSET_BYTES)]);
+    assert_eq!(result.added.len(), 3);
+    assert_eq!(core.add_budget().bytes_left as usize, MAX_EMBED_BYTES - item.bytes.len() - MAX_TOTAL_ASSET_BYTES);
     assert_eq!(core.document.assets.len(), 2);
     assert_eq!(core.snapshot().pages[0].scene.embeds[0].content, EmbedContent::Image { asset_id: id });
     for len in 20..100 {

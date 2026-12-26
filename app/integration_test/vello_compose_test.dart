@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
@@ -143,13 +144,18 @@ void main() {
             expect(result.edges, lessThan(0.15), reason: '$step, $where: share of edge pixels that differ');
           }
 
-          Future<void> fresh(String step, {bool zoom = false, bool aboveInk = false}) async {
+          Future<void> fresh(String step, {bool zoom = false, int? added, int? removed}) async {
             final previous = painter().frame;
             final before = composer.composedFrames;
             (tester.state(find.byType(CanvasScreen)) as dynamic).setState(() {});
             await tester.pump();
             expect(painter().frame, isNot(same(previous)), reason: '$step, $where: request a new frame');
-            if (!aboveInk) {
+            final shown = painter().presentedFrame!;
+            if (added != null) {
+              expect(shown.pinned.map((embed) => embed.id), contains(added), reason: '$step, $where');
+            } else if (removed != null) {
+              expect(shown.pinned.map((embed) => embed.id), isNot(contains(removed)), reason: '$step, $where');
+            } else {
               expect(composer.composedFrames, before, reason: '$step, $where: no Vello view of the old frame');
             }
             expect(painter().presentedFrame, same(painter().frame), reason: '$step, $where: show the requested frame');
@@ -160,7 +166,10 @@ void main() {
 
           await settled('first view');
           await parity('first view');
-          if (_requireGpu && !directPages) expect(composer.gpuFrames, greaterThan(0), reason: '$where: the GPU composed');
+          if (_requireGpu) {
+            final frames = directPages ? (pictures.vello! as DirectVelloTiles).texture!.shownFrames : composer.gpuFrames;
+            expect(frames, greaterThan(0), reason: '$where: the GPU presented the view');
+          }
           if (_forceCpu) expect(composer.gpuFrames, 0, reason: '$where: the CPU composed');
 
           for (var i = 0; i < 6; i++) {
@@ -183,17 +192,16 @@ void main() {
           await settled('a removed image');
           await parity('a removed image');
           final replaced = await addImages([band], (size.width / 2, 380));
-          await fresh('a new image in its place', aboveInk: true);
+          await fresh('a new image in its place', added: replaced.single);
           await pumpUntil(tester, () {
             coreChanged(tester);
             final shown = painter().frame;
-            return [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds]
-                .any((embed) => embed.id == replaced.single && pictures.embeds.has(embed.assetId));
+            return shown.pinned.any((embed) => embed.id == replaced.single && pictures.embeds.has(embed.assetId));
           }, waitingFor: 'the new image to be decoded');
           await settled('a new image in its place');
           await parity('a new image in its place');
           core.undo();
-          await fresh('undone', aboveInk: true);
+          await fresh('undone', removed: replaced.single);
           await settled('undone');
           await parity('undone');
           expect(replaced, hasLength(1));

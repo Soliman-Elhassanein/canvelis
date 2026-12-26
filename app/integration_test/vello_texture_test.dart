@@ -706,8 +706,7 @@ void main() {
         FlutterError.onError = previous;
       }
     },
-    skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on ||
-        Platform.environment['CANVELIS_EXPECT_FALLBACK'] != '1',
+    skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on,
   );
 
   testWidgets('highlighters over and under pen ink match the painter on every paper', (tester) async {

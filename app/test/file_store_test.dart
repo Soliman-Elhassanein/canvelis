@@ -690,6 +690,7 @@ void main() {
     final corruptSession = FileStore(journalDirectory: journal.path);
     expect(await corruptSession.openPath(corruptPath), CanvasOpenResult.unreadable);
     expect(corruptSession.autosave, isNull);
+    expect(corruptSession.path, isNull);
     expect(await File(corruptPath).readAsBytes(), garbage);
 
     final futurePath = '${folder.path}/future.cnvl';
@@ -701,6 +702,7 @@ void main() {
     final futureSession = FileStore(journalDirectory: journal.path);
     expect(await futureSession.openPath(futurePath), CanvasOpenResult.unreadable);
     expect(futureSession.autosave, isNull);
+    expect(futureSession.path, isNull);
     expect(await File(futurePath).readAsBytes(), futureBytes);
   });
 
@@ -778,6 +780,7 @@ void main() {
 
     expect(result, CanvasOpenResult.unreadable);
     expect(session.autosave, isNull);
+    expect(session.path, isNull);
     expect(await File(targetPath).readAsBytes(), originalBytes);
     expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
   });
@@ -868,7 +871,7 @@ void main() {
           await _chmod(folder.path, '700');
           await tester.tap(retry);
           for (var attempt = 0;
-              attempt < 800 && listEquals(File(path).readAsBytesSync(), initialBytes);
+              attempt < 800 && (session.hasUnsavedChanges || listEquals(File(path).readAsBytesSync(), initialBytes));
               attempt++) {
             await Future<void>.delayed(const Duration(milliseconds: 25));
           }
