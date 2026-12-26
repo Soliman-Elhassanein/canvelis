@@ -2,7 +2,7 @@ use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, Canvas
 use canvas_model::document::Space;
 use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
 
-use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
+use crate::embeds::{page_width, pinned_part, pins_as_picture, restore_window, swap_picture, window_around, window_size};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -46,6 +46,10 @@ impl Session {
 
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
+            EmbedChange::Outside(step) => self.history.outside_steps.push((*step, forward)),
+            EmbedChange::PdfLength { id, window_size, full_height, expand } => {
+                self.apply_length_change(*id, *window_size, *full_height, forward == *expand);
+            }
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
             EmbedChange::Renamed { id, before, after } => {
                 let Some((scene, index)) = self.find_embed(*id) else { return; };
@@ -97,6 +101,7 @@ impl Session {
         if let Some(key) = top { embed.order = key; }
         let after_order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
+        changes.extend(restore_window(&mut embed, &before));
         let after_index = match to {
             Some(pid) => self.scene_by_id_mut(pid).unwrap().place_embed(embed),
             None => {
@@ -121,8 +126,9 @@ impl Session {
         let Some(cam) = self.page_camera_for_id(pid) else { return false; };
         let vp = self.view.viewport;
         let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
-        let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, r)| {
+        let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, mut r)| {
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = e.place;
+            r[3] = window_size(e, [r[2], r[3]])[1];
             let window = page_width(window, r[2]);
             (window_around(r, e.content.has_window().then_some(window)), window)
         }) else {
@@ -313,9 +319,11 @@ impl Session {
         }
         let infinite_zoom = self.document.infinite_zoom;
         let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
-        let EmbedPlace::Pinned { origin, size, .. } = &self.embed_list_mut(Some(page_id))[index].place else {
+        let embed = &self.embed_list_mut(Some(page_id))[index];
+        let EmbedPlace::Pinned { origin, size, .. } = &embed.place else {
             return false;
         };
+        let size = window_size(embed, *size);
         let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
         if !infinite_zoom {
             let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);

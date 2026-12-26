@@ -17,7 +17,7 @@ pub(crate) fn swap_picture(embed: &mut Embed, picture: Option<u32>) -> Option<Em
     Some(EmbedChange::Shown { id: embed.id, before: std::mem::replace(&mut embed.content, after.clone()), after })
 }
 
-fn valid_picture(picture: &IntakeItem) -> bool {
+pub(super) fn valid_picture(picture: &IntakeItem) -> bool {
     validate_image_params(&picture.bytes, picture.width_px, picture.height_px, picture.mime).is_ok()
 }
 
@@ -57,7 +57,7 @@ impl Session {
         true
     }
 
-    fn forget_picture(&mut self, picture: Option<u32>) {
+    pub(super) fn forget_picture(&mut self, picture: Option<u32>) {
         let Some(picture) = picture else { return; };
         let used = self.embed_image_ids().contains(&picture) || paper_asset_ids(&self.document.space).contains(&picture)
             || self.history.holds(picture);
@@ -187,6 +187,34 @@ mod tests {
             session.redo();
             assert_eq!(shown(&session), expected);
         }
+    }
+
+    #[test]
+    fn visual_picture_follows_copy_float_and_code_history_without_a_separate_step() {
+        let mut session = Session::default();
+        session.view.viewport = [1000.0, 800.0];
+        let id = session.add_visual("Example", "a", RECT).unwrap();
+        assert!(session.set_visual_picture(id, &picture(1)));
+        assert!(session.add_visual_version(id, "b").unwrap());
+        assert!(session.set_visual_picture(id, &picture(2)));
+        let shown = session.list_embeds()[0].asset_id;
+        session.undo();
+        assert_eq!(session.visual(id), Some(("a", 0, 1)));
+        assert_ne!(session.list_embeds()[0].asset_id, shown);
+        session.redo();
+        assert_eq!(session.list_embeds()[0].asset_id, shown);
+        assert!(session.pin_embed(id, RECT, None));
+        session.select_embeds(&[id]);
+        assert!(session.copy_selection());
+        session.paste(500.0, 400.0);
+        let copy = session.list_embeds().into_iter().find(|e| e.id != id).unwrap();
+        assert_eq!(copy.asset_id, shown);
+        assert_eq!(session.visual(copy.id), Some(("b", 1, 2)));
+        session.undo();
+        assert!(session.visual(copy.id).is_none());
+        session.redo();
+        assert!(session.float_embed(copy.id));
+        assert_eq!(session.snapshot().floating_embeds[0].content.asset_id(), Some(shown));
     }
 
     #[test]

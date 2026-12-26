@@ -267,9 +267,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final paper = frame.infinitePaper;
       return paper != null && isDarkPaper(paper.paperColor);
     }
-    if (frame.pages.isEmpty) return false;
-    final idx = frame.activePageIndex.clamp(0, frame.pages.length - 1);
-    return isDarkPaper(frame.pages[idx].paper.paperColor);
+    final color = frame.selection?.paperColor;
+    return color != null && isDarkPaper(color);
   }
 
   void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {
@@ -1046,7 +1045,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     final dark = _isFloatingDarkPaper(frame);
     final inks = _floatingInks;
-    final pose = _floatingOf(selection, const []).pose;
+    final pose = _floatingOf(selection, const []).geometryPose;
     if (rough) return _paintRough(canvas, ink, inks, dark, pose: pose);
     for (final (local, content) in inks) {
       if (content.inkFor(overlap, dark) case final geometry?) ink.add(canvas, geometry, _placed(local, pose));
@@ -1940,7 +1939,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
     canvas.save();
     if (roundEmbeds) canvas.clipRRect(card);
-    if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
+    if (frame.fullLength) {
+      embeds.paintColumn?.call(canvas, frame.id, rect, viewport, pixelRatio);
+    } else if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
       _paintSceneDamaged(canvas, rect, frame.picture);
     } else {
       embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
@@ -2272,7 +2273,7 @@ class CanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CanvasPainter oldDelegate) => true;
+  bool shouldRepaint(CanvasPainter oldDelegate) => recording == null || oldDelegate.recording != recording;
 
   static const _framesUntilDescribed = 4;
   int _steady = 0;

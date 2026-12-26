@@ -14,6 +14,7 @@ String embedCount(Iterable<EmbedKind> kinds) {
     ?count(EmbedKind.image, 'picture'),
     ?count(EmbedKind.pdf, 'PDF'),
     ?count(EmbedKind.web, 'website'),
+    ?count(EmbedKind.visual, 'visual'),
     ?count(EmbedKind.text, 'text box'),
   ];
   if (counts.length < 2) return counts.join();

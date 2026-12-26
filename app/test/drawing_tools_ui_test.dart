@@ -49,9 +49,9 @@ void main() {
   Future<void> draw(WidgetTester tester, Offset from, Offset to) async {
     final gesture = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
     await tester.pump();
-    await gesture.moveTo(Offset.lerp(from, to, 0.5)!);
+    await gesture.moveTo(Offset.lerp(from, to, 0.5)!, timeStamp: const Duration(milliseconds: 8));
     await tester.pump();
-    await gesture.moveTo(to);
+    await gesture.moveTo(to, timeStamp: const Duration(milliseconds: 16));
     await tester.pump();
     await gesture.up();
     await tester.pump();
@@ -81,6 +81,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(saved.highlighterColor, 0xFF38BDF8);
     expect((saved.penColor, saved.penWidth), (0xFF202020, 3.0), reason: 'the pen keeps its own choice');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pen samples keep the menu open and edit only the chosen pen', (tester) async {
+    await open(tester, desktop, settings);
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    for (final sample in ['Ballpoint', 'Dashed', 'Fountain', 'Ballpoint']) {
+      await tester.tap(find.text(sample));
+      await tester.pump();
+      if (sample == 'Fountain' || sample == 'Dashed') {
+        expect(find.text('3 px'), findsOneWidget);
+        expect(find.text('Dark ink'), findsOneWidget);
+      } else if (saved.penWidth == 3) {
+        await tester.tap(find.byTooltip('Blue'));
+        await tester.pump();
+        await tester.tap(find.byTooltip('5 px'));
+        await tester.pump();
+      }
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((saved.penKind, saved.penColor, saved.penWidth), (PenKind.ballpoint, 0xFF1E64E8, 5.0));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -249,7 +271,7 @@ void main() {
             ...find.descendant(of: popover, matching: find.byType(InkResponse)).evaluate(),
             ...find.descendant(of: popover, matching: find.byType(OutlinedButton)).evaluate(),
           ];
-          expect(targets.length, (tool == 'Pen' ? 7 : 5) + 4 + 1, reason: '$where: colors, sizes and +');
+          expect(targets.length, (tool == 'Pen' ? 7 + PenKind.values.length : 5) + 4 + 1, reason: '$where: colors, pens, sizes and +');
           expect(find.descendant(of: popover, matching: find.byTooltip('Add a color')), findsOneWidget, reason: where);
           expect(find.bySemanticsLabel('Add a ${tool.toLowerCase()} color'), findsOneWidget, reason: where);
           for (final target in targets) {

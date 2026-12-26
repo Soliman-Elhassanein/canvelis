@@ -44,6 +44,12 @@ int? addPdf({
 PdfEmbedOut? pdfEmbed({required int id}) =>
     RustLib.instance.api.crateApiPdfEmbed(id: id);
 
+bool pdfGrewOverContent({required int id}) =>
+    RustLib.instance.api.crateApiPdfGrewOverContent(id: id);
+
+bool setPdfLength({required int id, double? height}) =>
+    RustLib.instance.api.crateApiSetPdfLength(id: id, height: height);
+
 bool setPdfView({
   required int id,
   required int page,
@@ -60,6 +66,16 @@ bool setPdfView({
 
 List<PdfMarkData> pdfMarks({required int id}) =>
     RustLib.instance.api.crateApiPdfMarks(id: id);
+
+BigInt? finishPdfErase({
+  required int id,
+  required List<int> remove,
+  required bool outside,
+}) => RustLib.instance.api.crateApiFinishPdfErase(
+  id: id,
+  remove: remove,
+  outside: outside,
+);
 
 bool changePdfMarks({
   required int id,
@@ -108,6 +124,9 @@ int? cloneEmbed({required int id}) =>
     RustLib.instance.api.crateApiCloneEmbed(id: id);
 
 bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
+
+bool inkAboveEmbed({required double x, required double y}) =>
+    RustLib.instance.api.crateApiInkAboveEmbed(x: x, y: y);
 
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
@@ -177,6 +196,28 @@ void keepTyped({
   width: width,
   height: height,
 );
+
+int addVisual({
+  required String name,
+  required String code,
+  required List<double> rect,
+}) =>
+    RustLib.instance.api.crateApiAddVisual(name: name, code: code, rect: rect);
+
+(String, int, int)? visual({required int id}) =>
+    RustLib.instance.api.crateApiVisual(id: id);
+
+bool setVisualCode({required int id, required String code}) =>
+    RustLib.instance.api.crateApiSetVisualCode(id: id, code: code);
+
+bool addVisualVersion({required int id, required String code}) =>
+    RustLib.instance.api.crateApiAddVisualVersion(id: id, code: code);
+
+bool chooseVisualVersion({required int id, required int version}) =>
+    RustLib.instance.api.crateApiChooseVisualVersion(id: id, version: version);
+
+bool setVisualPicture({required int id, required List<int> png}) =>
+    RustLib.instance.api.crateApiSetVisualPicture(id: id, png: png);
 
 int? addWeb({
   required String name,
@@ -491,6 +532,14 @@ void setPrediction({required bool on_}) =>
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
 
+Float32List dashSample({required double width, required double length}) =>
+    RustLib.instance.api.crateApiDashSample(width: width, length: length);
+
+void setPenKind({required bool ballpoint, required bool dashed}) => RustLib
+    .instance
+    .api
+    .crateApiSetPenKind(ballpoint: ballpoint, dashed: dashed);
+
 void setPenStyle({required int color, required double widthPx}) =>
     RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
 
@@ -517,8 +566,8 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
-void setShapeKind({required ShapeKind kind}) =>
-    RustLib.instance.api.crateApiSetShapeKind(kind: kind);
+void setShapeKind({required ShapeKind kind, required bool dashed}) =>
+    RustLib.instance.api.crateApiSetShapeKind(kind: kind, dashed: dashed);
 
 void setShapeExact({required bool exact}) =>
     RustLib.instance.api.crateApiSetShapeExact(exact: exact);
@@ -1172,7 +1221,8 @@ class EmbedFrame {
   final int textStamp;
   final EmbedKind kind;
   final double pageWidth;
-  final Float32List rect;
+  final Float64List rect;
+  final bool fullLength;
   final bool damaged;
   final bool selected;
   final int? inkFrom;
@@ -1187,6 +1237,7 @@ class EmbedFrame {
     required this.kind,
     required this.pageWidth,
     required this.rect,
+    required this.fullLength,
     required this.damaged,
     required this.selected,
     this.inkFrom,
@@ -1203,6 +1254,7 @@ class EmbedFrame {
       kind.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
+      fullLength.hashCode ^
       damaged.hashCode ^
       selected.hashCode ^
       inkFrom.hashCode ^
@@ -1221,6 +1273,7 @@ class EmbedFrame {
           kind == other.kind &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
+          fullLength == other.fullLength &&
           damaged == other.damaged &&
           selected == other.selected &&
           inkFrom == other.inkFrom &&
@@ -1228,7 +1281,7 @@ class EmbedFrame {
           seeThrough == other.seeThrough;
 }
 
-enum EmbedKind { image, pdf, web, text }
+enum EmbedKind { image, pdf, web, text, visual }
 
 class EmbedListItem {
   final int id;
@@ -2041,6 +2094,7 @@ class PdfEmbedOut {
   final double width;
   final double height;
   final bool marksStay;
+  final bool fullLength;
 
   const PdfEmbedOut({
     required this.original,
@@ -2053,6 +2107,7 @@ class PdfEmbedOut {
     required this.width,
     required this.height,
     required this.marksStay,
+    required this.fullLength,
   });
 
   @override
@@ -2066,7 +2121,8 @@ class PdfEmbedOut {
       zoom.hashCode ^
       width.hashCode ^
       height.hashCode ^
-      marksStay.hashCode;
+      marksStay.hashCode ^
+      fullLength.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2082,7 +2138,8 @@ class PdfEmbedOut {
           zoom == other.zoom &&
           width == other.width &&
           height == other.height &&
-          marksStay == other.marksStay;
+          marksStay == other.marksStay &&
+          fullLength == other.fullLength;
 }
 
 class PdfMarkData {
@@ -2269,6 +2326,7 @@ class SelectionOut {
   final bool hasEmbed;
   final bool hasInk;
   final Stretch? stretch;
+  final int? paperColor;
 
   const SelectionOut({
     required this.outline,
@@ -2283,6 +2341,7 @@ class SelectionOut {
     required this.hasEmbed,
     required this.hasInk,
     this.stretch,
+    this.paperColor,
   });
 
   @override
@@ -2298,7 +2357,8 @@ class SelectionOut {
       moved.hashCode ^
       hasEmbed.hashCode ^
       hasInk.hashCode ^
-      stretch.hashCode;
+      stretch.hashCode ^
+      paperColor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2316,7 +2376,8 @@ class SelectionOut {
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
           hasInk == other.hasInk &&
-          stretch == other.stretch;
+          stretch == other.stretch &&
+          paperColor == other.paperColor;
 }
 
 enum ShapeKind { line, arrow, rectangle, ellipse }

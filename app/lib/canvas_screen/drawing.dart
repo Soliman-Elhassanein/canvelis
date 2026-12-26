@@ -102,12 +102,14 @@ class CanvasDrawing {
   void _applyBrushes() {
     final settings = _host.settings;
     _host.controller.applyBrushes(
+      kind: settings.penKind,
       pen: (color: settings.penColor, widthPx: settings.penWidth),
       highlighter: (color: settings.highlighterColor, widthPx: settings.highlighterWidth),
     );
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
+      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint || PenKind.dashed => false } &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
@@ -153,7 +155,7 @@ class CanvasDrawing {
 
   void activate(Tool? tool) {
     toolChanging();
-    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app);
+    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()
@@ -213,8 +215,8 @@ class CanvasDrawing {
     await _host.keep(_host.settings.copyWith(floatingPaletteVisible: visible));
   }
 
-  Widget _styleRegion(Widget child) =>
-      TapRegion(groupId: #drawingStyle, onTapOutside: (_) {
+  Widget _styleRegion(Widget child, {bool enabled = true}) =>
+      TapRegion(enabled: enabled, groupId: #drawingStyle, onTapOutside: (_) {
         if (ModalRoute.of(_host.context())?.isCurrent ?? true) closePopovers();
       }, child: child);
 
@@ -231,6 +233,7 @@ class CanvasDrawing {
       eraserMode: settings.eraserMode,
       canUndo: canUndo,
       canRedo: canRedo,
+      penKind: settings.penKind,
       pen: (settings.penColor, settings.penWidth),
       highlighter: (settings.highlighterColor, settings.highlighterWidth),
       onSelectTool: _tools.select,
@@ -291,8 +294,9 @@ class CanvasDrawing {
     ]),
   );
 
-  Widget? popover(CanvasChromeLayout layout, {required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onAddWebsite, required VoidCallback onEmbeds}) {
+  Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
+      required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
+      required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onEmbeds}) {
     if (_tools.moreOpen) {
       return DockMoreSlot(
         layout: layout,
@@ -302,6 +306,10 @@ class CanvasDrawing {
           onAddImage: onAddImage,
           onAddPdf: onAddPdf,
           onAddWebsite: onAddWebsite,
+          onAddVisual: onAddVisual == null ? null : () {
+            selectHand();
+            onAddVisual();
+          },
           onEmbeds: onEmbeds,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,
@@ -309,7 +317,11 @@ class CanvasDrawing {
       );
     }
     if (!popoverOpen) return null;
-    return ToolControlsSlot(layout: layout, child: _styleRegion(ToolControlsPopover(controls: _tools, tool: tool, paperColor: paperColor)));
+    return ToolControlsSlot(key: const ValueKey('brush-controls'), layout: layout, child: Offstage(
+      offstage: picking,
+      child: _styleRegion(ToolControlsPopover(onPickColor: onPickColor, controls: _tools, tool: tool, paperColor: paperColor),
+          enabled: !picking),
+    ));
   }
 
   Widget? menuHint(CanvasChromeLayout layout) {

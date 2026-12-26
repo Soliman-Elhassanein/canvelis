@@ -522,7 +522,7 @@ fn highlights_moved_or_inserted_below_other_ink_are_never_added_pieces() {
     let mut cache = TileCache::default();
     let mut output = Vec::new();
     let camera = Camera::default();
-    let highlight = line(CanvasPos::default(), 30.0, 6.0).styled(StrokeStyle { kind: BrushKind::Highlight, color: 0xffffff00 });
+    let highlight = line(CanvasPos::default(), 30.0, 6.0).styled(StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xffffff00 });
     scene.add(highlight);
     scene.start_fresh_tile();
     scene.add(line(CanvasPos::default(), 40.0, 3.0));

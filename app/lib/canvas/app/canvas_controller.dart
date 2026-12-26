@@ -86,7 +86,7 @@ class CanvasController {
 
   void setSelectMode(CanvasSelectMode mode) => _engine.setSelectMode(mode);
 
-  void setShape(CanvasShape shape) => _engine.setShape(shape);
+  void setShape(CanvasShape shape, {required bool dashed}) => _engine.setShape(shape, dashed: dashed);
 
   void setShapeExact(bool exact) {
     if (exact == _shapeExact) return;
@@ -94,8 +94,8 @@ class CanvasController {
     _engine.setShapeExact(exact);
   }
 
-  void applyBrushes({required BrushStyle pen, required BrushStyle highlighter}) {
-    _engine.setPenStyle(pen);
+  void applyBrushes({PenKind kind = PenKind.fountain, required BrushStyle pen, required BrushStyle highlighter}) {
+    _engine.setPenStyle(pen, kind: kind);
     _engine.setHighlighterStyle(highlighter);
   }
 
