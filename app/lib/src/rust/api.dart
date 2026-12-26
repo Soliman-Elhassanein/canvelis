@@ -458,9 +458,6 @@ bool canViewBack() => RustLib.instance.api.crateApiCanViewBack();
 BigInt navigationRevision() =>
     RustLib.instance.api.crateApiNavigationRevision();
 
-MinimapSnapshot minimapSnapshot({required double aspect}) =>
-    RustLib.instance.api.crateApiMinimapSnapshot(aspect: aspect);
-
 MinimapUpdate minimapUpdate({
   required double aspect,
   required BigInt knownInkRev,

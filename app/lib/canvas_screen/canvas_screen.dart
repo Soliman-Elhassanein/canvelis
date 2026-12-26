@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -217,11 +216,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       writers: () => (enqueue: widget.onEnqueueSettings, update: widget.onUpdateSettings),
     );
     final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames);
-    final records = widget.records ?? RunRecords(
-      maxLines: const bool.fromEnvironment('CANVELIS_FULL_RUN_RECORDS')
-          ? null
-          : 4096,
-    );
+    final records = widget.records ?? RunRecords.unlessRelease();
     _host = CanvasHost(
       frames: _frames,
       controller: _controller,
@@ -234,7 +229,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         onRetainedAcks: _rust.acknowledgeRetainedTiles,
       ),
       records: records,
-      ink: InkLayer(records.nativeSamples),
+      ink: InkLayer((samples) => records?.nativeSamples(samples)),
       context: () => context,
       mounted: () => mounted,
       settle: _settle,
@@ -284,7 +279,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..saveLater = _saveLater;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
-    SchedulerBinding.instance.addTimingsCallback(records.timings);
+    if (records != null) SchedulerBinding.instance.addTimingsCallback(records.timings);
     SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
@@ -421,9 +416,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       onSelectToolPosition: _view.setToolPosition,
       onInkChanged: _drawing.wantInk,
       onExport: _openExport,
-      onExportRecords: kReleaseMode ? null : () async {
+      onExportRecords: _host.records == null ? null : () async {
         try {
-          await _host.records.export();
+          await _host.records!.export();
         } catch (error, stack) {
           developer.log('Record export failed', error: error, stackTrace: stack);
         }
@@ -642,7 +637,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _bookmarks.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    SchedulerBinding.instance.removeTimingsCallback(_host.records.timings);
+    if (_host.records case final records?) SchedulerBinding.instance.removeTimingsCallback(records.timings);
     SchedulerBinding.instance.removeTimingsCallback(_feed.inkTimings);
     _host.ink
       ..clear()

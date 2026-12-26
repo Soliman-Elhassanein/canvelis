@@ -7,6 +7,7 @@ import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
 import '../canvas/render/frame_owner.dart';
 import '../embeds/page_presses.dart';
 import '../input.dart';
+import '../records.dart' show nowUs;
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
 import '../src/rust/api.dart' show Tool;
@@ -97,10 +98,10 @@ class CanvasPointerInput {
     switch (event) {
       case PointerPanZoomUpdateEvent():
         final pinched = event.scale > 0 ? event.scale : _pinched;
-        _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+        _enqueue(event, InputKind.touchpad, nowUs(), scale: pinched / _pinched);
         _pinched = pinched;
       case PointerPanZoomEndEvent():
-        _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs());
+        _enqueue(event, InputKind.touchpadEnd, nowUs());
     }
   }
 
@@ -118,7 +119,7 @@ class CanvasPointerInput {
         ..quickSelectTool = previousTool;
     }
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
-    _enqueue(event, InputKind.down, _host.records.nowUs());
+    _enqueue(event, InputKind.down, nowUs());
     if (press != CanvasPress.quickSelect) _startLongPress(event);
   }
 
@@ -131,7 +132,7 @@ class CanvasPointerInput {
         select();
         if (before != Tool.select) _pointers.quickSelectTool = before;
         _pointers.hold(event, hand: false);
-        _enqueue(event, InputKind.down, _host.records.nowUs());
+        _enqueue(event, InputKind.down, nowUs());
       case PointerMoveEvent():
         _move(event);
       default:
@@ -143,7 +144,7 @@ class CanvasPointerInput {
     final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
     if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
-    _enqueue(event, InputKind.move, _host.records.nowUs());
+    _enqueue(event, InputKind.move, nowUs());
     _hold.track(event);
   }
 
@@ -151,7 +152,7 @@ class CanvasPointerInput {
     final release = _pointers.release(event);
     if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
-    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, _host.records.nowUs());
+    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs());
     if (release.quick) return;
     _hold.track(event);
     if (release.selectHand && !_hand) activate(null);
@@ -174,7 +175,7 @@ class CanvasPointerInput {
   bool get held => _pointers.anyHeld;
 
   void signal(PointerSignalEvent event) {
-    final arrival = _host.records.nowUs();
+    final arrival = nowUs();
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(
         event, (event) => _enqueue(event, InputKind.wheel, arrival));
@@ -183,7 +184,7 @@ class CanvasPointerInput {
 
   void zoomFromMinimap(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final arrival = _host.records.nowUs();
+    final arrival = nowUs();
     final wheel = PointerScrollEvent(
       timeStamp: event.timeStamp,
       kind: event.kind,

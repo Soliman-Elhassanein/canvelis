@@ -14,7 +14,7 @@ use canvas_model::view::ViewState;
 use crate::embeds::images::{embed_asset_ids, IntakeItem};
 use crate::embeds::Clip;
 use crate::history::UndoAction;
-use crate::navigation::{MinimapInkCache, MinimapSnapshot};
+use crate::navigation::MinimapInkCache;
 use crate::tools::{Interaction, SelectMode, Tool, Tools};
 
 const PAGES_MAX_MARGIN_FRAC: f64 = 0.20;
@@ -44,7 +44,6 @@ pub struct View {
     pub nav_rev: u64,
     pub minimap_content_rev: u64,
     pub minimap_ink_rev: u64,
-    pub minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
     pub minimap_ink_cache: Option<MinimapInkCache>,
     pub active_page_idx: usize,
     pub needs_initial_fit: bool,
@@ -88,7 +87,6 @@ impl Default for Session {
                 nav_rev: 0,
                 minimap_content_rev: 0,
                 minimap_ink_rev: 0,
-                minimap_cache: None,
                 minimap_ink_cache: None,
                 active_page_idx: 0,
                 needs_initial_fit: false,
@@ -171,13 +169,11 @@ impl Session {
     pub fn bump_nav(&mut self) {
         self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
         self.view.minimap_content_rev = self.view.minimap_content_rev.wrapping_add(1);
-        self.view.minimap_cache = None;
         self.view.minimap_ink_cache = None;
     }
 
     pub(crate) fn bump_camera_nav(&mut self) {
         self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
-        self.view.minimap_cache = None;
     }
 
     pub fn space_kind(&self) -> SpaceKind {
@@ -535,6 +531,18 @@ impl Session {
         std::mem::take(&mut self.scene_events)
     }
 
+    pub(crate) fn reset_canvas_state(&mut self) {
+        self.view.active_page_idx = 0;
+        self.view.needs_initial_fit = false;
+        self.interaction.reset();
+        self.history.restyled = false;
+        self.history.undo.clear();
+        self.history.redo.clear();
+        self.view.view_history.clear();
+        self.view.framed_embed_view = None;
+        self.view.minimap_frozen = None;
+    }
+
     pub fn load(&mut self, camera: Camera, document: DocumentSnapshot) {
         self.view.camera = camera;
         self.document.infinite_zoom = if document.space_kind == SpaceKind::Pages {
@@ -548,16 +556,8 @@ impl Session {
         self.document.floating_embeds = document.floating_embeds;
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.document.assets = document.assets;
-        self.view.active_page_idx = 0;
-        self.view.needs_initial_fit = false;
-        self.interaction.reset();
-        self.history.restyled = false;
-        self.history.undo.clear();
-        self.history.redo.clear();
+        self.reset_canvas_state();
         self.document.bookmarks = document.bookmarks;
-        self.view.view_history.clear();
-        self.view.framed_embed_view = None;
-        self.view.minimap_frozen = None;
 
         match document.space_kind {
             SpaceKind::Infinite => {

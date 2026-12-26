@@ -361,12 +361,12 @@ void main() {
     await finish(tester, 'Exported Notes copy.cnvl');
     expect(File(canvasPath).readAsBytesSync(), original);
 
-    final before = core.minimapSnapshot(aspect: 1).strokes.length;
+    final before = core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length;
     final originalId = await tester.runAsync(() => core.openDocument(bytes: original));
     final copyId = await tester.runAsync(
         () => core.openDocument(bytes: File('${root.path}/Notes copy.cnvl').readAsBytesSync()));
     expect(copyId, isNot(originalId), reason: 'the copy has its own canvas ID');
-    expect(core.minimapSnapshot(aspect: 1).strokes.length, before, reason: 'the copy holds every stroke');
+    expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, before, reason: 'the copy holds every stroke');
     expect(before, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

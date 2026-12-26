@@ -66,7 +66,7 @@ class CanvasHost {
   final CanvasPrefs prefs;
   final EmbedImages images;
   final FramePresenter presenter;
-  final RunRecords records;
+  final RunRecords? records;
   final InkLayer ink;
   late final CanvasInput input;
   late final CanvasFeed feed;

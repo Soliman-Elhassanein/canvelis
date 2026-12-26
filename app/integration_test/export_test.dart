@@ -109,6 +109,6 @@ void main() {
     final copy = File('$out/Notes copy.cnvl').readAsBytesSync();
     expect(await core.openDocument(bytes: copy), isNot(await core.openDocument(bytes: Uint8List.fromList(original))));
     await core.openDocument(bytes: copy);
-    expect(core.minimapSnapshot(aspect: 1).strokes.length, 3);
+    expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, 3);
   });
 }

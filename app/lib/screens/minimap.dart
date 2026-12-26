@@ -799,19 +799,6 @@ class MinimapSnapshots {
   double inkDx = 0.0;
   double inkDy = 0.0;
 
-  MinimapSnapshot take(Object key, MinimapSnapshot Function() snapshot) {
-    final last = _snapshot;
-    if (last != null && _key == key) return last;
-    _key = key;
-    _inkRev = BigInt.zero;
-    inkScale = 1.0;
-    inkDx = 0.0;
-    inkDy = 0.0;
-    final full = snapshot();
-    _baseSnapshot = full;
-    return _snapshot = full;
-  }
-
   MinimapSnapshot takeUpdate(Object key, MinimapUpdate Function(BigInt knownInkRev) update) {
     final last = _snapshot;
     if (last != null && _key == key) return last;
