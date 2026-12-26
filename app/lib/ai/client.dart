@@ -10,28 +10,56 @@ class AiClient {
   final Duration timeout;
   final Duration silence;
 
-  Stream<VisualEvent> generate(VisualRequest request, {String key = '', String? address}) {
+  Stream<VisualEvent> generate(
+    VisualRequest request, {
+    String key = '',
+    String? address,
+    Future<String?> Function(String)? checkPage,
+  }) {
     final client = HttpClient()..userAgent = null;
     final controller = StreamController<VisualEvent>(sync: true);
     controller.onCancel = () => client.close(force: true);
     controller.onListen = () async {
       try {
-        final response = await _open(client, request.service, key, address, request);
-        final reader = AnswerReader(request);
-        final data = <String>[];
-        await for (final line in response.timeout(silence).transform(utf8.decoder).transform(const LineSplitter())) {
-          if (!controller.hasListener) return;
-          if (line.startsWith('data:')) {
-            data.add(line.substring(5).trimLeft());
-          } else if (line.isEmpty && data.isNotEmpty) {
-            final event = reader.accept(data.join('\n'));
-            data.clear();
-            if (event is VisualAnswer && key.isNotEmpty && event.code.contains(key)) throw AiFault.malformed;
-            if (event != null) controller.add(event);
-            if (event is VisualAnswer || !controller.hasListener) return;
+        ({String answer, String message})? repair;
+        double? spent = 0;
+        while (controller.hasListener) {
+          final response = await _open(client, request.service, key, address, request.body(repair: repair));
+          final reader = AnswerReader(request);
+          VisualAnswer? answer;
+          late final String problem;
+          try {
+            answer = await _read(response, reader, controller);
+          } catch (error) {
+            final fault = _fault(error);
+            if (repair != null || !controller.hasListener || reader.providerError) throw fault;
+            if (fault == AiFault.malformed && reader.reply.isEmpty) throw fault;
+            problem = _repairMessage(fault);
           }
+          if (!controller.hasListener) return;
+          if (key.isNotEmpty && reader.reply.contains(key)) throw AiFault.malformed;
+          if (answer != null) {
+            final error = await checkPage?.call(answer.code);
+            if (!controller.hasListener) return;
+            if (error == null) {
+              final cost = answer.dollars;
+              controller.add(
+                VisualAnswer(
+                  answer.code,
+                  answer.inputTokens,
+                  answer.outputTokens,
+                  spent == null || cost == null ? null : spent + cost,
+                ),
+              );
+              return;
+            }
+            if (repair != null || key.isNotEmpty && error.contains(key)) throw AiFault.malformed;
+            problem = 'The script failed while loading: $error\nFix it and return one complete HTML page.';
+          }
+          spent = reader.dollars;
+          repair = (answer: reader.reply, message: problem);
+          controller.add(VisualFixing());
         }
-        throw AiFault.malformed;
       } catch (error) {
         if (controller.hasListener) controller.addError(_fault(error));
       } finally {
@@ -40,6 +68,40 @@ class AiClient {
       }
     };
     return controller.stream;
+  }
+
+  String _repairMessage(AiFault fault) {
+    final reason = switch (fault) {
+      AiFault.noPage => 'There was no HTML page.',
+      AiFault.multiplePages => 'There was more than one HTML page.',
+      AiFault.incomplete => 'The HTML page was incomplete.',
+      AiFault.capped => 'The answer was cut short.',
+      AiFault.tooLarge => 'The page exceeded 200,000 bytes.',
+      AiFault.malformed => 'The answer could not be read.',
+      _ => throw fault,
+    };
+    final shorter = fault == AiFault.capped || fault == AiFault.tooLarge;
+    return '$reason Return one complete${shorter ? ', shorter' : ''} HTML page.';
+  }
+
+  Future<VisualAnswer> _read(
+    HttpClientResponse response,
+    AnswerReader reader,
+    StreamController<VisualEvent> controller,
+  ) async {
+    final data = <String>[];
+    await for (final line in response.timeout(silence).transform(utf8.decoder).transform(const LineSplitter())) {
+      if (!controller.hasListener) throw AiFault.malformed;
+      if (line.startsWith('data:')) {
+        data.add(line.substring(5).trimLeft());
+      } else if (line.isEmpty && data.isNotEmpty) {
+        final event = reader.accept(data.join('\n'));
+        data.clear();
+        if (event is VisualAnswer) return event;
+        if (event != null) controller.add(event);
+      }
+    }
+    throw reader.endFault;
   }
 
   Future<void> checkKey(AiService service, String key, {String? address, Future<void>? cancel}) async {
@@ -61,7 +123,7 @@ class AiClient {
     AiService service,
     String key,
     String? address,
-    VisualRequest? request,
+    Map<String, Object>? request,
   ) async {
     final base = Uri.tryParse(address ?? service.address);
     if (base == null || base.host.isEmpty || base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment) {
@@ -88,7 +150,7 @@ class AiClient {
     }
     if (request != null) {
       http.headers.contentType = ContentType.json;
-      http.add(utf8.encode(jsonEncode(request.body)));
+      http.add(utf8.encode(jsonEncode(request)));
     }
     final response = await http.close().timeout(request == null ? timeout : silence);
     if (response.statusCode != 200) {

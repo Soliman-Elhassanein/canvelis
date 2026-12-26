@@ -659,10 +659,12 @@ class FloatingLayerState extends State<FloatingLayer> {
       final prompt = windows?.prompt;
       if (windows != null && prompt != null && prompt.target == embed.id) {
         final area = widget.area;
-        final room = math.min(prompt.height ?? 0.0, math.max(0.0, area.height - floatingGripHeight - 90 * fit.zoom));
+        final width = math.min(fit.rect.width, area.width);
+        final zoom = pageZoomOf(width, fit.width);
+        final room = math.min(VisualPrompt.heightFor(prompt, width), math.max(0.0, area.height - floatingGripHeight - 90 * zoom));
         final bottom = area.bottom - room;
         final height = math.min(fit.rect.height, math.max(1.0, bottom - area.top - floatingGripHeight));
-        final box = Rect.fromLTWH(fit.rect.left, math.min(fit.rect.top, bottom - height), fit.rect.width, height);
+        final box = Rect.fromLTWH(fit.rect.left, math.min(fit.rect.top, bottom - height), width, height);
         pictures.add(_card(embed, (rect: box, width: fit.width, strip: null, bar: fit.bar), t));
         pictures.add(VisualPrompt.below(windows, prompt, box, area));
       } else {
