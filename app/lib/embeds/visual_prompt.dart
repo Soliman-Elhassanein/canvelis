@@ -67,7 +67,11 @@ class VisualPrompt extends StatelessWidget {
     final model = service == AiService.claude && ask.model == defaultModel ? 'Claude Opus 5.6' : ask.model;
     final receipt = windows.receipt(draft.target, visual.$1);
     final max = ask.maximumDollars;
-    final price = max == null ? 'The price is not known.' : 'Costs at most \$${max.toStringAsFixed(2)}.';
+    final price = max != null
+        ? 'Costs at most \$${max.toStringAsFixed(2)}.'
+        : ask.cost(0, 0) == null
+        ? 'The price is not known.'
+        : 'Cost depends on usage.';
     final sent = 'your words${has ? ' and this visual’s code' : ''}';
     final progress = draft.progress;
     final children = [
@@ -83,7 +87,7 @@ class VisualPrompt extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('$model is writing'),
+                  Text(progress == null ? '$model is working' : '$model is writing'),
                   _small(
                     '${draft.seconds} s${progress == null ? '' : ' · ${progress.estimated ? 'about ' : ''}${progress.tokens} tokens so far'}',
                   ),
@@ -93,7 +97,7 @@ class VisualPrompt extends StatelessWidget {
             OutlinedButton.icon(onPressed: draft.stop, icon: const Icon(Icons.stop), label: const Text('Stop')),
           ],
         ),
-        _small('If you stop, $who may still charge for what it has written.'),
+        _small('If you stop, $who may still charge for work so far.'),
       ] else ...[
         if (has)
           Row(
@@ -213,9 +217,9 @@ class VisualPrompt extends StatelessWidget {
           if (draft.details)
             _small(
               'Sent to $who: Canvelis’s rules for a visual, $sent.\n'
-              'Not sent: your drawing, other boxes, the name of the canvas, your files.\n'
-              '${service == AiService.claude && ask.model == defaultModel ? 'Kept by Anthropic for 30 days.\n' : ''}'
-              'The most it can cost counts a full-length answer of 16,000 tokens.',
+              'Not sent: your drawing, other boxes, the name of the canvas, your files.'
+              '${service == AiService.claude && ask.model == defaultModel ? '\nKept by Anthropic for 30 days.' : ''}'
+              '${max == null ? '' : '\nThe estimate includes 64,000 tokens for thinking and writing.'}',
             ),
         ],
       ],

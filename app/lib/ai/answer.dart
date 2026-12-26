@@ -114,7 +114,8 @@ class AnswerReader {
     }
   }
 
-  VisualProgress _append(String text) {
+  VisualProgress? _append(String text) {
+    if (text.isEmpty) return null;
     _bytes += utf8.encode(text).length;
     if (_bytes > 200000) throw AiFault.tooLarge;
     _code.write(text);
@@ -125,7 +126,6 @@ class AnswerReader {
     if (!_finished || request.service == AiService.claude && (_input == null || _output == null)) {
       throw AiFault.malformed;
     }
-    if ((_output ?? 0) > outputLimit) throw AiFault.capped;
     if (_cached < 0 || (_input ?? 0) < _cached || (_output ?? 0) < 0 || (_cost ?? 0) < 0) throw AiFault.malformed;
     final reply = _code.toString().trim();
     if (reply.isEmpty) throw AiFault.empty;

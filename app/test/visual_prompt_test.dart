@@ -225,6 +225,11 @@ void main() {
       await tester.pump(const Duration(seconds: 72));
       await frames(tester);
       expect(find.textContaining('72 s'), findsOneWidget);
+      expect(find.textContaining('is working'), findsOneWidget);
+      expect(find.text('Working on your visual…'), findsOneWidget);
+      await tap('Stop');
+      expect(client.stream.hasListener, isFalse);
+      await tap('Make it');
       client.stream.add(VisualProgress(120, estimated: true));
       await frames(tester);
       expect(find.textContaining('about 120'), findsOneWidget);
@@ -248,9 +253,12 @@ void main() {
           await closeSettings(tester, width);
           expect(windows.prompt!.fault, isNull);
         }
+        if (fault == AiFault.capped) {
+          expect(find.textContaining('Anthropic cut the answer short. Try again or pick another model.'), findsOneWidget);
+        }
         if (fault == AiFault.quota) await shot('fault');
       }
-      expect(client.calls, AiFault.values.length + 1);
+      expect(client.calls, AiFault.values.length + 2);
       await tap('Try again');
       client.stream.add(VisualAnswer(_code, 1000, 1800, .04));
       await frames(tester);
@@ -330,7 +338,7 @@ void main() {
     expect(panel.width, greaterThanOrEqualTo(310));
     expect(panel.right, lessThanOrEqualTo(820));
     expect(panel.top, closeTo(tester.getBottomLeft(find.byType(VisualBox)).dy, .01));
-    expect(tester.getBottomRight(find.textContaining('16,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
+    expect(tester.getBottomRight(find.textContaining('64,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
     await tester.pumpWidget(const SizedBox());
   }, skip: !Platform.isLinux);
 
@@ -365,7 +373,7 @@ void main() {
     await frames(tester);
     await _tap(tester, find.text('What is sent'));
     final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
-    expect(tester.getBottomRight(find.textContaining('16,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
+    expect(tester.getBottomRight(find.textContaining('64,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
     await tester.pumpWidget(const SizedBox());
   }, skip: !Platform.isLinux);
 

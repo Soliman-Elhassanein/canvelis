@@ -68,7 +68,7 @@ class VisualBox extends StatelessWidget {
     }
     if (Platform.isLinux && windows.engine.visual(id)?.$1 == '') {
       if (windows.prompt?.target == id && windows.prompt!.waiting) {
-        return const Center(child: Text('Your visual comes here'));
+        return const Center(child: Text('Working on your visual…'));
       }
       return Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.auto_awesome, size: 30),
