@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { appTests, runSteps } from './gates.mjs';
+import { appTests, flutterTestCommand, runSteps } from './gates.mjs';
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
@@ -18,6 +18,14 @@ test('GitHub runs every step of the gates and every app test file exactly once',
   const files = readdirSync(new URL('../app/test', import.meta.url), { recursive: true })
     .filter((file) => file.endsWith('_test.dart'));
   assert.deepEqual(parts.flatMap(appTests).sort(), files.sort());
+});
+
+test('Flutter widget tests use CPU rendering with bounded concurrency on every shard', () => {
+  for (const [cpus, limit] of [[1, 1], [4, 2], [24, 6]]) {
+    const command = `flutter test --dart-define=CANVELIS_VELLO_GPU=false --concurrency=${limit}`;
+    assert.equal(flutterTestCommand(cpus), command);
+    assert.equal(flutterTestCommand(cpus, '5/5'), `${command} "test/pdf_window_test.dart"`);
+  }
 });
 
 test('a failed step survives completion of the other steps', async () => {
