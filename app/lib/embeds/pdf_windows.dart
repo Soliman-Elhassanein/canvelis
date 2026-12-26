@@ -21,6 +21,7 @@ import '../theme/brand.dart';
 import 'embed_bar.dart';
 import 'embed_title.dart';
 import 'open_pdf.dart';
+import 'pdf_column_ink.dart';
 import 'pdf_mark_painter.dart';
 import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
@@ -343,8 +344,22 @@ class PdfWindows {
 
   final _steps = <int, ({String path, List<PdfChange> changes})>{};
 
-  void _record(String path, List<PdfChange> changes) {
-    _steps[controller.recordOutsideChange()] = (path: path, changes: changes);
+  void finishErase(PdfColumnInk ink) {
+    final removed = ink.removed.toList();
+    final changes = ink.erased.values.toList();
+    final step = engine.finishPdfErase(ink.id, removed, outside: changes.isNotEmpty);
+    if (removed.isNotEmpty) {
+      ink.reading.marking.reread();
+      redrawLater(ink.id);
+    }
+    if (step != null) {
+      ink.reading.pdf.change(changes);
+      _record(ink.reading.pdf.path, changes, step: step);
+    }
+  }
+
+  void _record(String path, List<PdfChange> changes, {int? step}) {
+    _steps[step ?? controller.recordOutsideChange()] = (path: path, changes: changes);
     _forgetPictures(path, changes);
     frames.changed(FrameReason.pdfPage);
   }

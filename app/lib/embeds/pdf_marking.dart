@@ -151,6 +151,19 @@ class PdfMarking {
 
   Iterable<PdfMark> _pdfMarksOn(int page) => _reading.pdf.marks[page] ?? const [];
 
+  void addInk(List<AddPdfMark> marks) => _change(marks, inCanvas: stay);
+
+  void collectErase(Offset at, double radius, Set<int> removed, Map<String, RemovePdfMark> erased) {
+    final place = _reading.placeOn(at);
+    if (place == null) return;
+    for (final mark in _touched(at, _pdfMarksOn, withinPx: radius)) {
+      if (mark.ours) erased[mark.id] = RemovePdfMark(_pageAt(place.index), mark);
+    }
+    for (final mark in _touched(at, canvasMarksOn, withinPx: radius)) {
+      removed.add(int.parse(mark.id));
+    }
+  }
+
   void eraseAt(Offset at, {required double radius}) {
     final place = _reading.placeOn(at);
     if (place == null) return;

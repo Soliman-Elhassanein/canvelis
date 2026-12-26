@@ -273,11 +273,11 @@ class PdfPagesPainter extends CustomPainter {
     for (final spot in scroll.visible) {
       final page = scroll.layout.pages[spot.index];
       paintPdfPaper(canvas, pdfPageRect(spot, reading.pixelRatio));
-      _paintPage(canvas, page, scroll, spot, rasters);
       final rect = pdfPageRect(spot, reading.pixelRatio);
       canvas
         ..save()
         ..clipRect(rect);
+      _paintPage(canvas, page, scroll, spot, rasters);
       for (final mark in reading.marking.drawnOver(page)) {
         paintPdfMark(canvas, mark, rect, reading.pdf.contents!.sizes[page]);
       }

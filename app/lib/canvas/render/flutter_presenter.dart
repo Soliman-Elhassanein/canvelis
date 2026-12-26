@@ -2215,7 +2215,7 @@ class CanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CanvasPainter oldDelegate) => true;
+  bool shouldRepaint(CanvasPainter oldDelegate) => recording == null || oldDelegate.recording != recording;
 
   static const _framesUntilDescribed = 4;
   int _steady = 0;

@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -64,7 +65,8 @@ Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared
   _open.remove(path)?.close();
   final document = openDocument(path, password);
   _open[path] = _OpenDocument(document, password, pdfStamp(path));
-  return (book: _bookOf(document), sizes: _sizesOf(document));
+  final readOnly = File(path).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
+  return (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly);
 }));
 
 Future<void> closePdf(String path) => PdfWorker.shared.run(() => _open.remove(path)?.close());

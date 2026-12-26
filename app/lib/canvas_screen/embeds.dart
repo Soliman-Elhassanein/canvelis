@@ -28,6 +28,8 @@ import '../embeds/image_intake.dart';
 import '../embeds/live_pages.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/page_presses.dart';
+import '../embeds/open_pdf.dart';
+import '../embeds/pdf_column_ink.dart';
 import '../embeds/pdf_import.dart';
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
@@ -42,7 +44,7 @@ import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
-import '../screens/canvas_controls.dart' show LayerMenu;
+import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, InkMark, LayerStep;
@@ -449,9 +451,97 @@ class CanvasEmbeds {
   late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
   EmbedFrame? _pageAt(Offset at) {
-    if (canvasHeld() || onHandle(at)) return null;
+    return canvasHeld() || onHandle(at) ? null : _pictureAt(at);
+  }
+
+  EmbedFrame? _pictureAt(Offset at) {
     final top = _pinned.where((embed) => embed.card(_host.feed.viewport!).contains(at)).lastOrNull;
     return top != null && top.pictureRect.contains(at) ? top : null;
+  }
+
+  PdfColumnInk? _ink;
+  bool _explainInk = false;
+
+  bool beginInk(PointerSample sample) {
+    final tool = _host.controller.tool;
+    final erase = tool == CanvasTool.erasePart || tool == CanvasTool.eraseStroke;
+    if (!erase && tool != CanvasTool.draw && tool != CanvasTool.highlight) return false;
+    final at = Offset(sample.x, sample.y);
+    final embed = _pictureAt(at);
+    if (embed == null || !embed.fullLength) return false;
+    final reading = _windows.readingOf(embed.id);
+    if (reading == null) return false;
+    if (reading.pdf.trouble == PdfTrouble.locked) {
+      _host.toasts.show('This PDF is locked with a password. Canvelis never saves it, so it asks each time.');
+      return false;
+    }
+    final view = reading.columnView;
+    if (view == null || reading.placeOn(at - view.topLeft) == null) return false;
+    if (reading.pdf.contents!.readOnly) {
+      _host.toasts.show("Canvelis can't write to “${embed.name}”. The file may be read-only, or the disk may be full.");
+      return false;
+    }
+    _windows.lastTouched = embed.id;
+    _ink = PdfColumnInk(embed.id, reading, erase ? null : _pdfTools.dockPen)..add(sample);
+    return !erase;
+  }
+
+  bool moveInk(PointerSample sample) {
+    final ink = _ink;
+    if (ink == null) return false;
+    if (ink.add(sample)) return !ink.erasing;
+    _ink = null;
+    if (ink.erasing) return false;
+    _host.controller.pointerDown(ink.samples.first);
+    for (final raw in ink.samples.skip(1)) {
+      _host.controller.pointerMove(raw);
+    }
+    return false;
+  }
+
+  void cancelInk() => _ink = null;
+
+  bool finishInk() {
+    final ink = _ink;
+    _ink = null;
+    if (ink == null) return false;
+    if (ink.erasing) {
+      _windows.finishErase(ink);
+    } else {
+      ink.reading.marking.addInk(ink.marks);
+      _explainInk = true;
+    }
+    return true;
+  }
+
+  void followNativeInk() {
+    final canvas = _host.stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (canvas == null || !canvas.hasSize || !_host.ink.enabled) return;
+    final origin = canvas.localToGlobal(Offset.zero);
+    _host.ink.followPdfPages([
+      for (final embed in _pinned.where((e) => e.fullLength))
+        if (_windows.readingOf(embed.id) case final reading? when reading.pdf.contents?.readOnly == false)
+          if (reading.columnView case final view?)
+            for (final spot in reading.scroll!.visible)
+              Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height).shift(view.topLeft + origin),
+    ]);
+  }
+
+  Widget? inkOverlay(Size viewport) {
+    final ink = _ink;
+    if (ink == null || ink.erasing || ink.reading.columnView == null) return null;
+    final index = _pinned.indexWhere((e) => e.id == ink.id);
+    if (index < 0) return null;
+    return ink.overlay(_pinned[index].card(viewport), [for (final e in _pinned.skip(index + 1)) e.card(viewport)]);
+  }
+
+  Widget? inkHint(CanvasChromeLayout layout) {
+    if (!_explainInk || !_host.prefs.hintOpen('pdfInk')) return null;
+    return HintSlot.bottom(layout: layout, child: _host.quiet(OneTimeHint(
+      key: const ValueKey('pdf-ink-hint'),
+      text: 'Ink on a page is saved in the PDF. Ink that crosses the edge stays on the canvas.',
+      onDismiss: () => _host.dismissHint('pdfInk'),
+    )));
   }
 
   late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, inUse: _inUse);
