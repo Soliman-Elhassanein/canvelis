@@ -28,6 +28,8 @@ import 'support/pump.dart';
 class _Page extends WebPage {
   _Page(super.address);
 
+  @override
+  bool choosingFiles = false;
   final asked = <String>[];
   final answers = <bool>[];
 
@@ -449,6 +451,12 @@ void main() {
     expect(tab.page, isNull);
     expect(windows.memory.used, 0);
     tab.open();
+    final choosing = tab.page! as _Page;
+    choosing.choosingFiles = true;
+    windows.memory.relieve(hidden: true);
+    windows.memory.resume();
+    expect(tab.page, same(choosing));
+    choosing.choosingFiles = false;
     windows.memory.relieve(hidden: true);
     expect(tab.page, isNull);
     windows.memory.resume();

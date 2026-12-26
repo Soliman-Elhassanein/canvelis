@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../../storage_access.dart';
 import '../app/web_address.dart';
 import 'web_blocking.dart';
 import 'web_page.dart';
@@ -25,6 +26,9 @@ class SystemWebPage extends WebPage {
     await controller.setOnJavaScriptAlertDialog((_) async {});
     await controller.setOnJavaScriptConfirmDialog((_) async => false);
     await controller.setOnJavaScriptTextInputDialog((_) async => '');
+    if (controller.platform case AndroidWebViewController android) {
+      await android.setOnShowFileSelector(_pickFiles);
+    }
     await controller.setNavigationDelegate(NavigationDelegate(
       onNavigationRequest: (request) =>
           _allowedScheme.hasMatch(request.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
@@ -38,6 +42,25 @@ class SystemWebPage extends WebPage {
       if (webBlocking.enabled) await _updateBlocking();
     }
     if (!disposed) go(address);
+  }
+
+  bool _choosingFiles = false;
+
+  @override
+  bool get choosingFiles => _choosingFiles;
+
+  Future<List<String>> _pickFiles(FileSelectorParams params) async {
+    if (disposed || _choosingFiles || params.mode == FileSelectorMode.save) return [];
+    _choosingFiles = true;
+    try {
+      final files = await storageAccessChannel.invokeListMethod<String>('pickWebFiles', {
+        'multiple': params.mode == FileSelectorMode.openMultiple,
+        'types': params.acceptTypes,
+      });
+      return disposed ? [] : files ?? [];
+    } finally {
+      _choosingFiles = false;
+    }
   }
 
   Future<void> _updateBlocking() async {
