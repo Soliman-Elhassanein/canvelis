@@ -20,6 +20,18 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('old pen settings seed both pens and switching survives a restart', () async {
+    final old = DeviceSettings.fromJson({'penColor': 0xFFD93025, 'penWidth': 5.0});
+    expect((old.penKind, old.penColor, old.penWidth), (PenKind.fountain, 0xFFD93025, 5.0));
+    final ball = old.copyWith(penKind: PenKind.ballpoint);
+    expect((ball.penColor, ball.penWidth), (0xFFD93025, 5.0));
+    await SettingsStore(directory: root.path).save(ball.copyWith(ballpointColor: 0xFF1E64E8, ballpointWidth: 8));
+    final saved = await SettingsStore(directory: root.path).load();
+    expect((saved.penKind, saved.penColor, saved.penWidth), (PenKind.ballpoint, 0xFF1E64E8, 8.0));
+    final fountain = saved.copyWith(penKind: PenKind.fountain);
+    expect((fountain.penColor, fountain.penWidth), (0xFFD93025, 5.0));
+  });
+
   test('defaults match clarify-questions and restart keeps defaults and per-canvas overrides', () async {
     final store = SettingsStore(directory: root.path);
     final initial = await store.load();

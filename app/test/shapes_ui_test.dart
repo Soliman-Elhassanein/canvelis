@@ -93,8 +93,8 @@ void main() {
   Future<TestGesture> press(WidgetTester tester, List<Offset> points, {PointerDeviceKind kind = PointerDeviceKind.mouse}) async {
     final gesture = await tester.startGesture(points.first, kind: kind);
     await tester.pump();
-    for (final p in points.skip(1)) {
-      await gesture.moveTo(p);
+    for (final (i, p) in points.skip(1).indexed) {
+      await gesture.moveTo(p, timeStamp: Duration(milliseconds: (i + 1) * 4));
       await tester.pump(const Duration(milliseconds: 4));
     }
     return gesture;
@@ -255,7 +255,8 @@ void main() {
       await open(tester, settings: _settings.copyWith(palmRejection: false, fingerToPan: false));
       final pen = await press(tester, roughBox(box), kind: kind);
       for (var i = 0; i < 40; i++) {
-        await pen.moveTo(box.topLeft + Offset(1 + 1.5 * math.sin(i * 1.0), 2 + 1.5 * math.cos(i * 1.7)));
+        await pen.moveTo(box.topLeft + Offset(1 + 1.5 * math.sin(i * 1.0), 2 + 1.5 * math.cos(i * 1.7)),
+            timeStamp: Duration(milliseconds: 1000 + i * 11));
         await tester.pump(const Duration(milliseconds: 11));
       }
       expect(ring(), findsNothing, reason: 'not before ${_hold.inMilliseconds} ms');
@@ -332,25 +333,25 @@ void main() {
     }
   });
 
-  testWidgets('the native ink layer lets go of a straightened stroke until the pen lifts', (tester) => on(TargetPlatform.android, () async {
-    final enabled = <Object?>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
-      if (call.method == 'setEnabled') enabled.add(call.arguments);
-      return null;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
-    await open(tester, inkLayer: true);
-    await tester.pump();
-    expect(enabled, [true]);
-    final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: PointerDeviceKind.stylus);
-    await tester.pump(_hold);
-    await tester.pump();
-    expect(enabled, [true, false]);
-    await lift(tester, pen);
-    await tester.pump();
-    expect(enabled, [true, false, true]);
-    await lift(tester, await press(tester, const [Offset(500, 600), Offset(700, 640)], kind: PointerDeviceKind.stylus));
-    expect(enabled, [true, false, true], reason: 'a plain stroke leaves the layer alone');
-    await tester.pumpWidget(const SizedBox.shrink());
-  }));
+  for (final kind in [PenKind.fountain, PenKind.ballpoint]) {
+    testWidgets('native pressure ink stays off for ${kind.name}', (tester) => on(TargetPlatform.android, () async {
+      final enabled = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
+        if (call.method == 'setEnabled') enabled.add(call.arguments);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
+      await open(tester, inkLayer: true, settings: _settings.copyWith(penKind: kind));
+      await tester.pump();
+      final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: PointerDeviceKind.stylus);
+      await tester.pump(_hold);
+      await tester.pump();
+      expect(ring(), findsOneWidget);
+      await lift(tester, pen);
+      await (await press(tester, const [Offset(500, 600), Offset(700, 640)], kind: PointerDeviceKind.stylus)).cancel();
+      await tester.pump();
+      expect(enabled, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }));
+  }
 }

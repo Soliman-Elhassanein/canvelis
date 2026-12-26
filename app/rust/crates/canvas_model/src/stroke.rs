@@ -1,3 +1,5 @@
+mod fountain;
+
 use crate::coords::CanvasPos;
 use crate::figure::{Figure, Spot};
 use crate::predictor::Predictor;
@@ -32,6 +34,9 @@ pub struct Point {
     pub width: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenKind { Pressure, Fountain, Ballpoint }
+
 pub const MAX_SMOOTHING: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -47,6 +52,8 @@ pub struct Stroke {
     pressure: Option<f32>,
     finished: bool,
     predictor: Predictor,
+    kind: PenKind,
+    fountain: Option<Box<fountain::Fountain>>,
 }
 
 impl Stroke {
@@ -58,8 +65,14 @@ impl Stroke {
             points: Vec::with_capacity(128),
             bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
             base_width, px_per_unit, smoothing: 0, pressure: None, finished: false,
-            predictor: Predictor::default(),
+            predictor: Predictor::default(), kind: PenKind::Pressure, fountain: None,
         }
+    }
+
+    pub fn with_pen(mut self, kind: PenKind) -> Self {
+        self.kind = kind;
+        self.fountain = (kind == PenKind::Fountain).then(Box::default);
+        self
     }
 
     pub fn styled(mut self, style: StrokeStyle) -> Self {
@@ -102,21 +115,35 @@ impl Stroke {
         let pressure = pressure.filter(|p| p.is_finite() && self.style.kind == BrushKind::Pen)
             .map(|p| p.clamp(0.0, 1.0)).or(self.pressure);
         self.pressure = pressure;
-        let width = self.base_width * pressure.unwrap_or(1.0);
-        let point = Point { x, y, width };
         let px = self.px_per_unit;
-        self.predictor.update([f64::from(x) * px, f64::from(y) * px], t_us);
-        if self.raw.last() == Some(&point) { return; }
+        let xy = [f64::from(x) * px, f64::from(y) * px];
+        self.predictor.update(xy, t_us);
+        let floor = (0.75 / px) as f32;
+        let floor = floor.max(self.base_width * 0.32);
+        let width = match &mut self.fountain {
+            Some(nib) => {
+                nib.merge(x, y, &mut self.raw);
+                nib.width(xy, t_us, pressure.unwrap_or(1.0), self.base_width, floor)
+            }
+            None if self.kind == PenKind::Ballpoint => self.base_width,
+            None => self.base_width * pressure.unwrap_or(1.0),
+        };
+        let point = Point { x, y, width };
+        if self.fountain.is_none() && self.raw.last() == Some(&point) { return; }
         self.raw.push(point);
-        let settled = self.raw.len().saturating_sub(self.smoothing + 1);
-        self.points.truncate(settled);
-        for i in settled..self.raw.len() {
-            let p = smooth(&self.raw, i, self.smoothing);
+        let settled = if let Some(nib) = &mut self.fountain {
+            nib.append(&self.raw, &mut self.points, px, floor, self.smoothing)
+        } else {
+            let start = self.raw.len().saturating_sub(self.smoothing + 1);
+            self.points.truncate(start);
+            self.points.extend((start..self.raw.len()).map(|i| smooth(&self.raw, i, self.smoothing)));
+            start
+        };
+        for p in &self.points[settled..] {
             self.bounds[0] = self.bounds[0].min(p.x - p.width / 2.0);
             self.bounds[1] = self.bounds[1].min(p.y - p.width / 2.0);
             self.bounds[2] = self.bounds[2].max(p.x + p.width / 2.0);
             self.bounds[3] = self.bounds[3].max(p.y + p.width / 2.0);
-            self.points.push(p);
         }
         let tail_bounds = tail_curve_bounds(&self.points, settled);
         for i in 0..2 {
