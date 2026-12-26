@@ -77,8 +77,8 @@ extension PinnedCard on EmbedFrame {
 
   Rect? bar(Size viewport, {bool inUse = false}) {
     final picture = pictureRect;
-    final minimum = kind == EmbedKind.pdf && !fullLength ? pinnedUseWidth : 56.0;
-    if (!inUse && (picture.width < minimum || picture.height < embedBarHeight)) return null;
+    final minimum = kind == EmbedKind.pdf && !fullLength ? pinnedUseWidth : text ? _smallestBar : 56.0;
+    if (!inUse && (picture.width < minimum || picture.height < (text ? _smallestBar : embedBarHeight))) return null;
     return Rect.fromLTWH(picture.left, picture.top - embedBarHeight, math.max(minimum, picture.width), embedBarHeight);
   }
 
