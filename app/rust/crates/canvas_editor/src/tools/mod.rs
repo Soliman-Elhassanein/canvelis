@@ -24,6 +24,7 @@ pub enum Tool {
 }
 
 pub struct Tools {
+    pub pen_kind: canvas_model::stroke::PenKind,
     pub tool: Tool,
     pub pen: (u32, f32),
     pub highlighter: (u32, f32),

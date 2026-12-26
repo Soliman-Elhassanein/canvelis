@@ -155,6 +155,14 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setPen(PenKind kind) {
+    if (kind == prefs.settings.penKind) return;
+    prefs.settings = prefs.settings.copyWith(penKind: kind);
+    prefs.saveBrushes();
+    notifyListeners();
+    brushChanged();
+  }
+
   void setBrush(int color, double width) {
     prefs.setBrush(color, width);
     notifyListeners();
@@ -222,6 +230,8 @@ class ToolControlsPopover extends StatelessWidget {
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
       onChanged: controls.setBrush,
+      pens: highlighting || restyling ? null : settings,
+      onPen: controls.setPen,
       onColor: restyling ? (color) => controls.restyle(color: color) : null,
       onWidth: restyling ? (width) => controls.restyle(width: width) : null,
       overlap: settings.highlighterOverlap,

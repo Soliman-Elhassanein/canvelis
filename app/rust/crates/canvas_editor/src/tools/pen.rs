@@ -51,6 +51,7 @@ impl Session {
         let mut stroke = Stroke::new(anchor, (f64::from(width_px) / page_cam.zoom) as f32, page_cam.zoom)
             .styled(style)
             .smoothed(self.tools.smoothing);
+        if self.tools.tool == Tool::Draw { stroke = stroke.with_pen(self.tools.pen_kind); }
         let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2]));
         if shape.is_none() { stroke.push(0.0, 0.0, pressure, t_us); }
         self.interaction.pen = PenState { stroke: Some((id, stroke)), page_id, shape, rough: None };
