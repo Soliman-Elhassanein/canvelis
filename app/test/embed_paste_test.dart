@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/embeds/embed_clipboard.dart';
+import 'package:canvelis/embeds/image_intake.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_native_extensions/raw_clipboard.dart'
     show DataRepresentationSimple;
+
+import 'support/fake_engine.dart';
 
 class _Progress extends Fake implements ReadProgress {}
 
@@ -76,6 +80,54 @@ void main() {
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  });
+
+  group('Android picture without text', () {
+    late _ImageFile file;
+    late EmbedClipboard clipboard;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      file = _ImageFile(Uint8List.fromList([1]));
+      clipboard = EmbedClipboard(
+        findFormats: () async => [],
+        read: () async => ClipboardReader([_ClipboardItem(image: file)]),
+        write: (_) async {},
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            SystemChannels.platform,
+            (call) async =>
+                call.method == 'Clipboard.hasStrings' ? {'value': false} : null,
+          );
+    });
+
+    test('offers Paste without streaming the picture', () async {
+      expect(await clipboard.canPaste(internal: false), isTrue);
+      expect(file.streamed, isFalse);
+    });
+
+    test('canvas paste reads the picture', () async {
+      final intake = ImageIntake(
+        controller: CanvasController(FakeEngine()),
+        alive: () => true,
+        toast: (_, {actionLabel, onAction, duration, progress = false}) {},
+        announce: (_) {},
+        imageCount: () => 0,
+        hideProgress: () {},
+        added: (_) {},
+        pasteText: (_, _) {},
+        pastedHere: (prepare: () {}, done: () {}),
+        busyChanged: () {},
+      )..external = true;
+      expect(intake.acceptsImageDrops, isFalse);
+      final images = await clipboard.readPaste(
+        internal: false,
+        images: intake.acceptsImages,
+      );
+      expect(images, [isA<ImageBytes>()]);
+      expect(file.streamed, isTrue);
+    });
   });
 
   test('menu discovery only asks which formats the owner offers', () async {
@@ -222,7 +274,7 @@ void main() {
     },
   );
 
-  test('text-only platforms skip the Linux discovery bridge', () async {
+  test('non-Linux platforms skip the Linux discovery bridge', () async {
     const channel = MethodChannel('canvelis/clipboard');
     var calls = 0;
     final messenger =
