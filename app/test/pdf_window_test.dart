@@ -400,7 +400,7 @@ void main() {
     Offset at(double x, double y) => onScreen(tester, 0, x, y);
     await click(tester, at(.6, .5), times: 2, kind: PointerDeviceKind.touch);
     await write(tester, 'By hand');
-    expect((const RustEngine().pdfMarks(id).single.mark as PdfNoteMark).text, 'By hand');
+    expect((RustEngine().pdfMarks(id).single.mark as PdfNoteMark).text, 'By hand');
     final line = (await tester.runAsync(() => readingOf(tester).pdf.text(2)))!.linesOf((first: 0, count: 4)).first;
     await click(tester, at((line.left + line.right) / 2, (line.top + line.bottom) / 2), times: 2, kind: PointerDeviceKind.touch);
     expect(readingOf(tester).picker.text, 'Page');

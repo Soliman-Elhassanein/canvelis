@@ -114,7 +114,6 @@ class PdfHeaderButton extends StatelessWidget {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(embedRadius)),
           )
         : null,
-    visualDensity: VisualDensity.standard,
     padding: EdgeInsets.zero,
     constraints: BoxConstraints.tightFor(width: width, height: 48),
     onPressed: onPressed,

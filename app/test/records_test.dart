@@ -17,7 +17,12 @@ void main() {
   int frame(RunRecords records, int vsync, {int cutoffUs = 100,
       Map<int, String> inputs = const {}}) =>
     records.frame(common: common, vsyncUs: vsync, cutoffUs: cutoffUs,
-      inputs: inputs, inputUs: 3, coreUs: 5, drawUs: 7, memoryBytes: 1024);
+      inputs: inputs, inputUs: 3, coreUs: 5, drawUs: 7, memoryBytes: 1024, pictureBytes: 512);
+
+  test('a release build keeps no records unless a run passes its own', () {
+    expect(RunRecords.unlessRelease(release: true), isNull);
+    expect(RunRecords.unlessRelease(release: false), isNotNull);
+  });
 
   test('bounded sessions keep chronological rows and exact recent frame links', () {
     final records = RunRecords(maxLines: 8);
@@ -263,6 +268,7 @@ void main() {
     expect(row['raster_us'], 30);
     expect(row['total_us'], 60);
     expect(row['memory_bytes'], 1024);
+    expect(row['picture_bytes'], 512);
   });
 
   test('delayed callbacks join by build interval despite next-frame vsync values', () {

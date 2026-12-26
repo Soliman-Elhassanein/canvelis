@@ -84,7 +84,7 @@ Future<Map<String, Object?>> _captureMinimap(WidgetTester tester, Size size) asy
   expect(overlayFinder, findsOneWidget, reason: 'minimap overlay must be visible at $size');
   final overlay = tester.widget<CanvasMinimapOverlay>(overlayFinder);
   final aspect = CanvasMinimapOverlay.aspectForViewport(size.width, size.height, expanded: false);
-  final fresh = core.minimapSnapshot(aspect: aspect);
+  final fresh = core.minimapUpdate(aspect: aspect, knownInkRev: BigInt.zero).snapshot!;
   expect(overlay.snapshot.hasInk, fresh.hasInk, reason: 'minimap hasInk matches fresh snapshot at $size');
   expect(overlay.snapshot.strokes.length, fresh.strokes.length,
       reason: 'minimap stroke count matches fresh snapshot at $size');

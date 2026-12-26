@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../../src/rust/api.dart' show EmbedFrame, TextEmbed, textEmbed;
+import 'picture_memory.dart';
 import 'pinned_card.dart';
 import 'text_box.dart';
 
@@ -11,8 +12,30 @@ const _paintsUntilSharp = 8;
 const _paintsKept = 64;
 const _longestSide = 8192;
 
-class TextBoxes {
-  TextBoxes([this._read = _fromCanvas]);
+class TextBoxes implements PictureFile {
+  TextBoxes({TextEmbed? Function(int)? read, PictureMemory? memory})
+      : _read = read ?? _fromCanvas, memory = memory ?? PictureMemory() {
+    this.memory.join(this);
+  }
+
+  final PictureMemory memory;
+
+  @override
+  int get bytes => _layers.fold(0, (sum, layer) => sum + layer.bytes);
+
+  @override
+  int get shownBytes => _layers.where((layer) => layer.used == _paints).fold(0, (sum, layer) => sum + layer.bytes);
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    if (rank == Kept.near) return;
+    _layers.removeWhere((layer) {
+      if (bytes <= 0 || (layer.used == _paints) != (rank == Kept.shown)) return false;
+      bytes -= layer.bytes;
+      layer.image.dispose();
+      return true;
+    });
+  }
 
   static const _most = 10000;
 
@@ -24,6 +47,8 @@ class TextBoxes {
   int _paints = 0;
 
   int? typed;
+
+  bool get sharp => _layers.every((layer) => layer.sharp);
 
   TextBoxLayout? of(EmbedFrame frame) {
     final kept = _kept[frame.id];
@@ -55,7 +80,10 @@ class TextBoxes {
       if (move == null || !_few(others.where(fits))) {
         _layers.remove(layer);
         layer?.image.dispose();
-        _layers.add(layer = _layerOf(frames.where(fits).toList(), area, ratio));
+        final fine = math.min(ratio, _longestSide / area.longestSide);
+        final width = (area.width * fine).round(), height = (area.height * fine).round();
+        if (!memory.room(width * height * 4, Kept.shown)) return _draw(canvas, frames, viewport);
+        _layers.add(layer = _layerOf(frames.where(fits).toList(), area, fine, width, height));
         move = (scale: 1, shift: Offset.zero);
         others = [for (final frame in frames) if (!layer.drawn.containsKey(frame.id)) frame];
       }
@@ -92,11 +120,10 @@ class TextBoxes {
         (all.right * ratio).ceil() / ratio, (all.bottom * ratio).ceil() / ratio);
   }
 
-  _TextLayer _layerOf(List<EmbedFrame> frames, Rect area, double ratio) {
-    final fine = math.min(ratio, _longestSide / area.longestSide);
+  _TextLayer _layerOf(List<EmbedFrame> frames, Rect area, double fine, int width, int height) {
     final recorder = PictureRecorder();
     _draw(Canvas(recorder)..scale(fine), frames, area.size, area.topLeft);
-    final image = _imageOf(recorder, (area.width * fine).round(), (area.height * fine).round());
+    final image = _imageOf(recorder, width, height);
     return _TextLayer(image, area, {for (final frame in frames) frame.id: frame});
   }
 
@@ -115,6 +142,7 @@ class TextBoxes {
   }
 
   void dispose() {
+    memory.leave(this);
     relieve();
     for (final kept in _kept.values) {
       kept.layout.dispose();
@@ -126,12 +154,14 @@ class TextBoxes {
 typedef _Move = ({double scale, Offset shift});
 
 class _TextLayer {
+  int get bytes => image.width * image.height * 4;
   _TextLayer(this.image, this.area, this.drawn);
 
   final Image image;
   final Rect area;
   final Map<int, EmbedFrame> drawn;
   int used = 0;
+  bool sharp = true;
   int _still = 0;
   _Move? _last;
 
@@ -166,7 +196,7 @@ class _TextLayer {
     _still = move == _last ? _still + 1 : 0;
     _last = move;
     double off(double pixels) => (pixels - pixels.roundToDouble()).abs();
-    final sharp = (scale - 1).abs() * area.longestSide * ratio < 0.05 &&
+    sharp = (scale - 1).abs() * area.longestSide * ratio < 0.05 &&
         off(move.shift.dx * ratio) < 0.05 && off(move.shift.dy * ratio) < 0.05;
     return _still >= _paintsUntilSharp && !sharp ? null : move;
   }

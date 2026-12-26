@@ -6,8 +6,6 @@ import '../theme/brand.dart';
 Future<UnsavedLeaveAction?> askLeaveUnsaved(BuildContext context) => showDialog<UnsavedLeaveAction>(
   context: context,
   builder: (ctx) => AlertDialog(
-    backgroundColor: BrandTokens.of(ctx).surface,
-    surfaceTintColor: Colors.transparent,
     title: const Text('Unsaved ink'),
     content: const Text(
       "Your latest changes couldn't be saved. Leaving now will lose them.",

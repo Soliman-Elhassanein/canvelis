@@ -136,10 +136,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                 children: [
                   IconButton(
                     tooltip: 'Previous page',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     icon: const Icon(Icons.chevron_left, semanticLabel: 'Previous page'),
                     onPressed: active > 0 ? () => _jump(active - 1, fitMode: 1) : null,
                   ),
@@ -156,10 +152,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   ),
                   IconButton(
                     tooltip: 'Next page',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     icon: const Icon(Icons.chevron_right, semanticLabel: 'Next page'),
                     onPressed: active + 1 < count ? () => _jump(active + 1, fitMode: 1) : null,
                   ),
@@ -184,7 +176,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       key: const ValueKey('pages-fit-page-button'),
                       onPressed: count > 0 ? () => _jump(active, fitMode: 1) : null,
                       style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.standard,
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
                         side: BorderSide(color: BrandTokens.of(context).line),
@@ -199,7 +190,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       key: const ValueKey('pages-fit-width-button'),
                       onPressed: count > 0 ? () => _jump(active, fitMode: 2) : null,
                       style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.standard,
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
                         side: BorderSide(color: BrandTokens.of(context).line),
@@ -279,7 +269,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                             widget.onOpenCanvasOptions!();
                           },
                           style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.standard,
                             minimumSize: const Size(56, 48),
                           ),
                           child: const Text('Edit'),
@@ -324,7 +313,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   key: const ValueKey('pages-add-after-button'),
                   onPressed: () => _addPage(afterActive: true),
                   style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     backgroundColor: BrandTokens.of(context).ink,
                     minimumSize: const Size(0, 48),
                   ),
@@ -338,7 +326,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   key: const ValueKey('pages-add-end-button'),
                   onPressed: () => _addPage(afterActive: false),
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     minimumSize: const Size(0, 48),
                     foregroundColor: BrandTokens.of(context).ink,
                     side: BorderSide(color: BrandTokens.of(context).line),
@@ -425,7 +412,7 @@ class _PageRowTile extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: active ? BrandTokens.of(context).ink : BrandTokens.of(context).ink,
+                                color: BrandTokens.of(context).ink,
                               ),
                             ),
                             Text(
@@ -445,12 +432,6 @@ class _PageRowTile extends StatelessWidget {
             key: ValueKey('page-menu-${page.pageNumber - 1}'),
             tooltip: 'Page ${page.pageNumber} actions',
             popUpAnimationStyle: AnimationStyle.noAnimation,
-            color: BrandTokens.of(context).surface,
-            surfaceTintColor: Colors.transparent,
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: Icon(Icons.more_vert, color: BrandTokens.of(context).graphite),
             onSelected: onAction,
             itemBuilder: (_) => [

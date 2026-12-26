@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../screens/canvas_controls.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
@@ -101,7 +100,6 @@ class EmbedsList extends StatelessWidget {
     }) => IconButton(
       tooltip: label,
       constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-      visualDensity: VisualDensity.standard,
       padding: EdgeInsets.zero,
       icon: Icon(icon, size: 20, color: color ?? t.ink),
       onPressed: run,
@@ -147,7 +145,7 @@ class EmbedsList extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '$mode · $place${item.layerCount > 1 ? ' · ${layerPlace(item.layerIndex, item.layerCount)}' : ''}',
+                                  '$mode · $place${item.layerCount > 1 ? ' · ${item.layerIndex + 1} of ${item.layerCount}' : ''}',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: t.graphite,

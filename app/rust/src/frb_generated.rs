@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 483590028;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -9768821;
 
 // Section: executor
 
@@ -1777,12 +1777,14 @@ fn wire__crate__api__frame_impl(
             let api_width = <f64>::sse_decode(&mut deserializer);
             let api_height = <f64>::sse_decode(&mut deserializer);
             let api_frame_interval_us = <u64>::sse_decode(&mut deserializer);
+            let api_held = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::frame(
                     api_width,
                     api_height,
                     api_frame_interval_us,
+                    api_held,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -2247,6 +2249,36 @@ fn wire__crate__api__keep_typed_impl(
         },
     )
 }
+fn wire__crate__api__layer_room_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "layer_room",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::layer_room(api_id))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__list_embeds_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2462,36 +2494,6 @@ fn wire__crate__api__minimap_jump_normalized_impl(
                 let output_ok = Ok::<_, ()>({
                     crate::api::minimap_jump_normalized(api_nx, api_ny);
                 })?;
-                std::result::Result::Ok(output_ok)
-            })())
-        },
-    )
-}
-fn wire__crate__api__minimap_snapshot_impl(
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "minimap_snapshot",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_aspect = <f64>::sse_decode(&mut deserializer);
-            deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::minimap_snapshot(api_aspect))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -5293,6 +5295,7 @@ const _: fn() = || {
         let _: Option<u32> = ExportEmbed.sheet;
         let _: bool = ExportEmbed.overflow;
         let _: bool = ExportEmbed.damaged;
+        let _: u32 = ExportEmbed.ink_from;
     }
     {
         let ExportStroke = None::<crate::export::ExportStroke>.unwrap();
@@ -5334,6 +5337,11 @@ const _: fn() = || {
         let _: u32 = ImageAssetIn.width_px;
         let _: u32 = ImageAssetIn.height_px;
         let _: Vec<u8> = ImageAssetIn.bytes;
+    }
+    {
+        let LayerRoom = None::<crate::api::LayerRoom>.unwrap();
+        let _: bool = LayerRoom.above;
+        let _: bool = LayerRoom.below;
     }
     {
         let Mesh = None::<crate::stroke::Mesh>.unwrap();
@@ -5401,6 +5409,7 @@ const _: fn() = || {
         let _: Option<u32> = PreviewEmbed.image;
         let _: Option<crate::api::TextEmbed> = PreviewEmbed.text;
         let _: f64 = PreviewEmbed.page_width;
+        let _: u32 = PreviewEmbed.ink_from;
     }
     {
         let PreviewStroke = None::<crate::preview::PreviewStroke>.unwrap();
@@ -5659,6 +5668,24 @@ impl SseDecode for crate::api::CanvasSpaceInfo {
     }
 }
 
+impl SseDecode for crate::api::ChangedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_left = <f64>::sse_decode(deserializer);
+        let mut var_top = <f64>::sse_decode(deserializer);
+        let mut var_right = <f64>::sse_decode(deserializer);
+        let mut var_bottom = <f64>::sse_decode(deserializer);
+        let mut var_onlyAdded = <bool>::sse_decode(deserializer);
+        return crate::api::ChangedInk {
+            left: var_left,
+            top: var_top,
+            right: var_right,
+            bottom: var_bottom,
+            only_added: var_onlyAdded,
+        };
+    }
+}
+
 impl SseDecode for crate::api::CheckResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5791,6 +5818,8 @@ impl SseDecode for crate::api::EmbedFrame {
         let mut var_rect = <Vec<f32>>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
         let mut var_selected = <bool>::sse_decode(deserializer);
+        let mut var_inkFrom = <Option<u32>>::sse_decode(deserializer);
+        let mut var_seeThrough = <bool>::sse_decode(deserializer);
         return crate::api::EmbedFrame {
             id: var_id,
             name: var_name,
@@ -5801,6 +5830,8 @@ impl SseDecode for crate::api::EmbedFrame {
             rect: var_rect,
             damaged: var_damaged,
             selected: var_selected,
+            ink_from: var_inkFrom,
+            see_through: var_seeThrough,
         };
     }
 }
@@ -5861,6 +5892,7 @@ impl SseDecode for crate::export::ExportEmbed {
         let mut var_sheet = <Option<u32>>::sse_decode(deserializer);
         let mut var_overflow = <bool>::sse_decode(deserializer);
         let mut var_damaged = <bool>::sse_decode(deserializer);
+        let mut var_inkFrom = <u32>::sse_decode(deserializer);
         return crate::export::ExportEmbed {
             asset_id: var_assetId,
             pdf: var_pdf,
@@ -5873,6 +5905,7 @@ impl SseDecode for crate::export::ExportEmbed {
             sheet: var_sheet,
             overflow: var_overflow,
             damaged: var_damaged,
+            ink_from: var_inkFrom,
         };
     }
 }
@@ -6178,6 +6211,9 @@ impl SseDecode for crate::export::FontPart {
 impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_tileList = <Option<u64>>::sse_decode(deserializer);
+        let mut var_tilesChangedOnly = <bool>::sse_decode(deserializer);
+        let mut var_changed = <Option<crate::api::ChangedInk>>::sse_decode(deserializer);
         let mut var_mark = <Option<crate::api::InkMark>>::sse_decode(deserializer);
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_viewRevision = <Option<u32>>::sse_decode(deserializer);
@@ -6200,6 +6236,9 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
+            tile_list: var_tileList,
+            tiles_changed_only: var_tilesChangedOnly,
+            changed: var_changed,
             mark: var_mark,
             presentation_epoch: var_presentationEpoch,
             view_revision: var_viewRevision,
@@ -6304,6 +6343,18 @@ impl SseDecode for crate::api::IntakeResult {
             needs_decode: var_needsDecode,
             sha256: var_sha256,
             cost: var_cost,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LayerRoom {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_above = <bool>::sse_decode(deserializer);
+        let mut var_below = <bool>::sse_decode(deserializer);
+        return crate::api::LayerRoom {
+            above: var_above,
+            below: var_below,
         };
     }
 }
@@ -7075,6 +7126,17 @@ impl SseDecode for Option<crate::canvas_file::CanvasHandle> {
     }
 }
 
+impl SseDecode for Option<crate::api::ChangedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::ChangedInk>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::DecodeImage> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7623,6 +7685,7 @@ impl SseDecode for crate::preview::PreviewEmbed {
         let mut var_image = <Option<u32>>::sse_decode(deserializer);
         let mut var_text = <Option<crate::api::TextEmbed>>::sse_decode(deserializer);
         let mut var_pageWidth = <f64>::sse_decode(deserializer);
+        let mut var_inkFrom = <u32>::sse_decode(deserializer);
         return crate::preview::PreviewEmbed {
             left: var_left,
             top: var_top,
@@ -7631,6 +7694,7 @@ impl SseDecode for crate::preview::PreviewEmbed {
             image: var_image,
             text: var_text,
             page_width: var_pageWidth,
+            ink_from: var_inkFrom,
         };
     }
 }
@@ -8118,6 +8182,7 @@ impl SseDecode for crate::api::VelloDirectStatus {
             3 => crate::api::VelloDirectStatus::Gone,
             4 => crate::api::VelloDirectStatus::Stale,
             5 => crate::api::VelloDirectStatus::Invalid,
+            6 => crate::api::VelloDirectStatus::Full,
             _ => unreachable!("Invalid variant for VelloDirectStatus: {}", inner),
         };
     }
@@ -8437,14 +8502,14 @@ fn pde_ffi_dispatcher_sync_impl(
         63 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
         64 => wire__crate__api__keep_pdf_marks_in_canvas_impl(ptr, rust_vec_len, data_len),
         65 => wire__crate__api__keep_typed_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__list_embeds_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__log_panics_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__minimap_snapshot_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__layer_room_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__list_embeds_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__log_panics_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
         74 => wire__crate__api__minimap_update_impl(ptr, rust_vec_len, data_len),
         75 => wire__crate__api__move_floating_embed_impl(ptr, rust_vec_len, data_len),
         76 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
@@ -8716,6 +8781,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CanvasSpaceInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ChangedInk {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.left.into_into_dart().into_dart(),
+            self.top.into_into_dart().into_dart(),
+            self.right.into_into_dart().into_dart(),
+            self.bottom.into_into_dart().into_dart(),
+            self.only_added.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ChangedInk {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ChangedInk> for crate::api::ChangedInk {
+    fn into_into_dart(self) -> crate::api::ChangedInk {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::CheckResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -8869,6 +8953,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::EmbedFrame {
             self.rect.into_into_dart().into_dart(),
             self.damaged.into_into_dart().into_dart(),
             self.selected.into_into_dart().into_dart(),
+            self.ink_from.into_into_dart().into_dart(),
+            self.see_through.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8946,6 +9032,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportEmbed> {
             self.0.sheet.into_into_dart().into_dart(),
             self.0.overflow.into_into_dart().into_dart(),
             self.0.damaged.into_into_dart().into_dart(),
+            self.0.ink_from.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9305,6 +9392,9 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::FontPart>>
 impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.tile_list.into_into_dart().into_dart(),
+            self.tiles_changed_only.into_into_dart().into_dart(),
+            self.changed.into_into_dart().into_dart(),
             self.mark.into_into_dart().into_dart(),
             self.presentation_epoch.into_into_dart().into_dart(),
             self.view_revision.into_into_dart().into_dart(),
@@ -9418,6 +9508,27 @@ impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api:
 impl flutter_rust_bridge::IntoIntoDart<crate::api::IntakeResult> for crate::api::IntakeResult {
     fn into_into_dart(self) -> crate::api::IntakeResult {
         self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::LayerRoom> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.above.into_into_dart().into_dart(),
+            self.0.below.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<crate::api::LayerRoom>
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::LayerRoom>>
+    for crate::api::LayerRoom
+{
+    fn into_into_dart(self) -> FrbWrapper<crate::api::LayerRoom> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -9906,6 +10017,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::preview::PreviewEmbed> 
             self.0.image.into_into_dart().into_dart(),
             self.0.text.into_into_dart().into_dart(),
             self.0.page_width.into_into_dart().into_dart(),
+            self.0.ink_from.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -10415,6 +10527,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::VelloDirectStatus {
             Self::Gone => 3.into_dart(),
             Self::Stale => 4.into_dart(),
             Self::Invalid => 5.into_dart(),
+            Self::Full => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -10815,6 +10928,17 @@ impl SseEncode for crate::api::CanvasSpaceInfo {
     }
 }
 
+impl SseEncode for crate::api::ChangedInk {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.left, serializer);
+        <f64>::sse_encode(self.top, serializer);
+        <f64>::sse_encode(self.right, serializer);
+        <f64>::sse_encode(self.bottom, serializer);
+        <bool>::sse_encode(self.only_added, serializer);
+    }
+}
+
 impl SseEncode for crate::api::CheckResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10918,6 +11042,8 @@ impl SseEncode for crate::api::EmbedFrame {
         <Vec<f32>>::sse_encode(self.rect, serializer);
         <bool>::sse_encode(self.damaged, serializer);
         <bool>::sse_encode(self.selected, serializer);
+        <Option<u32>>::sse_encode(self.ink_from, serializer);
+        <bool>::sse_encode(self.see_through, serializer);
     }
 }
 
@@ -10969,6 +11095,7 @@ impl SseEncode for crate::export::ExportEmbed {
         <Option<u32>>::sse_encode(self.sheet, serializer);
         <bool>::sse_encode(self.overflow, serializer);
         <bool>::sse_encode(self.damaged, serializer);
+        <u32>::sse_encode(self.ink_from, serializer);
     }
 }
 
@@ -11203,6 +11330,9 @@ impl SseEncode for crate::export::FontPart {
 impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<u64>>::sse_encode(self.tile_list, serializer);
+        <bool>::sse_encode(self.tiles_changed_only, serializer);
+        <Option<crate::api::ChangedInk>>::sse_encode(self.changed, serializer);
         <Option<crate::api::InkMark>>::sse_encode(self.mark, serializer);
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);
         <Option<u32>>::sse_encode(self.view_revision, serializer);
@@ -11280,6 +11410,14 @@ impl SseEncode for crate::api::IntakeResult {
         <Option<crate::api::DecodeImage>>::sse_encode(self.needs_decode, serializer);
         <Vec<u8>>::sse_encode(self.sha256, serializer);
         <u32>::sse_encode(self.cost, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LayerRoom {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.above, serializer);
+        <bool>::sse_encode(self.below, serializer);
     }
 }
 
@@ -11904,6 +12042,16 @@ impl SseEncode for Option<crate::canvas_file::CanvasHandle> {
     }
 }
 
+impl SseEncode for Option<crate::api::ChangedInk> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::ChangedInk>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::DecodeImage> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -12370,6 +12518,7 @@ impl SseEncode for crate::preview::PreviewEmbed {
         <Option<u32>>::sse_encode(self.image, serializer);
         <Option<crate::api::TextEmbed>>::sse_encode(self.text, serializer);
         <f64>::sse_encode(self.page_width, serializer);
+        <u32>::sse_encode(self.ink_from, serializer);
     }
 }
 
@@ -12775,6 +12924,7 @@ impl SseEncode for crate::api::VelloDirectStatus {
                 crate::api::VelloDirectStatus::Gone => 3,
                 crate::api::VelloDirectStatus::Stale => 4,
                 crate::api::VelloDirectStatus::Invalid => 5,
+                crate::api::VelloDirectStatus::Full => 6,
                 _ => {
                     unimplemented!("");
                 }

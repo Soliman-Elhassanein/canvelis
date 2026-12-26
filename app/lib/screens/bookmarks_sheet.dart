@@ -83,8 +83,6 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
           }
 
           return AlertDialog(
-            backgroundColor: BrandTokens.of(context).surface,
-            surfaceTintColor: Colors.transparent,
             title: const Text('Rename bookmark'),
             content: TextField(
               controller: nameController,
@@ -162,7 +160,6 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                         onPressed: _handleSave,
                         style: FilledButton.styleFrom(
                           backgroundColor: BrandTokens.of(context).ink,
-                          visualDensity: VisualDensity.standard,
                           minimumSize: const Size(76, 48),
                         ),
                         child: const Text('Save'),
@@ -228,10 +225,6 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                   ),
                                   IconButton(
                                     tooltip: 'Rename ${item.name}',
-                                    style: IconButton.styleFrom(
-                                      visualDensity: VisualDensity.standard,
-                                      minimumSize: const Size(48, 48),
-                                    ),
                                     onPressed: () => _handleRename(item),
                                     icon: Icon(
                                       Icons.edit_outlined,
@@ -242,10 +235,6 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
                                   ),
                                   IconButton(
                                     tooltip: 'Delete ${item.name}',
-                                    style: IconButton.styleFrom(
-                                      visualDensity: VisualDensity.standard,
-                                      minimumSize: const Size(48, 48),
-                                    ),
                                     onPressed: () {
                                       widget.onDeleteBookmark(item.index);
                                       setState(() {

@@ -10,6 +10,7 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/web_address.dart';
 import '../canvas/render/frame_owner.dart';
+import '../canvas/render/picture_memory.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/vello_scheduler.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
@@ -20,9 +21,62 @@ import 'web_sheet.dart';
 import 'web_tab.dart';
 import 'web_window.dart';
 
-class WebWindows {
+class WebWindows implements PictureFile {
   WebWindows({required this.engine, required this.controller, required this.start, required this.sites, required this.accepts,
-      required this.frames});
+      required this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
+    this.memory.join(this, onResume: _resume, onWarning: _warn);
+  }
+
+  final PictureMemory memory;
+  final _sizes = <WebTab, int>{};
+  final _reopen = <WebTab>{};
+
+  @override
+  int get bytes => _windows.values.fold(0, (sum, tab) => sum + (_sizes[tab] ?? 0));
+
+  @override
+  int get shownBytes => _windows.values.where((tab) => tab.live).fold(0, (sum, tab) => sum + (_sizes[tab] ?? 0));
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    if (rank != Kept.spare) return;
+    for (final tab in _windows.values) {
+      if (bytes <= 0) break;
+      if (!tab.resting) continue;
+      bytes -= _sizes[tab] ?? 0;
+      tab.close();
+    }
+  }
+
+  void _warn() {
+    for (final tab in _windows.values) {
+      if (memory.hidden && tab.live) _reopen.add(tab);
+      if (memory.hidden || tab.resting) tab.close();
+    }
+  }
+
+  void _resume() {
+    for (final tab in _reopen) {
+      if (_windows.containsValue(tab)) tab.open();
+    }
+    _reopen.clear();
+  }
+
+  void _measure(Duration _) {
+    if (_disposed || memory.hidden) return;
+    final before = bytes;
+    for (final tab in _windows.values) {
+      if (!tab.live) continue;
+      final context = tab.viewKey.currentContext;
+      if (context == null || context.size == null) continue;
+      final size = context.size! * View.of(context).devicePixelRatio;
+      _sizes[tab] = size.width.ceil() * size.height.ceil() * 4;
+    }
+    if (bytes != before) {
+      memory.room(0, Kept.shown);
+      frames.changed(FrameReason.website);
+    }
+  }
 
   final RustEngine engine;
   final CanvasController controller;
@@ -67,6 +121,7 @@ class WebWindows {
     var last = state();
     return tab
       ..addListener(() {
+        if (tab.page == null) _sizes.remove(tab);
         final now = state();
         if (now == last) return;
         last = now;
@@ -127,6 +182,7 @@ class WebWindows {
 
   void follow(List<FloatingEmbedOut> embeds, {List<EmbedFrame> pinned = const []}) {
     if (_windows.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback(_measure);
     final shown = {for (final embed in pinned) embed.id};
     for (final embed in pinned) {
       _windows[embed.id]?.zoom = embed.pageZoom;
@@ -150,6 +206,7 @@ class WebWindows {
         _windows.remove(id);
         _pinned.remove(id);
         if (id == _used) _used = null;
+        _sizes.remove(tab);
         gone.add(tab);
       } else {
         _pinned.remove(id);
@@ -302,6 +359,7 @@ class WebWindows {
 
   void dispose() {
     _disposed = true;
+    memory.leave(this);
     _rests.close();
     _sleeps?.cancel();
     for (final tab in _windows.values) {

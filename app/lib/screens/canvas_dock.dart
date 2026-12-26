@@ -268,7 +268,6 @@ class _DockButton extends StatelessWidget {
     final t = BrandTokens.of(context);
     return IconButton(
       style: IconButton.styleFrom(
-        visualDensity: VisualDensity.standard,
         minimumSize: Size(math.min(width, 48), 48),
         fixedSize: width < 48 ? Size(width, 48) : null,
         padding: EdgeInsets.zero,

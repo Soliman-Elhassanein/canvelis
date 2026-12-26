@@ -1,15 +1,14 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/painting.dart' show BoxShadow;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 
 import '../../src/rust/api.dart' show velloCompose, velloImageDrop, velloImagePut, velloTrim;
 import 'frame_owner.dart';
+import 'picture_memory.dart';
 import 'vello_tiles.dart' show VelloInk;
 
 class VelloScene {
@@ -495,24 +494,25 @@ class _Screen {
   const _Screen();
 }
 
-class VelloComposer {
+class VelloComposer implements PictureHolder {
   VelloComposer(this.frames, {VelloCompositor? compositor, bool preferGpu = true,
-      this.keepFor = 120, int? imageBudget})
-      : imageBudget = imageBudget ?? defaultImageBudget,
-        compositor = compositor ?? BridgeCompositor(preferGpu: preferGpu);
-
-  static int get defaultImageBudget => !kIsWeb && (Platform.isAndroid || Platform.isIOS) ? 96 << 20 : 256 << 20;
+      this.keepFor = 120, PictureMemory? memory})
+      : memory = memory ?? PictureMemory(),
+        compositor = compositor ?? BridgeCompositor(preferGpu: preferGpu) {
+    this.memory.join(this, onWarning: relieve);
+  }
 
   static const Object screen = _Screen();
 
   final FrameOwner frames;
   final VelloCompositor compositor;
   final int keepFor;
-  final int imageBudget;
+  final PictureMemory memory;
 
   final _ids = VelloImageIds();
   final _held = <int, ({int bytes, int used})>{};
   int _heldBytes = 0;
+  int _making = 0;
 
   final _views = <Object, _View>{screen: _View()};
   (Object, VelloScene)? _busy;
@@ -534,6 +534,20 @@ class VelloComposer {
 
   int get heldImages => _held.length;
   int get heldBytes => _heldBytes;
+
+  @override
+  int get bytes => _heldBytes + _making;
+
+  @override
+  void letGo(Kept rank, int bytes) => _forget(
+    keep: rank == Kept.spare ? _wantedImages : {...?_busy?.$2.images.keys},
+    limit: _heldBytes - bytes,
+  );
+
+  Set<int> get _wantedImages => {
+    for (final view in _views.values) ...?view.wanted?.images.keys,
+    ...?_busy?.$2.images.keys,
+  };
 
   bool get writing => _writing;
   bool _writing = false;
@@ -598,7 +612,7 @@ class VelloComposer {
   int Function(ui.Image) get idOf => _idOf;
 
   void _start() {
-    if (_busy != null || _disposed) return;
+    if (_busy != null || _disposed || memory.hidden) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
       if (!view.needed || (_writing && slot != screen)) continue;
       final scene = view.wanted!;
@@ -625,9 +639,11 @@ class VelloComposer {
         need += image.width * image.height * 4;
         copies[id] = image.clone();
       }
-      final total = need + [for (final id in scene.images.keys) _held[id]?.bytes ?? 0].fold(0, (a, b) => a + b);
-      if (total > imageBudget) throw StateError('images over budget');
-      _forget(keep: scene.images.keys.toSet(), limit: imageBudget - need);
+      if (!memory.room(need, Kept.near)) {
+        letGo(Kept.near, memory.used + need - memory.limit);
+        if (!memory.room(need, Kept.near)) throw StateError('no room for the images');
+      }
+      _making = need;
       for (final id in scene.images.keys) {
         final held = _held[id];
         final copy = copies.remove(id);
@@ -638,6 +654,7 @@ class VelloComposer {
           final put = compositor.put(id, copy);
           final ok = await put.whenComplete(copy.dispose);
           if (!ok) throw StateError('image $id unreadable');
+          _making -= bytes;
           _heldBytes += bytes;
           _held[id] = (bytes: bytes, used: _clock);
         }
@@ -657,17 +674,16 @@ class VelloComposer {
       for (final copy in copies.values) {
         copy.dispose();
       }
-      _busy = null;
+      _making = 0;
     }
     if (_disposed) {
+      _busy = null;
       result?.image.dispose();
-      _forget(olderThan: _clock + 1);
+      _leave();
       return;
     }
-    _forget(keep: {
-      for (final view in _views.values) ...?view.wanted?.images.keys,
-      ...scene.images.keys,
-    }, olderThan: _clock - keepFor);
+    _forget(keep: memory.hidden ? const {} : _wantedImages, olderThan: _clock - keepFor, limit: memory.hidden ? 0 : null);
+    _busy = null;
     final view = _views[slot];
     final current = view != null && _wants(slot, scene);
     if (left) {
@@ -688,12 +704,12 @@ class VelloComposer {
     _start();
   }
 
-  void _forget({Set<int> keep = const {}, int? olderThan, int? limit}) {
-    final most = limit ?? imageBudget;
+  void _forget({Set<int> keep = const {}, int olderThan = 0, int? limit}) {
+    final most = limit ?? _heldBytes;
     final ids = _held.keys.where((id) => !keep.contains(id)).toList()
       ..sort((a, b) => _held[a]!.used.compareTo(_held[b]!.used));
     for (final id in ids) {
-      if ((olderThan == null || _held[id]!.used >= olderThan) && _heldBytes <= most) break;
+      if (_held[id]!.used >= olderThan && _heldBytes <= most) break;
       _heldBytes -= _held.remove(id)!.bytes;
       compositor.drop(id);
     }
@@ -702,10 +718,10 @@ class VelloComposer {
   void relieve() {
     if (_disposed) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
-      if (slot != screen) view.dispose();
+      if (memory.hidden) view.wanted = null;
+      if (memory.hidden || slot != screen) view.dispose();
     }
-    final keep = {...?_views[screen]?.wanted?.images.keys, if (_busy case (_, final scene)) ...scene.images.keys};
-    _forget(keep: keep, limit: 0);
+    _forget(keep: {...?_views[screen]?.wanted?.images.keys, ...?_busy?.$2.images.keys}, limit: 0);
     unawaited(compositor.trim().catchError((Object _) {}));
     frames.changed(FrameReason.texture);
   }
@@ -717,6 +733,11 @@ class VelloComposer {
       view.dispose();
     }
     _views.clear();
-    if (_busy == null) _forget(olderThan: _clock + 1);
+    if (_busy == null) _leave();
+  }
+
+  void _leave() {
+    _forget(olderThan: _clock + 1);
+    memory.leave(this);
   }
 }

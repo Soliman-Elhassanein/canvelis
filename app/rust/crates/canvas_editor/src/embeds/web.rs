@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use canvas_model::asset::validate_image_params;
-use canvas_model::embed::{embed_name, valid_address, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
+use canvas_model::embed::{valid_address, Embed, EmbedContent, EmbedKind};
 
 use crate::embeds::embed_lists;
 use crate::embeds::images::IntakeItem;
@@ -65,22 +65,9 @@ impl Session {
     }
 
     pub fn add_web(&mut self, name: &str, address: &str, rect: [f64; 4]) -> Option<u32> {
-        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Web]) || !valid_address(address)
-            || !rect.iter().all(|v| v.is_finite()) || !valid_size([rect[2], rect[3]])
-        {
-            return None;
-        }
-        let id = self.next_embed_id as u32;
-        self.next_embed_id += 1;
-        let embed = Embed {
-            id, name: embed_name("Website", name, id), content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
-        };
-        let floating = &mut self.document.floating_embeds;
-        let added = EmbedChange::Added(None, floating.len(), embed.clone());
-        floating.push(embed);
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![added] });
-        Some(id)
+        if !self.can_add_floating(EmbedKind::Web, rect) || !valid_address(address) { return None; }
+        let content = EmbedContent::Web { address: address.into(), picture: None };
+        Some(self.add_floating("Website", name, content, rect))
     }
 
     fn address_mut(&mut self, id: u32) -> Option<&mut Arc<str>> {
@@ -112,6 +99,7 @@ impl Session {
 mod tests {
     use canvas_model::asset::{sha256, ImageMime};
 
+    use canvas_model::embed::{EmbedPlace, FloatingState};
     use super::*;
 
     const RECT: [f64; 4] = [10.0, 20.0, 400.0, 300.0];

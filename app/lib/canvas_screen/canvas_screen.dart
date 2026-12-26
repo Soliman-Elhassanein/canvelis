@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -106,7 +105,7 @@ class CanvasScreen extends StatefulWidget {
 
 class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver {
   static const _quitSaveTimeout = Duration(seconds: 5);
-  static const _rust = RustEngine();
+  final _rust = RustEngine();
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
 
   late final CanvasHost _host;
@@ -217,11 +216,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       writers: () => (enqueue: widget.onEnqueueSettings, update: widget.onUpdateSettings),
     );
     final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames);
-    final records = widget.records ?? RunRecords(
-      maxLines: const bool.fromEnvironment('CANVELIS_FULL_RUN_RECORDS')
-          ? null
-          : 4096,
-    );
+    final records = widget.records ?? RunRecords.unlessRelease();
     _host = CanvasHost(
       frames: _frames,
       controller: _controller,
@@ -234,7 +229,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         onRetainedAcks: _rust.acknowledgeRetainedTiles,
       ),
       records: records,
-      ink: InkLayer(records.nativeSamples),
+      ink: InkLayer((samples) => records?.nativeSamples(samples)),
       context: () => context,
       mounted: () => mounted,
       settle: _settle,
@@ -273,6 +268,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       controller: _controller,
       input: _host.input,
       records: records,
+      memory: images.memory,
       ink: _host.ink,
       presenter: _host.presenter,
       frameOf: _rust.frame,
@@ -283,7 +279,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..saveLater = _saveLater;
     _drawing.start();
     if (widget.inkLayer && InkLayer.enabledByDefault) _drawing.wantInkAfterFirstFrame();
-    SchedulerBinding.instance.addTimingsCallback(records.timings);
+    if (records != null) SchedulerBinding.instance.addTimingsCallback(records.timings);
     SchedulerBinding.instance.addTimingsCallback(_feed.inkTimings);
     WidgetsBinding.instance.addObserver(this);
     widget.onRegisterQuitFlush?.call(_flushForQuit);
@@ -420,9 +416,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       onSelectToolPosition: _view.setToolPosition,
       onInkChanged: _drawing.wantInk,
       onExport: _openExport,
-      onExportRecords: kReleaseMode ? null : () async {
+      onExportRecords: _host.records == null ? null : () async {
         try {
-          await _host.records.export();
+          await _host.records!.export();
         } catch (error, stack) {
           developer.log('Record export failed', error: error, stackTrace: stack);
         }
@@ -574,16 +570,21 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   @override
   void didHaveMemoryPressure() {
-    if (_host.pictures case final pictures?) {
-      pictures.vello?.relieve();
-      pictures.composer?.relieve();
-      pictures.relieve();
+    final hidden = !SchedulerBinding.instance.framesEnabled;
+    _feed.memory.relieve(hidden: hidden);
+    if (hidden) {
+      _host.pictures?.relieve();
+      _feed.invalidatePresentation();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed;
+    if (SchedulerBinding.instance.framesEnabled && _feed.memory.hidden) {
+      _feed.memory.resume();
+      _frames.changed(FrameReason.window);
+    }
     _feed.pause(away: away);
     if (away) {
       _pointers.drain();
@@ -636,7 +637,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _bookmarks.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    SchedulerBinding.instance.removeTimingsCallback(_host.records.timings);
+    if (_host.records case final records?) SchedulerBinding.instance.removeTimingsCallback(records.timings);
     SchedulerBinding.instance.removeTimingsCallback(_feed.inkTimings);
     _host.ink
       ..clear()
@@ -676,7 +677,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
         _embeds.layer(frame);
         _feed
-          ..present(frame, viewport, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
+          ..present(frame, viewport, reasons: reasons, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
         final minimized = CanvasEmbeds.minimizedIn(frame);

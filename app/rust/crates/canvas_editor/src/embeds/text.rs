@@ -52,7 +52,10 @@ impl Session {
         let place = EmbedPlace::Pinned { origin, size: [window * unit, height * unit], window };
         let content = EmbedContent::Text(Arc::new(text));
         let id = self.next_embed_id as u32;
-        content.fits(&place).then(|| (page_id, Embed { id, name: embed_name("Text", "", id), content, place, damaged: false }))
+        let order = self.scene_by_id(page_id)?.order_for_new_embed(&place);
+        content.fits(&place).then(|| (page_id, Embed {
+            id, name: embed_name("Text", "", id), content, place, order, damaged: false,
+        }))
     }
 
     pub fn add_text(&mut self, text: TextEmbed, window: f64, height: f64) -> Option<u32> {
@@ -62,9 +65,8 @@ impl Session {
         self.interaction.embeds.typed = None;
         self.next_embed_id += 1;
         let id = embed.id;
-        let list = self.embed_list_mut(Some(page_id));
-        let added = EmbedChange::Added(Some(page_id), list.len(), embed.clone());
-        list.push(embed);
+        let index = self.scene_by_id_mut(page_id).unwrap().place_embed(embed.clone());
+        let added = EmbedChange::Added(Some(page_id), index, embed);
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![added] });
         Some(id)
     }
@@ -91,8 +93,10 @@ impl Session {
         let mut embeds = Vec::new();
         if shown != content { embeds.push(EmbedChange::Shown { id, before: shown, after: content }); }
         if before != after {
+            let order = embed.order.clone();
             embeds.push(EmbedChange::Placed {
-                id, before, after, before_scene: scene, after_scene: scene, before_index: index, after_index: index,
+                id, before, after, before_order: order.clone(), after_order: order,
+                before_scene: scene, after_scene: scene, before_index: index, after_index: index,
             });
         }
         if embeds.is_empty() { return Some(false); }
@@ -109,11 +113,11 @@ impl Session {
         let Some((id, text, [window, height])) = self.interaction.embeds.typed.clone() else { return document; };
         match id {
             None => if let Some((page_id, embed)) = self.new_text(text, window, height) {
-                if let Some(embeds) = Arc::make_mut(&mut document).pinned_mut().find(|(page, _)| *page == page_id).map(|(_, embeds)| embeds) {
-                    embeds.push(embed);
+                if let Some(scene) = Arc::make_mut(&mut document).scenes_mut().find(|(page, _)| *page == page_id).map(|(_, scene)| scene) {
+                    scene.place_embed(embed);
                 }
             },
-            Some(id) => if let Some(embed) = Arc::make_mut(&mut document).pinned_mut().flat_map(|(_, embeds)| embeds).find(|e| e.id == id) {
+            Some(id) => if let Some(embed) = Arc::make_mut(&mut document).scenes_mut().flat_map(|(_, scene)| &mut scene.embeds).find(|e| e.id == id) {
                 if let Some((content, place)) = Self::changed_text(embed, text, window, height) {
                     embed.content = content;
                     embed.place = place;
@@ -318,13 +322,13 @@ mod tests {
         session.pointer_down(1, 10.0, 10.0, None, 0);
         for i in 1..3000 { session.pointer_move(1, 10.0 + f64::from(i % 900), 10.0 + f64::from(i % 700), None, i as u64 * 1000); }
         session.pointer_up(1, 4_000_000);
-        let ink = |session: &mut Session| session.minimap_snapshot(1.4).strokes.iter()
+        let ink = |session: &mut Session| session.minimap_update(1.4, 0).snapshot.unwrap().strokes.iter()
             .filter(|s| s.color != 0xFF80_8080).map(|s| s.points.len()).sum::<usize>();
         let alone = ink(&mut session);
         for i in 0..2000 {
             assert!(add(&mut session, "a", [f64::from(i % 50) * 20.0, f64::from(i / 50) * 20.0, 18.0, 18.0]).is_some());
         }
-        let strokes = session.minimap_snapshot(1.4).strokes;
+        let strokes = session.minimap_update(1.4, 0).snapshot.unwrap().strokes;
         assert_eq!(strokes.iter().filter(|s| s.color == 0xFF80_8080).count(), 2000);
         assert!(ink(&mut session) * 2 >= alone, "{alone}");
     }

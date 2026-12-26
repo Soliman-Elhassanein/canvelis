@@ -123,6 +123,17 @@ List<String> frameErrors(String file, String source) {
   ];
 }
 
+const _memory = 'canvas/render/picture_memory.dart';
+const _files = {'embeds/pdf_rasters.dart', 'embeds/open_pdf.dart', 'embeds/pdf_windows.dart', 'embeds/web_windows.dart', 'screens/paper_images.dart'};
+final _byteLimits = RegExp(r'\b\w*(bytes|budget|limit)\w*\s*(=|=>|:)[^;,]*?\b\d+\s*(<<\s*\d+|\*\s*1024\b)', caseSensitive: false);
+
+List<String> limitErrors(String file, String source) => [
+  if (file != _memory && (_files.contains(file) || file.startsWith('canvas/render/') || file.startsWith('canvas_screen/')))
+    for (final m in _byteLimits.allMatches(source))
+      "lib/$file:${'\n'.allMatches(source.substring(0, m.start)).length + 1}: '${m[0]}'; only PictureMemory limits kept "
+          'pictures. Ask it for room.',
+];
+
 bool _mayCallBridge(String file) =>
     file.startsWith('src/rust/') ||
     file.startsWith('export/') ||
@@ -192,6 +203,13 @@ void main() {
     expect(sources.keys, containsAll([_frameOwner, _collector]));
     expect(_redraws.allMatches(sources[_canvasScreen]!).map((m) => m[0]), unorderedEquals(['FrameOwner(', 'setState']));
     final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...frameErrors(file, source)];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
+  test('only the picture memory limits kept pictures', () {
+    final sources = _libSources();
+    expect(sources.keys, containsAll([_memory, ..._files]));
+    final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...limitErrors(file, source)];
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
 
@@ -269,6 +287,19 @@ void main() {
       expect(frameErrors(_collector, ask), isEmpty);
       expect(frameErrors(_collector, '$ask$ask'), hasLength(1));
       expect(frameErrors('embeds/embed_title.dart', 'setState(() => _typing = true);'), isEmpty, reason: 'a widget of its own');
+    });
+
+    test('fail on a byte limit of its own', () {
+      const old = ['this.byteBudget = 64 << 20,', 'static const _maxBytes = 256 << 20;', 'int _budgetBytes = 256 << 20;',
+        'final limit = phone ? 96 << 20 : 256 << 20;', 'maxBytes: 64 * 1024 * 1024'];
+      for (final line in old) {
+        expect(limitErrors('canvas/render/x.dart', '\n$line'), [startsWith('lib/canvas/render/x.dart:2: ')], reason: line);
+      }
+      for (final file in _files) {
+        expect(limitErrors(file, 'this.budget = 64 << 20'), hasLength(1));
+      }
+      expect(limitErrors(_memory, old.first), isEmpty);
+      expect(limitErrors('canvas/render/x.dart', 'int maxPixels = 1 << 21; final bytes = width * 4;'), isEmpty);
     });
 
     test('keep the other folders in their direction', () {

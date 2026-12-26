@@ -70,7 +70,6 @@ class EmbedBar extends StatelessWidget {
         textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.standard,
       ),
       onPressed: pinned.on ? pinned.leave : pinned.start,
       child: Text(pinned.on ? 'Done' : 'Use', semanticsLabel: pinned.on ? 'Done using ${title.name}' : 'Use ${title.name}'),

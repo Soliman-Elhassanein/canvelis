@@ -394,19 +394,19 @@ void paintExportPage(
     return paper != null && isDarkPaper(paper.paperColor);
   }
 
-  void ink(bool Function(geo.ExportStroke run) which, {required bool darkPaper}) {
+  void inkRange(int from, int to, int? sheet, {required bool overflow, required bool darkPaper}) {
     final runs = [
-      for (final run in page.strokes)
-        if (which(run))
+      for (var i = from; i < to; i++)
+        if (page.strokes[i].sheet == sheet && (!overflow || page.strokes[i].overflow))
           StyleRun(
-            color: run.color,
-            isHighlighter: run.highlighter,
-            indexStart: run.indexStart,
-            indexCount: run.indexCount,
-            outlineStart: run.outlineStart,
-            outlineCount: run.outlineCount,
-            outlinePointStart: run.outlinePointStart,
-            bounds: run.bounds,
+            color: page.strokes[i].color,
+            isHighlighter: page.strokes[i].highlighter,
+            indexStart: page.strokes[i].indexStart,
+            indexCount: page.strokes[i].indexCount,
+            outlineStart: page.strokes[i].outlineStart,
+            outlineCount: page.strokes[i].outlineCount,
+            outlinePointStart: page.strokes[i].outlinePointStart,
+            bounds: page.strokes[i].bounds,
           ),
     ];
     if (runs.isEmpty) return;
@@ -422,23 +422,33 @@ void paintExportPage(
     screenInk.flush(canvas);
   }
 
-  void embeds(int? sheet, {bool overflow = false}) {
+  void paintEmbed(geo.ExportEmbed embed, ui.Paint paint) {
+    final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+    if (embed.text case final text?) {
+      paintTextEmbed(canvas, text, rect, embed.pageWidth);
+      return;
+    }
+    final image = embed.damaged ? null : images[embed.assetId];
+    if (image == null) {
+      canvas.drawRect(rect, paint..color = Colors.grey.shade400);
+    } else {
+      canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        rect, paint);
+    }
+  }
+
+  void layer(int? sheet, {bool overflow = false}) {
     final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+    final darkPaper = dark(sheet);
+    var next = 0;
     for (final embed in page.embeds) {
       if (embed.sheet != sheet || (overflow && !embed.overflow)) continue;
-      final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
-      if (embed.text case final text?) {
-        paintTextEmbed(canvas, text, rect, embed.pageWidth);
-        continue;
-      }
-      final image = embed.damaged ? null : images[embed.assetId];
-      if (image == null) {
-        canvas.drawRect(rect, paint..color = Colors.grey.shade400);
-      } else {
-        canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-          rect, paint);
-      }
+      final stop = embed.inkFrom.clamp(next, page.strokes.length);
+      inkRange(next, stop, sheet, overflow: overflow, darkPaper: darkPaper);
+      next = stop;
+      paintEmbed(embed, paint);
     }
+    inkRange(next, page.strokes.length, sheet, overflow: overflow, darkPaper: darkPaper);
   }
 
   if (page.desk case final color?) canvas.drawRect(pageRect, ui.Paint()..color = ui.Color(color));
@@ -455,8 +465,7 @@ void paintExportPage(
       continue;
     }
     canvas.saveLayer(pageRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
-    embeds(i, overflow: true);
-    ink((run) => run.overflow && run.sheet == i, darkPaper: dark(i));
+    layer(i, overflow: true);
     canvas.restore();
   }
   for (var i = 0; i < page.sheets.length; i++) {
@@ -479,8 +488,7 @@ void paintExportPage(
       cullRect: px(pageRect),
     );
     canvas.restore();
-    embeds(i);
-    ink((run) => run.sheet == i, darkPaper: dark(i));
+    layer(i);
     canvas.restore();
     if (sheet.edge) {
       canvas.drawRect(
@@ -492,8 +500,7 @@ void paintExportPage(
       );
     }
   }
-  embeds(null);
-  ink((run) => run.sheet == null, darkPaper: dark(null));
+  layer(null);
 }
 
 Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());

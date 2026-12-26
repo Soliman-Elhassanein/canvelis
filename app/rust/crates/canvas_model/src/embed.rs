@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
+use crate::order::OrderKey;
 use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
@@ -28,6 +29,7 @@ pub struct Embed {
     pub name: String,
     pub content: EmbedContent,
     pub place: EmbedPlace,
+    pub order: OrderKey,
     pub damaged: bool,
 }
 

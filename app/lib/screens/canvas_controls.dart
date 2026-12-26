@@ -8,7 +8,7 @@ import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show EmbedKind, LayerStep, SelectMode, ShapeKind;
+import '../src/rust/api.dart' show EmbedKind, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -59,7 +59,6 @@ class CanvasTopBar extends StatelessWidget {
       shape: StadiumBorder(side: BorderSide(color: t.line)),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: child),
     );
-    final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size.square(actionSize));
     final titleLabel = Text(
       title,
       maxLines: 1,
@@ -97,7 +96,6 @@ class CanvasTopBar extends StatelessWidget {
                 if (onBack != null)
                   IconButton(
                     tooltip: 'Back',
-                    style: buttonStyle,
                     icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to canvases'),
                     onPressed: onBack,
                   ),
@@ -125,7 +123,6 @@ class CanvasTopBar extends StatelessWidget {
           child: IconButton(
             key: const ValueKey('inspector-button'),
             tooltip: 'More',
-            style: buttonStyle,
             icon: Icon(Icons.tune, color: t.ink, semanticLabel: 'Canvas settings'),
             onPressed: onMore,
           ),
@@ -1152,7 +1149,6 @@ class ViewLockPill extends StatelessWidget {
             TextButton(
               onPressed: onUnlock,
               style: TextButton.styleFrom(
-                visualDensity: VisualDensity.standard,
                 minimumSize: const Size(64, 48),
                 foregroundColor: BrandTokens.of(context).ink,
               ),
@@ -1291,7 +1287,6 @@ Widget canvasViewSection({
           OutlinedButton.icon(
             onPressed: onPressed,
             style: OutlinedButton.styleFrom(
-              visualDensity: VisualDensity.standard,
               foregroundColor: tokens.ink,
               side: BorderSide(color: tokens.line),
               minimumSize: const Size(120, 48),
@@ -1346,8 +1341,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -1426,7 +1419,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                     child: FilledButton(
                       onPressed: () => Navigator.of(context).pop(),
                       style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.standard,
                         backgroundColor: BrandTokens.of(context).ink,
                         minimumSize: const Size(88, 48),
                       ),
@@ -1613,7 +1605,6 @@ class _ModePopover<T> extends StatelessWidget {
                   icon: CustomPaint(size: const Size(14, 26), painter: DockToolPainter(kind: kind, tokens: t)),
                   label: Text(label),
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     minimumSize: const Size(48, 48),
                     backgroundColor: option == selected ? t.desk : null,
                     foregroundColor: t.ink,
@@ -1668,7 +1659,6 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
-    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
     icon: Icon(icon, color: color ?? BrandTokens.of(context).ink, semanticLabel: label),
     tooltip: tooltip,
     onPressed: onPressed,
@@ -1714,9 +1704,9 @@ class SelectionActionBar extends StatelessWidget {
   }
 }
 
-String layerPlace(int index, int count) => index == 0
+String layerPlace(int index, int count, LayerRoom room) => index == 0 && !room.above
     ? 'on top'
-    : index == count - 1
+    : index == count - 1 && !room.below
         ? 'at the bottom'
         : '${index + 1} of $count from the top';
 
@@ -1726,6 +1716,7 @@ class LayerMenu extends StatelessWidget {
     required this.name,
     required this.index,
     required this.count,
+    required this.room,
     required this.keys,
     required this.onStep,
     this.note,
@@ -1736,6 +1727,7 @@ class LayerMenu extends StatelessWidget {
   final int index;
   final int count;
 
+  final LayerRoom room;
   final Map<LayerStep, String> keys;
   final ValueChanged<LayerStep> onStep;
 
@@ -1746,6 +1738,10 @@ class LayerMenu extends StatelessWidget {
     final t = BrandTokens.of(context);
     final sub = TextStyle(fontSize: 12, color: t.graphite);
     final note = this.note;
+    final first = room.above ? LayerStep.top
+        : index > 0 ? LayerStep.up
+        : index < count - 1 ? LayerStep.down
+        : LayerStep.bottom;
     Widget row(LayerStep step, IconData icon, String label, bool enabled) => Semantics(
       button: true,
       enabled: enabled,
@@ -1755,7 +1751,7 @@ class LayerMenu extends StatelessWidget {
         excludeFromSemantics: true,
         child: InkWell(
           key: ValueKey('layer-${step.name}'),
-          autofocus: enabled && (step == LayerStep.top || (index == 0 && step == LayerStep.down)),
+          autofocus: enabled && step == first,
           onTap: enabled ? () => onStep(step) : null,
           child: ExcludeSemantics(
             child: ConstrainedBox(
@@ -1789,12 +1785,12 @@ class LayerMenu extends StatelessWidget {
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    child: Text('$name · ${layerPlace(index, count)}', style: sub),
+                    child: Text('$name · ${layerPlace(index, count, room)}', style: sub),
                   ),
-                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', index > 0),
+                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', room.above),
                   row(LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
                   row(LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
-                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', index < count - 1),
+                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', room.below),
                 ]),
         ),
       ),
@@ -1821,7 +1817,6 @@ class OneTimeHint extends StatelessWidget {
           Flexible(child: Text(text, style: TextStyle(color: t.onInk, fontSize: 13, fontWeight: FontWeight.w500))),
           IconButton(
             tooltip: 'Dismiss hint',
-            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
             icon: Icon(Icons.close, size: 18, color: t.onInk, semanticLabel: 'Dismiss hint'),
             onPressed: onDismiss,
           ),

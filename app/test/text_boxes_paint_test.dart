@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/text_boxes.dart';
 import 'package:canvelis/src/rust/api.dart' show EmbedFrame, EmbedKind, TextEmbed;
@@ -17,6 +18,7 @@ List<EmbedFrame> _crowd({double zoom = 0.5, Offset shift = Offset.zero}) => [
   for (var i = 0; i < 144; i++)
     EmbedFrame(
       id: i, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120, damaged: false, selected: false,
+      seeThrough: true,
       rect: Float32List.fromList([i % 12 * 130 * zoom + shift.dx, i ~/ 12 * 90 * zoom + shift.dy, 120 * zoom, 70 * zoom]),
     ),
 ];
@@ -46,14 +48,31 @@ void main() {
   setUpAll(loadTextFonts);
 
   Future<Uint8List> fresh(List<EmbedFrame> frames) async {
-    final texts = TextBoxes(_read);
+    final texts = TextBoxes(read: _read);
     final pixels = await _shot(texts, frames);
     texts.dispose();
     return pixels;
   }
 
+  testWidgets('shared pictures release unused text and draw directly when full', (tester) async => tester.runAsync(() async {
+    final texts = TextBoxes(read: _read);
+    await _shot(texts, _crowd());
+    final memory = texts.memory;
+    expect(memory.used, greaterThan(0));
+    memory.relieve(hidden: false);
+    expect(memory.used, greaterThan(0));
+    await _shot(texts, []);
+    memory.relieve(hidden: false);
+    expect(memory.used, 0);
+    texts.dispose();
+    final direct = TextBoxes(read: _read, memory: PictureMemory(limit: 1));
+    expect(_inkIn(await _shot(direct, _crowd()), Offset.zero & _view), greaterThan(0));
+    expect(direct.memory.used, 0);
+    direct.dispose();
+  }));
+
   testWidgets('crowded text is drawn sharp again once the view rests', (tester) async => tester.runAsync(() async {
-    final texts = TextBoxes(_read);
+    final texts = TextBoxes(read: _read);
     await _shot(texts, _crowd());
     for (final view in [_crowd(shift: const Offset(7.5, 3.25)), _crowd(zoom: 0.55), _crowd(zoom: 0.6, shift: const Offset(-40, 0))]) {
       final moving = await _shot(texts, view);
@@ -68,7 +87,7 @@ void main() {
   }));
 
   testWidgets('a text that is deleted, moved or typed in leaves no ghost in crowded text', (tester) async => tester.runAsync(() async {
-    final texts = TextBoxes(_read);
+    final texts = TextBoxes(read: _read);
     final all = _crowd();
     await _shot(texts, all);
     final gone = all[40];
@@ -77,7 +96,7 @@ void main() {
     expect(_inkIn(await _shot(texts, [...all]..remove(gone)), place), 0);
     final [left, top, width, height] = gone.rect;
     final moved = EmbedFrame(id: gone.id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120, damaged: false,
-        selected: true, rect: Float32List.fromList([left + 500, top, width, height]));
+        selected: true, seeThrough: true, rect: Float32List.fromList([left + 500, top, width, height]));
     await _shot(texts, all);
     final dragged = await _shot(texts, [for (final frame in all) frame.id == gone.id ? moved : frame]);
     expect(_inkIn(dragged, place), 0);

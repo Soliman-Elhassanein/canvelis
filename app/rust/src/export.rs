@@ -178,6 +178,7 @@ pub struct _ExportEmbed {
     pub sheet: Option<u32>,
     pub overflow: bool,
     pub damaged: bool,
+    pub ink_from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

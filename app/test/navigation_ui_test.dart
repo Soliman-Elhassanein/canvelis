@@ -259,13 +259,13 @@ void main() {
 
     final surface = find.byKey(const ValueKey('minimap-surface'));
     expect(surface, findsOneWidget);
-    final beforeVp = core.minimapSnapshot(aspect: 1.4);
+    final beforeVp = core.minimapUpdate(aspect: 1.4, knownInkRev: BigInt.zero).snapshot!;
     expect(beforeVp.hasInk, isTrue);
     expect(beforeVp.strokes, hasLength(1));
     expect(beforeVp.strokes.first.points.length, greaterThanOrEqualTo(6));
 
     core.zoomAt(x: 720, y: 450, factor: 1 / 1.5);
-    final outVp = core.minimapSnapshot(aspect: 1.4);
+    final outVp = core.minimapUpdate(aspect: 1.4, knownInkRev: BigInt.zero).snapshot!;
     expect(outVp.vpRight - outVp.vpLeft, greaterThan(0.7));
     final xs = [for (var i = 0; i < outVp.strokes.first.points.length; i += 2) outVp.strokes.first.points[i]];
     final spanX = xs.reduce((a, b) => a > b ? a : b) - xs.reduce((a, b) => a < b ? a : b);
@@ -293,7 +293,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(scaleWidget.scale.value, closeTo(1.0, 0.01));
 
-    expect(core.minimapSnapshot(aspect: 1.4).canViewBack, isTrue);
+    expect(core.minimapUpdate(aspect: 1.4, knownInkRev: BigInt.zero).snapshot!.canViewBack, isTrue);
     core.undo();
     expect(core.canUndo(), isFalse);
     core.redo();
@@ -354,7 +354,7 @@ void main() {
 
     double zoom() => core.zoomGauge().currentLog10;
     List<double> screenBox() {
-      final map = core.minimapSnapshot(aspect: 1.4);
+      final map = core.minimapUpdate(aspect: 1.4, knownInkRev: BigInt.zero).snapshot!;
       return [map.vpLeft, map.vpTop, map.vpRight, map.vpBottom];
     }
 
@@ -638,6 +638,7 @@ void main() {
           core.fitAll();
 
           await tester.pumpWidget(MaterialApp(
+            theme: CanvelisTheme.light(),
             home: CanvasScreen(
               key: ValueKey('$size-$pos'),
               inkLayer: false,

@@ -331,10 +331,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                     tooltip: 'Expand canvas map',
                     alignment: Alignment.topLeft,
                     padding: const EdgeInsets.only(left: 6, top: 6),
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     onPressed: widget.onExpand,
                     icon: Container(
                       width: 26,
@@ -419,7 +415,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           TextButton(
                             onPressed: widget.onFitAll,
                             style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
                               foregroundColor: BrandTokens.of(context).ink,
                             ),
@@ -428,7 +423,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           TextButton(
                             onPressed: widget.onHome,
                             style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
                               foregroundColor: BrandTokens.of(context).ink,
                             ),
@@ -437,10 +431,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           IconButton(
                             key: const ValueKey('minimap-collapse'),
                             tooltip: 'Collapse canvas map',
-                            style: IconButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
-                              minimumSize: const Size(48, 48),
-                            ),
                             onPressed: widget.onCollapse,
                             icon: Icon(
                               Icons.close_fullscreen,
@@ -808,19 +798,6 @@ class MinimapSnapshots {
   double inkScale = 1.0;
   double inkDx = 0.0;
   double inkDy = 0.0;
-
-  MinimapSnapshot take(Object key, MinimapSnapshot Function() snapshot) {
-    final last = _snapshot;
-    if (last != null && _key == key) return last;
-    _key = key;
-    _inkRev = BigInt.zero;
-    inkScale = 1.0;
-    inkDx = 0.0;
-    inkDy = 0.0;
-    final full = snapshot();
-    _baseSnapshot = full;
-    return _snapshot = full;
-  }
 
   MinimapSnapshot takeUpdate(Object key, MinimapUpdate Function(BigInt knownInkRev) update) {
     final last = _snapshot;

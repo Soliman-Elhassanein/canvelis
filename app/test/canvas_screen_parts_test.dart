@@ -15,7 +15,7 @@ import 'package:canvelis/screens/pages_panel.dart' show PullToAddPageIndicator;
 import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart'
-    show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, MinimapSnapshot, Tool;
+    show EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, LayerRoom, MinimapSnapshot, MinimapUpdate, Tool;
 import 'package:canvelis/theme/brand.dart' show CanvelisTheme;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Clip, Material, MaterialApp, Scaffold, ValueKey;
@@ -313,6 +313,7 @@ void main() {
     FloatingEmbedOut image(int id, FloatingState state) => FloatingEmbedOut(
         id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, kind: EmbedKind.image, pageWidth: 340, damaged: false);
     final actions = CanvasImageActions(
+      layerRoom: (_) => const LayerRoom(above: false, below: false),
       controller: CanvasController(FakeEngine()),
       list: () => const [],
       announce: (_) {},
@@ -340,13 +341,18 @@ void main() {
   test('MinimapSnapshots takes a new snapshot only when its key changed, or after clear', () {
     final snapshots = MinimapSnapshots();
     var taken = 0;
-    MinimapSnapshot take() => MinimapSnapshot(rev: BigInt.from(++taken), strokes: const [], pins: const [],
-        vpLeft: 0, vpTop: 0, vpRight: 1, vpBottom: 1, hasInk: false, canViewBack: false, pageRects: const []);
-    final first = snapshots.take((BigInt.one, 1.5, 800.0, 600.0), take);
-    expect(snapshots.take((BigInt.one, 1.5, 800.0, 600.0), take), same(first));
-    expect(snapshots.take((BigInt.two, 1.5, 800.0, 600.0), take).rev, BigInt.two);
+    MinimapUpdate take(BigInt known) {
+      final rev = BigInt.from(++taken);
+      return MinimapUpdate(rev: rev, inkRev: rev, vpLeft: 0, vpTop: 0, vpRight: 1, vpBottom: 1, canViewBack: false,
+          inkScale: 1, inkDx: 0, inkDy: 0,
+          snapshot: MinimapSnapshot(rev: rev, strokes: const [], pins: const [],
+              vpLeft: 0, vpTop: 0, vpRight: 1, vpBottom: 1, hasInk: false, canViewBack: false, pageRects: const []));
+    }
+    final first = snapshots.takeUpdate((BigInt.one, 1.5, 800.0, 600.0), take);
+    expect(snapshots.takeUpdate((BigInt.one, 1.5, 800.0, 600.0), take), same(first));
+    expect(snapshots.takeUpdate((BigInt.two, 1.5, 800.0, 600.0), take).rev, BigInt.two);
     snapshots.clear();
-    expect(snapshots.take((BigInt.two, 1.5, 800.0, 600.0), take).rev, BigInt.from(3));
+    expect(snapshots.takeUpdate((BigInt.two, 1.5, 800.0, 600.0), take).rev, BigInt.from(3));
   });
 
   test('CanvasImageActions clears both menus in joined actions without over-clearing single-field calls', () {
@@ -395,6 +401,7 @@ void main() {
     );
     final engine = _AllowEmbedsEngine();
     final actions = CanvasImageActions(
+      layerRoom: (_) => const LayerRoom(above: false, below: false),
       controller: CanvasController(engine),
       list: () => const [pinnedItem, floatingItem, clonedItem],
       announce: (_) {},
@@ -414,7 +421,7 @@ void main() {
       actions
         ..focused = focused
         ..actionsFor = actionsFor
-        ..layerMenu = (id: menuId, anchor: anchor);
+        ..layerMenu = (id: menuId, anchor: anchor, room: actions.layerRoom(menuId));
     }
 
     seed();
