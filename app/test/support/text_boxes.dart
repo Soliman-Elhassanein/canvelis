@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/canvas/adapters/sealed_page.dart';
 import 'package:canvelis/canvas/render/text_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/records.dart';
@@ -35,7 +36,7 @@ double _uiScale = 1;
 
 Future<void> openCanvas(WidgetTester tester, {Size size = const Size(1280, 800), double uiScale = 1, bool dark = false,
     bool blank = true, Autosave? autosave, DeviceSettings settings = const DeviceSettings(), double ratio = 1,
-    RunRecords? records}) async {
+    RunRecords? records, SealedPage Function(String) startVisual = SealedPage.new}) async {
   if (blank) core.newCanvas();
   _uiScale = uiScale;
   tester.view
@@ -47,7 +48,7 @@ Future<void> openCanvas(WidgetTester tester, {Size size = const Size(1280, 800),
     debugShowCheckedModeBanner: false,
     theme: dark ? CanvelisTheme.dark() : CanvelisTheme.light(),
     builder: (_, child) => RepaintBoundary(key: _shot, child: AppScaleWrapper(scale: uiScale, child: child!)),
-    home: CanvasScreen(inkLayer: false, records: records, autosave: autosave, settings: settings),
+    home: CanvasScreen(inkLayer: false, startVisual: startVisual, records: records, autosave: autosave, settings: settings),
   ));
   await frames(tester);
 }

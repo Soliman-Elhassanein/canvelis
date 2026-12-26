@@ -336,7 +336,7 @@ void main() {
     expect(core.listEmbeds(), hasLength(2));
   });
 
-  testWidgets('the bar goes when it is too small to press or would fill the screen', (tester) async {
+  testWidgets('the bar hides only when the picture is too small', (tester) async {
     await show(tester);
     final id = await pinned(tester, 'a.example');
     Rect? barAt(double zoom) {
@@ -345,14 +345,14 @@ void main() {
     }
     expect(barAt(1)!.height, closeTo(49, 1e-3));
     expect(barAt(1)!.bottom, closeTo(_card(id).pictureRect.top, 1e-3));
-    expect(barAt(.5)!.height, closeTo(24.5, 1e-3));
-    expect(barAt(.48), isNull);
-    expect(barAt(4)!.height, closeTo(196, 1e-3));
-    expect(barAt(8), isNull);
+    expect(barAt(.5)!.height, closeTo(49, 1e-3));
+    expect(barAt(.1), isNull);
+    expect(barAt(4)!.height, closeTo(49, 1e-3));
+    expect(barAt(8)!.height, 49);
     barAt(1);
     await redraw(tester);
     expect(find.byType(WebBar), findsOneWidget);
-    barAt(.4);
+    barAt(.1);
     await redraw(tester);
     expect(find.byType(WebBar), findsNothing);
   });

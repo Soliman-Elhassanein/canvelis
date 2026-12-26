@@ -18,6 +18,7 @@ class CanvasDock extends StatelessWidget {
     required this.onUndo,
     required this.onRedo,
     required this.pen,
+    this.penKind = PenKind.fountain,
     required this.highlighter,
     required this.handSelected,
     required this.onSelectHand,
@@ -36,6 +37,7 @@ class CanvasDock extends StatelessWidget {
   final bool handSelected;
   final VoidCallback onSelectHand;
   final (int, double) pen;
+  final PenKind penKind;
   final (int, double) highlighter;
   final SelectMode selectMode;
   final ShapeKind shapeKind;
@@ -74,7 +76,11 @@ class CanvasDock extends StatelessWidget {
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
     final tools = <(Tool, DockToolKind, String, String, Color, bool)>[
-      (Tool.draw, DockToolKind.pen, 'Pen',
+      (Tool.draw, switch (penKind) {
+        PenKind.fountain => DockToolKind.pen,
+        PenKind.ballpoint => DockToolKind.ballpoint,
+        PenKind.dashed => DockToolKind.dashed,
+      }, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
         selectedTool == Tool.draw),
       (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
@@ -168,7 +174,7 @@ class CanvasDock extends StatelessWidget {
 }
 
 enum DockToolKind {
-  pen, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
+  pen, ballpoint, dashed, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
 
   bool get upright => this == text || this == hand;
 }
@@ -306,6 +312,17 @@ class DockToolPainter extends CustomPainter {
     }
 
     switch (kind) {
+      case DockToolKind.dashed:
+      case DockToolKind.ballpoint:
+        shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));
+        shape(Path()..moveTo(9, 27)..lineTo(13.5, 15)..lineTo(16.5, 15)..lineTo(21, 27)..close());
+        if (kind == DockToolKind.dashed) {
+          for (final y in [2.0, 9.0]) {
+            shape(Path()..addRRect(RRect.fromLTRBR(13, y, 17, y + 4, const Radius.circular(2))));
+          }
+        } else {
+          shape(Path()..addOval(Rect.fromCircle(center: const Offset(15, 10), radius: 3)));
+        }
       case DockToolKind.pen:
         shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));
         shape(Path()
@@ -313,11 +330,8 @@ class DockToolPainter extends CustomPainter {
           ..lineTo(15, 8)
           ..lineTo(22, 28)
           ..close());
-        shape(Path()
-          ..moveTo(12.6, 14.8)
-          ..lineTo(15, 8)
-          ..lineTo(17.4, 14.8)
-          ..close());
+        canvas.drawLine(const Offset(15, 9), const Offset(15, 22), edge);
+        canvas.drawCircle(const Offset(15, 22), 1.8, Paint()..color = tokens.dockToolEdge);
       case DockToolKind.highlighter:
         shape(Path()..addRRect(RRect.fromLTRBR(4, 28, 26, 62, const Radius.circular(4))));
         shape(Path()

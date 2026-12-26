@@ -92,6 +92,7 @@ impl Default for Session {
                 needs_initial_fit: false,
             },
             tools: Tools {
+                pen_kind: canvas_model::stroke::PenKind::Pressure,
                 tool: Tool::Draw,
                 pen: (StrokeStyle::DEFAULT_PEN.color, PEN_WIDTH_PX),
                 highlighter: (DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX),
@@ -100,6 +101,7 @@ impl Default for Session {
                 select_mode: SelectMode::Lasso,
                 shape: ShapeKind::Rectangle,
                 shape_exact: false,
+                shape_dashed: false,
             },
             interaction: Interaction::default(),
             history: History { undo: Vec::new(), redo: Vec::new(), restyled: false, outside_count: 0, outside_steps: Vec::new() },

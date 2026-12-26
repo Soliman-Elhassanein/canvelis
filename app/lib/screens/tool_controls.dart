@@ -143,9 +143,15 @@ class ToolControls extends ChangeNotifier {
   }
 
   void setShape(ShapeKind kind) {
-    controller.setShape(kind.app);
+    controller.setShape(kind.app, dashed: prefs.settings.shapeDashed);
     unawaited(prefs.keep(prefs.settings.copyWith(shapeKind: kind)));
     shapesOpen = false;
+    notifyListeners();
+  }
+
+  void setShapeDashed(bool dashed) {
+    controller.setShape(prefs.settings.shapeKind.app, dashed: dashed);
+    unawaited(prefs.keep(prefs.settings.copyWith(shapeDashed: dashed)));
     notifyListeners();
   }
 
@@ -153,6 +159,14 @@ class ToolControls extends ChangeNotifier {
     activate(mode.tool);
     unawaited(prefs.keep(prefs.settings.copyWith(eraserMode: mode)));
     notifyListeners();
+  }
+
+  void setPen(PenKind kind) {
+    if (kind == prefs.settings.penKind) return;
+    prefs.settings = prefs.settings.copyWith(penKind: kind);
+    prefs.saveBrushes();
+    notifyListeners();
+    brushChanged();
   }
 
   void setBrush(int color, double width) {
@@ -212,7 +226,10 @@ class ToolControlsPopover extends StatelessWidget {
     final prefs = controls.prefs;
     final settings = prefs.settings;
     if (controls.selectModeOpen) return SelectModePopover(mode: settings.selectMode, onChanged: controls.setSelectMode);
-    if (controls.shapesOpen) return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape);
+    if (controls.shapesOpen) {
+      return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape,
+        dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
+    }
     if (controls.eraserModeOpen) return EraserModePopover(mode: settings.eraserMode, onChanged: controls.setEraserMode);
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;
@@ -222,6 +239,8 @@ class ToolControlsPopover extends StatelessWidget {
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
       onChanged: controls.setBrush,
+      pens: highlighting || restyling ? null : settings,
+      onPen: controls.setPen,
       onColor: restyling ? (color) => controls.restyle(color: color) : null,
       onWidth: restyling ? (width) => controls.restyle(width: width) : null,
       overlap: settings.highlighterOverlap,

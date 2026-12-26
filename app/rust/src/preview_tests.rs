@@ -143,7 +143,7 @@ fn preview_doc_tile(order: canvas_model::order::OrderKey, color: u32, y: f32) ->
         origin: CanvasPos::default(),
         order,
         strokes: vec![DocumentStroke {
-            style: StrokeStyle { color, kind: BrushKind::Pen },
+            style: StrokeStyle { dash: None, color, kind: BrushKind::Pen },
             group: 1,
             offset: [0.0, 0.0],
             drawn_zoom: 1.0,
@@ -267,4 +267,24 @@ fn preview_orders_out_of_order_tiles_and_tracks_ink_from_under_tight_decimation_
     let unraised = preview_strokes(&unraised_bytes, 600);
     assert!(unraised.ok);
     assert_eq!(unraised.embeds[0].ink_from, 0);
+}
+
+#[test]
+fn dashed_previews_and_minimap_leave_the_same_gaps() {
+    let mut core = Canvas::default();
+    core.frame(1000.0, 800.0, 0);
+    core.tools.pen_kind = canvas_model::stroke::PenKind::Dashed;
+    core.pointer_down(1, 500.0, 400.0, None, 0);
+    core.pointer_move(1, 545.0, 400.0, None, 4_000);
+    core.pointer_up(1, 8_000);
+    let preview = preview_strokes(&core.save_document(&[1; 16]).unwrap(), 100);
+    let mini = core.infinite_scene().minimap_strokes(&Default::default(), 0, 1., [-500., -400., 500., 400.], 100);
+    assert_eq!(preview.strokes.len(), 3);
+    assert_eq!(mini.len(), 3);
+    for (i, (a, b)) in preview.strokes.iter().zip(mini).enumerate() {
+        assert_eq!(a.points, b.points);
+        assert_eq!(a.points.len(), 4);
+        assert!((a.points[0] - 0.5 - i as f32 * 0.018).abs() < 1e-6);
+        assert!((a.points[2] - a.points[0] - 0.009).abs() < 1e-6);
+    }
 }

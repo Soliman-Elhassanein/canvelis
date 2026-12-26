@@ -245,7 +245,8 @@ fn pinned_frames(
         EmbedFrame {
             id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or(0, |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
-            rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
+            rect: rect.map(|v| v.clamp(-1e30, 1e30)).to_vec(),
+            full_length: matches!(&embed.content, canvas_model::embed::EmbedContent::Pdf(pdf) if pdf.window_size.is_some()),
             ink_from,
             bar_ink_from,
             see_through,
@@ -540,7 +541,7 @@ impl Frames {
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
             let (active_mesh, active_style, active_transform, positions) =
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
-            let selection = self.selection_out(interaction);
+            let selection = self.selection_out(read);
             return FrameOut {
                 tile_list: None,
                 tiles_changed_only: false,
@@ -649,8 +650,8 @@ impl Frames {
 
             has_overflow |= pinned_embeds.iter().any(|e| {
                 let (x, y, w, h) = (e.rect[0], e.rect[1], e.rect[2], e.rect[3]);
-                x < clamp_rect[0] || y < clamp_rect[1]
-                    || x + w > clamp_rect[2] || y + h > clamp_rect[3]
+                x < f64::from(clamp_rect[0]) || y < f64::from(clamp_rect[1])
+                    || x + w > f64::from(clamp_rect[2]) || y + h > f64::from(clamp_rect[3])
             });
             page_entries.push(PageFrameOut {
                 pinned_embeds,
@@ -667,7 +668,7 @@ impl Frames {
             });
         }
 
-        let selection = self.selection_out(interaction);
+        let selection = self.selection_out(read);
         FrameOut {
             tile_list: None,
             tiles_changed_only: false,
@@ -695,7 +696,8 @@ impl Frames {
         }
     }
 
-    fn selection_out(&mut self, interaction: &InteractionSnapshot) -> Option<SelectionOut> {
+    fn selection_out(&mut self, read: &FrameRead) -> Option<SelectionOut> {
+        let interaction = &read.interaction;
         let outline: Vec<f32> = interaction.lasso.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
         let bounds: Vec<f32> = interaction.selection_box.map(|b| b.map(|v| v as f32).to_vec()).unwrap_or_default();
         if outline.is_empty() && bounds.is_empty() {
@@ -722,7 +724,8 @@ impl Frames {
         });
         let has_embed = !interaction.selected_embeds.is_empty();
         let has_ink = !interaction.selection.is_empty();
-        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, stretch })
+        let paper_color = read.document.pages.iter().find(|page| page.id == interaction.selection_page).map(|page| page.paper.paper_color);
+        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, stretch, paper_color })
     }
 }
 

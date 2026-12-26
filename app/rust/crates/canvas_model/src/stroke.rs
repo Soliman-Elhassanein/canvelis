@@ -1,3 +1,5 @@
+mod fountain;
+
 use crate::coords::CanvasPos;
 use crate::figure::{Figure, Spot};
 use crate::predictor::Predictor;
@@ -15,14 +17,15 @@ pub enum BrushKind {
     Highlight,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
+    pub dash: Option<crate::dash::Dash>,
     pub kind: BrushKind,
     pub color: u32,
 }
 
 impl StrokeStyle {
-    pub const DEFAULT_PEN: Self = Self { kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
+    pub const DEFAULT_PEN: Self = Self { dash: None, kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +34,9 @@ pub struct Point {
     pub y: f32,
     pub width: f32,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenKind { Pressure, Fountain, Ballpoint, Dashed }
 
 pub const MAX_SMOOTHING: usize = 8;
 
@@ -47,6 +53,8 @@ pub struct Stroke {
     pressure: Option<f32>,
     finished: bool,
     predictor: Predictor,
+    kind: PenKind,
+    fountain: Option<Box<fountain::Fountain>>,
 }
 
 impl Stroke {
@@ -58,8 +66,15 @@ impl Stroke {
             points: Vec::with_capacity(128),
             bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
             base_width, px_per_unit, smoothing: 0, pressure: None, finished: false,
-            predictor: Predictor::default(),
+            predictor: Predictor::default(), kind: PenKind::Pressure, fountain: None,
         }
+    }
+
+    pub fn with_pen(mut self, kind: PenKind) -> Self {
+        self.kind = kind;
+        self.style.dash = (kind == PenKind::Dashed).then(Default::default);
+        self.fountain = (kind == PenKind::Fountain).then(Box::default);
+        self
     }
 
     pub fn styled(mut self, style: StrokeStyle) -> Self {
@@ -85,6 +100,15 @@ impl Stroke {
 
     pub fn redraw(&mut self, figure: Option<&Figure>) {
         self.points = figure.map(|figure| figure.points(self.base_width, self.px_per_unit)).unwrap_or_default();
+        if let Some(dash) = &mut self.style.dash {
+            dash.solid_from = match figure {
+                Some(Figure::Arrow(_, tip)) => {
+                    let [x, y] = tip.map(|v| (v / self.px_per_unit) as f32);
+                    self.points.iter().position(|p| p.x == x && p.y == y).map(|i| i as u32)
+                }
+                _ => None,
+            };
+        }
         self.finish();
     }
 
@@ -102,21 +126,35 @@ impl Stroke {
         let pressure = pressure.filter(|p| p.is_finite() && self.style.kind == BrushKind::Pen)
             .map(|p| p.clamp(0.0, 1.0)).or(self.pressure);
         self.pressure = pressure;
-        let width = self.base_width * pressure.unwrap_or(1.0);
-        let point = Point { x, y, width };
         let px = self.px_per_unit;
-        self.predictor.update([f64::from(x) * px, f64::from(y) * px], t_us);
-        if self.raw.last() == Some(&point) { return; }
+        let xy = [f64::from(x) * px, f64::from(y) * px];
+        self.predictor.update(xy, t_us);
+        let floor = (0.75 / px) as f32;
+        let floor = floor.max(self.base_width * 0.32);
+        let width = match &mut self.fountain {
+            Some(nib) => {
+                nib.merge(x, y, &mut self.raw);
+                nib.width(xy, t_us, pressure.unwrap_or(1.0), self.base_width, floor)
+            }
+            None if matches!(self.kind, PenKind::Ballpoint | PenKind::Dashed) => self.base_width,
+            None => self.base_width * pressure.unwrap_or(1.0),
+        };
+        let point = Point { x, y, width };
+        if self.fountain.is_none() && self.raw.last() == Some(&point) { return; }
         self.raw.push(point);
-        let settled = self.raw.len().saturating_sub(self.smoothing + 1);
-        self.points.truncate(settled);
-        for i in settled..self.raw.len() {
-            let p = smooth(&self.raw, i, self.smoothing);
+        let settled = if let Some(nib) = &mut self.fountain {
+            nib.append(&self.raw, &mut self.points, px, floor, self.smoothing)
+        } else {
+            let start = self.raw.len().saturating_sub(self.smoothing + 1);
+            self.points.truncate(start);
+            self.points.extend((start..self.raw.len()).map(|i| smooth(&self.raw, i, self.smoothing)));
+            start
+        };
+        for p in &self.points[settled..] {
             self.bounds[0] = self.bounds[0].min(p.x - p.width / 2.0);
             self.bounds[1] = self.bounds[1].min(p.y - p.width / 2.0);
             self.bounds[2] = self.bounds[2].max(p.x + p.width / 2.0);
             self.bounds[3] = self.bounds[3].max(p.y + p.width / 2.0);
-            self.points.push(p);
         }
         let tail_bounds = tail_curve_bounds(&self.points, settled);
         for i in 0..2 {
@@ -138,9 +176,9 @@ impl Stroke {
         if let Some(predicted) = prediction_us.and_then(|us| self.prediction(us)) {
             let mut points = self.points.clone();
             points.push(predicted);
-            target.append_points(&points, [0.0; 2]);
+            target.append_ink(&points, [0.0; 2], self.style.dash, false);
         } else {
-            target.append_points(&self.points, [0.0; 2]);
+            target.append_ink(&self.points, [0.0; 2], self.style.dash, false);
         }
     }
 }
@@ -436,7 +474,7 @@ mod tests {
 
     #[test]
     fn highlighter_ignores_pressure_and_keeps_its_full_width() {
-        let style = StrokeStyle { kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
         let mut stroke = Stroke::new(CanvasPos::default(), 20.0, 1.0).styled(style);
         stroke.push(0.0, 0.0, Some(0.1), 0);
         stroke.push(10.0, 0.0, Some(0.5), 10);
