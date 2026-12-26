@@ -1281,6 +1281,7 @@ pub struct RenameFileOut {
 }
 
 pub fn canvas_file_open(path: String) -> OpenFileOut {
+    let error = |status, message| OpenFileOut { status, bytes: Vec::new(), handle: None, message };
     match canvas_file::open(Path::new(&path)) {
         Ok(opened) => OpenFileOut {
             status: OpenStatus::Ok,
@@ -1288,24 +1289,9 @@ pub fn canvas_file_open(path: String) -> OpenFileOut {
             handle: Some(opened.handle),
             message: None,
         },
-        Err(OpenError::NotFound) => OpenFileOut {
-            status: OpenStatus::NotFound,
-            bytes: Vec::new(),
-            handle: None,
-            message: None,
-        },
-        Err(OpenError::Denied) => OpenFileOut {
-            status: OpenStatus::Denied,
-            bytes: Vec::new(),
-            handle: None,
-            message: Some("permission denied".into()),
-        },
-        Err(OpenError::Other(msg)) => OpenFileOut {
-            status: OpenStatus::Other,
-            bytes: Vec::new(),
-            handle: None,
-            message: Some(msg),
-        },
+        Err(OpenError::NotFound) => error(OpenStatus::NotFound, None),
+        Err(OpenError::Denied) => error(OpenStatus::Denied, Some("permission denied".into())),
+        Err(OpenError::Other(msg)) => error(OpenStatus::Other, Some(msg)),
     }
 }
 
@@ -1357,66 +1343,49 @@ pub fn save_canvas(target: SaveTarget, canvas_id: Vec<u8>) -> SaveFileOut {
 }
 
 pub fn canvas_file_create(path: String, bytes: Vec<u8>, journal_dir: String) -> CreateFileOut {
+    let error = |status, message| CreateFileOut { status, handle: None, message };
     match canvas_file::create(Path::new(&path), &bytes, Path::new(&journal_dir)) {
         Ok(handle) => CreateFileOut {
             status: CreateStatus::Ok,
             handle: Some(handle),
             message: None,
         },
-        Err(CreateError::Exists) => CreateFileOut {
-            status: CreateStatus::Exists,
-            handle: None,
-            message: None,
-        },
-        Err(CreateError::Unsupported) => CreateFileOut {
-            status: CreateStatus::Unsupported,
-            handle: None,
-            message: None,
-        },
-        Err(CreateError::Failed(msg)) => CreateFileOut {
-            status: CreateStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        Err(CreateError::Exists) => error(CreateStatus::Exists, None),
+        Err(CreateError::Unsupported) => error(CreateStatus::Unsupported, None),
+        Err(CreateError::Failed(msg)) => error(CreateStatus::Failed, Some(msg)),
     }
 }
 
 pub fn canvas_file_save(handle: CanvasHandle, bytes: Vec<u8>, journal_dir: String) -> SaveFileOut {
+    let error = |status, message| SaveFileOut { status, handle: None, message };
     match canvas_file::save(&handle, &bytes, Path::new(&journal_dir)) {
         SaveOutcome::Saved(updated) => SaveFileOut {
             status: SaveStatus::Saved,
             handle: Some(updated),
             message: None,
         },
-        SaveOutcome::Gone => SaveFileOut { status: SaveStatus::Gone, handle: None, message: None },
-        SaveOutcome::Replaced => SaveFileOut { status: SaveStatus::Replaced, handle: None, message: None },
-        SaveOutcome::Modified => SaveFileOut { status: SaveStatus::Modified, handle: None, message: None },
-        SaveOutcome::ReadOnly => SaveFileOut { status: SaveStatus::ReadOnly, handle: None, message: None },
-        SaveOutcome::Conflict => SaveFileOut { status: SaveStatus::Conflict, handle: None, message: None },
-        SaveOutcome::Unsupported => SaveFileOut { status: SaveStatus::Unsupported, handle: None, message: None },
-        SaveOutcome::Failed(msg) => SaveFileOut {
-            status: SaveStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        SaveOutcome::Gone => error(SaveStatus::Gone, None),
+        SaveOutcome::Replaced => error(SaveStatus::Replaced, None),
+        SaveOutcome::Modified => error(SaveStatus::Modified, None),
+        SaveOutcome::ReadOnly => error(SaveStatus::ReadOnly, None),
+        SaveOutcome::Conflict => error(SaveStatus::Conflict, None),
+        SaveOutcome::Unsupported => error(SaveStatus::Unsupported, None),
+        SaveOutcome::Failed(msg) => error(SaveStatus::Failed, Some(msg)),
     }
 }
 
 fn rename_out(res: Result<CanvasHandle, RenameError>) -> RenameFileOut {
+    let error = |status, message| RenameFileOut { status, handle: None, message };
     match res {
         Ok(updated) => RenameFileOut {
             status: RenameStatus::Ok,
             handle: Some(updated),
             message: None,
         },
-        Err(RenameError::Taken) => RenameFileOut { status: RenameStatus::Taken, handle: None, message: None },
-        Err(RenameError::Invalid) => RenameFileOut { status: RenameStatus::Invalid, handle: None, message: None },
-        Err(RenameError::Unsupported) => RenameFileOut { status: RenameStatus::Unsupported, handle: None, message: None },
-        Err(RenameError::Failed(msg)) => RenameFileOut {
-            status: RenameStatus::Failed,
-            handle: None,
-            message: Some(msg),
-        },
+        Err(RenameError::Taken) => error(RenameStatus::Taken, None),
+        Err(RenameError::Invalid) => error(RenameStatus::Invalid, None),
+        Err(RenameError::Unsupported) => error(RenameStatus::Unsupported, None),
+        Err(RenameError::Failed(msg)) => error(RenameStatus::Failed, Some(msg)),
     }
 }
 
@@ -1462,17 +1431,14 @@ pub struct MovePathOut {
 }
 
 pub fn canvas_file_move_noreplace(from: String, to: String) -> MovePathOut {
-    match canvas_file::move_noreplace_path(Path::new(&from), Path::new(&to)) {
-        Ok(()) => MovePathOut { status: MovePathStatus::Ok, message: None },
-        Err(MovePathError::Exists) => MovePathOut { status: MovePathStatus::Exists, message: None },
-        Err(MovePathError::NotFound) => MovePathOut { status: MovePathStatus::NotFound, message: None },
-        Err(MovePathError::Unsupported) => {
-            MovePathOut { status: MovePathStatus::Unsupported, message: None }
-        }
-        Err(MovePathError::Failed(msg)) => {
-            MovePathOut { status: MovePathStatus::Failed, message: Some(msg) }
-        }
-    }
+    let status = match canvas_file::move_noreplace_path(Path::new(&from), Path::new(&to)) {
+        Ok(()) => MovePathStatus::Ok,
+        Err(MovePathError::Exists) => MovePathStatus::Exists,
+        Err(MovePathError::NotFound) => MovePathStatus::NotFound,
+        Err(MovePathError::Unsupported) => MovePathStatus::Unsupported,
+        Err(MovePathError::Failed(msg)) => return MovePathOut { status: MovePathStatus::Failed, message: Some(msg) },
+    };
+    MovePathOut { status, message: None }
 }
 
 pub fn replace_canvas_id(bytes: Vec<u8>, new_id: Vec<u8>) -> Option<Vec<u8>> {

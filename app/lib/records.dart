@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'ink_layer.dart';
 import 'records_web.dart' if (dart.library.io) 'records_io.dart' as platform;
 
+int nowUs() => platform.nowUs();
+
 class RunRecords {
   RunRecords({int Function()? clock,
       void Function(void Function(int))? webHandoff, int? maxLines,
@@ -15,6 +17,10 @@ class RunRecords {
       : nowUs = clock ?? platform.nowUs,
         _webHandoff = webHandoff ?? platform.frameHandoff,
         _recent = maxLines == null ? null : _RecentRows(maxLines);
+
+  static RunRecords? unlessRelease({bool release = kReleaseMode}) => release
+      ? null
+      : RunRecords(maxLines: const bool.fromEnvironment('CANVELIS_FULL_RUN_RECORDS') ? null : 4096);
 
   final int Function() nowUs;
   final void Function(Map<String, Object?>)? onMatchedFrame;
@@ -124,12 +130,10 @@ class RunRecords {
     'os': const String.fromEnvironment('OS').isEmpty
         ? platform.operatingSystem() : const String.fromEnvironment('OS'),
     'refresh_hz': refreshHz > 0 ? refreshHz : null,
-    'approach': 'vertices',
     'prediction': prediction,
     'predictor': prediction ? (inkLayer && InkLayer.supported
         ? (defaultTargetPlatform == TargetPlatform.iOS ? 'apple' : 'android')
         : 'core') : null,
-    'seed': 42,
     'ink_layer': InkLayer.supported ? (inkLayer
         ? (defaultTargetPlatform == TargetPlatform.iOS ? 'metal' : 'front_buffer')
         : 'off') : 'unsupported',
