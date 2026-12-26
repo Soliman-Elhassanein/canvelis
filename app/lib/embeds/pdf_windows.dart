@@ -54,6 +54,7 @@ class PdfWindows {
 
   late final ValueChanged<int> search;
   void Function(Rect page, Rect? line)? jumpColumn;
+  List<RRect> Function(int id, PdfReading reading)? eraseShields;
   int? lastTouched;
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
@@ -108,6 +109,7 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..jumpColumn = jumpColumn
+    ..marking.eraseShields = (() => eraseShields?.call(id, reading) ?? const [])
     ..chrome.addListener(() {
       if (panel == reading.panelOpen) return;
       panel = reading.panelOpen;

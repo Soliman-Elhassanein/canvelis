@@ -93,6 +93,7 @@ class CanvasEmbeds {
   }) {
     _windows.search = _openSearch;
     _windows.jumpColumn = _jumpColumn;
+    _windows.eraseShields = _eraseShields;
   }
 
   final CanvasHost _host;
@@ -624,12 +625,31 @@ class CanvasEmbeds {
     ]);
   }
 
+  List<RRect> _above(int index, Size viewport) => [
+    for (final e in _pinned.skip(index + 1)) e.card(viewport),
+  ];
+
+  List<RRect> _eraseShields(int id, PdfReading reading) {
+    final index = _pinned.indexWhere((e) => e.id == id);
+    if (index < 0 || index == _pinned.length - 1) return const [];
+    final view = reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext);
+    if (view == null || view.isEmpty) return const [];
+    final scale = reading.width / view.width;
+    return [
+      for (final card in _above(index, _host.feed.viewport!))
+        if (card.outerRect.overlaps(view)) RRect.fromRectAndRadius(
+          Rect.fromPoints((card.outerRect.topLeft - view.topLeft) * scale, (card.outerRect.bottomRight - view.topLeft) * scale),
+          card.tlRadius * scale,
+        ),
+    ];
+  }
+
   Widget? inkOverlay(Size viewport) {
     final ink = _ink;
     if (ink == null || ink.erasing || ink.reading.columnView == null) return null;
     final index = _pinned.indexWhere((e) => e.id == ink.id);
     if (index < 0) return null;
-    return ink.overlay(_pinned[index].card(viewport), [for (final e in _pinned.skip(index + 1)) e.card(viewport)]);
+    return ink.overlay(_pinned[index].card(viewport), _above(index, viewport));
   }
 
   Widget? inkHint(CanvasChromeLayout layout) {

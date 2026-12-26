@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_selection.dart';
 import '../theme/brand.dart';
@@ -32,6 +33,7 @@ class PdfMarking {
 
   final PdfReading _reading;
   final PdfMarkStore _store;
+  List<RRect> Function()? eraseShields;
 
   late Map<int, List<PdfMark>> _canvas = _byPage();
   ({int index, PdfPen pen, double scale, List<PdfPoint> points})? _stroke;
@@ -140,13 +142,75 @@ class PdfMarking {
         strokes: [points],
       );
 
-  Iterable<PdfMark> _touched(Offset at, Iterable<PdfMark> Function(int page) marks, {required double withinPx}) {
+  Iterable<PdfMark> _touched(Offset at, Iterable<PdfMark> Function(int page) marks,
+      {required double withinPx, List<RRect> shields = const []}) {
     final place = _reading.placeOn(at);
     if (place == null) return const [];
     final page = _pageAt(place.index);
     final size = _reading.pdf.contents!.sizes[page];
-    final within = withinPx * size.width / _reading.spotOf(place.index)!.width;
-    return marks(page).where((mark) => touchesPdfMark(mark, size, (x: place.x, y: place.y), within: within));
+    final spot = _reading.spotOf(place.index)!;
+    final within = withinPx * size.width / spot.width;
+    final hits = marks(page).where((mark) => touchesPdfMark(mark, size, (x: place.x, y: place.y), within: within));
+    if (shields.isEmpty) return hits;
+    final area = Rect.fromCircle(center: at, radius: withinPx);
+    if (!shields.any((card) => card.outerRect.overlaps(area))) return hits;
+    final sheet = Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height);
+    return hits.where((mark) => _exposed(mark, size, sheet, at, withinPx, shields));
+  }
+
+  static bool _exposed(PdfMark mark, PdfPageSize size, Rect page, Offset at, double radius, List<RRect> shields) {
+    if (mark is PdfInkMark) {
+      final half = mark.width * page.width / 2;
+      final reach = radius + half;
+      const float32Epsilon = 1.0 / (1 << 23);
+      final slack = 4 * float32Epsilon * page.longestSide;
+      final covers = [for (final card in shields) card.deflate(half - slack)];
+      for (final stroke in mark.strokes) {
+        Offset? previous;
+        for (final point in stroke) {
+          final b = page.topLeft + Offset(point.x * page.width, point.y * page.height);
+          final a = previous ?? b;
+          previous = b;
+          if (!Rect.fromPoints(a, b).inflate(reach).contains(at)) continue;
+          if (a == b) {
+            if ((at - b).distance <= reach && _visibleSpan(a, b, covers)) return true;
+            continue;
+          }
+          final length = (b - a).distance;
+          final along = (b - a) / length;
+          final offset = at - a;
+          final center = offset.dx * along.dx + offset.dy * along.dy;
+          final across = offset.dx * along.dy - offset.dy * along.dx;
+          if (across.abs() > reach) continue;
+          final span = math.sqrt(reach * reach - across * across);
+          final first = math.max(0.0, center - span);
+          final last = math.min(length, center + span);
+          if (first <= last && _visibleSpan(a + along * first, a + along * last, covers)) return true;
+        }
+      }
+      return false;
+    }
+
+    final area = Rect.fromCircle(center: at, radius: radius);
+    var open = Path()..addRect(area);
+    for (final card in shields) {
+      if (!card.outerRect.overlaps(area)) continue;
+      open = Path.combine(PathOperation.difference, open, Path()..addRRect(card));
+      if (open.getBounds().isEmpty) return false;
+    }
+    final parts = mark is PdfTextMark ? mark.lines : [mark.boundsOn(size)];
+    return parts.any((part) {
+      final rect = Path()..addRect(pdfPartRect(part, page));
+      return !Path.combine(PathOperation.intersect, open, rect).getBounds().isEmpty;
+    });
+  }
+
+  static bool _visibleSpan(Offset a, Offset b, List<RRect> covers) {
+    if (covers.any((card) => card.contains(a) && card.contains(b))) return false;
+    if (!covers.any((card) => card.contains(a)) || !covers.any((card) => card.contains(b))) return true;
+    if ((b - a).distanceSquared < 1e-8) return false;
+    final middle = (a + b) / 2;
+    return _visibleSpan(a, middle, covers) || _visibleSpan(middle, b, covers);
   }
 
   Iterable<PdfMark> _pdfMarksOn(int page) => _reading.pdf.marks[page] ?? const [];
@@ -156,10 +220,11 @@ class PdfMarking {
   void collectErase(Offset at, double radius, Set<int> removed, Map<String, RemovePdfMark> erased) {
     final place = _reading.placeOn(at);
     if (place == null) return;
-    for (final mark in _touched(at, _pdfMarksOn, withinPx: radius)) {
+    final shields = eraseShields?.call() ?? const <RRect>[];
+    for (final mark in _touched(at, _pdfMarksOn, withinPx: radius, shields: shields)) {
       if (mark.ours) erased[mark.id] = RemovePdfMark(_pageAt(place.index), mark);
     }
-    for (final mark in _touched(at, canvasMarksOn, withinPx: radius)) {
+    for (final mark in _touched(at, canvasMarksOn, withinPx: radius, shields: shields)) {
       removed.add(int.parse(mark.id));
     }
   }
@@ -168,15 +233,16 @@ class PdfMarking {
     final place = _reading.placeOn(at);
     if (place == null) return;
     final page = _pageAt(place.index);
+    final shields = eraseShields?.call() ?? const <RRect>[];
     final inPdf = [
-      for (final mark in _touched(at, _pdfMarksOn, withinPx: radius))
+      for (final mark in _touched(at, _pdfMarksOn, withinPx: radius, shields: shields))
         if (mark.ours) RemovePdfMark(page, mark),
     ];
     if (inPdf.isNotEmpty) {
       _erased.addAll(inPdf);
       _reading.pdf.change(inPdf);
     }
-    final inCanvas = _touched(at, canvasMarksOn, withinPx: radius).map((mark) => mark.id).toList();
+    final inCanvas = _touched(at, canvasMarksOn, withinPx: radius, shields: shields).map((mark) => mark.id).toList();
     if (inCanvas.isEmpty) return;
     _erasedIds.addAll(inCanvas);
     _reading.redraw();
