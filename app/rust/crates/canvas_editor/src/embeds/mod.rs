@@ -6,7 +6,7 @@ mod text;
 mod web;
 
 use canvas_model::document::Space;
-use canvas_model::embed::{embed_name, Embed, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
+use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -117,6 +117,25 @@ impl Session {
             }
         }
         items
+    }
+
+    fn can_add_floating(&self, kind: EmbedKind, rect: [f64; 4]) -> bool {
+        self.embeds_idle() && self.can_add_embeds([kind])
+            && rect.iter().all(|v| v.is_finite()) && valid_size([rect[2], rect[3]])
+    }
+
+    fn add_floating(&mut self, label: &str, name: &str, content: EmbedContent, rect: [f64; 4]) -> u32 {
+        let id = self.next_embed_id as u32;
+        self.next_embed_id += 1;
+        let embed = Embed {
+            id, name: embed_name(label, name, id), content,
+            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
+        };
+        let floating = &mut self.document.floating_embeds;
+        let added = EmbedChange::Added(None, floating.len(), embed.clone());
+        floating.push(embed);
+        self.record_edit(vec![], vec![added]);
+        id
     }
 
     pub fn clone_embed(&mut self, id: u32) -> Option<u32> {

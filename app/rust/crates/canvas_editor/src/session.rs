@@ -527,6 +527,18 @@ impl Session {
         std::mem::take(&mut self.scene_events)
     }
 
+    pub(crate) fn reset_canvas_state(&mut self) {
+        self.view.active_page_idx = 0;
+        self.view.needs_initial_fit = false;
+        self.interaction.reset();
+        self.history.restyled = false;
+        self.history.undo.clear();
+        self.history.redo.clear();
+        self.view.view_history.clear();
+        self.view.framed_embed_view = None;
+        self.view.minimap_frozen = None;
+    }
+
     pub fn load(&mut self, camera: Camera, document: DocumentSnapshot) {
         self.view.camera = camera;
         self.document.infinite_zoom = if document.space_kind == SpaceKind::Pages {
@@ -540,16 +552,8 @@ impl Session {
         self.document.floating_embeds = document.floating_embeds;
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.document.assets = document.assets;
-        self.view.active_page_idx = 0;
-        self.view.needs_initial_fit = false;
-        self.interaction.reset();
-        self.history.restyled = false;
-        self.history.undo.clear();
-        self.history.redo.clear();
+        self.reset_canvas_state();
         self.document.bookmarks = document.bookmarks;
-        self.view.view_history.clear();
-        self.view.framed_embed_view = None;
-        self.view.minimap_frozen = None;
 
         match document.space_kind {
             SpaceKind::Infinite => {
