@@ -10,6 +10,7 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_selection.dart';
 import '../canvas/app/pdf_text.dart';
+import '../updates/update_platform.dart' show openUpdateTarget;
 import 'embed_clipboard.dart';
 import 'open_pdf.dart';
 import 'pdf_finder.dart';
@@ -165,6 +166,26 @@ class PdfReading extends ChangeNotifier {
     if (place != null) picker.extend(place);
   }
 
+  Iterable<({Rect rect, PdfLink link})> get visibleLinks sync* {
+    final scroll = _scroll;
+    if (scroll == null) return;
+    for (final spot in scroll.visible) {
+      final page = scroll.layout.pages[spot.index];
+      for (final link in pdf.links[page] ?? const <PdfLink>[]) {
+        if (link.page case final target? when scroll.layout.indexOf(target) == null) continue;
+        final sheet = Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height);
+        final rect = pdfPartRect(link.bounds, sheet).intersect(sheet);
+        if (!rect.isEmpty) yield (rect: rect, link: link);
+      }
+    }
+  }
+
+  void followLink(Offset at) {
+    final link = visibleLinks.where((hit) => hit.rect.contains(at)).lastOrNull?.link;
+    if (link?.page case final page?) goTo(page);
+    if (link?.address case final address?) unawaited(openUpdateTarget(address.toString()));
+  }
+
   Rect? get noteRect {
     final note = marking.note;
     final spot = note == null ? null : spotOf(note.at.index);
@@ -299,7 +320,9 @@ class PdfReading extends ChangeNotifier {
     if (scroll == null || rasters == null || _drawnScale <= 0) return;
     final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
     final spots = scroll.visible;
-    pdf.wantMarks([for (final spot in spots) scroll.layout.pages[spot.index]]);
+    final pages = [for (final spot in spots) scroll.layout.pages[spot.index]];
+    pdf.wantMarks(pages);
+    pdf.wantLinks(pages);
     rasters.want(this, [
       for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
       if (_drawnScale == _scale)
