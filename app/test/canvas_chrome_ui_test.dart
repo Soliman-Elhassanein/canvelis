@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
@@ -11,6 +13,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/pump.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,22 +74,35 @@ void main() {
   const phone = Size(375, 740);
 
   testWidgets('the bottom dock puts Hand after Text at phone, tablet and desktop sizes', (tester) async {
-    for (final (size, width) in [(phone, 42), (const Size(430, 932), 44), (const Size(820, 1180), 48), (desktop, 48)]) {
+    for (final size in const [Size(320, 640), phone, Size(430, 932), Size(820, 1180), Size(1280, 800), desktop]) {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-      final order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Undo', 'Redo'];
-      final xs = [for (final name in order) tester.getCenter(find.byTooltip(name)).dx];
-      for (var i = 1; i < xs.length; i++) {
-        expect(xs[i], greaterThan(xs[i - 1]), reason: '${order[i]} after ${order[i - 1]} at $size');
-      }
       final dock = tester.getRect(find.byType(CanvasDock));
-      expect(dock.bottom, greaterThan(size.height - 80), reason: 'bottom dock at $size');
-      for (final name in order) {
-        await tester.ensureVisible(find.byTooltip(name));
-        await tester.pump();
-        final r = tester.getRect(find.byTooltip(name));
-        expect(r.width >= width && r.height >= 48, isTrue, reason: '$name target at $size is $r');
-        expect(dock.expandToInclude(r), dock, reason: '$name is fully visible at $size');
+      expect(dock.bottom, greaterThan(size.height - 80));
+      const order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand'];
+      final fixed = [find.byTooltip('Undo'), find.byTooltip('Redo'), find.byKey(const ValueKey('dock-more-options'))];
+      final bounds = fixed.map(tester.getRect).toList();
+      for (final rect in bounds) {
+        expect(rect.intersect(dock), rect);
+        expect(rect.size, const Size.square(48));
       }
+      final first = tester.getCenter(find.byTooltip('Pen')).dx;
+      for (final (i, name) in order.indexed) {
+        expect(tester.getCenter(find.byTooltip(name)).dx, first + 52 * i);
+      }
+      for (final name in order) {
+        final tip = find.byTooltip(name);
+        await tester.ensureVisible(tip);
+        await tester.pumpAndSettle();
+        final r = tester.getRect(tip);
+        expect(r.size, const Size.square(52), reason: '$name at $size');
+        expect(r.intersect(dock), r);
+        expect(r.right, lessThanOrEqualTo(bounds.first.left - 10));
+        expect(tip.hitTestable(), findsOneWidget);
+        expect(fixed.map(tester.getRect), bounds);
+      }
+      expect(find.descendant(of: find.byType(CanvasDock), matching: find.byWidgetPredicate(
+          (w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).gradient != null)),
+          size.width >= 550 ? findsNothing : findsOneWidget);
     }
   });
 
@@ -98,7 +115,7 @@ void main() {
       await open(tester, phone,
         DeviceSettings(penPopupShown: true, defaultToolPosition: position, seenHints: quietHints));
       expect(test(tester.getRect(find.byType(CanvasDock))), isTrue, reason: '$position');
-      await tester.tap(find.byTooltip('Hand').hitTestable());
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
     }
@@ -145,6 +162,87 @@ void main() {
     penPopupShown: true, defaultToolPosition: position, zoomGaugePosition: gauge,
     minimapCorner: minimap ?? MinimapPosition.bottomRight, seenHints: quietHints);
   Rect dockRect(WidgetTester tester) => tester.getRect(find.byType(CanvasDock));
+
+  testWidgets('reduced motion reveals a clipped active Pen immediately and exposes its semantic action', (tester) async {
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await open(tester, phone, docked(ToolPosition.bottom));
+    final pen = find.byTooltip('Pen');
+    final original = tester.getRect(pen);
+    await tester.sendEventToBinding(PointerScrollEvent(
+      position: tester.getCenter(find.byTooltip('Undo')),
+      scrollDelta: const Offset(0, 20),
+    ));
+    await tester.pump();
+    expect(tester.getRect(pen).left, original.left - 20);
+    await tester.tap(pen);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getRect(pen), original);
+    expect(tester.getSemantics(find.byKey(const ValueKey('dock-tip-draw'))).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Tab reaches every tool and Enter activates the focused tool', (tester) async {
+    await open(tester, phone, docked(ToolPosition.bottom));
+    final pen = find.byTooltip('Pen');
+    Focus.of(tester.element(pen)).requestFocus();
+    await tester.pumpAndSettle();
+    for (final name in ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
+      if (name != 'Pen') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      final tip = find.byTooltip(name);
+      expect(Focus.of(tester.element(tip)).hasPrimaryFocus, isTrue, reason: name);
+      expect(tip.hitTestable(), findsOneWidget, reason: name);
+      expect(tester.getRect(tip).right, lessThanOrEqualTo(tester.getTopLeft(find.byTooltip('Undo')).dx - 10));
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('dragging tools slides without picking or drawing, and a plain wheel returns to Pen', (tester) async {
+    for (final position in ToolPosition.values) {
+      final vertical = position == ToolPosition.left || position == ToolPosition.right;
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+        await open(tester, vertical ? const Size(740, 375) : phone, docked(position));
+        final revision = core.navigationRevision();
+        final undo = tester.getRect(find.byTooltip('Undo'));
+        await tester.drag(find.byTooltip('Highlighter'), vertical ? const Offset(0, -300) : const Offset(-300, 0),
+            kind: kind);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Hand').hitTestable(), findsOneWidget, reason: '$kind $position');
+        expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool, core.Tool.draw);
+        expect(tester.getRect(find.byTooltip('Undo')), undo);
+        await tester.sendEventToBinding(PointerScrollEvent(
+          position: tester.getCenter(find.byTooltip('Hand')),
+          scrollDelta: const Offset(0, -400),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Pen').hitTestable(), findsOneWidget);
+        expect(core.navigationRevision(), revision);
+        expect(core.canUndo(), isFalse);
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('shortcuts and tapping a clipped tip reveal the full tool', (tester) async {
+    await open(tester, phone, docked(ToolPosition.bottom));
+    final right = tester.getTopLeft(find.byTooltip('Undo')).dx - 10;
+    final eraser = find.byTooltip('Eraser');
+    expect(tester.getRect(eraser).right, greaterThan(right));
+    await tester.tap(eraser);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(eraser).right, right);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byTooltip('Text')).right, right);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byTooltip('Pen')).left, dockRect(tester).left + 8);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   ({Rect title, Rect options}) header(WidgetTester tester) {
     final chips = find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material));
     return (
@@ -451,12 +549,12 @@ void main() {
       await tester.pump();
       expect(find.text(penHint), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Hand'));
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(find.text(penHint), findsNothing);
       expect(find.text(highlighterHint), findsNothing);
 
-      await tester.tap(find.byTooltip('Highlighter'));
+      await tapDockTool(tester, 'Highlighter');
       await tester.pump();
       expect(find.text(highlighterHint), findsOneWidget, reason: 'highlighter hint at $size');
       expect(find.text(penHint), findsNothing);
@@ -468,7 +566,7 @@ void main() {
       await tester.pump();
       expect(find.text(highlighterHint), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Pen'));
+      await tapDockTool(tester, 'Pen');
       await tester.pump();
       expect(find.text(penHint), findsOneWidget);
       await open(tester, size, saved);

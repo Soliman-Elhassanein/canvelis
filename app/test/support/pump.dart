@@ -42,3 +42,10 @@ Future<void> drawStroke(WidgetTester tester, Offset from, Offset to) async {
   await gesture.up();
   await settle(tester);
 }
+
+Future<void> tapDockTool(WidgetTester tester, String name) async {
+  final tool = find.byTooltip(name);
+  await tester.ensureVisible(tool);
+  await tester.pump();
+  await tester.tap(tool);
+}
