@@ -1375,7 +1375,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Palm rejection'),
                 subtitle: const Text('Ignore touch while your pen is active'),
-                activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
                 onChanged: (value) => setState(() => _palmRejection = value),
               ),
