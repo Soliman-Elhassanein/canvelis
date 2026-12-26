@@ -154,6 +154,8 @@ class RustEngine implements CanvasEngine {
 
   void loadBlank() => core.loadScene(seed: BigInt.zero, strokes: 0);
 
+  bool inkAboveEmbed(double x, double y) => core.inkAboveEmbed(x: x, y: y);
+
   @override
   void selectEmbeds(List<int> ids) => core.selectEmbeds(ids: ids);
 

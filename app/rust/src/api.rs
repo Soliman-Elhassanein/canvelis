@@ -487,6 +487,7 @@ pub struct PdfEmbedOut {
     pub width: f64,
     pub height: f64,
     pub marks_stay: bool,
+    pub full_length: bool,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -503,6 +504,7 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
         zoom: pdf.view.zoom.into(),
         width, height,
         marks_stay: pdf.marks_stay,
+        full_length: pdf.window_size.is_some(),
     })
 }
 
@@ -625,6 +627,9 @@ pub fn gesture_active() -> bool {
     let session = session();
     !session.idle() || session.has_uncommitted_edit()
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ink_above_embed(x: f64, y: f64) -> bool { session().ink_above_embed(x, y) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }

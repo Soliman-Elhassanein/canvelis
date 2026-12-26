@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:canvelis/embeds/pdf_pages_view.dart';
+import 'package:canvelis/embeds/pinned_embeds.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -36,6 +37,24 @@ ${start + page.length}
 
 void main() {
   setUpPdfWindows();
+
+  testWidgets('Hand follows a column link without moving the saved window', (tester) async {
+    _linkPage();
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    expect(core.pinEmbed(id: id, shown: [300, 80, 540, 500], width: 540), isTrue);
+    expect(core.setPdfLength(id: id, height: 12 + 7 * (516 * 600 / 440 + 12)), isTrue);
+    await open(tester);
+    await tester.tap(find.byTooltip('Hand'));
+    await tester.pump();
+    final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+    final r = pdfs.readingOf(id)!;
+    final target = r.visibleLinks.singleWhere((hit) => hit.link.page == 5);
+    await click(tester, r.columnView!.topLeft + target.rect.center);
+    expect(r.page, 5);
+    expect(pdfs.inUse(id), isFalse);
+    expect(core.pdfEmbed(id: id)!.page, 2);
+    await close(tester);
+  });
 
   testWidgets('a pinned page follows a GoTo action after scrolling', (tester) async {
     _linkPage();
