@@ -296,9 +296,11 @@ impl<P: TileProducer> Scheduler<P> {
         self.sync(input);
         let scenes = self.plan_scenes(input);
         let hidden = self.lift.as_ref().map_or(&NOTHING_HIDDEN, |lift| &lift.hidden);
-        let changed = self.drawn.follow(input, hidden, |id| {
+        let changed = self.drawn.follow(input, hidden, |source, id| {
             scenes.iter().any(|scene| {
-                scene.tiles.binary_search_by_key(&id, |tile| tile.id).is_ok_and(|at| scene.tiles[at].added_after.is_some())
+                if tile_prefix(scene.page) != id & !0xFFFF_FFFF { return false; }
+                let key = |id: u64| (&source.tiles()[id as u32 as usize].order, id);
+                scene.tiles.binary_search_by_key(&key(id), |tile| key(tile.id)).is_ok_and(|at| scene.tiles[at].added_after.is_some())
             })
         });
         RenderPlan { scenes, changed }
@@ -423,14 +425,14 @@ fn screen_center(tile: &TileData, center: [f32; 2], camera: &Camera, width: f64,
 
 fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCache, camera: &Camera,
     [width, height]: [f64; 2], selection: &[(usize, usize)]) -> Option<Vec<PlannedTile<P::Content>>> {
-    let mut picked: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut picked = BTreeMap::new();
     for &(tile, index) in selection {
-        picked.entry(tile).or_default().push(index);
+        picked.entry((&scene.tiles().get(tile)?.order, tile)).or_insert_with(Vec::new).push(index);
     }
     if picked.is_empty() {
         return None;
     }
-    picked.into_iter().map(|(id, mut indices)| {
+    picked.into_iter().map(|((_, id), mut indices)| {
         let tile = scene.tiles().get(id)?;
         let sent = cache.sent(id, tile)?;
         indices.sort_unstable();
@@ -470,11 +472,13 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
     let TileCache { tiles: entries, deferred, deferred_at, followed } = cache;
     let followed = std::mem::replace(followed, true);
     let mut added = BTreeMap::new();
-    for id in 0..scene.tiles().len() {
+    for id in scene.drawing_ids() {
         let tile = &scene.tiles()[id];
         let tile_id = prefix | (id as u64 & 0xFFFF_FFFF);
         if let Some(new) = entries[id].follow(tile, followed) {
-            added.insert(id, new);
+            if scene.highest_ink_key() == Some(&tile.order) && !(tile.relocated && new.from == 0) {
+                added.insert(id, new);
+            }
         }
         let consumer_holds = entries[id].cached
             && entries[id].content_generation != 0

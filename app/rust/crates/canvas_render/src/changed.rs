@@ -24,6 +24,8 @@ struct Ink {
 struct DrawnTile {
     revision: TileRevision,
     origin: CanvasPos,
+    order: canvas_model::order::OrderKey,
+    bounds: [f32; 4],
     partly_hidden: bool,
     ink: Vec<Ink>,
 }
@@ -80,7 +82,7 @@ impl DrawnTile {
             zoom_range: None,
             revision: tile.revision,
             geometry_revision: tile.geometry_revision,
-            clone_source: None,
+            relocated: false, clone_source: None,
         };
         let shown = tile.strokes.iter().enumerate().filter(|&(i, _)| !hidden.get(i).copied().unwrap_or(false));
         let ink = shown.map(|(_, stroke)| {
@@ -88,7 +90,7 @@ impl DrawnTile {
             alone.strokes.push(stroke.clone());
             Ink { identity: alone.fingerprint(1), bounds: stroke.bounds }
         }).collect();
-        Self { revision: tile.revision, origin: alone.origin, partly_hidden: !hidden.is_empty(), ink }
+        Self { revision: tile.revision, origin: alone.origin, order: alone.order, bounds: tile.bounds, partly_hidden: !hidden.is_empty(), ink }
     }
 }
 
@@ -97,7 +99,7 @@ impl Drawn {
         self.document = None;
     }
 
-    pub(crate) fn follow(&mut self, input: &FrameInput, hidden: &Hidden, is_added: impl Fn(TileId) -> bool)
+    pub(crate) fn follow(&mut self, input: &FrameInput, hidden: &Hidden, is_added: impl Fn(&Scene, TileId) -> bool)
         -> Option<ChangedArea> {
         let FrameInput { document, view, interaction } = input;
         let drag = interaction.drag.as_ref().map(|drag| drag.id);
@@ -131,8 +133,11 @@ impl Drawn {
                     continue;
                 }
                 let new = DrawnTile::new(tile, hidden);
-                let [before, after] = differing(old.map_or(&[], |old| &old.ink), &new.ink);
-                only_added &= before.is_none() && (after.is_none() || is_added(tile_prefix(page) | id as u64));
+                let [before, after] = match old {
+                    Some(old) if old.order != new.order => [old, &new].map(|tile| (tile.bounds[0] <= tile.bounds[2]).then_some(tile.bounds)),
+                    _ => differing(old.map_or(&[], |old| &old.ink), &new.ink),
+                };
+                only_added &= before.is_none() && (after.is_none() || is_added(scene, tile_prefix(page) | id as u64));
                 let sides = [(old, before), (Some(&new), after)];
                 for (tile, bounds) in sides.into_iter().filter_map(|(tile, bounds)| tile.zip(bounds)) {
                     let place = on_screen(&tile.origin, bounds, &camera, view.viewport);

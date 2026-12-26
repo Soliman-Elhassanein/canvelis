@@ -103,6 +103,7 @@ class MinimizedButton extends StatelessWidget {
               leadingIcon: EmbedThumbnail(
                 images: images,
                 id: item.picture,
+                icon: item.kind == EmbedKind.text ? item.kind.icon : null,
                 damaged: item.damaged,
               ),
               onPressed: () => onRestore(item.id),

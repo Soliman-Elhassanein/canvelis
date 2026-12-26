@@ -121,6 +121,11 @@ bool inkAboveEmbed({required double x, required double y}) =>
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
+bool setTextBackground({required int id, int? background}) => RustLib
+    .instance
+    .api
+    .crateApiSetTextBackground(id: id, background: background);
+
 TextEmbed? textEmbed({required int id}) =>
     RustLib.instance.api.crateApiTextEmbed(id: id);
 
@@ -251,6 +256,12 @@ bool setFloatingEmbedState({required int id, required FloatingState state}) =>
 
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
+
+bool reorderSelection({required LayerStep step}) =>
+    RustLib.instance.api.crateApiReorderSelection(step: step);
+
+LayerRoom selectionLayerRoom() =>
+    RustLib.instance.api.crateApiSelectionLayerRoom();
 
 LayerRoom layerRoom({required int id}) =>
     RustLib.instance.api.crateApiLayerRoom(id: id);
@@ -1214,6 +1225,7 @@ class EmbedFrame {
   final bool damaged;
   final bool selected;
   final int? inkFrom;
+  final int? barInkFrom;
   final bool seeThrough;
 
   const EmbedFrame({
@@ -1228,6 +1240,7 @@ class EmbedFrame {
     required this.damaged,
     required this.selected,
     this.inkFrom,
+    this.barInkFrom,
     required this.seeThrough,
   });
 
@@ -1244,6 +1257,7 @@ class EmbedFrame {
       damaged.hashCode ^
       selected.hashCode ^
       inkFrom.hashCode ^
+      barInkFrom.hashCode ^
       seeThrough.hashCode;
 
   @override
@@ -1262,6 +1276,7 @@ class EmbedFrame {
           damaged == other.damaged &&
           selected == other.selected &&
           inkFrom == other.inkFrom &&
+          barInkFrom == other.barInkFrom &&
           seeThrough == other.seeThrough;
 }
 
@@ -2399,6 +2414,7 @@ class TextEmbed {
   final int color;
   final double size;
   final double wrap;
+  final int? background;
   final int stamp;
 
   const TextEmbed({
@@ -2406,6 +2422,7 @@ class TextEmbed {
     required this.color,
     required this.size,
     required this.wrap,
+    this.background,
     required this.stamp,
   });
 
@@ -2415,6 +2432,7 @@ class TextEmbed {
       color.hashCode ^
       size.hashCode ^
       wrap.hashCode ^
+      background.hashCode ^
       stamp.hashCode;
 
   @override
@@ -2426,6 +2444,7 @@ class TextEmbed {
           color == other.color &&
           size == other.size &&
           wrap == other.wrap &&
+          background == other.background &&
           stamp == other.stamp;
 }
 

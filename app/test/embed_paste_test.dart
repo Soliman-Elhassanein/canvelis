@@ -32,19 +32,26 @@ class _ImageFile extends Fake implements DataReaderFile {
 }
 
 class _ClipboardItem extends Fake implements ClipboardDataReader {
-  _ClipboardItem({this.token, this.image});
+  _ClipboardItem({this.token, this.image, this.text});
+
+  final String? text;
 
   final Uint8List? token;
   final _ImageFile? image;
 
   @override
   bool canProvide(DataFormat format) =>
+      (format == Formats.plainText && text != null) ||
       (format == Formats.png && image != null) ||
       (format is CustomValueFormat<Uint8List> && token != null);
 
   @override
   Future<T?> readValue<T extends Object>(ValueFormat<T> format) async =>
-      token is T && canProvide(format) ? token as T : null;
+      identical(format, Formats.plainText)
+      ? text as T?
+      : token is T && canProvide(format)
+      ? token as T
+      : null;
 
   @override
   ReadProgress? getFile(
@@ -145,8 +152,18 @@ void main() {
     expect(previousImage.streamed, isFalse);
     await clipboard.copied();
 
-    current = ClipboardReader([_ClipboardItem(image: laterImage)]);
-    final images = await clipboard.readPaste(internal: true);
+    final pasted = <String>[];
+    current = ClipboardReader([_ClipboardItem(text: 'later')]);
+    await clipboard.readPaste(internal: true, onText: pasted.add);
+    expect(pasted, ['later']);
+    current = ClipboardReader([
+      _ClipboardItem(image: laterImage, text: 'caption'),
+    ]);
+    final images = await clipboard.readPaste(
+      internal: true,
+      onText: pasted.add,
+    );
+    expect(pasted, ['later']);
     expect((images!.single as ImageBytes).bytes, [2]);
   });
 
@@ -205,7 +222,7 @@ void main() {
     },
   );
 
-  test('unsupported platforms do not call the native bridge', () async {
+  test('text-only platforms skip the Linux discovery bridge', () async {
     const channel = MethodChannel('canvelis/clipboard');
     var calls = 0;
     final messenger =
@@ -223,7 +240,7 @@ void main() {
       TargetPlatform.windows,
     ]) {
       debugDefaultTargetPlatformOverride = platform;
-      expect(await EmbedClipboard.systemAvailable(), isFalse);
+      expect(await EmbedClipboard.systemAvailable(), isTrue);
     }
     expect(calls, 0);
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;

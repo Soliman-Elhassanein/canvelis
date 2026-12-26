@@ -19,6 +19,7 @@ class ImageIntake {
     required this.hideProgress,
     required this.added,
     required this.pastedHere,
+    required this.pasteText,
     required this.busyChanged,
   });
 
@@ -37,9 +38,11 @@ class ImageIntake {
 
   final ({void Function() prepare, void Function() done}) pastedHere;
 
+  final void Function(Offset, String) pasteText;
   final void Function() busyChanged;
 
   bool external = false;
+  bool get acceptsImages => external && defaultTargetPlatform == TargetPlatform.linux;
 
   AddImages? _adding;
   bool get busy => _adding != null;
@@ -96,8 +99,15 @@ class ImageIntake {
       return;
     }
     await run((add) => add.runTransfer(() async {
-      final images = await EmbedClipboard.system.readPaste(internal: controller.canPaste);
-      if (images == null && alive() && !add.cancelled) pasteHere(point);
+      String? text;
+      final images = await EmbedClipboard.system.readPaste(
+        internal: controller.canPaste,
+        images: acceptsImages,
+        onText: (value) => text = value,
+      );
+      if (!alive() || add.cancelled) return [];
+      if (text != null) pasteText(point, text!);
+      if (images == null) pasteHere(point);
       return images ?? [];
     }), at: point);
   }

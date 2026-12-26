@@ -111,6 +111,7 @@ class _CanvasState extends State<_Canvas> {
       Positioned.fill(child: PinnedEmbeds(
         embeds: frame.pinned, inUse: widget.inUse, presses: presses, cornersOn: cornersOn, viewport: _view, pixelRatio: 1,
         accepts: (_) => true, controls: (child) => child,
+        onCorner: (_, _) => false,
         onResize: (embed, rect, {required width, required commit}) {
           widget.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
           setState(() {});

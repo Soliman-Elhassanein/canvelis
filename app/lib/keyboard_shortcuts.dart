@@ -100,7 +100,10 @@ abstract final class AppShortcuts {
   static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
   static const copy = KeyboardShortcut('copy', 'Copy', [SingleActivator(LogicalKeyboardKey.keyC, control: true)]);
   static const cut = KeyboardShortcut('cut', 'Cut', [SingleActivator(LogicalKeyboardKey.keyX, control: true)]);
-  static const paste = KeyboardShortcut('paste', 'Paste', [SingleActivator(LogicalKeyboardKey.keyV, control: true)]);
+  static const paste = KeyboardShortcut('paste', 'Paste', [
+    SingleActivator(LogicalKeyboardKey.keyV, control: true),
+    SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+  ]);
   static const duplicate = KeyboardShortcut('duplicate', 'Duplicate', [SingleActivator(LogicalKeyboardKey.keyD, control: true)]);
   static const delete = KeyboardShortcut('delete', 'Delete', [
     SingleActivator(LogicalKeyboardKey.delete),

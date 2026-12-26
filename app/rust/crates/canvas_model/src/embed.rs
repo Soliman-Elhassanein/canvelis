@@ -48,14 +48,21 @@ pub struct TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
 
 impl TextEmbed {
     pub fn new(text: String, color: u32, size: f64, wrap: f64) -> Self {
+        Self { text, color: color | 0xFF00_0000, size, wrap, background: None, stamp: 0 }.with_background(None)
+    }
+
+    pub fn with_background(mut self, color: Option<u32>) -> Self {
+        self.background = color.map(|value| value | 0xFF00_0000);
         let mut hasher = DefaultHasher::new();
-        (&text, color, size.to_bits(), wrap.to_bits()).hash(&mut hasher);
-        Self { text, color: color | 0xFF00_0000, size, wrap, stamp: hasher.finish() as u32 }
+        (&self.text, self.color, self.size.to_bits(), self.wrap.to_bits(), self.background).hash(&mut hasher);
+        self.stamp = hasher.finish() as u32;
+        self
     }
 
     pub fn is_valid(&self) -> bool {
@@ -100,8 +107,7 @@ impl EmbedContent {
             (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
                 pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
-            (Self::Text(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
-            (Self::Text(_), EmbedPlace::Floating { .. }) => false,
+            (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
             (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
         }

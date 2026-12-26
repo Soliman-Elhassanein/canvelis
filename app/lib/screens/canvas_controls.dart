@@ -8,7 +8,7 @@ import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show EmbedKind, LayerRoom, LayerStep, SelectMode, ShapeKind;
+import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -1620,6 +1620,11 @@ class _ModePopover<T> extends StatelessWidget {
   }
 }
 
+String selectionLabel(int count, bool hasEmbed) {
+  final noun = hasEmbed ? 'item' : 'stroke';
+  return '$count $noun${count == 1 ? '' : 's'}';
+}
+
 class SelectionActionBar extends StatelessWidget {
   const SelectionActionBar({
     super.key,
@@ -1632,12 +1637,12 @@ class SelectionActionBar extends StatelessWidget {
     required this.onCopy,
     required this.onDelete,
     this.onFloat,
-    this.onLayer,
+    required this.onLayer,
     this.onRename,
   });
 
   static Size sizeFor({required bool image, bool floats = true, bool twoRows = false}) => !image
-      ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
+      ? (twoRows ? const Size(3 * 48 + 8, 2 * 48 + 8) : const Size(5 * 48 + 18 + 8, 56))
       : twoRows
           ? Size((floats ? 4 : 3) * 48 + 8, 2 * 48 + 8)
           : Size((floats ? 7 : 6) * 48 + 18 + 8, 56);
@@ -1655,7 +1660,7 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onDelete;
 
   final VoidCallback? onFloat;
-  final VoidCallback? onLayer;
+  final VoidCallback onLayer;
   final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
@@ -1667,19 +1672,18 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
-    final image = onLayer != null && onRename != null;
+    final image = onRename != null;
     final float = image && onFloat != null
         ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
         : null;
-    final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
+    final layer = _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer);
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
     final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
     final deleteLabel = switch (embedKind) {
       final kind? => 'Delete 1 ${kind.noun}',
-      null when hasEmbed => 'Delete $count ${count == 1 ? 'item' : 'items'}',
-      null => 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}',
+      null => 'Delete ${selectionLabel(count, hasEmbed)}',
     };
     final delete = _button(context, Icons.delete, 'Delete (Del)', deleteLabel, onDelete,
       color: BrandTokens.of(context).danger);
@@ -1688,11 +1692,14 @@ class SelectionActionBar extends StatelessWidget {
         padding: const EdgeInsets.all(4),
         child: twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [?float, layer!, rename!, clone] : [clone, cut]),
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
+                Row(mainAxisSize: MainAxisSize.min, children: [?float, layer, ?rename, clone, if (!image) cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: [if (image) cut, copy, delete]),
               ])
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                if (image) ...[?float, layer!, rename!, divider],
+                ?float,
+                layer,
+                ?rename,
+                divider,
                 clone,
                 cut,
                 copy,
@@ -1704,30 +1711,24 @@ class SelectionActionBar extends StatelessWidget {
   }
 }
 
-String layerPlace(int index, int count, LayerRoom room) => index == 0 && !room.above
-    ? 'on top'
-    : index == count - 1 && !room.below
-        ? 'at the bottom'
-        : '${index + 1} of $count from the top';
+String? layerPlace(EmbedListItem? image, LayerRoom room) {
+  if (!room.above && (image == null || image.layerIndex == 0)) return 'on top';
+  if (!room.below && (image == null || image.layerIndex == image.layerCount - 1)) return 'at the bottom';
+  return image == null ? null : '${image.layerIndex + 1} of ${image.layerCount} from the top';
+}
 
 class LayerMenu extends StatelessWidget {
   const LayerMenu({
     super.key,
-    required this.name,
-    required this.index,
-    required this.count,
-    required this.room,
+    required this.heading,
+    required this.enabled,
     required this.keys,
     required this.onStep,
     this.note,
   });
 
-  final String name;
-
-  final int index;
-  final int count;
-
-  final LayerRoom room;
+  final String heading;
+  final Set<LayerStep> enabled;
   final Map<LayerStep, String> keys;
   final ValueChanged<LayerStep> onStep;
 
@@ -1738,10 +1739,7 @@ class LayerMenu extends StatelessWidget {
     final t = BrandTokens.of(context);
     final sub = TextStyle(fontSize: 12, color: t.graphite);
     final note = this.note;
-    final first = room.above ? LayerStep.top
-        : index > 0 ? LayerStep.up
-        : index < count - 1 ? LayerStep.down
-        : LayerStep.bottom;
+    final first = enabled.firstOrNull;
     Widget row(LayerStep step, IconData icon, String label, bool enabled) => Semantics(
       button: true,
       enabled: enabled,
@@ -1785,12 +1783,12 @@ class LayerMenu extends StatelessWidget {
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    child: Text('$name · ${layerPlace(index, count, room)}', style: sub),
+                    child: Text(heading, style: sub),
                   ),
-                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', room.above),
-                  row(LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
-                  row(LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
-                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', room.below),
+                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', enabled.contains(LayerStep.top)),
+                  row(LayerStep.up, Icons.arrow_upward, 'Move up', enabled.contains(LayerStep.up)),
+                  row(LayerStep.down, Icons.arrow_downward, 'Move down', enabled.contains(LayerStep.down)),
+                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', enabled.contains(LayerStep.bottom)),
                 ]),
         ),
       ),

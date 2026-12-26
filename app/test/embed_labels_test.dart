@@ -158,14 +158,14 @@ void main() {
     await closeCanvas(tester, semantics);
   });
 
-  testWidgets('Delete label names a text box and omits Float through real selection', (tester) async {
+  testWidgets('Delete label names a text box and offers Float through real selection', (tester) async {
     final semantics = await openCanvas(tester);
     final id = addTextBox();
     await select(tester, [id]);
     expect(find.bySemanticsLabel('Delete 1 text box'), findsOneWidget);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
-    expect(find.text('Float on screen'), findsNothing);
+    expect(find.text('Float on screen'), findsOneWidget);
     await closeCommandBar(tester);
     await closeCanvas(tester, semantics);
   });

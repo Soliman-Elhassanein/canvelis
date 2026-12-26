@@ -304,6 +304,8 @@ class CanvasController {
     return id;
   }
 
+  bool setTextBackground(int id, int? background) => _editedIf(_engine.setTextBackground(id, background));
+
   bool? changeText(int id, TextContent content, {required double width, required double height}) {
     final changed = _engine.changeText(id, content, width: width, height: height);
     if (changed ?? false) edited();
@@ -331,6 +333,7 @@ class CanvasController {
   }
 
   bool reorderImage(int id, ImageLayerStep step) => _editedIf(_engine.reorderEmbed(id, step));
+  bool reorderSelection(ImageLayerStep step) => _editedIf(_engine.reorderSelection(step));
 
   void appendPage() {
     _engine.jumpToPage(_engine.addPage(afterActive: false), 0);

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../canvas/render/embed_images.dart' show PinnedPicture;
-import '../canvas/render/pinned_card.dart';
+import '../canvas/render/embed_images.dart' show PinnedPicture, EmbedKindName;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'pdf_windows.dart';
 import 'web_windows.dart';
@@ -30,7 +29,7 @@ class PinnedInUse {
   };
 
   void keepAwake(EmbedFrame embed) {
-    if (!embed.pdf) websites.keepAwake(embed.id);
+    if (embed.kind == EmbedKind.web) websites.keepAwake(embed.id);
   }
 
   bool live(int id) => websites.live(id) || pdfs.inUse(id);
@@ -41,7 +40,7 @@ class PinnedInUse {
     if (embed.pdf) {
       websites.release();
       pdfs.use(embed.id);
-    } else {
+    } else if (embed.kind == EmbedKind.web) {
       pdfs.release();
       websites.use(embed.id, address);
     }
@@ -56,7 +55,7 @@ class PinnedInUse {
 
   void follow(List<EmbedFrame> shown) {
     _cards
-      ..addAll({for (final embed in shown) if (!embed.text && live(embed.id)) embed.id: embed})
+      ..addAll({for (final embed in shown) if (embed.kind.windowed && live(embed.id)) embed.id: embed})
       ..removeWhere((id, _) => !live(id));
   }
 

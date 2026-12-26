@@ -258,7 +258,7 @@ class CanvasFeed {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     if (presenter case final ScreenFramePresenter screen) {
-      screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel);
+      screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel, selectionChrome: false);
       visibleFrame = screen.screenFrame;
       _drawnWith = [_onDevicePixel, ...screen.ownInputs];
     } else {

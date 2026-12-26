@@ -406,7 +406,7 @@ fn tile_strokes<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>, tile: &'a TileDa
 
 fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
     for source in &plan.sources {
-        for tile in source.scene.tiles() {
+        for tile in source.scene.drawing_tiles() {
             tile_strokes(plan, source, tile, &mut visit);
         }
     }
@@ -556,10 +556,8 @@ pub fn geometry(
         let mut group = None;
         let mut run_floor = 0;
         for source in &plan.sources {
-            let mut tiles: Vec<_> = source.scene.tiles().iter().collect();
-            tiles.sort_by(|a, b| a.order.cmp(&b.order));
             let mut waiting = source_embeds(plan, source).peekable();
-            for tile in tiles {
+            for tile in source.scene.drawing_tiles() {
                 while let Some((_, mut embed, _)) = waiting.next_if(|(raw, ..)| raw.order <= tile.order) {
                     embed.ink_from = strokes.len() as u32;
                     run_floor = strokes.len();
