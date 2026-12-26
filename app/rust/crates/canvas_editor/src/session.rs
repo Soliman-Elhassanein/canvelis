@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use canvas_model::asset::{ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
+use canvas_model::asset::{may_be_see_through, ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{Document, DocumentRevision, DocumentSnapshot, Page, Space};
 use canvas_model::figure::ShapeKind;
@@ -300,6 +300,7 @@ impl Session {
         self.document.assets.push(ImageAsset {
             id, mime: item.mime, width_px: item.width_px, height_px: item.height_px,
             bytes: item.bytes.clone(), sha256: item.sha256,
+            see_through: may_be_see_through(item.mime, &item.bytes),
         });
         Ok(id)
     }
@@ -376,6 +377,13 @@ impl Session {
         self.document.space = space;
         self.scene_events.clear();
         self.scene_events.push(SceneEvent::Replaced);
+    }
+
+    pub fn scene_by_id(&self, page_id: u64) -> Option<&Scene> {
+        match &self.document.space {
+            Space::Infinite { scene, .. } => (page_id == 0).then_some(scene),
+            Space::Pages { pages, .. } => pages.iter().find(|p| p.id == page_id).map(|p| &p.scene),
+        }
     }
 
     pub fn scene_by_id_mut(&mut self, page_id: u64) -> Option<&mut Scene> {

@@ -24,6 +24,7 @@ class ExportEmbed {
   final int? sheet;
   final bool overflow;
   final bool damaged;
+  final int inkFrom;
 
   const ExportEmbed({
     required this.assetId,
@@ -37,6 +38,7 @@ class ExportEmbed {
     this.sheet,
     required this.overflow,
     required this.damaged,
+    required this.inkFrom,
   });
 
   @override
@@ -51,7 +53,8 @@ class ExportEmbed {
       bottom.hashCode ^
       sheet.hashCode ^
       overflow.hashCode ^
-      damaged.hashCode;
+      damaged.hashCode ^
+      inkFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -68,7 +71,8 @@ class ExportEmbed {
           bottom == other.bottom &&
           sheet == other.sheet &&
           overflow == other.overflow &&
-          damaged == other.damaged;
+          damaged == other.damaged &&
+          inkFrom == other.inkFrom;
 }
 
 enum ExportFormat { png, pdf, svg, canvelis }

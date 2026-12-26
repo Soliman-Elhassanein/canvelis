@@ -4,12 +4,12 @@ use std::sync::Arc;
 use canvas_model::asset::ImageMime;
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
-use canvas_model::embed::{pinned_rects, EmbedKind, EmbedPlace, TextEmbed};
+use canvas_model::embed::{pinned_rects, Embed, EmbedKind, EmbedPlace, TextEmbed};
 use canvas_model::exact::ExactView;
 use canvas_model::paper::{
     page_camera_for, page_rects, InfinitePatternFrame, PaperPattern, PaperSpec, SpaceKind, PAGE_GAP_PX,
 };
-use canvas_model::scene::{Scene, TileStroke};
+use canvas_model::scene::{Scene, TileData, TileStroke};
 use canvas_model::shape::Mesh;
 use canvas_model::stroke::BrushKind;
 
@@ -140,6 +140,7 @@ pub struct ExportEmbed {
     pub sheet: Option<u32>,
     pub overflow: bool,
     pub damaged: bool,
+    pub ink_from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -370,64 +371,71 @@ fn layout<'a>(
     }
 }
 
-fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
+fn tile_strokes<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>, tile: &'a TileData, mut visit: impl FnMut(Placed<'_>)) {
     let frame = [0.0, 0.0, plan.size[0], plan.size[1]];
+    let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
+    let scale = cell_scale(tile.origin.level, source.camera.view_level, source.camera.zoom);
+    let offset = source.camera.canvas_to_screen(&tile.origin, plan.size[0], plan.size[1]);
+    let exact = (scale > MAGNIFIED).then(|| ExactView::new(&source.camera, &tile.origin, plan.size[0], plan.size[1]));
+    for stroke in &tile.strokes {
+        if stroke.point_count() == 0 { continue; }
+        let local = local_bounds(stroke);
+        let b = [
+            f64::from(local[0]) * scale + offset[0],
+            f64::from(local[1]) * scale + offset[1],
+            f64::from(local[2]) * scale + offset[0],
+            f64::from(local[3]) * scale + offset[1],
+        ];
+        let finite = b.iter().all(|v| v.is_finite());
+        let in_range = match &exact {
+            Some(view) => view.overlaps(local),
+            None => finite && overlaps(b, frame),
+        };
+        if !in_range { continue; }
+        let width = stroke.iter_points().map(|p| f64::from(p.width)).fold(0.0, f64::max) * scale;
+        let deep = width.is_nan() || width < DEEP_INK_UNITS;
+        let overflow = clip.is_some_and(|c| !inside(if finite { b } else { frame }, c));
+        visit(Placed { stroke, scale, offset, exact: exact.as_ref(), sheet: source.sheet, overflow, deep });
+    }
+}
+
+fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
     for source in &plan.sources {
-        let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
         for tile in source.scene.tiles() {
-            let scale = cell_scale(tile.origin.level, source.camera.view_level, source.camera.zoom);
-            let offset = source.camera.canvas_to_screen(&tile.origin, plan.size[0], plan.size[1]);
-            let exact = (scale > MAGNIFIED).then(|| ExactView::new(&source.camera, &tile.origin, plan.size[0], plan.size[1]));
-            for stroke in &tile.strokes {
-                if stroke.point_count() == 0 { continue; }
-                let local = local_bounds(stroke);
-                let b = [
-                    f64::from(local[0]) * scale + offset[0],
-                    f64::from(local[1]) * scale + offset[1],
-                    f64::from(local[2]) * scale + offset[0],
-                    f64::from(local[3]) * scale + offset[1],
-                ];
-                let finite = b.iter().all(|v| v.is_finite());
-                let in_range = match &exact {
-                    Some(view) => view.overlaps(local),
-                    None => finite && overlaps(b, frame),
-                };
-                if !in_range { continue; }
-                let width = stroke.iter_points().map(|p| f64::from(p.width)).fold(0.0, f64::max) * scale;
-                let deep = width.is_nan() || width < DEEP_INK_UNITS;
-                let overflow = clip.is_some_and(|c| !inside(if finite { b } else { frame }, c));
-                visit(Placed { stroke, scale, offset, exact: exact.as_ref(), sheet: source.sheet, overflow, deep });
-            }
+            tile_strokes(plan, source, tile, &mut visit);
         }
     }
 }
 
-fn placed_embeds<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (ExportEmbed, bool)> + 'a {
+fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterator<Item = (&'a Embed, ExportEmbed, bool)> + 'a {
     let frame = [0.0, 0.0, plan.size[0], plan.size[1]];
-    plan.sources.iter().flat_map(move |source| {
-        let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
-        pinned_rects(&source.scene.embeds, &source.camera, plan.size).filter_map(move |(embed, [x, y, w, h])| {
-            let rect = [x, y, x + w, y + h];
-            if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
-                return None;
-            }
-            let pdf = (embed.content.kind() == EmbedKind::Pdf).then_some(embed.id);
-            let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
-            Some((ExportEmbed {
-                asset_id: embed.content.asset_id().unwrap_or(!embed.id),
-                pdf,
-                text: embed.content.text().cloned(),
-                page_width: window,
-                left: rect[0],
-                top: rect[1],
-                right: rect[2],
-                bottom: rect[3],
-                sheet: source.sheet.map(|i| i as u32),
-                overflow: clip.is_some_and(|sheet| !inside(rect, sheet)),
-                damaged: embed.damaged,
-            }, w.max(h) < DEEP_INK_UNITS))
-        })
+    let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
+    pinned_rects(&source.scene.embeds, &source.camera, plan.size).filter_map(move |(embed, [x, y, w, h])| {
+        let rect = [x, y, x + w, y + h];
+        if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
+            return None;
+        }
+        let pdf = (embed.content.kind() == EmbedKind::Pdf).then_some(embed.id);
+        let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
+        Some((embed, ExportEmbed {
+            asset_id: embed.content.asset_id().unwrap_or(!embed.id),
+            pdf,
+            text: embed.content.text().cloned(),
+            page_width: window,
+            left: rect[0],
+            top: rect[1],
+            right: rect[2],
+            bottom: rect[3],
+            sheet: source.sheet.map(|i| i as u32),
+            overflow: clip.is_some_and(|sheet| !inside(rect, sheet)),
+            damaged: embed.damaged,
+            ink_from: 0,
+        }, w.max(h) < DEEP_INK_UNITS))
     })
+}
+
+fn placed_embeds<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (ExportEmbed, bool)> + 'a {
+    plan.sources.iter().flat_map(move |source| source_embeds(plan, source).map(|(_, embed, deep)| (embed, deep)))
 }
 
 fn png_size(size_px: [f64; 2], cap_pixels: u32) -> (u32, u32, bool) {
@@ -481,7 +489,7 @@ pub fn survey(
 }
 
 fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group: &mut Option<u32>,
-    mark: canvas_model::shape::MeshMark) {
+    mark: canvas_model::shape::MeshMark, run_floor: usize) {
     let index_count = mesh.indices.len() - mark.index_start;
     if index_count == 0 { return; }
     let outline_count = mesh.outline_counts.len() - mark.outline_start;
@@ -493,16 +501,18 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
     }
     let same_group = *group == Some(placed.stroke.group);
     *group = Some(placed.stroke.group);
-    if let Some(last) = strokes.last_mut() {
-        if last.color == placed.stroke.style.color && last.highlighter == highlighter && last.sheet == sheet
-            && last.overflow == placed.overflow && (!highlighter || same_group) {
-            last.index_count += index_count as u32;
-            last.outline_count += outline_count as u32;
-            for axis in 0..2 {
-                last.bounds[axis] = last.bounds[axis].min(b[axis]);
-                last.bounds[axis + 2] = last.bounds[axis + 2].max(b[axis + 2]);
+    if strokes.len() > run_floor {
+        if let Some(last) = strokes.last_mut() {
+            if last.color == placed.stroke.style.color && last.highlighter == highlighter && last.sheet == sheet
+                && last.overflow == placed.overflow && (!highlighter || same_group) {
+                last.index_count += index_count as u32;
+                last.outline_count += outline_count as u32;
+                for axis in 0..2 {
+                    last.bounds[axis] = last.bounds[axis].min(b[axis]);
+                    last.bounds[axis + 2] = last.bounds[axis + 2].max(b[axis + 2]);
+                }
+                return;
             }
-            return;
         }
     }
     strokes.push(ExportStroke {
@@ -534,33 +544,51 @@ pub fn geometry(
     for plan in &layout.pages {
         let mut mesh = Mesh::default();
         let mut strokes = Vec::new();
+        let mut embeds = Vec::new();
         let mut group = None;
-        each_stroke(plan, |placed| {
-            if placed.deep {
-                dropped_deep_ink += 1;
-                return;
-            }
-            stroke_mesh.clear();
-            stroke_mesh.append_points(placed.stroke.points_in(&mut points), placed.stroke.offset);
-            let mark = mesh.mark();
-            if let Some(view) = placed.exact {
-                view.append_clipped(&stroke_mesh, &mut mesh);
-            } else {
-                let base = u32::try_from(mark.vertex_start).expect("mesh too large");
-                for v in stroke_mesh.vertices.as_chunks::<2>().0 {
-                    mesh.vertices.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
-                    mesh.vertices.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+        let mut run_floor = 0;
+        for source in &plan.sources {
+            let mut tiles: Vec<_> = source.scene.tiles().iter().collect();
+            tiles.sort_by(|a, b| a.order.cmp(&b.order));
+            let mut waiting = source_embeds(plan, source).peekable();
+            for tile in tiles {
+                while let Some((_, mut embed, _)) = waiting.next_if(|(raw, ..)| raw.order <= tile.order) {
+                    embed.ink_from = strokes.len() as u32;
+                    run_floor = strokes.len();
+                    embeds.push(embed);
                 }
-                mesh.indices.extend(stroke_mesh.indices.iter().map(|i| i + base));
-                for v in stroke_mesh.outline_points.as_chunks::<2>().0 {
-                    mesh.outline_points.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
-                    mesh.outline_points.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
-                }
-                mesh.outline_counts.extend_from_slice(&stroke_mesh.outline_counts);
+                tile_strokes(plan, source, tile, |placed| {
+                    if placed.deep {
+                        dropped_deep_ink += 1;
+                        return;
+                    }
+                    stroke_mesh.clear();
+                    stroke_mesh.append_points(placed.stroke.points_in(&mut points), placed.stroke.offset);
+                    let mark = mesh.mark();
+                    if let Some(view) = placed.exact {
+                        view.append_clipped(&stroke_mesh, &mut mesh);
+                    } else {
+                        let base = u32::try_from(mark.vertex_start).expect("mesh too large");
+                        for v in stroke_mesh.vertices.as_chunks::<2>().0 {
+                            mesh.vertices.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
+                            mesh.vertices.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                        }
+                        mesh.indices.extend(stroke_mesh.indices.iter().map(|i| i + base));
+                        for v in stroke_mesh.outline_points.as_chunks::<2>().0 {
+                            mesh.outline_points.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
+                            mesh.outline_points.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                        }
+                        mesh.outline_counts.extend_from_slice(&stroke_mesh.outline_counts);
+                    }
+                    add_run(&mut strokes, &mesh, &placed, &mut group, mark, run_floor);
+                });
             }
-            add_run(&mut strokes, &mesh, &placed, &mut group, mark);
-        });
-        let embeds = placed_embeds(plan).map(|(embed, _)| embed).collect();
+            for (_, mut embed, _) in waiting {
+                embed.ink_from = strokes.len() as u32;
+                run_floor = strokes.len();
+                embeds.push(embed);
+            }
+        }
         pages.push(ExportPage {
             width: plan.size[0],
             height: plan.size[1],

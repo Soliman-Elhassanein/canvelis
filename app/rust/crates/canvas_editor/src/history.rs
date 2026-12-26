@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use canvas_model::document::{DocumentBookmark, Page, Space};
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+use canvas_model::order::OrderKey;
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
@@ -15,10 +16,14 @@ pub enum EmbedChange {
     Removed(Option<u64>, usize, Embed),
     Placed {
         id: u32, before: EmbedPlace, after: EmbedPlace,
+        before_order: OrderKey, after_order: OrderKey,
         before_scene: Option<u64>, after_scene: Option<u64>,
         before_index: usize, after_index: usize,
     },
-    Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+    Reordered {
+        id: u32, scene: Option<u64>, from: usize, to: usize,
+        before_order: OrderKey, after_order: OrderKey,
+    },
     Renamed { id: u32, before: String, after: String },
 }
 

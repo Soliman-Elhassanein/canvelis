@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use num_bigint::BigInt;
 use crate::coords::{cell_scale, Camera, CanvasPos};
-use crate::embed::{Embed, EmbedPlace};
+use crate::embed::{Embed, EmbedKind, EmbedPlace};
 use crate::erase::Eraser;
+use crate::order::OrderKey;
 use crate::stroke::{BrushKind, Point, Stroke, StrokeStyle};
 
 #[derive(Clone, Debug)]
@@ -455,6 +456,7 @@ impl TileRevision {
 #[derive(Clone, Debug)]
 pub struct TileData {
     pub origin: CanvasPos,
+    pub order: OrderKey,
     pub strokes: Vec<TileStroke>,
     pub non_empty_strokes: usize,
     pub bounds: [f32; 4],
@@ -467,7 +469,7 @@ pub struct TileData {
 impl TileData {
     pub fn fingerprint(&self, strokes: usize) -> Option<u64> {
         let mut hash = DefaultHasher::new();
-        (self.origin.level, &self.origin.cell, self.origin.offset.map(f32::to_bits)).hash(&mut hash);
+        (self.origin.level, &self.origin.cell, self.origin.offset.map(f32::to_bits), &self.order).hash(&mut hash);
         for TileStroke { style, group, points, offset, bounds, .. } in self.strokes.get(..strokes)? {
             (style.color, style.kind == BrushKind::Highlight, group).hash(&mut hash);
             (points.1, points.len(), offset.map(f32::to_bits), bounds.map(f32::to_bits)).hash(&mut hash);
@@ -496,6 +498,7 @@ pub struct Scene {
     tiles: Vec<Arc<TileData>>,
     last_block: Option<(i64, [BigInt; 2])>,
     placing: Option<(CanvasPos, usize, [f64; 2])>,
+    top_ink: Option<OrderKey>,
     next_group: u32,
 }
 
@@ -508,6 +511,88 @@ pub fn large_enough(bounds: [f32; 4], scale: f64) -> bool {
 fn overlaps(bounds: [f32; 4], area: [f64; 4]) -> bool {
     f64::from(bounds[0]) <= area[2] && f64::from(bounds[2]) >= area[0]
         && f64::from(bounds[1]) <= area[3] && f64::from(bounds[3]) >= area[1]
+}
+
+fn inside_rect(bounds: [f32; 4], rect: [f64; 4]) -> bool {
+    f64::from(bounds[0]) >= rect[0] && f64::from(bounds[1]) >= rect[1]
+        && f64::from(bounds[2]) <= rect[2] && f64::from(bounds[3]) <= rect[3]
+}
+
+fn shift_shields(shields: &[[f64; 4]], bounds: [f32; 4], offset: [f32; 2], out: &mut Vec<[f64; 4]>) {
+    out.clear();
+    for &r in shields {
+        if overlaps(bounds, r) {
+            let (ox, oy) = (f64::from(offset[0]), f64::from(offset[1]));
+            out.push([r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy]);
+        }
+    }
+}
+
+fn rects_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return true;
+    }
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+pub fn embeds_touch(a: &EmbedPlace, b: &EmbedPlace) -> bool {
+    let (EmbedPlace::Pinned { origin: ao, size: a_size, .. }, EmbedPlace::Pinned { origin: bo, size: b_size, .. }) = (a, b) else {
+        return false;
+    };
+    let ((co, cs), (fo, fs)) = if ao.level <= bo.level {
+        ((ao, *a_size), (bo, *b_size))
+    } else {
+        ((bo, *b_size), (ao, *a_size))
+    };
+    let scale = cell_scale(fo.level, co.level, 1.0);
+    let d = fo.relative_to(co, co.level, 1.0);
+    let extent = fs.map(|side| side * scale);
+    let rect = [d[0], d[1], d[0] + extent[0], d[1] + extent[1]];
+    if !rect.iter().chain(&cs).all(|v| v.is_finite()) {
+        return true;
+    }
+    (0..2).all(|axis| {
+        if extent[axis] == 0.0 {
+            rect[axis] >= 0.0 && rect[axis] < cs[axis]
+        } else {
+            rect[axis] < cs[axis] && rect[axis + 2] > 0.0
+        }
+    })
+}
+
+pub fn tile_touches_embed(tile: &TileData, place: &EmbedPlace) -> bool {
+    if tile.non_empty_strokes == 0 {
+        return false;
+    }
+    let EmbedPlace::Pinned { origin: eo, size, .. } = place else {
+        return false;
+    };
+    if tile.origin.level <= eo.level {
+        let scale = cell_scale(eo.level, tile.origin.level, 1.0);
+        let d = eo.relative_to(&tile.origin, tile.origin.level, 1.0);
+        let rect = [d[0], d[1], d[0] + size[0] * scale, d[1] + size[1] * scale];
+        if !rect.iter().all(|v| v.is_finite()) {
+            return true;
+        }
+        if !rects_overlap(tile.bounds.map(f64::from), rect) {
+            return false;
+        }
+        tile.strokes.iter().any(|s| s.point_count() != 0 && rects_overlap(s.bounds.map(f64::from), rect))
+    } else {
+        let scale = cell_scale(tile.origin.level, eo.level, 1.0);
+        let d = tile.origin.relative_to(eo, eo.level, 1.0);
+        let rect = [0.0, 0.0, size[0], size[1]];
+        let to_embed = |b: [f32; 4]| [
+            d[0] + f64::from(b[0]) * scale,
+            d[1] + f64::from(b[1]) * scale,
+            d[0] + f64::from(b[2]) * scale,
+            d[1] + f64::from(b[3]) * scale,
+        ];
+        if !rects_overlap(to_embed(tile.bounds), rect) {
+            return false;
+        }
+        tile.strokes.iter().any(|s| s.point_count() != 0 && rects_overlap(to_embed(s.bounds), rect))
+    }
 }
 
 impl Scene {
@@ -550,19 +635,24 @@ impl Scene {
 
     fn insert_with(&mut self, anchor: &CanvasPos, stroke: impl FnOnce([f32; 2]) -> TileStroke) -> Change {
         let last = self.tiles.len().wrapping_sub(1);
+        let highest_is_last = self.tiles.last().is_some_and(|tile| Some(&tile.order) == self.highest_key_ref());
         let same = self.last_block.is_some()
+            && highest_is_last
             && self.tiles.last().is_some_and(|tile| tile.strokes.len() < STROKES_PER_TILE)
             && self.placing.as_ref().is_some_and(|(at, tile, _)| *tile == last && at == anchor);
         if !same {
             let key = (anchor.level, std::array::from_fn(|axis| &anchor.cell[axis] >> 8usize));
             if self.last_block.as_ref() != Some(&key)
-                || self.tiles.last().is_some_and(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
+                || !highest_is_last
+                || self.tiles.last().is_none_or(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
+                let order = self.highest_key();
                 self.last_block = Some(key);
+                self.top_ink = Some(order.clone());
                 let mut origin = anchor.clone();
                 origin.offset = [0.0; 2];
                 let rev = TileRevision::next();
                 self.tiles.push(Arc::new(TileData {
-                    origin, strokes: Vec::new(), non_empty_strokes: 0,
+                    origin, order, strokes: Vec::new(), non_empty_strokes: 0,
                     bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
                     zoom_range: None,
                     revision: rev,
@@ -759,18 +849,58 @@ impl Scene {
         changes
     }
 
+    fn tile_shields(&self, tile: &TileData, camera: Option<&Camera>, out: &mut Vec<[f64; 4]>) {
+        out.clear();
+        if self.embeds.last().is_none_or(|e| e.order <= tile.order) { return; }
+        let start = self.embeds.partition_point(|e| e.order <= tile.order);
+        for embed in &self.embeds[start..] {
+            if embed.content.kind() == EmbedKind::Text { continue; }
+            let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { continue; };
+            if let Some(camera) = camera {
+                if size[0].max(size[1]) * cell_scale(origin.level, camera.view_level, camera.zoom) < 1.0 { continue; }
+            }
+            let tl = origin.relative_to(&tile.origin, tile.origin.level, 1.0);
+            let br = origin.shifted_from_level(*size, origin.level).relative_to(&tile.origin, tile.origin.level, 1.0);
+            let rect = [tl[0], tl[1], br[0], br[1]];
+            if rect.iter().any(|v| v.is_nan()) || !(rect[0] < rect[2] && rect[1] < rect[3]) || !overlaps(tile.bounds, rect) {
+                continue;
+            }
+            out.push(rect);
+        }
+    }
+
+    fn shield_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], tile_order: &OrderKey) -> bool {
+        if self.embeds.last().is_none_or(|e| &e.order <= tile_order) { return false; }
+        let start = self.embeds.partition_point(|e| &e.order <= tile_order);
+        let at_pos = camera.screen_to_canvas(at[0], at[1], viewport[0], viewport[1]);
+        for embed in &self.embeds[start..] {
+            if embed.content.kind() == EmbedKind::Text { continue; }
+            let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { continue; };
+            if size[0].max(size[1]) * cell_scale(origin.level, camera.view_level, camera.zoom) < 1.0 { continue; }
+            let tl = at_pos.relative_to(origin, camera.view_level, camera.zoom);
+            let br = at_pos.relative_to(&origin.shifted_from_level(*size, origin.level), camera.view_level, camera.zoom);
+            if tl[0] >= 0.0 && br[0] <= 0.0 && tl[1] >= 0.0 && br[1] <= 0.0 {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn select(&self, camera: &Camera, viewport: [f64; 2], polygon: &[[f64; 2]]) -> Vec<(usize, usize)> {
         let mut picked = Vec::new();
         if polygon.len() < 3 { return picked; }
         let mut scratch = Vec::new();
+        let mut shields = Vec::new();
         for (id, tile) in self.tiles.iter().enumerate() {
             let local: Vec<[f64; 2]> = polygon.iter().map(|&p| self.local(camera, viewport, id, p).1).collect();
             if !local.iter().flatten().all(|v| v.is_finite()) { continue; }
             let area = local.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
                 |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
             if !overlaps(tile.bounds, area) { continue; }
+            self.tile_shields(tile, None, &mut shields);
+            if shields.iter().any(|&r| inside_rect(tile.bounds, r)) { continue; }
             for (index, stroke) in tile.strokes.iter().enumerate() {
-                if !overlaps(stroke.bounds, area) { continue; }
+                if !overlaps(stroke.bounds, area) || shields.iter().any(|&r| inside_rect(stroke.bounds, r)) { continue; }
                 let shifted: Vec<[f64; 2]> = local.iter()
                     .map(|p| [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])]).collect();
                 if crate::select::picked(&shifted, stroke.points_in(&mut scratch)) { picked.push((id, index)); }
@@ -781,15 +911,26 @@ impl Scene {
 
     pub fn pick_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64) -> Option<(usize, usize)> {
         let mut scratch = Vec::new();
+        let mut shields = Vec::new();
+        let mut local_shields = Vec::new();
         for id in (0..self.tiles.len()).rev() {
             let (scale, p) = self.local(camera, viewport, id, at);
             let eraser = Eraser { a: p, b: p, radius: radius_px / scale };
             if !(p.iter().all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(self.tiles[id].bounds, eraser.bounds()) { continue; }
+            if self.shield_at(camera, viewport, at, &self.tiles[id].order) { continue; }
+            self.tile_shields(&self.tiles[id], Some(camera), &mut shields);
             for (index, stroke) in self.tiles[id].strokes.iter().enumerate().rev() {
                 if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) { continue; }
+                if !shields.is_empty() {
+                    shift_shields(&shields, stroke.bounds, stroke.offset, &mut local_shields);
+                } else {
+                    local_shields.clear();
+                }
                 let local = [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])];
-                if (Eraser { a: local, b: local, radius: eraser.radius }).hits(stroke.points_in(&mut scratch)) { return Some((id, index)); }
+                if (Eraser { a: local, b: local, radius: eraser.radius }).hits(stroke.points_in(&mut scratch), &local_shields) {
+                    return Some((id, index));
+                }
             }
         }
         None
@@ -994,6 +1135,7 @@ impl Scene {
         if distinct_count == 0 {
             return (Vec::new(), Vec::new());
         }
+        let order = self.highest_key();
         let mut groups = std::collections::HashMap::new();
         let mut changes = Vec::new();
         let mut new_sel = Vec::with_capacity(distinct_count);
@@ -1032,8 +1174,10 @@ impl Scene {
             let zoom_range = tile_zoom_range(origin.level, &strokes);
             let new_idx = scene.tiles.len();
             let rev = TileRevision::next();
+            scene.top_ink = Some(order.clone());
             scene.tiles.push(Arc::new(TileData {
                 origin,
+                order: order.clone(),
                 strokes: strokes.clone(),
                 non_empty_strokes: non_empty,
                 bounds,
@@ -1072,8 +1216,10 @@ impl Scene {
                 }
                 let new_idx = self.tiles.len();
                 let rev = TileRevision::next();
+                self.top_ink = Some(order.clone());
                 self.tiles.push(Arc::new(TileData {
                     origin: shifted_origin,
+                    order: order.clone(),
                     strokes: cloned.clone(),
                     non_empty_strokes: src_non_empty,
                     bounds: src_bounds,
@@ -1124,6 +1270,8 @@ impl Scene {
         radius_px: f64, mode: EraseMode, changes: &mut Vec<Change>) {
         let ends = sweep.map(|[x, y]| camera.screen_to_canvas(x, y, width, height));
         let mut scratch = Vec::new();
+        let mut shields = Vec::new();
+        let mut local_shields = Vec::new();
         for id in 0..self.tiles.len() {
             let tile = &self.tiles[id];
             let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
@@ -1131,6 +1279,7 @@ impl Scene {
             let eraser = Eraser { a, b, radius: radius_px / scale };
             if !(a.iter().chain(&b).all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(tile.bounds, eraser.bounds()) { continue; }
+            self.tile_shields(tile, Some(camera), &mut shields);
             let mut index = 0;
             while index < self.tiles[id].strokes.len() {
                 let stroke = &self.tiles[id].strokes[index];
@@ -1141,10 +1290,17 @@ impl Scene {
                 };
                 let pieces = if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) {
                     None
-                } else if mode == EraseMode::Stroke {
-                    local.hits(stroke.points_in(&mut scratch)).then(Vec::new)
                 } else {
-                    local.cut(stroke.points_in(&mut scratch))
+                    if !shields.is_empty() {
+                        shift_shields(&shields, stroke.bounds, stroke.offset, &mut local_shields);
+                    } else {
+                        local_shields.clear();
+                    }
+                    if mode == EraseMode::Stroke {
+                        local.hits(stroke.points_in(&mut scratch), &local_shields).then(Vec::new)
+                    } else {
+                        local.cut(stroke.points_in(&mut scratch), &local_shields)
+                    }
                 };
                 let Some(pieces) = pieces else { index += 1; continue; };
                 let (style, group, offset, drawn_zoom) =
@@ -1170,9 +1326,65 @@ impl Scene {
         &self.tiles
     }
 
-    pub fn from_tiles(tiles: impl IntoIterator<Item = (CanvasPos, Vec<TileStroke>)>, embeds: Vec<Embed>) -> Self {
-        let mut scene = Self { embeds, ..Self::default() };
-        for (origin, strokes) in tiles {
+    fn highest_key_ref(&self) -> Option<&OrderKey> {
+        self.top_ink.as_ref().max(self.embeds.last().map(|e| &e.order))
+    }
+
+    pub fn highest_key(&self) -> OrderKey {
+        self.highest_key_ref().cloned().unwrap_or_default()
+    }
+
+    pub fn lowest_ink_key(&self) -> Option<&OrderKey> {
+        self.tiles.iter().find(|tile| tile.non_empty_strokes != 0).map(|tile| &tile.order)
+    }
+
+    pub fn lowest_key(&self) -> OrderKey {
+        self.tiles.iter().map(|t| &t.order)
+            .chain(self.embeds.iter().map(|e| &e.order))
+            .min()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn has_ink_at_or_above(&self, key: &OrderKey) -> bool {
+        self.tiles.iter().any(|t| !t.strokes.is_empty() && &t.order >= key)
+    }
+
+    pub fn has_ink_below(&self, key: &OrderKey) -> bool {
+        self.tiles.iter().any(|t| !t.strokes.is_empty() && &t.order < key)
+    }
+
+    pub fn embed_layer_room(&self, index: usize) -> (bool, bool) {
+        let embed = &self.embeds[index];
+        let below = self.embeds[..index].iter().any(|other| embeds_touch(&embed.place, &other.place))
+            || self.tiles.iter().any(|tile| tile.order < embed.order && tile_touches_embed(tile, &embed.place));
+        let above = self.embeds[index + 1..].iter().any(|other| embeds_touch(&embed.place, &other.place))
+            || self.tiles.iter().any(|tile| tile.order >= embed.order && tile_touches_embed(tile, &embed.place));
+        (above, below)
+    }
+
+    pub fn place_embed(&mut self, embed: Embed) -> usize {
+        let index = self.embeds.partition_point(|e| e.order <= embed.order);
+        self.embeds.insert(index, embed);
+        index
+    }
+
+    pub fn order_for_new_embed(&self, place: &EmbedPlace) -> OrderKey {
+        let mut order = OrderKey::default();
+        for embed in &self.embeds {
+            if embed.order > order && embeds_touch(place, &embed.place) {
+                order = embed.order.clone();
+            }
+        }
+        order
+    }
+
+    pub fn from_tiles(tiles: impl IntoIterator<Item = (CanvasPos, OrderKey, Vec<TileStroke>)>, embeds: Vec<Embed>) -> Self {
+        let mut scene = Self::default();
+        for embed in embeds {
+            scene.place_embed(embed);
+        }
+        for (origin, order, strokes) in tiles {
             let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
             for stroke in &strokes {
                 scene.next_group = scene.next_group.max(stroke.group.wrapping_add(1));
@@ -1186,9 +1398,10 @@ impl Scene {
             let zoom_range = tile_zoom_range(level, &strokes);
             let block = std::array::from_fn(|axis| origin.cell[axis].clone() >> 8usize);
             scene.last_block = Some((level, block));
+            scene.top_ink = scene.top_ink.take().max(Some(order.clone()));
             let rev = TileRevision::next();
             scene.tiles.push(Arc::new(TileData {
-                origin, strokes, non_empty_strokes, bounds, zoom_range,
+                origin, order, strokes, non_empty_strokes, bounds, zoom_range,
                 revision: rev, geometry_revision: rev, clone_source: None,
             }));
         }
@@ -1200,7 +1413,7 @@ impl Scene {
             let strokes = tile.strokes.iter()
                 .map(|s| TileStroke::new(s.style, s.group, s.points().clone(), s.offset, s.drawn_zoom))
                 .collect();
-            (tile.origin.clone(), strokes)
+            (tile.origin.clone(), tile.order.clone(), strokes)
         }), self.embeds.clone())
     }
 
@@ -1800,9 +2013,10 @@ mod tests {
         };
         let empty = |group: u32| TileStroke::new(style, group, Vec::<Point>::new().into(), [0.0, 0.0], 1.0);
 
-        let t0 = (CanvasPos::default(), (0..10).map(|i| non_empty(i, i as f32 * 10.0, 0.0)).collect());
+        let t0 = (CanvasPos::default(), OrderKey::default(), (0..10).map(|i| non_empty(i, i as f32 * 10.0, 0.0)).collect());
         let t1 = (
             CanvasPos::default().shifted([200.0, 0.0]),
+            OrderKey::default(),
             vec![
                 empty(100),
                 non_empty(101, 0.0, 10.0),
@@ -1813,8 +2027,8 @@ mod tests {
                 empty(106),
             ],
         );
-        let t2 = (CanvasPos::default().shifted([400.0, 0.0]), vec![empty(200), empty(201)]);
-        let t3 = (CanvasPos::default().shifted([600.0, 0.0]), (300..312).map(|i| non_empty(i, (i - 300) as f32 * 8.0, 20.0)).collect());
+        let t2 = (CanvasPos::default().shifted([400.0, 0.0]), OrderKey::default(), vec![empty(200), empty(201)]);
+        let t3 = (CanvasPos::default().shifted([600.0, 0.0]), OrderKey::default(), (300..312).map(|i| non_empty(i, (i - 300) as f32 * 8.0, 20.0)).collect());
         let mut scene = Scene::from_tiles([t0, t1, t2, t3], Vec::new());
 
         let naive_content_bounds = |scene: &Scene, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64| -> Option<[f64; 4]> {
@@ -1915,9 +2129,9 @@ mod tests {
         let t2_strokes: Vec<_> = (0..4).map(|i| make_stroke(200 + i, i as f32)).collect();
         let mut scene = Scene::from_tiles(
             [
-                (CanvasPos::default(), t0_strokes),
-                (CanvasPos::default().shifted([100.0, 0.0]), t1_strokes),
-                (CanvasPos::default().shifted([200.0, 0.0]), t2_strokes),
+                (CanvasPos::default(), OrderKey::default(), t0_strokes),
+                (CanvasPos::default().shifted([100.0, 0.0]), OrderKey::default(), t1_strokes),
+                (CanvasPos::default().shifted([200.0, 0.0]), OrderKey::default(), t2_strokes),
             ],
             Vec::new(),
         );
@@ -1960,5 +2174,265 @@ mod tests {
         assert_ne!(scene.tiles()[0].origin, orig_t0);
         assert_ne!(scene.tiles()[1].origin, orig_t1);
         assert_ne!(scene.tiles()[2].strokes[0].offset, orig_t2_stroke0);
+    }
+
+    fn test_embed(id: u32, origin: CanvasPos, size: [f64; 2], order: OrderKey) -> Embed {
+        Embed {
+            id,
+            name: format!("Item {id}"),
+            content: crate::embed::EmbedContent::Image { asset_id: id },
+            place: EmbedPlace::Pinned { origin, size, window: 340.0 },
+            order,
+            damaged: false,
+        }
+    }
+
+    fn k(bytes: &[u8]) -> OrderKey {
+        OrderKey::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn place_embed_keeps_embeds_sorted_by_key_and_preserves_ties() {
+        let mut scene = Scene::default();
+        let o = CanvasPos::default();
+        assert_eq!(scene.place_embed(test_embed(1, o.clone(), [10.0; 2], k(&[0x90]))), 0);
+        assert_eq!(scene.place_embed(test_embed(2, o.clone(), [10.0; 2], k(&[0x70]))), 0);
+        assert_eq!(scene.place_embed(test_embed(3, o.clone(), [10.0; 2], k(&[0x80]))), 1);
+        assert_eq!(scene.place_embed(test_embed(4, o.clone(), [10.0; 2], k(&[0x80]))), 2);
+        let ids: Vec<u32> = scene.embeds.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [2, 3, 4, 1]);
+
+        let rebuilt = Scene::from_tiles(
+            [],
+            vec![
+                test_embed(10, o.clone(), [10.0; 2], k(&[0x90])),
+                test_embed(11, o.clone(), [10.0; 2], k(&[0x70])),
+                test_embed(12, o, [10.0; 2], k(&[0x70])),
+            ],
+        );
+        assert_eq!(rebuilt.embeds.iter().map(|e| e.id).collect::<Vec<_>>(), [11, 12, 10]);
+        assert_eq!(rebuilt.highest_key(), k(&[0x90]));
+        assert_eq!(rebuilt.lowest_key(), k(&[0x70]));
+    }
+
+    #[test]
+    fn new_ink_takes_highest_key_and_starts_a_new_tile_also_after_reload() {
+        let mut scene = Scene::default();
+        let o = CanvasPos::default();
+        scene.add(line(o.clone(), 10.0, 2.0));
+        assert_eq!(scene.tiles().len(), 1);
+        assert_eq!(scene.tiles()[0].order, OrderKey::default());
+
+        let raised = k(&[0x81]);
+        scene.place_embed(test_embed(1, o.clone(), [20.0; 2], raised.clone()));
+        assert!(scene.has_ink_below(&raised));
+        assert!(!scene.has_ink_at_or_above(&raised));
+
+        scene.add(line(o.clone(), 10.0, 2.0));
+        assert_eq!(scene.tiles().len(), 2);
+        assert_eq!(scene.tiles()[1].order, raised);
+        assert!(scene.has_ink_at_or_above(&raised));
+
+        let mut reopened = scene.reloaded();
+        assert_eq!(reopened.tiles().len(), 2);
+        assert_eq!(reopened.tiles()[0].order, OrderKey::default());
+        assert_eq!(reopened.tiles()[1].order, raised);
+
+        let higher = k(&[0x82]);
+        reopened.place_embed(test_embed(2, o.clone(), [20.0; 2], higher.clone()));
+        reopened.add(line(o, 10.0, 2.0));
+        assert_eq!(reopened.tiles().len(), 3);
+        assert_eq!(reopened.tiles()[2].order, higher);
+    }
+
+    #[test]
+    fn order_for_new_embed_uses_highest_touched_raised_embed_including_deep_zoom() {
+        let mut scene = Scene::default();
+        let o = CanvasPos::default();
+        scene.place_embed(test_embed(1, o.clone(), [100.0, 100.0], k(&[0x82])));
+        scene.place_embed(test_embed(2, o.shifted([10.0, 10.0]), [20.0, 20.0], k(&[0x85])));
+        scene.place_embed(test_embed(3, o.shifted([300.0, 0.0]), [20.0, 20.0], k(&[0x90])));
+
+        let miss = EmbedPlace::Pinned { origin: o.shifted([150.0, 0.0]), size: [20.0, 20.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&miss), OrderKey::default());
+
+        let touch_low = EmbedPlace::Pinned { origin: o.shifted([50.0, 50.0]), size: [20.0, 20.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&touch_low), k(&[0x82]));
+
+        let touch_both = EmbedPlace::Pinned { origin: o.shifted([15.0, 15.0]), size: [50.0, 50.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&touch_both), k(&[0x85]));
+
+        let edge_only = EmbedPlace::Pinned { origin: o.shifted([100.0, 0.0]), size: [20.0, 20.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&edge_only), OrderKey::default());
+
+        let deep_origin = o.shifted([15.0, 15.0]).at_level(100);
+        let deep_touch = EmbedPlace::Pinned { origin: deep_origin, size: [1.0, 1.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&deep_touch), k(&[0x85]));
+
+        let zero_size_far = EmbedPlace::Pinned {
+            origin: CanvasPos { level: 200, ..CanvasPos::default() },
+            size: [0.0, 0.0],
+            window: 340.0,
+        };
+        assert_eq!(scene.order_for_new_embed(&zero_size_far), k(&[0x82]));
+
+        let huge_origin = CanvasPos { level: -200, ..CanvasPos::default() };
+        let huge_touch = EmbedPlace::Pinned { origin: huge_origin, size: [1.0, 1.0], window: 340.0 };
+        assert_eq!(scene.order_for_new_embed(&huge_touch), k(&[0x90]));
+    }
+
+    #[test]
+    fn clone_selected_strokes_takes_highest_key() {
+        let mut scene = Scene::default();
+        let o = CanvasPos::default();
+        scene.add(line(o.clone(), 10.0, 2.0));
+        let raised = k(&[0x84]);
+        scene.place_embed(test_embed(1, o.shifted([200.0, 0.0]), [20.0; 2], raised.clone()));
+        let (changes, new_sel) = scene.clone_selected_strokes(&[(0, 0)], &Camera::default(), [10.0, 10.0]);
+        assert!(!changes.is_empty());
+        assert_eq!(new_sel.len(), 1);
+        assert_eq!(scene.tiles()[new_sel[0].0].order, raised);
+    }
+
+    #[test]
+    fn highest_key_tracks_top_ink_and_last_embed_across_tiles_and_reload() {
+        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let stroke = |group| TileStroke::new(style, group, vec![Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 5.0, y: 0.0, width: 2.0 }].into(), [0.0; 2], 1.0);
+        let o = CanvasPos::default();
+        let mut scene = Scene::from_tiles([(o.clone(), k(&[0x83]), vec![stroke(1)]), (o.clone(), k(&[0x80]), vec![stroke(2)])], Vec::new());
+        assert_eq!(scene.highest_key(), k(&[0x83]));
+        assert_eq!(scene.top_ink, Some(k(&[0x83])));
+
+        scene.place_embed(test_embed(1, o.clone(), [20.0; 2], k(&[0x85])));
+        assert_eq!(scene.highest_key(), k(&[0x85]));
+
+        scene.add(line(o.clone(), 10.0, 2.0));
+        assert_eq!(scene.top_ink, Some(k(&[0x85])));
+        assert_eq!(scene.tiles().last().unwrap().order, k(&[0x85]));
+
+        let mut reopened = scene.reloaded();
+        assert_eq!(reopened.highest_key(), k(&[0x85]));
+        assert_eq!(reopened.top_ink, Some(k(&[0x85])));
+
+        reopened.place_embed(test_embed(2, o, [20.0; 2], k(&[0x87])));
+        let (_, new_sel) = reopened.clone_selected_strokes(&[(0, 0)], &Camera::default(), [10.0, 10.0]);
+        assert_eq!(reopened.top_ink, Some(k(&[0x87])));
+        assert_eq!(reopened.tiles()[new_sel[0].0].order, k(&[0x87]));
+    }
+
+    #[test]
+    fn shields_protect_hidden_ink_in_erase_pick_and_select_with_deep_zoom_and_out_of_order_tiles() {
+        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let seg = |x0: f32, y: f32, x1: f32, group: u32| TileStroke::new(
+            style,
+            group,
+            vec![Point { x: x0, y, width: 4.0 }, Point { x: x1, y, width: 4.0 }].into(),
+            [0.0; 2],
+            1.0,
+        );
+        let o = CanvasPos::default();
+        let mut text_embed = test_embed(2, o.shifted([-50.0, 80.0]), [100.0, 40.0], k(&[0x82]));
+        text_embed.content = crate::embed::EmbedContent::Text(Arc::new(crate::embed::TextEmbed::new("hi".into(), 0xFF00_0000, 16.0, 0.0)));
+        let embeds = vec![
+            test_embed(1, o.shifted([-40.0, -30.0]), [80.0, 60.0], k(&[0x81])),
+            text_embed,
+        ];
+        let tiles = vec![
+            (o.clone(), k(&[0x80]), vec![seg(-20.0, 0.0, 20.0, 1), seg(-60.0, 15.0, 60.0, 2), seg(-20.0, 100.0, 20.0, 3)]),
+            (o.clone(), k(&[0x81]), vec![seg(-20.0, 0.0, 20.0, 4)]),
+            (o.clone(), k(&[0x7F]), vec![seg(-20.0, 0.0, 20.0, 5)]),
+        ];
+        let scene = Scene::from_tiles(tiles, embeds);
+        let cam = Camera::default();
+        let vp = [800.0, 600.0];
+
+        assert_eq!(scene.pick_at(&cam, vp, [400.0, 300.0], 8.0), Some((1, 0)));
+        assert_eq!(scene.pick_at(&cam, vp, [400.0, 400.0], 8.0), Some((0, 2)));
+        assert_eq!(scene.pick_at(&cam, vp, [363.0, 315.0], 8.0), None);
+        assert_eq!(scene.pick_at(&cam, vp, [352.0, 315.0], 8.0), Some((0, 1)));
+
+        let mut hidden_only = Scene::from_tiles(
+            [(o.clone(), k(&[0x80]), vec![seg(-20.0, 0.0, 20.0, 1)])],
+            vec![test_embed(1, o.shifted([-40.0, -30.0]), [80.0, 60.0], k(&[0x81]))],
+        );
+        assert_eq!(hidden_only.pick_at(&cam, vp, [400.0, 300.0], 8.0), None);
+        let mut ch = Vec::new();
+        hidden_only.erase(&cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Stroke, &mut ch);
+        assert!(ch.is_empty());
+        hidden_only.erase(&cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Part, &mut ch);
+        assert!(ch.is_empty());
+
+        let mut text_only = Scene::from_tiles(
+            [(o.clone(), k(&[0x80]), vec![seg(-20.0, 0.0, 20.0, 1)])],
+            vec![{
+                let mut e = test_embed(1, o.shifted([-40.0, -30.0]), [80.0, 60.0], k(&[0x81]));
+                e.content = crate::embed::EmbedContent::Text(Arc::new(crate::embed::TextEmbed::new("hi".into(), 0xFF00_0000, 16.0, 0.0)));
+                e
+            }],
+        );
+        assert_eq!(text_only.pick_at(&cam, vp, [400.0, 300.0], 8.0), Some((0, 0)));
+        text_only.erase(&cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Part, &mut ch);
+        assert!(!ch.is_empty());
+
+        let box_all = [[200.0, 150.0], [600.0, 150.0], [600.0, 480.0], [200.0, 480.0]];
+        let picked = scene.select(&cam, vp, &box_all);
+        assert_eq!(picked, vec![(0, 1), (0, 2), (1, 0)]);
+
+        let two_adjacent = Scene::from_tiles(
+            [(o.clone(), k(&[0x80]), vec![seg(-40.0, 0.0, 40.0, 1)])],
+            vec![
+                test_embed(1, o.shifted([-50.0, -20.0]), [50.0, 40.0], k(&[0x81])),
+                test_embed(2, o.shifted([0.0, -20.0]), [50.0, 40.0], k(&[0x81])),
+            ],
+        );
+        assert_eq!(two_adjacent.select(&cam, vp, &box_all), vec![(0, 0)]);
+
+        let deep_o = CanvasPos { level: 10, ..CanvasPos::default() };
+        let deep_cam = Camera { pos: deep_o.clone(), view_level: 10, zoom: 1.0 };
+        let mut deep_scene = Scene::from_tiles(
+            [(deep_o.clone(), k(&[0x80]), vec![seg(-20.0, 0.0, 20.0, 1)])],
+            vec![test_embed(1, deep_o.shifted([-40.0, -30.0]), [80.0, 60.0], k(&[0x81]))],
+        );
+        assert_eq!(deep_scene.pick_at(&deep_cam, vp, [400.0, 300.0], 8.0), None);
+        assert!(deep_scene.select(&deep_cam, vp, &box_all).is_empty());
+        ch.clear();
+        deep_scene.erase(&deep_cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Part, &mut ch);
+        assert!(ch.is_empty());
+
+        let mut huge_card_scene = Scene::from_tiles(
+            [(deep_o.clone(), k(&[0x80]), vec![seg(-20.0, 0.0, 20.0, 1)])],
+            vec![test_embed(1, o.shifted([-100.0, -100.0]), [200.0, 200.0], k(&[0x81]))],
+        );
+        assert_eq!(huge_card_scene.pick_at(&deep_cam, vp, [400.0, 300.0], 8.0), None);
+        assert!(huge_card_scene.select(&deep_cam, vp, &box_all).is_empty());
+        ch.clear();
+        huge_card_scene.erase(&deep_cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Stroke, &mut ch);
+        assert!(ch.is_empty());
+
+        let mut tiny_card_cam = Camera { pos: o.clone(), view_level: 0, zoom: 1.0 };
+        tiny_card_cam.zoom_at(400.0, 300.0, 1_000_000.0, vp[0], vp[1]);
+        let level1_o = CanvasPos { level: 1, ..CanvasPos::default() };
+        let mut mixed_zoom = Scene::from_tiles(
+            [(o.clone(), k(&[0x80]), vec![TileStroke::new(style, 1, vec![Point { x: -0.0001, y: 0.0, width: 0.00001 }, Point { x: 0.0001, y: 0.0, width: 0.00001 }].into(), [0.0; 2], 1.0)])],
+            vec![test_embed(1, level1_o.shifted([-10.0, -10.0]), [20.0, 20.0], k(&[0x81]))],
+        );
+        assert_eq!(mixed_zoom.pick_at(&tiny_card_cam, vp, [400.0, 300.0], 8.0), None);
+        assert!(mixed_zoom.select(&tiny_card_cam, vp, &box_all).is_empty());
+        ch.clear();
+        mixed_zoom.erase(&tiny_card_cam, vp, [[390.0, 300.0], [410.0, 300.0]], 8.0, EraseMode::Part, &mut ch);
+        assert!(ch.is_empty());
+
+        let tiny_zoomed_out = Scene::from_tiles(
+            [(o.clone(), k(&[0x80]), vec![TileStroke::new(style, 1, vec![Point { x: -0.2, y: 0.0, width: 0.05 }, Point { x: 0.2, y: 0.0, width: 0.05 }].into(), [0.0; 2], 1.0)])],
+            vec![test_embed(1, o.shifted([-0.4, -0.3]), [0.8, 0.6], k(&[0x81]))],
+        );
+        assert!(tiny_zoomed_out.select(&cam, vp, &box_all).is_empty());
+
+        let unraised = Scene::from_tiles(
+            [(o.clone(), OrderKey::default(), vec![seg(-20.0, 0.0, 20.0, 1)])],
+            vec![test_embed(1, o.shifted([-40.0, -30.0]), [80.0, 60.0], OrderKey::default())],
+        );
+        assert_eq!(unraised.pick_at(&cam, vp, [400.0, 300.0], 8.0), Some((0, 0)));
+        assert_eq!(unraised.select(&cam, vp, &box_all), vec![(0, 0)]);
     }
 }

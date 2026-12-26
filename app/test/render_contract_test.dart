@@ -445,7 +445,7 @@ VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scal
 }
 
 EmbedFrame pinned(int id, int asset, List<double> ltwh) =>
-    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false);
+    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false);
 
 SelectionOut selected({
   Mesh? mesh,
@@ -490,7 +490,9 @@ FrameOut infinite(
   int? view,
   RestedInk? rested,
   InkMark? mark,
+  ChangedInk? changed,
 }) => FrameOut(
+  changed: changed,
   mark: mark ?? markOf(tiles),
   viewRevision: view,
   rested: rested,
@@ -524,7 +526,8 @@ PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles,
       hasOverflow: overflow,
     );
 
-FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view}) => FrameOut(
+FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view, ChangedInk? changed}) => FrameOut(
+  changed: changed,
   viewRevision: view,
   mark: mark ?? markOf(const []),
   floatingEmbeds: const [],
@@ -1246,7 +1249,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
   'F7: a damaged image keeps its placeholder, painted by Flutter': (p) async {
     p.viewport = const ui.Size(48, 48);
     final frame = infinite([tile(1, mesh: square(30, 30, 40, 40))], images: [
-      EmbedFrame(id: 1, assetId: _assets[0], name: '', rect: f32([4, 4, 40, 40]), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false),
+      EmbedFrame(id: 1, assetId: _assets[0], name: '', rect: f32([4, 4, 40, 40]), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false, seeThrough: false),
     ]);
     p.update(frame);
     for (final ratio in [null, 1.0]) {
