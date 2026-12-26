@@ -473,6 +473,17 @@ constexpr char kTellCopies[] = R"((tell) => {
   };
 })";
 
+constexpr char kRefusePasskeys[] = R"((() => {
+  const credentials = navigator.credentials;
+  if (!credentials) return;
+  for (const name of ['get', 'create']) {
+    const ask = credentials[name].bind(credentials);
+    credentials[name] = (wanted) => wanted?.publicKey
+        ? Promise.reject(new DOMException('Passkeys are not available here.', 'NotAllowedError'))
+        : ask(wanted);
+  }
+})())";
+
 class App : public CefApp, public CefRenderProcessHandler {
  public:
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> line) override {
@@ -480,6 +491,7 @@ class App : public CefApp, public CefRenderProcessHandler {
     line->AppendSwitchWithValue("ozone-platform", "headless");
     line->AppendSwitchWithValue("autoplay-policy", "document-user-activation-required");
     line->AppendSwitchWithValue("password-store", "basic");
+    line->AppendSwitchWithValue("disable-blink-features", "WebAuth");
   }
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
@@ -487,6 +499,7 @@ class App : public CefApp, public CefRenderProcessHandler {
   void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
     CefRefPtr<CefV8Value> wrap;
     CefRefPtr<CefV8Exception> error;
+    context->Eval(kRefusePasskeys, CefString(), 0, wrap, error);
     if (!context->Eval(kTellCopies, CefString(), 0, wrap, error) || !wrap->IsFunction()) return;
     wrap->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("tell", new Copied)});
   }
