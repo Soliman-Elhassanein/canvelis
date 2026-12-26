@@ -33,6 +33,7 @@ pub struct Tools {
     pub select_mode: SelectMode,
     pub shape: ShapeKind,
     pub shape_exact: bool,
+    pub shape_dashed: bool,
 }
 
 #[derive(Default)]
@@ -75,7 +76,7 @@ impl Session {
             Tool::Select => return self.start_select(id, [x, y]),
             Tool::Text => return,
         };
-        self.start_draw(id, [x, y], pressure, t_us, StrokeStyle { kind, color }, width_px);
+        self.start_draw(id, [x, y], pressure, t_us, StrokeStyle { dash: None, kind, color }, width_px);
     }
 
     pub fn pointer_move(&mut self, id: u64, x: f64, y: f64, pressure: Option<f32>, t_us: u64) {

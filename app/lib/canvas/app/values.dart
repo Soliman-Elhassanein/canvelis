@@ -2,6 +2,15 @@ enum CanvasTool { draw, highlight, erasePart, eraseStroke, select, shape, text }
 
 enum CanvasSelectMode { lasso, rectangle }
 
+enum PenKind {
+  fountain('Fountain'),
+  ballpoint('Ballpoint'),
+  dashed('Dashed');
+
+  const PenKind(this.label);
+  final String label;
+}
+
 enum CanvasShape { line, arrow, rectangle, ellipse }
 
 enum SelectionCorner { shape, size }

@@ -700,7 +700,7 @@ fn restyle_changes_one_kind_and_not_the_tool() {
     let before = crate::scene::ink(core.infinite_scene());
     core.restyle_selection(false, Some(0xD93025), Some(6.0), false);
     let after = crate::scene::ink(core.infinite_scene());
-    assert_eq!(after[0].3, StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 });
+    assert_eq!(after[0].3, StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 });
     assert!(after[0].2.iter().all(|p| (p.width - 6.0).abs() < 1e-4));
     assert_eq!(after[1], before[1], "the highlighter is untouched");
     core.restyle_selection(true, Some(0x34C759), None, false);
@@ -914,4 +914,53 @@ fn minimap_keeps_drawings_visible_across_deep_zoom_levels() {
     core.minimap_jump_normalized(0.2, 0.2);
     core.minimap_end_navigation();
     assert_ne!(core.view.camera.pos, pre_jump);
+}
+
+#[test]
+fn dashed_ink_keeps_its_runs_through_zoom_reload_and_clipboard_edits() {
+    let mut core = Canvas::default();
+    core.frame(W, H, 0);
+    core.tools.pen_kind = canvas_model::stroke::PenKind::Dashed;
+    core.set_smoothing(0.5);
+    core.pointer_down(1, 400.0, 400.0, Some(0.1), 0);
+    for i in 1..=60 {
+        core.pointer_move(1, 400.0 + 3.0 * i as f64, 400.0 + 10.0 * (0.1 * i as f64).sin(), Some(0.8), i * 4000);
+    }
+    let mut live = canvas_model::shape::Mesh::default();
+    core.interaction.pen.stroke().unwrap().1.mesh(&mut live, None);
+    assert!(live.outline_counts.len() >= 10);
+    core.pointer_up(1, 244000);
+    let verify = |core: &Canvas| {
+        let strokes = crate::scene::ink(core.infinite_scene());
+        assert_eq!(strokes.len(), 1);
+        let mut mesh = canvas_model::shape::Mesh::default();
+        mesh.append_ink(&strokes[0].2, [0.; 2], strokes[0].3.dash, false);
+        assert_eq!(mesh, live);
+    };
+    verify(&core);
+    core.zoom_at(500., 400., 4.);
+    core.frame(W, H, 0);
+    verify(&core);
+    core.zoom_at(500., 400., 0.25);
+    let bytes = core.save_document(&[4; 16]).unwrap();
+    let mut reopened = Canvas::default();
+    reopened.open_document(&bytes).unwrap();
+    reopened.frame(W, H, 0);
+    verify(&reopened);
+    reopened.set_tool(Tool::Select);
+    lasso(&mut reopened, 380., 370., 620., 430.);
+    assert_eq!(reopened.selection_count(), 1);
+    reopened.restyle_selection(false, Some(0x1E64E8), None, false);
+    reopened.nudge_selection(50., 20.);
+    assert!(reopened.copy_selection());
+    reopened.clone_selection();
+    reopened.paste(300., 300.);
+    let copies = crate::scene::ink(reopened.infinite_scene());
+    assert_eq!(copies.len(), 3);
+    assert!(copies.iter().all(|s| s.3.dash.is_some() && s.3.color == 0xFF1E64E8));
+    reopened.undo();
+    reopened.undo();
+    reopened.undo();
+    reopened.undo();
+    verify(&reopened);
 }

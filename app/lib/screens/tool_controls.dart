@@ -143,9 +143,15 @@ class ToolControls extends ChangeNotifier {
   }
 
   void setShape(ShapeKind kind) {
-    controller.setShape(kind.app);
+    controller.setShape(kind.app, dashed: prefs.settings.shapeDashed);
     unawaited(prefs.keep(prefs.settings.copyWith(shapeKind: kind)));
     shapesOpen = false;
+    notifyListeners();
+  }
+
+  void setShapeDashed(bool dashed) {
+    controller.setShape(prefs.settings.shapeKind.app, dashed: dashed);
+    unawaited(prefs.keep(prefs.settings.copyWith(shapeDashed: dashed)));
     notifyListeners();
   }
 
@@ -220,7 +226,10 @@ class ToolControlsPopover extends StatelessWidget {
     final prefs = controls.prefs;
     final settings = prefs.settings;
     if (controls.selectModeOpen) return SelectModePopover(mode: settings.selectMode, onChanged: controls.setSelectMode);
-    if (controls.shapesOpen) return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape);
+    if (controls.shapesOpen) {
+      return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape,
+        dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
+    }
     if (controls.eraserModeOpen) return EraserModePopover(mode: settings.eraserMode, onChanged: controls.setEraserMode);
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;

@@ -432,7 +432,7 @@ fn solid_tile(order: canvas_model::order::OrderKey, color: u32, y: f32) -> (Canv
         Point { x: 100.0, y, width: 10.0 },
         Point { x: 300.0, y, width: 10.0 },
     ].into();
-    let style = StrokeStyle { color, kind: BrushKind::Pen };
+    let style = StrokeStyle { dash: None, color, kind: BrushKind::Pen };
     (CanvasPos::default(), order, vec![TileStroke::new(style, 1, points, [0.0, 0.0], 1.0)])
 }
 

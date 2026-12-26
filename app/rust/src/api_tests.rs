@@ -965,8 +965,8 @@ fn pen_and_highlighter_styles_reach_live_and_saved_ink() {
     draw(&mut core, 2, &[[100.0, 300.0], [300.0, 300.0]], Some(0.5));
     let ink = committed(&core);
     assert_eq!(ink.iter().map(|s| s.3).collect::<Vec<_>>(), [
-        StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 },
-        StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 },
+        StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 },
+        StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 },
     ]);
     assert!(ink[0].2.iter().all(|p| p.width == 96.0), "highlighter ignores pressure");
     assert!(ink[1].2.iter().all(|p| p.width == 4.0), "pen follows pressure");

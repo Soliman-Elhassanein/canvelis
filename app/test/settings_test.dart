@@ -20,7 +20,7 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
-  test('old pen settings seed both pens and switching survives a restart', () async {
+  test('old pen settings seed all pens and switching survives a restart', () async {
     final old = DeviceSettings.fromJson({'penColor': 0xFFD93025, 'penWidth': 5.0});
     expect((old.penKind, old.penColor, old.penWidth), (PenKind.fountain, 0xFFD93025, 5.0));
     final ball = old.copyWith(penKind: PenKind.ballpoint);
@@ -28,7 +28,16 @@ void main() {
     await SettingsStore(directory: root.path).save(ball.copyWith(ballpointColor: 0xFF1E64E8, ballpointWidth: 8));
     final saved = await SettingsStore(directory: root.path).load();
     expect((saved.penKind, saved.penColor, saved.penWidth), (PenKind.ballpoint, 0xFF1E64E8, 8.0));
-    final fountain = saved.copyWith(penKind: PenKind.fountain);
+    expect((saved.dashedColor, saved.dashedWidth, saved.shapeDashed), (0xFFD93025, 5.0, false));
+    await SettingsStore(directory: root.path).save(saved.copyWith(
+      penKind: PenKind.dashed, dashedColor: 0xFF202020, dashedWidth: 3, shapeDashed: true,
+    ));
+    final dashed = await SettingsStore(directory: root.path).load();
+    expect((dashed.penKind, dashed.penColor, dashed.penWidth), (PenKind.dashed, 0xFF202020, 3.0));
+    expect(dashed.copyWith(penKind: PenKind.ballpoint).shapeDashed, isTrue);
+    expect(dashed.copyWith(shapeDashed: false).penKind, PenKind.dashed);
+    expect((dashed.ballpointColor, dashed.ballpointWidth), (0xFF1E64E8, 8.0));
+    final fountain = dashed.copyWith(penKind: PenKind.fountain);
     expect((fountain.penColor, fountain.penWidth), (0xFFD93025, 5.0));
   });
 

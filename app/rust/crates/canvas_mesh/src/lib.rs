@@ -117,14 +117,6 @@ fn tile_cache_key<'a>(job: &TileJob<'a>) -> Option<(TileMeshKey, &'a Arc<[Point]
     }
 }
 
-fn append_ink(mesh: &mut Mesh, points: &[Point], offset: [f32; 2], outlines_only: bool) {
-    if outlines_only {
-        mesh.append_outline(points, offset);
-    } else {
-        mesh.append_points(points, offset);
-    }
-}
-
 fn shares_stroke_meshes(job: &TileJob<'_>) -> bool {
     job.strokes.iter().any(|&i| job.tile.strokes[i].shared_points().has_shared_source())
 }
@@ -157,7 +149,7 @@ fn floating_part(strokes: &[PlacedStroke<'_>], outlines_only: bool) -> MeshTile 
     let mut last_group = None;
     for stroke in strokes {
         let mark = tile.mesh.mark();
-        append_ink(&mut tile.mesh, stroke.points, [0.0; 2], outlines_only);
+        tile.mesh.append_ink(stroke.points, [0.0; 2], stroke.style.dash, outlines_only);
         add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
         last_group = Some(stroke.group);
     }
@@ -250,7 +242,7 @@ impl MeshProducer {
                 }
                 Placement::Exact(view) => {
                     self.stroke.clear();
-                    self.stroke.append_points(stroke.points_in(&mut self.points), stroke.offset);
+                    self.stroke.append_ink(stroke.points_in(&mut self.points), stroke.offset, stroke.style.dash, false);
                     view.append_clipped(&self.stroke, &mut tile.mesh);
                 }
             }
@@ -293,7 +285,7 @@ impl MeshProducer {
                     return;
                 }
                 let mut base = Mesh::default();
-                append_ink(&mut base, root, [0.0, 0.0], self.outlines_only);
+                base.append_ink(root, [0.0, 0.0], stroke.style.dash, self.outlines_only);
                 out.append_transformed(&base, aff.linear, translate, det < 0.0);
                 let bytes = mesh_bytes(&base);
                 if bytes <= MAX_SINGLE_STROKE_MESH_BYTES {
@@ -307,11 +299,10 @@ impl MeshProducer {
                 return;
             }
         }
-        append_ink(
-            out,
+        out.append_ink(
             stroke.points_in(&mut self.points),
             [0, 1].map(|axis| stroke.offset[axis] - center[axis]),
-            self.outlines_only,
+            stroke.style.dash, self.outlines_only,
         );
     }
 }

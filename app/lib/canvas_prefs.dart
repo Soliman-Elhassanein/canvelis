@@ -57,6 +57,9 @@ class CanvasPrefs {
       penWidth: settings.fountainWidth,
       ballpointColor: settings.ballpointColor,
       ballpointWidth: settings.ballpointWidth,
+      dashedColor: settings.dashedColor,
+      dashedWidth: settings.dashedWidth,
+      shapeDashed: settings.shapeDashed,
       highlighterColor: settings.highlighterColor,
       highlighterWidth: settings.highlighterWidth,
       highlighterOverlap: settings.highlighterOverlap,
@@ -79,9 +82,11 @@ class CanvasPrefs {
   void setBrush(int color, double width) {
     settings = highlighting()
         ? settings.copyWith(highlighterColor: color, highlighterWidth: width)
-        : settings.penKind == PenKind.ballpoint
-            ? settings.copyWith(ballpointColor: color, ballpointWidth: width)
-            : settings.copyWith(penColor: color, penWidth: width);
+        : switch (settings.penKind) {
+            PenKind.ballpoint => settings.copyWith(ballpointColor: color, ballpointWidth: width),
+            PenKind.dashed => settings.copyWith(dashedColor: color, dashedWidth: width),
+            PenKind.fountain => settings.copyWith(penColor: color, penWidth: width),
+          };
     _saveBrushesLater();
   }
 

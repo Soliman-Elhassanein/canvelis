@@ -33,7 +33,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 17;
+pub const FORMAT_VERSION: u16 = 18;
+const FORMAT_WITHOUT_DASH: u16 = 17;
 const FORMAT_WITHOUT_VISUAL: u16 = 16;
 const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 15;
 const FORMAT_WITHOUT_FULL_LENGTH: u16 = 14;
@@ -496,6 +497,17 @@ impl Writer {
                 self.f32(offset[0]);
                 self.f32(offset[1]);
                 self.points(stroke.point_count(), stroke.iter_points());
+                if version > FORMAT_WITHOUT_DASH {
+                    self.bool(style.dash.is_some());
+                    if let Some(dash) = style.dash {
+                        let width = stroke.points()[0].width;
+                        self.f64(canvas_model::dash::Dash::run(width));
+                        self.f64(dash.phase * f64::from(width));
+                        self.bool(dash.fitted);
+                        self.bool(dash.solid_from.is_some());
+                        if let Some(head) = dash.solid_from { self.u32(head); }
+                    }
+                }
                 if version >= 5 {
                     self.f32(*drawn_zoom);
                 }
@@ -722,7 +734,7 @@ impl Reader<'_> {
             1 => BrushKind::Highlight,
             other => return Err(format!("brush {other} is unknown")),
         };
-        Ok(StrokeStyle { kind, color: self.u32()? })
+        Ok(StrokeStyle { dash: None, kind, color: self.u32()? })
     }
 
     fn u16(&mut self) -> Result<u16, String> {
@@ -805,7 +817,7 @@ impl Reader<'_> {
             let stroke_count = self.u32()? as usize;
             let mut strokes = Vec::new();
             for _ in 0..stroke_count {
-                let (style, group) = if version >= 2 {
+                let (mut style, group) = if version >= 2 {
                     (self.style()?, self.u32()?)
                 } else {
                     *next_group += 1;
@@ -816,6 +828,23 @@ impl Reader<'_> {
                     return Err("a stroke offset is not a number".to_string());
                 }
                 let points = self.points()?;
+                if version > FORMAT_WITHOUT_DASH && self.bool()? {
+                    let width = points[0].width;
+                    let run = self.f64()?;
+                    let phase = self.f64()?;
+                    if !run.is_finite() || !phase.is_finite() || points.iter().any(|p| p.width <= 0.0) {
+                        return Err("invalid dashed stroke".into());
+                    }
+                    let dash = canvas_model::dash::Dash {
+                        phase: canvas_model::dash::Dash::phase_at(phase, width),
+                        fitted: self.bool()?,
+                        solid_from: if self.bool()? { Some(self.u32()?) } else { None },
+                    };
+                    if dash.solid_from.is_some_and(|i| i as usize >= points.len()) {
+                        return Err("arrow head lies outside the stroke".into());
+                    }
+                    style.dash = Some(dash);
+                }
                 let drawn_zoom = if version >= 5 { self.f32()? } else { 0.0 };
                 if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
                     return Err("a stroke zoom is not usable".to_string());
@@ -932,7 +961,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
-        (EmbedContent::Visual { .. }, _) => FORMAT_VERSION,
+        (EmbedContent::Visual { .. }, _) => FORMAT_WITHOUT_DASH,
         (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_VISUAL,
         (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_WITHOUT_VISUAL,
         (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
@@ -943,6 +972,9 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
     let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
+    let has_dashes = tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles()))
+        .any(|tile| tile.strokes.iter().any(|stroke| stroke.style.dash.is_some()));
+    let version = if has_dashes { FORMAT_VERSION } else { version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -1250,7 +1282,7 @@ mod tests {
             Point { x: 10.5, y: -3.25, width: 2.0 },
         ]
         .into();
-        let highlight = StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
+        let highlight = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
         let tiles = vec![DocumentTile {
             origin,
             order: OrderKey::default(),

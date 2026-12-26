@@ -532,8 +532,13 @@ void setPrediction({required bool on_}) =>
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
 
-void setBallpoint({required bool on_}) =>
-    RustLib.instance.api.crateApiSetBallpoint(on_: on_);
+Float32List dashSample({required double width, required double length}) =>
+    RustLib.instance.api.crateApiDashSample(width: width, length: length);
+
+void setPenKind({required bool ballpoint, required bool dashed}) => RustLib
+    .instance
+    .api
+    .crateApiSetPenKind(ballpoint: ballpoint, dashed: dashed);
 
 void setPenStyle({required int color, required double widthPx}) =>
     RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
@@ -561,8 +566,8 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
-void setShapeKind({required ShapeKind kind}) =>
-    RustLib.instance.api.crateApiSetShapeKind(kind: kind);
+void setShapeKind({required ShapeKind kind, required bool dashed}) =>
+    RustLib.instance.api.crateApiSetShapeKind(kind: kind, dashed: dashed);
 
 void setShapeExact({required bool exact}) =>
     RustLib.instance.api.crateApiSetShapeExact(exact: exact);

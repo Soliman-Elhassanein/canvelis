@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'ai/service.dart';
+import 'canvas/app/values.dart' show PenKind;
 import 'export/export_choice.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/canvas_file.dart';
+
+export 'canvas/app/values.dart' show PenKind;
 
 enum ToolPosition { left, right, top, bottom }
 
@@ -589,14 +592,6 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
-enum PenKind {
-  fountain('Fountain'),
-  ballpoint('Ballpoint');
-
-  const PenKind(this.label);
-  final String label;
-}
-
 class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
@@ -611,7 +606,9 @@ class DeviceSettings {
     this.pdfHighlightColor,
     this.penKind = PenKind.fountain,
     int? ballpointColor,
+    int? dashedColor,
     double? ballpointWidth,
+    double? dashedWidth,
     int penColor = DrawingPresets.darkInk,
     double penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
@@ -626,6 +623,7 @@ class DeviceSettings {
     this.penSizes,
     this.highlighterSizes,
     this.selectMode = core.SelectMode.lasso,
+    this.shapeDashed = false,
     this.shapeKind = core.ShapeKind.rectangle,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
@@ -651,7 +649,9 @@ class DeviceSettings {
   }) : fountainColor = penColor,
        fountainWidth = penWidth,
        ballpointColor = ballpointColor ?? penColor,
-       ballpointWidth = ballpointWidth ?? penWidth;
+       dashedColor = dashedColor ?? penColor,
+       ballpointWidth = ballpointWidth ?? penWidth,
+       dashedWidth = dashedWidth ?? penWidth;
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
@@ -667,10 +667,24 @@ class DeviceSettings {
   final int fountainColor;
   final double fountainWidth;
   final int ballpointColor;
+  final int dashedColor;
   final double ballpointWidth;
+  final double dashedWidth;
 
-  int get penColor => penKind == PenKind.fountain ? fountainColor : ballpointColor;
-  double get penWidth => penKind == PenKind.fountain ? fountainWidth : ballpointWidth;
+  int get penColor => colorFor(penKind);
+  double get penWidth => widthFor(penKind);
+
+  int colorFor(PenKind kind) => switch (kind) {
+    PenKind.fountain => fountainColor,
+    PenKind.ballpoint => ballpointColor,
+    PenKind.dashed => dashedColor,
+  };
+
+  double widthFor(PenKind kind) => switch (kind) {
+    PenKind.fountain => fountainWidth,
+    PenKind.ballpoint => ballpointWidth,
+    PenKind.dashed => dashedWidth,
+  };
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
@@ -687,6 +701,7 @@ class DeviceSettings {
   BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette, savedSizes: penSizes);
   BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette, savedSizes: highlighterSizes);
   final core.SelectMode selectMode;
+  final bool shapeDashed;
   final core.ShapeKind shapeKind;
   final EraserMode eraserMode;
   final bool minimapVisible;
@@ -746,7 +761,9 @@ class DeviceSettings {
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
     int? ballpointColor,
+    int? dashedColor,
     double? ballpointWidth,
+    double? dashedWidth,
     PenKind? penKind,
     int? penColor,
     double? penWidth,
@@ -762,6 +779,7 @@ class DeviceSettings {
     List<double>? penSizes,
     List<double>? highlighterSizes,
     core.SelectMode? selectMode,
+    bool? shapeDashed,
     core.ShapeKind? shapeKind,
     EraserMode? eraserMode,
     bool? minimapVisible,
@@ -801,7 +819,9 @@ class DeviceSettings {
     penColor: penColor ?? fountainColor,
     penWidth: penWidth ?? fountainWidth,
     ballpointColor: ballpointColor ?? this.ballpointColor,
+    dashedColor: dashedColor ?? this.dashedColor,
     ballpointWidth: ballpointWidth ?? this.ballpointWidth,
+    dashedWidth: dashedWidth ?? this.dashedWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
@@ -814,6 +834,7 @@ class DeviceSettings {
     penSizes: penSizes ?? this.penSizes,
     highlighterSizes: highlighterSizes ?? this.highlighterSizes,
     selectMode: selectMode ?? this.selectMode,
+    shapeDashed: shapeDashed ?? this.shapeDashed,
     shapeKind: shapeKind ?? this.shapeKind,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
@@ -859,7 +880,9 @@ class DeviceSettings {
     'penColor': fountainColor,
     'penWidth': fountainWidth,
     'ballpointColor': ballpointColor,
+    'dashedColor': dashedColor,
     'ballpointWidth': ballpointWidth,
+    'dashedWidth': dashedWidth,
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
@@ -874,6 +897,7 @@ class DeviceSettings {
     if (highlighterSizes != null) 'highlighterSizes': highlighterSizes,
     'selectMode': selectMode.name,
     'shapeKind': shapeKind.name,
+    'shapeDashed': shapeDashed,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'floatingPaletteVisible': floatingPaletteVisible,
@@ -961,7 +985,10 @@ class DeviceSettings {
       penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
       ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
           .readColor(json['ballpointColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      dashedColor: json['dashedColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['dashedColor'], allowUnsaved: !legacyPalette && penPalette != null),
       ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
+      dashedWidth: json['dashedWidth'] == null ? null : DrawingPresets.pen.readWidth(json['dashedWidth']),
       penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
       highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
@@ -977,6 +1004,7 @@ class DeviceSettings {
       highlighterSmoothing: _parseSmoothing(json['highlighterSmoothing']),
       highlighterPrediction: json['highlighterPrediction'] == true,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
+      shapeDashed: json['shapeDashed'] == true,
       shapeKind: core.ShapeKind.values.asNameMap()[json['shapeKind']] ?? core.ShapeKind.rectangle,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
