@@ -114,7 +114,6 @@ void main() {
   test('until a pen is detected, one finger draws and two fingers pinch/pan', () {
     final sink = _Sink();
     final input = CanvasInput(sink);
-    expect(input.penDetected, isFalse);
 
     input.consume(_s(1, InputKind.down, x: 10, y: 10));
     input.consume(_s(2, InputKind.move, x: 20, y: 20));

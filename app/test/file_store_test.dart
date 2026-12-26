@@ -127,6 +127,8 @@ Future<void> _chmod(String path, String mode) async {
   expect(result.exitCode, 0);
 }
 
+Future<BigInt> _inode(String path) async => (await core.canvasFileOpen(path: path)).handle!.stamp.ino;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -285,9 +287,8 @@ void main() {
     expect(File(path).parent.existsSync(), isFalse);
     session.autosave!.edited();
     await session.flush();
-    expect(session.handle, isNotNull);
-    final first = session.handle!;
-    expect(first.path, path);
+    expect(session.path, path);
+    final firstIno = await _inode(path);
     expect(await core.openDocument(bytes: await File(path).readAsBytes()), session.canvasId);
 
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
@@ -296,7 +297,13 @@ void main() {
     session.autosave!.edited();
     await session.flush();
     expect(outcomes, [core.SaveStatus.saved, core.SaveStatus.saved]);
-    expect(session.handle!.stamp.ino, isNot(first.stamp.ino));
+    final secondIno = await _inode(path);
+    expect(secondIno, isNot(firstIno));
+    session.autosave!.edited();
+    await session.flush();
+    expect(outcomes, hasLength(3));
+    expect(outcomes.last, core.SaveStatus.saved);
+    expect(await _inode(path), isNot(secondIno));
     expect(journal.listSync(), isEmpty);
     expect(await core.openDocument(bytes: await File(path).readAsBytes()), session.canvasId);
     expect(_snapshot(), edited);
@@ -460,7 +467,6 @@ void main() {
     _drawStroke(9, 320);
     session.autosave!.edited();
     await session.flush();
-    expect(session.lastOutcome, core.SaveStatus.saved);
     expect(session.hasUnsavedChanges, isFalse);
     expect(File(startPath).existsSync(), isFalse);
     expect(File(renamed1).existsSync(), isFalse);
@@ -507,13 +513,13 @@ void main() {
     expect(await session.openPath(path), CanvasOpenResult.opened);
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
     final settled = _snapshot();
-    final beforeIno = session.handle!.stamp.ino;
+    final beforeIno = await _inode(path);
 
     _startStroke(2, 600, 300);
     session.autosave!.edited();
     await session.flush();
-    expect(session.lastOutcome, core.SaveStatus.saved);
-    expect(session.handle!.stamp.ino, isNot(beforeIno));
+    expect(session.hasUnsavedChanges, isFalse);
+    expect(await _inode(path), isNot(beforeIno));
 
     final reopened = FileStore(journalDirectory: journal.path);
     expect(await reopened.openPath(path), CanvasOpenResult.opened);
@@ -524,7 +530,7 @@ void main() {
     expect(withCompleted, isNot(equals(settled)));
     reopened.autosave!.edited();
     await reopened.flush();
-    expect(reopened.lastOutcome, core.SaveStatus.saved);
+    expect(reopened.hasUnsavedChanges, isFalse);
 
     final verify = FileStore(journalDirectory: journal.path);
     expect(await verify.openPath(path), CanvasOpenResult.opened);
@@ -537,14 +543,14 @@ void main() {
     expect(await session.openPath(path), CanvasOpenResult.opened);
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
     final settled = _snapshot();
-    final beforeIno = session.handle!.stamp.ino;
+    final beforeIno = await _inode(path);
 
     _startErase(2, [[250, 380], [250, 420], [290, 420]]);
     expect(_snapshot(), isNot(equals(settled)));
     session.autosave!.edited();
     await session.flush();
-    expect(session.lastOutcome, core.SaveStatus.saved);
-    expect(session.handle!.stamp.ino, isNot(beforeIno));
+    expect(session.hasUnsavedChanges, isFalse);
+    expect(await _inode(path), isNot(beforeIno));
     core.cancelStroke();
     expect(_snapshot(), settled);
 
@@ -684,7 +690,7 @@ void main() {
     final corruptSession = FileStore(journalDirectory: journal.path);
     expect(await corruptSession.openPath(corruptPath), CanvasOpenResult.unreadable);
     expect(corruptSession.autosave, isNull);
-    expect(corruptSession.handle, isNull);
+    expect(corruptSession.path, isNull);
     expect(await File(corruptPath).readAsBytes(), garbage);
 
     final futurePath = '${folder.path}/future.cnvl';
@@ -696,7 +702,7 @@ void main() {
     final futureSession = FileStore(journalDirectory: journal.path);
     expect(await futureSession.openPath(futurePath), CanvasOpenResult.unreadable);
     expect(futureSession.autosave, isNull);
-    expect(futureSession.handle, isNull);
+    expect(futureSession.path, isNull);
     expect(await File(futurePath).readAsBytes(), futureBytes);
   });
 
@@ -774,7 +780,7 @@ void main() {
 
     expect(result, CanvasOpenResult.unreadable);
     expect(session.autosave, isNull);
-    expect(session.handle, isNull);
+    expect(session.path, isNull);
     expect(await File(targetPath).readAsBytes(), originalBytes);
     expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
   });
@@ -865,14 +871,12 @@ void main() {
           await _chmod(folder.path, '700');
           await tester.tap(retry);
           for (var attempt = 0;
-              attempt < 800 &&
-                  (session.hasUnsavedChanges || session.lastOutcome != core.SaveStatus.saved);
+              attempt < 800 && (session.hasUnsavedChanges || listEquals(File(path).readAsBytesSync(), initialBytes));
               attempt++) {
             await Future<void>.delayed(const Duration(milliseconds: 25));
           }
-          expect(session.hasUnsavedChanges, isFalse);
-          expect(session.lastOutcome, core.SaveStatus.saved);
           expect(await File(path).readAsBytes(), isNot(equals(initialBytes)));
+          expect(session.hasUnsavedChanges, isFalse);
         });
       } finally {
         await tester.runAsync(() => _chmod(folder.path, '700'));
@@ -907,7 +911,6 @@ void main() {
       await tester.runAsync(() async {
         await tester.binding.handleRequestAppExit();
         expect(session.hasUnsavedChanges, isFalse);
-        expect(session.lastOutcome, core.SaveStatus.saved);
         final reopened = FileStore(journalDirectory: journal.path);
         expect(await reopened.openPath(path), CanvasOpenResult.opened);
         expect(_inkSize(), greaterThan(0));

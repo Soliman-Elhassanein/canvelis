@@ -1197,7 +1197,11 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
 }
 
 #[cfg(test)]
+mod tiny_images;
+
+#[cfg(test)]
 mod tests {
+    use super::tiny_images::{tiny_jpeg, tiny_png};
     use super::*;
 
     fn save(
@@ -1239,14 +1243,6 @@ mod tests {
         let sha256 = match_asset(&[], &bytes).0;
         let see_through = may_be_see_through(mime, &bytes);
         ImageAsset { id, mime, width_px, height_px, bytes: bytes.into(), sha256, see_through }
-    }
-
-    fn tiny_png() -> Vec<u8> {
-        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]
-    }
-
-    fn tiny_jpeg() -> Vec<u8> {
-        vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F']
     }
 
     fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {

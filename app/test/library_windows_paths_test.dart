@@ -138,13 +138,11 @@ void main() {
 
     final copied = await CanvasFolder.copyEntry(r'C:\Notes', r'C:\Notes\a.cnvl', r'C:\Notes\Sub');
     expect(copied.path, r'C:\Notes\Sub\a.cnvl');
-    expect(copied.canvasesCopied, 1);
     final copyId = await core.openDocument(bytes: File(copied.path).readAsBytesSync());
     expect(copyId, isNot(equals(origId)));
 
     final copiedDir = await CanvasFolder.copyEntry(r'C:\Notes', r'C:\Notes\Sub', r'C:\Notes');
     expect(copiedDir.path, r'C:\Notes\Sub 2');
-    expect(copiedDir.canvasesCopied, 1);
     final nestedId = await core.openDocument(bytes: File(r'C:\Notes\Sub 2\a.cnvl').readAsBytesSync());
     expect(nestedId, isNot(equals(copyId)));
   }));
@@ -172,7 +170,7 @@ void main() {
     expect(items.map((i) => i.displayName).toList(), ['b', 'a']);
 
     final restoredB = await store.restore(r'C:\Notes', trashedB.id);
-    expect(restoredB.restoredPath, r'C:\Notes\Sub\b.cnvl');
+    expect(restoredB.finalName, 'b.cnvl');
     expect(File(r'C:\Notes\Sub\b.cnvl').readAsBytesSync(), bytes);
 
     await store.deletePermanently(r'C:\Notes', trashedA.id);
@@ -457,8 +455,8 @@ void main() {
 
     final trashed = await store.moveToTrash(r'C:\Notes\', 'c:/notes/sub/a.cnvl');
     expect(trashed.displayName, 'a');
-    final restored = await store.restore(r'c:\notes', trashed.id);
-    expect(File(restored.restoredPath).readAsBytesSync(), bytes);
+    await store.restore(r'c:\notes', trashed.id);
+    expect(File(r'C:\Notes\Sub\a.cnvl').readAsBytesSync(), bytes);
 
     final dotListed = await CanvasFolder.list(r'C:\Notes', r'C:\Notes\.');
     expect(dotListed.map((e) => e.name).toList(), ['Sub']);
@@ -494,7 +492,8 @@ void main() {
     final trashed = await store.moveToTrash(r'C:\', r'C:\Root.cnvl');
     expect(trashed.originalParentRel, '');
     final restored = await store.restore(r'C:\', trashed.id);
-    expect(restored.restoredPath, r'C:\Root.cnvl');
+    expect(restored.finalName, 'Root.cnvl');
+    expect(File(r'C:\Root.cnvl').existsSync(), isTrue);
 
     Directory(r'D:\Other').createSync(recursive: true);
     await expectLater(CanvasFolder.list(r'C:\', r'D:\Other'), throwsStateError);
@@ -529,7 +528,8 @@ void main() {
     expect(renamed, r'\\server\share\Notes\Done');
     final trashed = await store.moveToTrash(root, r'\\server\share\Notes\a.cnvl');
     final restored = await store.restore(root, trashed.id);
-    expect(restored.restoredPath, r'\\server\share\Notes\a.cnvl');
+    expect(restored.finalName, 'a.cnvl');
+    expect(File(r'\\server\share\Notes\a.cnvl').existsSync(), isTrue);
 
     final shareListed = await CanvasFolder.list(share, share);
     expect(shareListed.map((e) => e.name).toList(), ['Notes']);
@@ -602,7 +602,8 @@ void main() {
     final items = await store.list(notes.path);
     expect(items.single.displayName, r'a\b');
     final restored = await store.restore(notes.path, trashed.id);
-    expect(restored.restoredPath, '${bsFolder.path}/a\\b.cnvl');
+    expect(restored.finalName, r'a\b.cnvl');
+    expect(File('${bsFolder.path}/a\\b.cnvl').existsSync(), isTrue);
 
     final renamed = await CanvasFolder.renameFolder(notes.path, bsFolder.path, 'Plain');
     expect(renamed, '${notes.path}/Plain');

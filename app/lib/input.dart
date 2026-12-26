@@ -130,8 +130,6 @@ class CanvasInput {
     }
   }
 
-  bool get penDetected => _penDetected;
-
   bool _isTouchSuppressed(InputSample sample) {
     if (!palmRejection) return false;
     if (_penDown) return true;
