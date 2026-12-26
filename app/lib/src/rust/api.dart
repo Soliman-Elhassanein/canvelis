@@ -520,6 +520,9 @@ void setSmoothing({required double strength}) =>
 
 void undo() => RustLib.instance.api.crateApiUndo();
 
+bool takeBackDot({required double x, required double y}) =>
+    RustLib.instance.api.crateApiTakeBackDot(x: x, y: y);
+
 void redo() => RustLib.instance.api.crateApiRedo();
 
 bool canUndo() => RustLib.instance.api.crateApiCanUndo();

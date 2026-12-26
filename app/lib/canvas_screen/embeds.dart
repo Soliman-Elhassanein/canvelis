@@ -316,7 +316,7 @@ class CanvasEmbeds {
   );
 
   List<EmbedFrame> _pinned = const [];
-  PointerDownEvent? _lastPress;
+  ({PointerDownEvent event, Offset at})? _lastPress;
 
   late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
@@ -347,20 +347,27 @@ class CanvasEmbeds {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
-    if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
-        (event.position - last.position).distance < embedDoublePressSlop;
+    final inks = !tool.handSelected && event.kind == PointerDeviceKind.mouse &&
+        const {CanvasTool.draw, CanvasTool.highlight, CanvasTool.shape}.contains(tool.tool);
+    if (!alone || !(inks || tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final again = last != null && event.kind == last.event.kind && event.timeStamp - last.event.timeStamp < embedDoublePressTime &&
+        (event.position - last.event.position).distance < embedDoublePressSlop;
     if (!again) {
-      _lastPress = event;
+      _lastPress = (event: event, at: at);
       return false;
     }
     final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
+      if (inks) {
+        if (!tool.takeBackDot(last.at.dx, last.at.dy) && tool.tool != CanvasTool.shape) return false;
+        _host.feed.invalidatePresentation();
+        activateSelect();
+      }
       editText(embed.id, at: at);
       return true;
     }
-    if (!embed.pdf) return false;
+    if (inks || !embed.pdf) return false;
     _inUse.use(embed);
     return true;
   }

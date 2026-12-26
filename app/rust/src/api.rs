@@ -1030,6 +1030,12 @@ pub fn set_smoothing(strength: f64) { session().set_smoothing(strength); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn undo() { edit_history(Session::undo); }
 #[flutter_rust_bridge::frb(sync)]
+pub fn take_back_dot(x: f64, y: f64) -> bool {
+    let taken = session().take_back_dot([x, y]);
+    if taken { PRESENTATION_HISTORY_EPOCH.fetch_add(1, Ordering::Relaxed); }
+    taken
+}
+#[flutter_rust_bridge::frb(sync)]
 pub fn redo() { edit_history(Session::redo); }
 
 static PRESENTATION_HISTORY_EPOCH: AtomicU64 = AtomicU64::new(0);
