@@ -228,7 +228,7 @@ fn top_without_ink_above_last_embed_keeps_old_format_and_undoes() {
     let _guard = TEST_LOCK.lock().unwrap();
     fresh(SpaceKind::Infinite);
     let first = add_image_at(300.0, 300.0);
-    let second = add_image_at(500.0, 300.0);
+    let second = add_image_at(310.0, 300.0);
     let before_bytes = save_document(ID.to_vec()).unwrap();
     let old_version = version(&before_bytes);
     assert!(old_version < 14);

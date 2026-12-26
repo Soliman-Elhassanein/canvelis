@@ -243,6 +243,12 @@ bool setFloatingEmbedState({required int id, required FloatingState state}) =>
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
 
+bool reorderSelection({required LayerStep step}) =>
+    RustLib.instance.api.crateApiReorderSelection(step: step);
+
+LayerRoom selectionLayerRoom() =>
+    RustLib.instance.api.crateApiSelectionLayerRoom();
+
 LayerRoom layerRoom({required int id}) =>
     RustLib.instance.api.crateApiLayerRoom(id: id);
 

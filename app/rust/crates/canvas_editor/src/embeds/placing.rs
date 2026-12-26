@@ -1,7 +1,6 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
 use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
-use canvas_model::order::{self, OrderKey};
 
 use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
 use crate::history::{EmbedChange, UndoAction};
@@ -274,40 +273,7 @@ impl Session {
         if !self.embeds_idle() { return false; }
         let Some((scene, index)) = self.find_embed(id) else { return false; };
         let (to, before_order, after_order) = match scene {
-            Some(pid) => {
-                let Some(scene_ref) = self.scene_by_id(pid) else { return false; };
-                let before_order = scene_ref.embeds[index].order.clone();
-                let (to, after_order) = match step {
-                    LayerStep::Up => {
-                        let to = index + 1;
-                        let Some(next) = scene_ref.embeds.get(to) else { return false; };
-                        (to, next.order.clone())
-                    }
-                    LayerStep::Down => {
-                        let Some(to) = index.checked_sub(1) else { return false; };
-                        (to, scene_ref.embeds[to].order.clone())
-                    }
-                    LayerStep::Top => {
-                        if index + 1 == scene_ref.embeds.len() && !scene_ref.has_ink_at_or_above(&before_order) {
-                            return false;
-                        }
-                        let last = &scene_ref.embeds.last().unwrap().order;
-                        let after_order = if scene_ref.has_ink_at_or_above(last) {
-                            let Some(next) = order::after(&scene_ref.highest_key()) else { return false; };
-                            next
-                        } else {
-                            last.clone()
-                        };
-                        (scene_ref.embeds.len() - 1, after_order)
-                    }
-                    LayerStep::Bottom => {
-                        let after_order = scene_ref.lowest_key().min(OrderKey::default());
-                        if index == 0 && before_order == after_order { return false; }
-                        (0, after_order)
-                    }
-                };
-                (to, before_order, after_order)
-            }
+            Some(pid) => return self.step_layers(pid, &[], &[id], step),
             None => {
                 let list = &self.document.floating_embeds;
                 let group: Vec<usize> = (0..list.len())

@@ -379,6 +379,11 @@ pub enum Change {
         removed: Vec<TileStroke>,
         inserted: Vec<TileStroke>,
     },
+    ReorderTile {
+        tile: usize,
+        before: OrderKey,
+        after: OrderKey,
+    },
     MoveTile {
         tile: usize,
         origins: Box<(CanvasPos, CanvasPos)>,
@@ -426,7 +431,7 @@ impl Change {
     pub fn tile_index(&self) -> (usize, usize) {
         match *self {
             Self::Splice { tile, index, .. } => (tile, index),
-            Self::MoveTile { tile, .. } => (tile, 0),
+            Self::MoveTile { tile, .. } | Self::ReorderTile { tile, .. } => (tile, 0),
         }
     }
 }
@@ -463,6 +468,7 @@ pub struct TileData {
     pub zoom_range: Option<(f64, f64)>,
     pub revision: TileRevision,
     pub geometry_revision: TileRevision,
+    pub relocated: bool,
     pub clone_source: Option<(usize, TileRevision)>,
 }
 
@@ -496,11 +502,13 @@ pub struct Scene {
     #[cfg(test)]
     refreshed_strokes: usize,
     tiles: Vec<Arc<TileData>>,
+    drawing: Arc<[usize]>,
     last_block: Option<(i64, [BigInt; 2])>,
     placing: Option<(CanvasPos, usize, [f64; 2])>,
-    top_ink: Option<OrderKey>,
     next_group: u32,
 }
+
+pub type InkRun = (OrderKey, Vec<(usize, usize)>);
 
 const STROKES_PER_TILE: usize = 512;
 
@@ -647,7 +655,6 @@ impl Scene {
                 || self.tiles.last().is_none_or(|tile| tile.strokes.len() >= STROKES_PER_TILE) {
                 let order = self.highest_key();
                 self.last_block = Some(key);
-                self.top_ink = Some(order.clone());
                 let mut origin = anchor.clone();
                 origin.offset = [0.0; 2];
                 let rev = TileRevision::next();
@@ -657,7 +664,7 @@ impl Scene {
                     zoom_range: None,
                     revision: rev,
                     geometry_revision: rev,
-                    clone_source: None,
+                    relocated: false, clone_source: None,
                 }));
             }
             let id = self.tiles.len() - 1;
@@ -891,7 +898,8 @@ impl Scene {
         if polygon.len() < 3 { return picked; }
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
-        for (id, tile) in self.tiles.iter().enumerate() {
+        for id in self.drawing_ids() {
+            let tile = &self.tiles[id];
             let local: Vec<[f64; 2]> = polygon.iter().map(|&p| self.local(camera, viewport, id, p).1).collect();
             if !local.iter().flatten().all(|v| v.is_finite()) { continue; }
             let area = local.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
@@ -913,7 +921,7 @@ impl Scene {
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
-        for id in (0..self.tiles.len()).rev() {
+        for id in self.drawing_ids().rev() {
             let (scale, p) = self.local(camera, viewport, id, at);
             let eraser = Eraser { a: p, b: p, radius: radius_px / scale };
             if !(p.iter().all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
@@ -987,7 +995,11 @@ impl Scene {
     pub fn screen_instances(&self, camera: &Camera, [width, height]: [f64; 2], selection: &[(usize, usize)],
         origin: [f64; 2]) -> Vec<ScreenInstance> {
         let mut order = selection.to_vec();
-        order.sort_unstable();
+        if self.drawing.is_empty() {
+            order.sort_unstable();
+        } else {
+            order.sort_unstable_by_key(|&(id, i)| (&self.tiles[id].order, id, i));
+        }
         let mut placed: Option<(usize, f64, [f64; 2])> = None;
         order.into_iter().filter_map(|(id, index)| {
             let tile = &self.tiles[id];
@@ -1012,8 +1024,10 @@ impl Scene {
 
     pub fn apply(&mut self, change: &Change, forward: bool) {
         self.splice(change, forward);
-        if let Change::Splice { tile, .. } = *change {
-            self.refresh(tile);
+        match *change {
+            Change::Splice { tile, .. } => self.refresh(tile),
+            Change::ReorderTile { .. } => self.index_order(),
+            Change::MoveTile { .. } => {}
         }
     }
 
@@ -1023,13 +1037,16 @@ impl Scene {
         } else {
             for change in changes.iter().rev() { self.splice(change, false); }
         }
-        let tiles: HashSet<usize> = changes
-            .iter()
-            .filter_map(|change| match *change {
-                Change::Splice { tile, .. } => Some(tile),
-                Change::MoveTile { .. } => None,
-            })
-            .collect();
+        let mut tiles = HashSet::new();
+        let mut reordered = false;
+        for change in changes {
+            match *change {
+                Change::Splice { tile, .. } => { tiles.insert(tile); }
+                Change::ReorderTile { .. } => reordered = true,
+                Change::MoveTile { .. } => {}
+            }
+        }
+        if reordered { self.index_order(); }
         for tile in tiles { self.refresh(tile); }
     }
 
@@ -1040,6 +1057,11 @@ impl Scene {
                 Arc::make_mut(&mut self.tiles[*tile])
                     .strokes
                     .splice(*index..*index + from.len(), to.iter().cloned());
+            }
+            Change::ReorderTile { tile, before, after } => {
+                let target = Arc::make_mut(&mut self.tiles[*tile]);
+                target.order = if forward { after } else { before }.clone();
+                target.revision = TileRevision::next();
             }
             Change::MoveTile { tile, origins } => {
                 let (before, after) = origins.as_ref();
@@ -1174,7 +1196,6 @@ impl Scene {
             let zoom_range = tile_zoom_range(origin.level, &strokes);
             let new_idx = scene.tiles.len();
             let rev = TileRevision::next();
-            scene.top_ink = Some(order.clone());
             scene.tiles.push(Arc::new(TileData {
                 origin,
                 order: order.clone(),
@@ -1184,16 +1205,15 @@ impl Scene {
                 zoom_range,
                 revision: rev,
                 geometry_revision: rev,
-                clone_source: None,
+                relocated: false, clone_source: None,
             }));
             changes.push(Change::Splice { tile: new_idx, index: 0, removed: Vec::new(), inserted: strokes });
             new_sel.extend((0..count).map(|i| (new_idx, i)));
         };
 
-        for (src_idx, indices) in by_tile {
-            if indices.is_empty() {
-                continue;
-            }
+        let mut sources: Vec<_> = by_tile.into_iter().filter(|(_, indices)| !indices.is_empty()).collect();
+        sources.sort_unstable_by_key(|(id, _)| (&self.tiles[*id].order, *id));
+        for (src_idx, indices) in sources {
             let src_level = self.tiles[src_idx].origin.level;
             let scale = cell_scale(src_level, camera.view_level, camera.zoom);
             let d = [shift_px[0] / scale, shift_px[1] / scale];
@@ -1216,7 +1236,6 @@ impl Scene {
                 }
                 let new_idx = self.tiles.len();
                 let rev = TileRevision::next();
-                self.top_ink = Some(order.clone());
                 self.tiles.push(Arc::new(TileData {
                     origin: shifted_origin,
                     order: order.clone(),
@@ -1226,7 +1245,7 @@ impl Scene {
                     zoom_range: src_zoom_range,
                     revision: rev,
                     geometry_revision: rev,
-                    clone_source: (distinct_count >= 64).then_some((src_idx, src_geom_rev)),
+                    relocated: false, clone_source: (distinct_count >= 64).then_some((src_idx, src_geom_rev)),
                 }));
                 changes.push(Change::Splice { tile: new_idx, index: 0, removed: Vec::new(), inserted: cloned });
                 new_sel.extend((0..src_len).map(|i| (new_idx, i)));
@@ -1272,7 +1291,8 @@ impl Scene {
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
-        for id in 0..self.tiles.len() {
+        for pos in 0..self.tiles.len() {
+            let id = self.drawing_id(pos);
             let tile = &self.tiles[id];
             let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
             let [a, b] = ends.each_ref().map(|end| end.relative_to(&tile.origin, tile.origin.level, 1.0));
@@ -1314,7 +1334,7 @@ impl Scene {
                 };
                 index += match &change {
                     Change::Splice { inserted, .. } => inserted.len(),
-                    Change::MoveTile { .. } => 0,
+                    Change::MoveTile { .. } | Change::ReorderTile { .. } => 0,
                 };
                 self.apply(&change, true);
                 changes.push(change);
@@ -1322,20 +1342,94 @@ impl Scene {
         }
     }
 
+    fn index_order(&mut self) {
+        if self.tiles.is_sorted_by_key(|tile| &tile.order) {
+            self.drawing = Arc::default();
+        } else {
+            let mut ids: Vec<_> = (0..self.tiles.len()).collect();
+            ids.sort_by_key(|&id| &self.tiles[id].order);
+            self.drawing = ids.into();
+        }
+    }
+
+    pub fn drawing_id(&self, pos: usize) -> usize {
+        self.drawing.get(pos).copied().unwrap_or(pos)
+    }
+
+    pub fn drawing_ids(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.drawing.iter().copied().chain(self.drawing.len()..self.tiles.len())
+    }
+
+    pub fn drawing_tiles(&self) -> impl Iterator<Item = &TileData> {
+        self.drawing_ids().map(|id| self.tiles[id].as_ref())
+    }
+
+    pub fn settle_order(&mut self) -> Option<Vec<Change>> {
+        use crate::order::{after, between};
+        let mut changes = Vec::new();
+        let mut start = 0;
+        while start < self.tiles.len() {
+            let key = &self.tiles[self.drawing_id(start)].order;
+            let mut end = start + 1;
+            while end < self.tiles.len() && self.tiles[self.drawing_id(end)].order == *key { end += 1; }
+            if end > start + 1 {
+                let next = (end < self.tiles.len()).then(|| &self.tiles[self.drawing_id(end)].order);
+                let above = self.embeds.partition_point(|e| e.order <= *key);
+                let upper = next.into_iter().chain(self.embeds.get(above).map(|e| &e.order)).min();
+                let mut last = key.clone();
+                for pos in start + 1..end {
+                    last = match upper { Some(high) => between(&last, high)?, None => after(&last)? };
+                    changes.push(Change::ReorderTile {
+                        tile: self.drawing_id(pos), before: key.clone(), after: last.clone(),
+                    });
+                }
+            }
+            start = end;
+        }
+        self.apply_all(&changes, true);
+        Some(changes)
+    }
+
+    pub fn move_ink(&mut self, runs: &[InkRun]) -> Vec<Change> {
+        let mut removed: Vec<_> = runs.iter().flat_map(|(_, strokes)| strokes.iter().copied()).collect();
+        removed.sort_unstable();
+        let mut changes = Vec::new();
+        for run in removed.chunk_by(|a, b| a.0 == b.0 && a.1 + 1 == b.1).rev() {
+            let (tile, index) = run[0];
+            let removed = self.tiles[tile].strokes[index..index + run.len()].to_vec();
+            changes.push(Change::Splice { tile, index, removed, inserted: vec![] });
+        }
+        for (order, strokes) in runs {
+            let origin = self.tiles[strokes[0].0].origin.clone();
+            let inserted = strokes.iter().map(|&(id, i)| self.tiles[id].strokes[i].clone()).collect();
+            changes.push(Change::Splice { tile: self.tiles.len(), index: 0, removed: vec![], inserted });
+            self.tiles.push(Arc::new(TileData {
+                origin, order: order.clone(), strokes: vec![], non_empty_strokes: 0, bounds: [0.0; 4],
+                zoom_range: None, revision: TileRevision::default(), geometry_revision: TileRevision::default(), relocated: true, clone_source: None,
+            }));
+        }
+        self.start_fresh_tile();
+        self.index_order();
+        self.apply_all(&changes, true);
+        changes
+    }
+
     pub fn tiles(&self) -> &[Arc<TileData>] {
         &self.tiles
     }
 
     fn highest_key_ref(&self) -> Option<&OrderKey> {
-        self.top_ink.as_ref().max(self.embeds.last().map(|e| &e.order))
+        self.highest_ink_key().max(self.embeds.last().map(|e| &e.order))
     }
 
     pub fn highest_key(&self) -> OrderKey {
         self.highest_key_ref().cloned().unwrap_or_default()
     }
 
+    pub fn highest_ink_key(&self) -> Option<&OrderKey> { self.drawing_ids().next_back().map(|id| &self.tiles[id].order) }
+
     pub fn lowest_ink_key(&self) -> Option<&OrderKey> {
-        self.tiles.iter().find(|tile| tile.non_empty_strokes != 0).map(|tile| &tile.order)
+        self.drawing_tiles().find(|tile| tile.non_empty_strokes != 0).map(|tile| &tile.order)
     }
 
     pub fn lowest_key(&self) -> OrderKey {
@@ -1398,13 +1492,13 @@ impl Scene {
             let zoom_range = tile_zoom_range(level, &strokes);
             let block = std::array::from_fn(|axis| origin.cell[axis].clone() >> 8usize);
             scene.last_block = Some((level, block));
-            scene.top_ink = scene.top_ink.take().max(Some(order.clone()));
             let rev = TileRevision::next();
             scene.tiles.push(Arc::new(TileData {
                 origin, order, strokes, non_empty_strokes, bounds, zoom_range,
-                revision: rev, geometry_revision: rev, clone_source: None,
+                revision: rev, geometry_revision: rev, relocated: false, clone_source: None,
             }));
         }
+        scene.index_order();
         scene
     }
 
@@ -1669,6 +1763,7 @@ impl Scene {
             return Vec::new();
         }
         let mut outlines = Vec::new();
+        let mut positions = Vec::new();
         let mut remaining = max_points;
         for (embed, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
             if r < ex0 || b < ey0 || l > ex1 || t > ey1 { continue; }
@@ -1679,6 +1774,7 @@ impl Scene {
                 let Some(left) = remaining.checked_sub(5) else { continue; };
                 remaining = left;
             }
+            positions.push((&embed.order, usize::MAX));
             outlines.push(MinimapStroke {
                 points: vec![l, t, r, t, r, b, l, b, l, t],
                 color: 0xff808080,
@@ -1688,9 +1784,16 @@ impl Scene {
             });
         }
         if remaining > 0 {
-            let ink = self.minimap_ink(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining);
+            let ink = self.minimap_ink(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining, &mut positions);
             if outlines.is_empty() { return ink; }
-            outlines.extend(ink);
+            let mut result = Vec::with_capacity(outlines.len() + ink.len());
+            let mut waiting = positions.into_iter().zip(outlines).peekable();
+            for (i, stroke) in ink.into_iter().enumerate() {
+                while let Some((_, outline)) = waiting.next_if(|((_, at), _)| *at <= i) { result.push(outline); }
+                result.push(stroke);
+            }
+            result.extend(waiting.map(|(_, outline)| outline));
+            return result;
         }
         outlines
     }
@@ -1702,6 +1805,7 @@ impl Scene {
         ref_zoom: f64,
         [ex0, ey0, ew, eh]: [f64; 4],
         max_points: usize,
+        positions: &mut [(&OrderKey, usize)],
     ) -> Vec<MinimapStroke> {
         let total_strokes: usize = self
             .tiles
@@ -1719,7 +1823,7 @@ impl Scene {
         let mut total_points = 0usize;
         const DECIMATE_SQ: f32 = 0.004 * 0.004;
 
-        let mut push_stroke = |stroke: &TileStroke, scale: f64, delta: [f64; 2]| {
+        let mut push_stroke = |candidates: &mut Vec<MinimapStroke>, stroke: &TileStroke, scale: f64, delta: [f64; 2]| {
             let l = ((delta[0] + f64::from(stroke.bounds[0]) * scale - ex0) / ew) as f32;
             let t = ((delta[1] + f64::from(stroke.bounds[1]) * scale - ey0) / eh) as f32;
             let r = ((delta[0] + f64::from(stroke.bounds[2]) * scale - ex0) / ew) as f32;
@@ -1769,7 +1873,9 @@ impl Scene {
             });
         };
 
-        for tile in &self.tiles {
+        let mut waiting = positions.iter_mut().peekable();
+        for tile in self.drawing_tiles() {
+            while let Some((_, at)) = waiting.next_if(|(key, _)| **key <= tile.order) { *at = candidates.len(); }
             if tile.non_empty_strokes == 0 {
                 continue;
             }
@@ -1779,7 +1885,7 @@ impl Scene {
             if tile.non_empty_strokes == tile.strokes.len() {
                 let mut idx = (stride - (seen % stride)) % stride;
                 while idx < tile.strokes.len() {
-                    push_stroke(&tile.strokes[idx], scale, delta);
+                    push_stroke(&mut candidates, &tile.strokes[idx], scale, delta);
                     idx += stride;
                 }
                 seen += tile.strokes.len();
@@ -1791,7 +1897,7 @@ impl Scene {
                     let index = seen;
                     seen += 1;
                     if index.is_multiple_of(stride) {
-                        push_stroke(stroke, scale, delta);
+                        push_stroke(&mut candidates, stroke, scale, delta);
                     }
                 }
             }
@@ -2301,22 +2407,22 @@ mod tests {
         let o = CanvasPos::default();
         let mut scene = Scene::from_tiles([(o.clone(), k(&[0x83]), vec![stroke(1)]), (o.clone(), k(&[0x80]), vec![stroke(2)])], Vec::new());
         assert_eq!(scene.highest_key(), k(&[0x83]));
-        assert_eq!(scene.top_ink, Some(k(&[0x83])));
+        assert_eq!(scene.highest_ink_key(), Some(&k(&[0x83])));
 
         scene.place_embed(test_embed(1, o.clone(), [20.0; 2], k(&[0x85])));
         assert_eq!(scene.highest_key(), k(&[0x85]));
 
         scene.add(line(o.clone(), 10.0, 2.0));
-        assert_eq!(scene.top_ink, Some(k(&[0x85])));
+        assert_eq!(scene.highest_ink_key(), Some(&k(&[0x85])));
         assert_eq!(scene.tiles().last().unwrap().order, k(&[0x85]));
 
         let mut reopened = scene.reloaded();
         assert_eq!(reopened.highest_key(), k(&[0x85]));
-        assert_eq!(reopened.top_ink, Some(k(&[0x85])));
+        assert_eq!(reopened.highest_ink_key(), Some(&k(&[0x85])));
 
         reopened.place_embed(test_embed(2, o, [20.0; 2], k(&[0x87])));
         let (_, new_sel) = reopened.clone_selected_strokes(&[(0, 0)], &Camera::default(), [10.0, 10.0]);
-        assert_eq!(reopened.top_ink, Some(k(&[0x87])));
+        assert_eq!(reopened.highest_ink_key(), Some(&k(&[0x87])));
         assert_eq!(reopened.tiles()[new_sel[0].0].order, k(&[0x87]));
     }
 
@@ -2434,5 +2540,43 @@ mod tests {
         );
         assert_eq!(unraised.pick_at(&cam, vp, [400.0, 300.0], 8.0), Some((0, 0)));
         assert_eq!(unraised.select(&cam, vp, &box_all), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn settling_and_splitting_preserve_strokes_and_embed_positions() {
+        let mut scene = Scene::default();
+        for i in 0..4 {
+            if i == 2 { scene.start_fresh_tile(); }
+            scene.add(line(CanvasPos::default(), 20.0 + i as f32, 3.0));
+        }
+        scene.place_embed(test_embed(1, CanvasPos::default(), [50.0; 2], OrderKey::default()));
+        scene.place_embed(test_embed(2, CanvasPos::default(), [50.0; 2], k(&[0x81])));
+        let drawing = |scene: &Scene| scene.drawing_tiles().flat_map(|t| {
+            let below = scene.embeds.partition_point(|e| e.order <= t.order);
+            t.strokes.iter().map(move |s| (below, s.points().clone(), s.offset, s.style))
+        }).collect::<Vec<_>>();
+        let before = drawing(&scene);
+        let minimap = |scene: &Scene| scene.minimap_strokes(&CanvasPos::default(), 0, 1.0, [-10.0, -10.0, 100.0, 100.0], 100);
+        let map = minimap(&scene);
+        assert_eq!(map.last().unwrap().group, 2);
+        let fingerprint = scene.tiles()[1].fingerprint(2);
+        let settled = scene.settle_order().unwrap();
+        assert_ne!(fingerprint, scene.tiles()[1].fingerprint(2));
+        assert_eq!(drawing(&scene), before);
+        let key = crate::order::between(&scene.tiles()[0].order, &scene.tiles()[1].order).unwrap();
+        let edits = scene.move_ink(&[(key, vec![(0, 1)])]);
+        assert_eq!(drawing(&scene), before);
+        assert_eq!(minimap(&scene), map);
+        scene.apply_all(&edits, false);
+        assert_eq!(drawing(&scene), before);
+        let revision = scene.tiles()[1].revision;
+        scene.apply_all(&settled, false);
+        assert_ne!(scene.tiles()[1].revision, revision);
+        assert_eq!(scene.tiles()[1].fingerprint(2), fingerprint);
+        assert_eq!(scene.drawing_ids().collect::<Vec<_>>(), [0, 1, 2]);
+        let revision = scene.tiles()[1].revision;
+        scene.apply_all(&settled, true);
+        assert_ne!(scene.tiles()[1].revision, revision);
+        assert_eq!(scene.drawing_ids().collect::<Vec<_>>(), [0, 2, 1]);
     }
 }

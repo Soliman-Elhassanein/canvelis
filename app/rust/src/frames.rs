@@ -147,12 +147,13 @@ impl PatchCache {
                 {
                     self.tile_checks += 1;
                 }
-                let tile = &tiles[tile_cursor];
+                let id = scene.drawing_id(tile_cursor);
+                let tile = &tiles[id];
                 if tile.order >= embed.order {
                     break;
                 }
                 if tile.non_empty_strokes != 0 {
-                    (tile_cursor, tile.revision.number()).hash(&mut older_tiles_hasher);
+                    (id, tile.revision.number()).hash(&mut older_tiles_hasher);
                     older_count += 1;
                 }
                 tile_cursor += 1;
@@ -177,7 +178,7 @@ impl PatchCache {
                             self.searches += 1;
                         }
                         let found = patched_places.iter().any(|other| embeds_touch(&embed.place, other))
-                            || (older_count != 0 && tiles[..tile_cursor].iter().any(|tile| {
+                            || (older_count != 0 && scene.drawing_tiles().take(tile_cursor).any(|tile| {
                                 #[cfg(test)]
                                 {
                                     self.tile_checks += 1;
@@ -921,6 +922,7 @@ mod tests {
             let mut held = None;
             let mut lists: Vec<Vec<VisibleTile>> = Vec::new();
             let mut seed = 174_u64;
+            let mut stepped = false;
             let mut lifted = false;
             let mut lost = false;
             for id in 1..=300 {
@@ -950,6 +952,15 @@ mod tests {
                         }
                     }
                     5 if canvas.space_kind() == SpaceKind::Pages => { canvas.jump_to_page((seed & 1) as u32, 1); }
+                    10 => {
+                        draw_line(&mut canvas, id, 450.0, 400.0, 510.0, 400.0);
+                        draw_line(&mut canvas, id + 500, 480.0, 380.0, 480.0, 420.0);
+                        canvas.set_tool(Tool::Select);
+                        canvas.clear_selection();
+                        canvas.pointer_down(id, 480.0, 400.0, None, t + 300);
+                        canvas.pointer_up(id, t + 400);
+                        stepped |= canvas.reorder_selection(LayerStep::Down);
+                    }
                     6..=9 => draw_line(&mut canvas, id, x, 400.0, x + 20.0, 410.0),
                     _ => {}
                 }
@@ -960,7 +971,7 @@ mod tests {
                 let sent = canvas.frames.frame(read, 8_333, held);
                 canvas.pointer_up(id, t + 500);
                 if lost { assert!(!sent.tiles_changed_only); }
-                lost = seed % 7 == 0;
+                lost = seed.is_multiple_of(7);
                 if lost { continue; }
                 held = sent.tile_list;
                 let sheets = |frame: FrameOut| std::iter::once(frame.tiles)
@@ -994,6 +1005,7 @@ mod tests {
                 }
                 assert_eq!(lists, expected, "step {id}");
             }
+            assert!(stepped);
             assert!(lifted);
         }
     }
@@ -1007,7 +1019,7 @@ mod tests {
         let mut canvas = endless();
         draw_line(&mut canvas, 1, 480.0, 400.0, 520.0, 400.0);
         let over = add_image(&mut canvas, 500.0, 400.0);
-        let alone = add_image(&mut canvas, 150.0, 150.0);
+        let alone = add_image(&mut canvas, 500.0, 400.0);
 
         let before = canvas.frame(W, H, 8_333);
         assert_eq!(ink_from(&before.pinned_embeds, over), None);
@@ -1015,6 +1027,7 @@ mod tests {
 
         assert!(canvas.reorder_embed(over, LayerStep::Top));
         assert!(canvas.reorder_embed(alone, LayerStep::Top));
+        assert!(canvas.resize_pinned_embed(alone, [150.0, 150.0, 64.0, 48.0], None, true));
         let raised = canvas.frame(W, H, 8_333);
         assert_eq!(raised.tiles.len(), 1);
         assert_eq!(ink_from(&raised.pinned_embeds, over), Some(1));
@@ -1063,8 +1076,9 @@ mod tests {
         let a = add_image(&mut canvas, 500.0, 400.0);
         assert!(canvas.reorder_embed(a, LayerStep::Top));
         draw_line(&mut canvas, 2, 480.0, 400.0, 520.0, 400.0);
-        let b = add_image(&mut canvas, 500.0, 200.0);
+        let b = add_image(&mut canvas, 500.0, 400.0);
         assert!(canvas.reorder_embed(b, LayerStep::Top));
+        assert!(canvas.resize_pinned_embed(b, [500.0, 200.0, 64.0, 48.0], None, true));
 
         let frame = canvas.frame(W, H, 8_333);
         let page = &frame.pages[0];
@@ -1078,9 +1092,10 @@ mod tests {
         let mut canvas = endless();
         draw_line(&mut canvas, 1, 180.0, 400.0, 220.0, 400.0);
         let over = add_image(&mut canvas, 200.0, 400.0);
-        let clear = add_image(&mut canvas, 800.0, 200.0);
+        let clear = add_image(&mut canvas, 200.0, 400.0);
         assert!(canvas.reorder_embed(over, LayerStep::Top));
         assert!(canvas.reorder_embed(clear, LayerStep::Top));
+        assert!(canvas.resize_pinned_embed(clear, [800.0, 200.0, 64.0, 48.0], None, true));
 
         let first = canvas.frame(W, H, 8_333);
         assert_eq!(ink_from(&first.pinned_embeds, over), Some(1));
@@ -1125,7 +1140,7 @@ mod tests {
         let mut raised = endless();
         for i in 0..100_u64 {
             let x = 80.0 + (i % 10) as f64 * 80.0;
-            let y = 100.0 + (i % 5) as f64 * 120.0;
+            let y = 100.0 + (i / 10 % 5) as f64 * 120.0;
             raised.session.infinite_scene_mut().start_fresh_tile();
             draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
         }
@@ -1140,7 +1155,7 @@ mod tests {
         }
         for i in 100..150_u64 {
             let x = 80.0 + (i % 10) as f64 * 80.0;
-            let y = 100.0 + (i % 5) as f64 * 120.0;
+            let y = 100.0 + (i / 10 % 5) as f64 * 120.0;
             raised.session.infinite_scene_mut().start_fresh_tile();
             draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
         }
@@ -1149,7 +1164,7 @@ mod tests {
         }
         for i in 150..200_u64 {
             let x = 80.0 + (i % 10) as f64 * 80.0;
-            let y = 100.0 + (i % 5) as f64 * 120.0;
+            let y = 100.0 + (i / 10 % 5) as f64 * 120.0;
             raised.session.infinite_scene_mut().start_fresh_tile();
             draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
         }
@@ -1190,5 +1205,78 @@ mod tests {
         assert!(!see(jpeg));
         assert!(!see(damaged));
         assert!(see(text));
+    }
+
+    #[test]
+    fn layer_steps_match_a_list_through_writing_erasing_history_and_reopen() {
+        for mut canvas in [endless(), pages()] {
+            canvas.frame(W, H, 0);
+            let mut seed = 76_u64;
+            let mut list = Vec::<u32>::new();
+            let mut undo = Vec::new();
+            let mut redo = Vec::new();
+            for id in 1..=250_u64 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let mut before = list.clone();
+                let op = (seed >> 32) % 13;
+                let t = id * 1000;
+                match op {
+                    0 => {
+                        let bytes = canvas.save_document(&[7; 16]).unwrap();
+                        canvas.open_document(&bytes).unwrap();
+                        canvas.frame(W, H, 0);
+                        undo.clear();
+                        redo.clear();
+                    }
+                    1 => if let Some(old) = undo.pop() {
+                        redo.push(list);
+                        list = old;
+                        canvas.undo();
+                    },
+                    2 => if let Some(new) = redo.pop() {
+                        undo.push(list);
+                        list = new;
+                        canvas.redo();
+                    },
+                    3 if !list.is_empty() => {
+                        canvas.set_tool(Tool::EraseStroke);
+                        canvas.pointer_down(id, 500.0, 380.0, None, t);
+                        canvas.pointer_move(id, 500.0, 420.0, None, t + 100);
+                        canvas.pointer_up(id, t + 200);
+                        list.clear();
+                    }
+                    4..=7 if list.len() > 1 => {
+                        canvas.clear_selection();
+                        canvas.set_tool(Tool::Select);
+                        canvas.pointer_down(id, 500.0, 400.0, None, t);
+                        canvas.pointer_up(id, t + 100);
+                        let step = if op.is_multiple_of(2) { LayerStep::Down } else { LayerStep::Bottom };
+                        assert!(canvas.reorder_selection(step), "{id}");
+                        let last = list.pop().unwrap();
+                        list.insert(if step == LayerStep::Down { list.len() - 1 } else { 0 }, last);
+                        if op >= 6 {
+                            undo.push(before);
+                            before = list.clone();
+                            assert!(canvas.reorder_selection(if op == 6 { LayerStep::Top } else { LayerStep::Up }));
+                            let index = list.iter().position(|&c| c == last).unwrap();
+                            list.swap(index, index + 1);
+                        }
+                    }
+                    _ => {
+                        canvas.set_pen_style(id as u32, 3.0);
+                        draw_line(&mut canvas, id, 450.0, 400.0, 550.0, 400.0);
+                        list.push(id as u32);
+                    }
+                }
+                if op >= 3 && list != before {
+                    undo.push(before);
+                    redo.clear();
+                }
+                let snapshot = canvas.snapshot();
+                let scene = snapshot.pages.first().map_or(&snapshot.scene, |p| &p.scene);
+                let actual: Vec<_> = scene.drawing_tiles().flat_map(|t| t.strokes.iter().map(|s| s.style.color & 255)).collect();
+                assert_eq!(actual, list, "operation {op} at {id}");
+            }
+        }
     }
 }
