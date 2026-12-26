@@ -4,6 +4,8 @@ import 'service.dart';
 
 sealed class VisualEvent {}
 
+class VisualFixing extends VisualEvent {}
+
 class VisualProgress extends VisualEvent {
   VisualProgress(this.tokens, {required this.estimated});
   final int tokens;
@@ -51,12 +53,24 @@ class AnswerReader {
   int? _output;
   double? _cost;
   bool _finished = false;
+  bool _capped = false;
+  bool providerError = false;
+
+  String get reply => _code.toString();
+  AiFault get endFault => _capped ? AiFault.capped : AiFault.malformed;
+  bool get _validUsage => _cached >= 0 && (_input ?? 0) >= _cached && (_output ?? 0) >= 0 && (_cost ?? 0) >= 0;
+
+  double? get dollars {
+    if (!_validUsage) return null;
+    return _cost ?? (_input == null || _output == null ? null : request.cost(_input!, _output!, cached: _cached));
+  }
 
   VisualEvent? accept(String data) {
     final claude = request.service == AiService.claude;
     if (!claude && data == '[DONE]') return _answer();
     final event = jsonDecode(data) as Map;
     if (event['error'] case final Map error) {
+      providerError = true;
       throw responseFault(error['code'] is int ? error['code'] : 0, error);
     }
     if (claude) {
@@ -102,7 +116,8 @@ class AnswerReader {
     switch (reason) {
       case 'length':
       case 'max_tokens':
-        throw AiFault.capped;
+        _capped = true;
+        _finished = true;
       case 'refusal':
       case 'content_filter':
         throw AiFault.refused;
@@ -114,19 +129,20 @@ class AnswerReader {
     }
   }
 
-  VisualProgress _append(String text) {
+  VisualProgress? _append(String text) {
+    if (text.isEmpty) return null;
     _bytes += utf8.encode(text).length;
-    if (_bytes > 200000) throw AiFault.tooLarge;
     _code.write(text);
     return VisualProgress(_output ?? (_bytes / 4).ceil(), estimated: _output == null);
   }
 
   VisualAnswer _answer() {
+    if (_capped) throw AiFault.capped;
+    if (_bytes > 200000) throw AiFault.tooLarge;
     if (!_finished || request.service == AiService.claude && (_input == null || _output == null)) {
       throw AiFault.malformed;
     }
-    if ((_output ?? 0) > outputLimit) throw AiFault.capped;
-    if (_cached < 0 || (_input ?? 0) < _cached || (_output ?? 0) < 0 || (_cost ?? 0) < 0) throw AiFault.malformed;
+    if (!_validUsage) throw AiFault.malformed;
     final reply = _code.toString().trim();
     if (reply.isEmpty) throw AiFault.empty;
     final starts = _pageStart.allMatches(reply).take(2).toList();
@@ -135,7 +151,6 @@ class AnswerReader {
     if (starts.length > 1 || ends.length > 1) throw AiFault.multiplePages;
     if (starts.isEmpty || ends.isEmpty || starts.first.end > ends.first.start) throw AiFault.incomplete;
     final html = reply.substring(starts.first.start, ends.first.end);
-    final cost = _input == null || _output == null ? null : request.cost(_input!, _output!, cached: _cached);
-    return VisualAnswer(html, _input, _output, _cost ?? cost);
+    return VisualAnswer(html, _input, _output, dollars);
   }
 }
