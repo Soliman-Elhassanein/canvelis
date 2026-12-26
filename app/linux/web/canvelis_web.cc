@@ -541,7 +541,7 @@ constexpr char kRefusePasskeys[] = R"((() => {
   }
 })())";
 
-class App : public CefApp, public CefRenderProcessHandler {
+class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProcessHandler {
  public:
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> line) override {
     if (!process.empty()) return;
@@ -550,6 +550,10 @@ class App : public CefApp, public CefRenderProcessHandler {
     line->AppendSwitchWithValue("password-store", "basic");
     line->AppendSwitchWithValue("disable-blink-features", "WebAuth");
   }
+
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine>, const CefString&) override { return true; }
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
