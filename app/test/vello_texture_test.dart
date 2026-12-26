@@ -465,6 +465,104 @@ void main() {
     }
   });
 
+  for (final size in [const ui.Size(375, 667), const ui.Size(768, 1024), const ui.Size(1920, 1080)]) {
+    test('a translucent pen between overlapping pens keeps its place on the texture at $size', () async {
+      final texture = await opened();
+      final presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
+      addTearDown(presenter.dispose);
+      const paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xffffffff, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xffffffff, imageCoverFit: true);
+      presenter.update(infinite([
+        _ink(1, color: 0xff0000ff), _ink(2, x: 5, color: 0x80ff0000), _ink(3, x: 12, color: 0xff00ff00),
+      ], paper: paper));
+      await pumpEventQueue();
+      final still = infinite([tile(1), tile(2, x: 5), tile(3, x: 12)], paper: paper);
+      presenter.update(still);
+      expect(texture.covering, isTrue);
+      final sent = core.renders.single;
+      expect(sent.placements.map((p) => (p.tile.toInt(), p.dx)), [(1, 0), (2, 5), (3, 12)]);
+      expect(sent.changed.map((t) => (t.runs.single.color, t.runs.single.tint)),
+          [(0xff0000ff, null), (0x80ff0000, VelloTint.normal), (0xff00ff00, null)]);
+      final recorder = ui.PictureRecorder();
+      presenter.paint(ui.Canvas(recorder), still, pixelRatio: 1);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(size.width.toInt(), size.height.toInt());
+      final data = (await image.toByteData())!;
+      int pixel(int x) => data.getUint32((size.width.toInt() * 5 + x) * 4);
+      expect(pixel(3), 0xffffffff);
+      expect(pixel(11), 0xff7f7fff);
+      expect(pixel(18), 0xffffffff);
+      expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      image.dispose();
+      picture.dispose();
+    });
+  }
+
+  for (final byPoints in [false, true]) {
+    test('an oversized middle tile splits only between fills by ${byPoints ? 'points' : 'runs'}', () async {
+      final texture = await opened();
+      final count = byPoints ? 2 : 1025;
+      final contours = byPoints ? 25001 : 1;
+      final mesh = square(0, 0, 4, 4, copies: count * contours);
+      final middle = VisibleTile(
+        id: BigInt.two, transform: _at(2, 3), changedMesh: mesh, bounds: Float32List(4),
+        changedStyles: [
+          for (var i = 0; i < count; i++)
+            StyleRun(color: 0xff336600 + i, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: i * contours,
+                outlineCount: contours, outlinePointStart: i * 8 * contours, bounds: Float32List(4)),
+        ],
+      );
+      texture.show([_ink(1), middle, _ink(3)], 1);
+      await pumpEventQueue();
+      expect(texture.eligible, isTrue);
+      final call = core.renders.single;
+      expect(call.keep.toSet(), hasLength(4));
+      expect(call.placements.map((p) => p.dx), [0, 2, 2, 0]);
+      final parts = call.placements.sublist(1, 3).map((p) => call.changed.singleWhere((t) => t.id == p.tile));
+      expect(parts.expand((t) => t.runs).map((r) => r.color), [for (var i = 0; i < count; i++) 0xff336600 + i]);
+      expect(parts.expand((t) => t.counts), mesh.outlineCounts);
+      expect(parts.expand((t) => t.points), mesh.outlinePoints);
+      for (final part in parts) {
+        expect(part.runs.length, lessThanOrEqualTo(1024));
+        expect(part.points.length, lessThanOrEqualTo(400000));
+        expect(part.runs.first.outlineStart, 0);
+        expect(part.runs.first.outlinePointStart, 0);
+      }
+    });
+  }
+
+  test('a split avoids a real tile id, including when the next frame needs a previous spare', () async {
+    final texture = await opened();
+    final largest = (BigInt.one << 63) - BigInt.one;
+    VisibleTile real(BigInt id) => VisibleTile(id: id, transform: _at(4, 0), changedMesh: square(0, 0, 10, 10),
+        changedStyles: [outlineRun(0xff009900)], bounds: Float32List(4));
+    final middle = VisibleTile(id: BigInt.one, transform: _at(0, 0), bounds: Float32List(4),
+        changedMesh: square(0, 0, 1, 1, copies: 1025), changedStyles: [
+          for (var n = 0; n < 1025; n++)
+            StyleRun(color: 0xff001122, isHighlighter: false, indexStart: 0, indexCount: 0, outlineStart: n,
+                outlineCount: 1, outlinePointStart: 8 * n, bounds: Float32List(4)),
+        ]);
+    texture.show([middle, real(largest)], 1);
+    await pumpEventQueue();
+    final spill = core.renders.single.placements[1].tile;
+    expect(spill, isNot(largest));
+    texture.show([tile(1), real(largest), real(spill)], 1);
+    await pumpEventQueue();
+    final next = core.renders.last;
+    expect(next.keep.toSet(), hasLength(4));
+    expect(next.changed.singleWhere((t) => t.id == spill).runs.single.color, 0xff009900);
+    expect(next.changed.singleWhere((t) => t.id == next.placements[1].tile).runs.single.color, 0xff001122);
+  });
+
+  test('a mix of translucent pen and highlighter or a single oversized fill stays with the painter', () async {
+    final texture = await opened();
+    texture.show([_ink(1), _ink(2, color: 0x80aa0000), _ink(3, highlighter: true)], 1);
+    expect(texture.eligible, isFalse);
+    texture.show([_ink(1), tile(2, mesh: square(0, 0, 4, 4, copies: 50001))], 1);
+    expect(texture.eligible, isFalse);
+    expect(core.renders, isEmpty);
+  });
+
   test('a tile with hundreds of highlighter strokes still goes to the texture', () async {
     final texture = await opened();
     VisibleTile crowded(int strokes) => VisibleTile(

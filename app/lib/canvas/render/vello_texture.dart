@@ -216,6 +216,7 @@ class _Ink {
   final BigInt? generation;
   final _Glow? glow;
   final String? refused;
+  late final parts = VelloTexture._parts(tile!);
 
   ui.Rect on(double scale, double dx, double dy) => ui.Rect.fromLTRB(
       bounds!.left * scale + dx, bounds!.top * scale + dy, bounds!.right * scale + dx, bounds!.bottom * scale + dy);
@@ -996,7 +997,7 @@ class VelloTexture implements PictureHolder {
         _ink.removeWhere((id, _) => !seen.contains(id));
       }
     }
-    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null);
+    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null && _ink[piece.id]?.refused == null);
     final stillExact = reuse && _exact && identical(_main.covering, _main.shown);
     final main = _main..covering = null;
     _mainTransform = null;
@@ -1450,7 +1451,7 @@ class VelloTexture implements PictureHolder {
       _refuse('missing_ink', record);
       return false;
     }
-    if (ink.tile == null) {
+    if (ink.tile == null || !record && ink.refused != null) {
       _refuse(ink.refused ?? 'missing_ink', record);
       return false;
     }
@@ -1476,12 +1477,25 @@ class VelloTexture implements PictureHolder {
     if (visible.isEmpty) return _refuse('no_tiles', true);
     if (visible.length + resting.length > maxTiles) return _refuse('too_many_tiles', true);
     final placed = <_Placed>[];
+    var total = visible.length + resting.length;
+    var translucent = false, highlighter = false;
     for (final tile in visible) {
+      final ink = _ink[tile.id];
+      if (ink != null) {
+        highlighter |= ink.glow != null;
+        if (ink.refused case final reason? when ink.tile != null) {
+          if (visible.length == 1) return _refuse(reason, true);
+          translucent |= reason == 'translucent_color';
+          total += ink.parts.length - 1;
+          if (total > maxTiles) return _refuse('too_many_tiles', true);
+        }
+      }
       final t = tile.transform;
       if (!_place(placed, tile, t.scale * ratio, 0, t.translateX * ratio, t.translateY * ratio, record: true)) {
         return null;
       }
     }
+    if (translucent && highlighter) return _refuse('translucent_color', true);
     return _Key(size.$1, size.$2, placed,
         inks: [for (final tile in visible) _ink[tile.id]!],
         bases: [for (final tile in visible) tile.base],
@@ -1528,20 +1542,16 @@ class VelloTexture implements PictureHolder {
   static const _floatingMargin = 2.0;
 
   static const _maxRuns = 1024;
-  static const _anyContours = 1 << 30;
   static const maxTiles = 32768;
 
   static ({VelloInkTile? tile, ui.Rect? bounds, String? refused}) _inkTile(
       VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
     final styles = tile.changedStyles;
     if (styles == null || styles.isEmpty) return (tile: null, bounds: null, refused: 'no_styles');
-    if (styles.any((run) => run.color >>> 24 != 0xff)) {
-      return (tile: null, bounds: null, refused: 'translucent_color');
-    }
-    final ink = VelloInk.of(tile.changedMesh!, styles,
-        overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns, contourLimit: _anyContours);
+    final translucent = styles.any((run) => run.color >>> 24 != 0xff);
+    final ink = VelloInk.of(tile.changedMesh!, styles, overlap: overlap, darkPaper: darkPaper, frame: true);
     if (ink == null) return (tile: null, bounds: null, refused: 'not_drawable');
-    if (ink.colors.length > _maxRuns) return (tile: null, bounds: null, refused: 'too_many_runs');
+    final oversized = ink.points.length > VelloInk.maxFloats || ink.layers.length > _maxRuns;
     final blends = [
       for (final layer in ink.layers)
         for (var f = layer.fillStart; f < layer.fillEnd; f++) layer.blend,
@@ -1552,9 +1562,11 @@ class VelloTexture implements PictureHolder {
       final count = ink.fillCounts[f];
       runs.add(VelloInkRun(color: ink.colors[f], tint: VelloInk.tintOf(blends[f], ink.colors[f]), outlineStart: contour, outlineCount: count,
           outlinePointStart: point));
+      final start = point;
       for (var c = contour; c < contour + count; c++) {
         point += ink.counts[c] * 2;
       }
+      if (point - start > VelloInk.maxFloats) return (tile: null, bounds: null, refused: 'not_drawable');
       contour += count;
     }
     var lowX = double.infinity, lowY = double.infinity;
@@ -1573,8 +1585,40 @@ class VelloTexture implements PictureHolder {
     return (
       tile: VelloInkTile(id: tile.id, points: ink.points, counts: ink.counts, runs: runs),
       bounds: ui.Rect.fromLTRB(lowX, lowY, highX, highY),
-      refused: null,
+      refused: switch ((translucent, oversized, runs.length)) {
+        (true, _, _) => 'translucent_color',
+        (_, true, _) => 'not_drawable',
+        (_, _, > _maxRuns) => 'too_many_runs',
+        _ => null,
+      },
     );
+  }
+
+  static List<VelloInkTile> _parts(VelloInkTile tile) {
+    final runs = tile.runs;
+    if (runs.length <= _maxRuns && tile.points.length <= VelloInk.maxFloats) return [tile];
+    final parts = <VelloInkTile>[];
+    var first = 0;
+    while (first < runs.length) {
+      final point = runs[first].outlinePointStart, contour = runs[first].outlineStart;
+      var end = first + 1;
+      int pointAt(int i) => i == runs.length ? tile.points.length : runs[i].outlinePointStart;
+      while (end < runs.length && end - first < _maxRuns && pointAt(end + 1) - point <= VelloInk.maxFloats) {
+        end++;
+      }
+      parts.add(VelloInkTile(
+        id: tile.id,
+        points: Float32List.sublistView(tile.points, point, pointAt(end)),
+        counts: Uint32List.sublistView(tile.counts, contour, end == runs.length ? tile.counts.length : runs[end].outlineStart),
+        runs: [
+          for (var i = first; i < end; i++)
+            VelloInkRun(color: runs[i].color, tint: runs[i].tint, outlineCount: runs[i].outlineCount,
+                outlineStart: runs[i].outlineStart - contour, outlinePointStart: runs[i].outlinePointStart - point),
+        ],
+      ));
+      first = end;
+    }
+    return parts;
   }
 
   bool _working(_Lane lane) => lane.floating ? _floatOpened : opened;
@@ -1642,10 +1686,30 @@ class VelloTexture implements PictureHolder {
     try {
       final changed = <VelloInkTile>[];
       final versions = <BigInt, int>{};
-      for (final (id, version, _, _, _, _) in key.placed) {
-        if (lane.sent[id] == version || versions.containsKey(id)) continue;
-        changed.add(_ink[id]!.tile!);
-        versions[id] = version;
+      final keep = [for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id];
+      final placements = <VelloPlacement>[];
+      late final taken = keep.toSet();
+      late var spare = (BigInt.one << 63) - BigInt.one;
+      for (final (id, version, scale, angle, dx, dy) in key.placed) {
+        void place(BigInt part) => placements.add(
+            VelloPlacement(tile: part, page: key.pages.of[id], scale: scale, angle: angle, dx: dx, dy: dy));
+        place(id);
+        final ink = _ink[id]!;
+        final parts = ink.refused == null ? null : ink.parts;
+        if (lane.sent[id] != version && !versions.containsKey(id)) {
+          changed.add(parts?.first ?? ink.tile!);
+          versions[id] = version;
+        }
+        if (parts == null) continue;
+        for (final part in parts.skip(1)) {
+          while (taken.contains(spare)) {
+            spare -= BigInt.one;
+          }
+          keep.add(spare);
+          place(spare);
+          changed.add(VelloInkTile(id: spare, points: part.points, counts: part.counts, runs: part.runs));
+          spare -= BigInt.one;
+        }
       }
       final generation = ++lane.generation;
       final transport = _transport!;
@@ -1658,7 +1722,7 @@ class VelloTexture implements PictureHolder {
           target,
           generation,
           changed,
-          [for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id],
+          keep,
           VelloPicture(width: key.width, height: key.height, pages: [
             for (final page in key.pages.rects)
               VelloPage(
@@ -1666,10 +1730,7 @@ class VelloTexture implements PictureHolder {
                   top: page.top * key.ratio,
                   right: page.right * key.ratio,
                   bottom: page.bottom * key.ratio),
-          ], placements: [
-            for (final (id, _, scale, angle, dx, dy) in key.placed)
-              VelloPlacement(tile: id, page: key.pages.of[id], scale: scale, angle: angle, dx: dx, dy: dy),
-          ]));
+          ], placements: placements));
       if (_closed || lane.target != target || !_working(lane)) return;
       switch (frame.status) {
         case VelloDirectStatus.ready:

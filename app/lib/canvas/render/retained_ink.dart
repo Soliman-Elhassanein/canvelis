@@ -496,7 +496,7 @@ class TileInk {
   }
 
   List<(ui.Path, ui.Paint)> highlightersFor(HighlighterOverlap overlap, bool darkPaper) {
-    if (styles?.any((run) => run.isHighlighter) != true) return const [];
+    if (styles?.any((run) => run.isHighlighter || run.color >>> 24 != 0xff) != true) return const [];
     final ink = inkFor(overlap, darkPaper);
     if (ink == null) return const [];
     final kept = _highlighters;

@@ -276,7 +276,7 @@ class VelloInk {
           }
           totalContours++;
           totalFloats += floats;
-          if (!frame && totalFloats > _maxFloats) return false;
+          if (!frame && totalFloats > maxFloats) return false;
         } else {
           contiguous = false;
         }
@@ -318,7 +318,7 @@ class VelloInk {
     if (totalContours == 0 ||
         (!frame &&
             (layers.length > layerLimit ||
-                totalFloats > _maxFloats ||
+                totalFloats > maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
@@ -460,7 +460,7 @@ class VelloInk {
     if (counts.isEmpty ||
         (!frame &&
             (layers.length > layerLimit ||
-                points.length > _maxFloats ||
+                points.length > maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
@@ -470,12 +470,12 @@ class VelloInk {
         Uint32List.fromList(fillCounts), List.unmodifiable(layers));
   }
 
-  static const _maxFloats = 400000;
+  static const maxFloats = 400000;
   static const _maxContours = 1024;
 
   static List<(Mesh, List<StyleRun>?)> split(Mesh mesh, List<StyleRun>? styles) {
     final points = mesh.outlinePoints, counts = mesh.outlineCounts;
-    if ((counts.length <= _maxContours && points.length <= _maxFloats) ||
+    if ((counts.length <= _maxContours && points.length <= maxFloats) ||
         styles == null || styles.isEmpty || styles.any((run) => run.outlineCount == 0)) {
       return [(mesh, styles)];
     }
@@ -521,7 +521,7 @@ class VelloInk {
 
       for (var contour = start; contour < end; contour++) {
         final size = counts[contour] * 2;
-        if (contours > 0 && (contours == _maxContours || floats + size > _maxFloats)) {
+        if (contours > 0 && (contours == _maxContours || floats + size > maxFloats)) {
           endRun(contour);
           endPiece(contour, point);
         }
@@ -1649,7 +1649,7 @@ class VelloTiles implements PictureHolder {
                 ..add(part[p + 1] - origin.dy);
             }
             counts.add(part.length ~/ 2);
-            if (points.length > VelloInk._maxFloats) return null;
+            if (points.length > VelloInk.maxFloats) return null;
             continue;
           }
         }
@@ -1659,7 +1659,7 @@ class VelloTiles implements PictureHolder {
             ..add(source.points[p * 2 + 1] - origin.dy);
         }
         counts.add(n);
-        if (points.length > VelloInk._maxFloats) return null;
+        if (points.length > VelloInk.maxFloats) return null;
       }
       if (counts.length > before) {
         colors.add(source.colors[f]);
