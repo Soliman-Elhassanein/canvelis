@@ -51,6 +51,10 @@ bool IsWebAddress(const std::string& url) {
   return false;
 }
 
+bool IsPopupAddress(const std::string& url) {
+  return IsWebAddress(url) && !url.starts_with("data:");
+}
+
 bool IsHttpAddress(const std::string& url) {
   return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
 }
@@ -303,11 +307,12 @@ class Page : public CefClient,
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, int, const CefString& url, const CefString&,
                      CefLifeSpanHandler::WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&, CefWindowInfo& window,
                      CefRefPtr<CefClient>& client, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (!user_gesture || !IsWebAddress(url) || opener_ || has_popup_) return true;
+    if (!user_gesture || opener_ || has_popup_) return true;
     if (!sign_in) {
-      browser->GetMainFrame()->LoadURL(url);
+      if (IsWebAddress(url)) browser->GetMainFrame()->LoadURL(url);
       return true;
     }
+    if (!url.empty() && !IsPopupAddress(url)) return true;
     static int next_popup = 0;
     CefRefPtr<Page> child = new Page(--next_popup, 480, 551, scale_);
     child->opener_ = this;
@@ -400,7 +405,8 @@ class Page : public CefClient,
   }
 
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
-    return !IsWebAddress(request->GetURL());
+    const std::string url = request->GetURL();
+    return opener_ ? !IsPopupAddress(url) : !IsWebAddress(url);
   }
 
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { Say("crashed", id_); }

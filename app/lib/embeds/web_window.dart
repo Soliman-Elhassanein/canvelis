@@ -379,6 +379,7 @@ class SignInAddress extends StatelessWidget {
 }
 
 String _signInSite(String address) {
+  if (address.isEmpty || address == 'about:blank') return '';
   final uri = Uri.tryParse(address);
   if (uri == null || uri.host.isEmpty || !(uri.isScheme('https') || uri.isScheme('http'))) {
     return '${address.split(':').first}:';

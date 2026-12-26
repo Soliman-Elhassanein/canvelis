@@ -50,9 +50,12 @@ void main() {
         theme: CanvelisTheme.dark(),
         home: SignInPage(address: parent.address, start: (_) => parent),
       ));
-      final child = FakePage.at('https://id.example');
+      final child = FakePage.at('about:blank');
       parent.onPopup!(child);
       await tester.pumpAndSettle();
+      expect(find.textContaining('about:'), findsNothing);
+      child.moveTo('https://id.example');
+      await tester.pump();
       expect(find.text('id.example'), findsOneWidget);
       child.moveTo('https://next.example/path');
       await tester.pump();
