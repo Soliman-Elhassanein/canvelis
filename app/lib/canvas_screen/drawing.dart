@@ -261,13 +261,14 @@ class CanvasDrawing {
     scale: View.of(context).devicePixelRatio.round().clamp(1, 4),
   );
 
-  Widget brushCursor(ValueNotifier<Offset?> position, CanvasCursorKind? kind) => Positioned.fill(
+  Widget brushCursor(ValueNotifier<Offset?> position, CanvasCursorKind? kind, {required bool erasing}) => Positioned.fill(
     child: BrushCursorOverlay(
       key: const ValueKey('brush-cursor-overlay'),
       position: position,
       kind: kind,
       diameter: _cursorDiameter,
       visible: kind != null,
+      forceOverlay: erasing,
     ),
   );
 

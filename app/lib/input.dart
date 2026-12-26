@@ -179,10 +179,10 @@ class CanvasInput {
     return 'draw';
   }
 
-  void cancel() {
+  void cancel({bool keepPenContact = false}) {
     sink.cancel();
     _clearGesture();
-    _penDown = false;
+    if (!keepPenContact) _penDown = false;
   }
 
   void finishGesture() {
