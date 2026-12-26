@@ -80,7 +80,7 @@ class MainActivity : FlutterActivity() {
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
+        color = 0xFF202020.toInt()
         strokeCap = Paint.Cap.ROUND
     }
 
