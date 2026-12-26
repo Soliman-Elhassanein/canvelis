@@ -2166,15 +2166,15 @@ class CanvasPainter extends CustomPainter {
 }
 
 class _RetainedInk {
-  _RetainedInk(this.mesh, this.styles);
+  _RetainedInk(this.mesh, this.styles) : box = _boxOf(mesh);
 
   final Mesh mesh;
   final List<core.StyleRun>? styles;
-  late final box = _box();
+  final ui.Rect box;
   ({HighlighterOverlap overlap, bool darkPaper, VelloInk? ink})? _converted;
   (VelloInk, List<(ui.Path, ui.Paint)>)? _highlighters;
 
-  ui.Rect _box() {
+  static ui.Rect _boxOf(Mesh mesh) {
     var left = double.infinity, top = double.infinity;
     var right = double.negativeInfinity, bottom = double.negativeInfinity;
     for (final points in [mesh.vertices, mesh.outlinePoints]) {
