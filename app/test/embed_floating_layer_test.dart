@@ -62,7 +62,7 @@ Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
   final intake = await tester.runAsync(() => core.intakeBytes(bytes: png!, budgetLeft: core.addBudget(ticket: ticket)));
   final id = core.addImages(ticket: ticket, items: [intake!.item!]).added.single;
   if (zoom != 1) {
-    final c = tester.view.physicalSize.center(Offset.zero);
+    final c = tester.getSize(find.byType(CanvasScreen)).center(Offset.zero);
     core.zoomAt(x: c.dx, y: c.dy, factor: zoom);
   }
   coreChanged(tester);
@@ -329,7 +329,7 @@ void main() {
   }));
 
   testWidgets('a floating picture and the palette keep to the pointer at every UI scale', (tester) => onLinux(() async {
-    for (final scale in const [0.75, 1.0, 1.25]) {
+    for (final scale in const [0.50, 0.75, 1.0, 1.25]) {
       await openCanvas(tester, uiScale: scale);
       final id = await floatImage(tester);
       final corner = find.byKey(const ValueKey('floating-resize'));
