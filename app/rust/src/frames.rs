@@ -1022,8 +1022,8 @@ mod tests {
         let alone = add_image(&mut canvas, 500.0, 400.0);
 
         let before = canvas.frame(W, H, 8_333);
-        assert_eq!(ink_from(&before.pinned_embeds, over), None);
-        assert_eq!(ink_from(&before.pinned_embeds, alone), None);
+        assert_eq!(ink_from(&before.pinned_embeds, over), Some(1));
+        assert_eq!(ink_from(&before.pinned_embeds, alone), Some(1));
 
         assert!(canvas.reorder_embed(over, LayerStep::Top));
         assert!(canvas.reorder_embed(alone, LayerStep::Top));
@@ -1045,7 +1045,7 @@ mod tests {
         let mut canvas = endless();
         draw_line(&mut canvas, 1, 375.0, 400.0, 385.0, 400.0);
         let a = add_image(&mut canvas, 400.0, 400.0);
-        assert!(canvas.reorder_embed(a, LayerStep::Top));
+        assert!(!canvas.reorder_embed(a, LayerStep::Top));
         let b = add_image(&mut canvas, 445.0, 400.0);
 
         let frame = canvas.frame(W, H, 8_333);
@@ -1074,10 +1074,10 @@ mod tests {
         let mut canvas = pages();
         draw_line(&mut canvas, 1, 480.0, 400.0, 520.0, 400.0);
         let a = add_image(&mut canvas, 500.0, 400.0);
-        assert!(canvas.reorder_embed(a, LayerStep::Top));
+        assert!(!canvas.reorder_embed(a, LayerStep::Top));
         draw_line(&mut canvas, 2, 480.0, 400.0, 520.0, 400.0);
         let b = add_image(&mut canvas, 500.0, 400.0);
-        assert!(canvas.reorder_embed(b, LayerStep::Top));
+        assert!(!canvas.reorder_embed(b, LayerStep::Top));
         assert!(canvas.resize_pinned_embed(b, [500.0, 200.0, 64.0, 48.0], None, true));
 
         let frame = canvas.frame(W, H, 8_333);
@@ -1116,16 +1116,16 @@ mod tests {
     #[test]
     fn patch_cache_walks_tiles_linearly_and_skips_when_unraised() {
         let mut unraised = endless();
+        for i in 0..50_usize {
+            let x = 100.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i / 10) as f64 * 120.0;
+            add_image(&mut unraised, x, y);
+        }
         for i in 0..200_u64 {
             let x = 80.0 + (i % 10) as f64 * 80.0;
             let y = 100.0 + (i % 5) as f64 * 120.0;
             unraised.session.infinite_scene_mut().start_fresh_tile();
             draw_line(&mut unraised, i + 1, x - 20.0, y, x + 20.0, y);
-        }
-        for i in 0..50_usize {
-            let x = 100.0 + (i % 10) as f64 * 80.0;
-            let y = 100.0 + (i / 10) as f64 * 120.0;
-            add_image(&mut unraised, x, y);
         }
         assert_eq!(unraised.snapshot().scene.embeds.len(), 50);
         assert_eq!(unraised.snapshot().scene.tiles().len(), 200);
@@ -1138,17 +1138,17 @@ mod tests {
         assert_eq!(unraised.frames.patch_tile_checks() - before, 0);
 
         let mut raised = endless();
-        for i in 0..100_u64 {
-            let x = 80.0 + (i % 10) as f64 * 80.0;
-            let y = 100.0 + (i / 10 % 5) as f64 * 120.0;
-            raised.session.infinite_scene_mut().start_fresh_tile();
-            draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
-        }
         let mut embeds = Vec::with_capacity(50);
         for i in 0..50_usize {
             let x = 100.0 + (i % 10) as f64 * 80.0;
             let y = 100.0 + (i / 10) as f64 * 120.0;
             embeds.push(add_image(&mut raised, x, y));
+        }
+        for i in 0..100_u64 {
+            let x = 80.0 + (i % 10) as f64 * 80.0;
+            let y = 100.0 + (i / 10 % 5) as f64 * 120.0;
+            raised.session.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut raised, i + 1, x - 20.0, y, x + 20.0, y);
         }
         for &id in &embeds[0..10] {
             assert!(raised.reorder_embed(id, LayerStep::Top));

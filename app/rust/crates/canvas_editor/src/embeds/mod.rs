@@ -287,10 +287,35 @@ mod tests {
     }
 
     #[test]
+    fn new_pasted_and_duplicated_images_cover_earlier_ink() {
+        let mut session = session();
+        let original = add_image(&mut session, 500.0, 400.0);
+        draw_line(&mut session, 1, 450.0, 380.0, 550.0, 420.0);
+        let imported = add_image(&mut session, 500.0, 400.0);
+        assert!(embed_key(&session, imported) > OrderKey::default());
+        session.select_embeds(&[original]);
+        assert!(session.copy_selection());
+        session.paste(500.0, 400.0);
+        let pasted = pinned_ids(&session, 0)[2];
+        assert!(pasted > imported);
+        assert!(embed_key(&session, pasted) > OrderKey::default());
+        session.select_embeds(&[original]);
+        session.clone_selection();
+        let ids = pinned_ids(&session, 0);
+        assert_eq!(ids[..3], [original, imported, pasted]);
+        assert!(embed_key(&session, ids[3]) > OrderKey::default());
+        session.undo();
+        assert_eq!(pinned_ids(&session, 0), ids[..3]);
+        session.redo();
+        assert_eq!(pinned_ids(&session, 0), ids);
+    }
+
+    #[test]
     fn top_raises_embed_above_ink_and_bottom_lowers_to_lowest_or_default() {
         let mut session = session();
         draw_line(&mut session, 1, 450.0, 380.0, 550.0, 420.0);
         let a = add_image(&mut session, 500.0, 400.0);
+        assert!(session.reorder_embed(a, LayerStep::Bottom));
         assert_eq!(embed_key(&session, a), OrderKey::default());
         assert_eq!(tile_keys(&session, 0), [(OrderKey::default(), 1)]);
 
@@ -386,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn new_image_and_text_dropped_on_raised_embed_take_its_key_and_lie_above_it() {
+    fn images_join_the_top_and_only_touching_text_follows_them() {
         let mut session = session();
         let base = add_image(&mut session, 500.0, 400.0);
         draw_line(&mut session, 1, 450.0, 380.0, 550.0, 420.0);
@@ -398,8 +423,8 @@ mod tests {
         assert_eq!(pinned_ids(&session, 0), [base, img_on]);
 
         let img_off = add_image(&mut session, 100.0, 100.0);
-        assert_eq!(embed_key(&session, img_off), OrderKey::default());
-        assert_eq!(pinned_ids(&session, 0), [img_off, base, img_on]);
+        assert_eq!(embed_key(&session, img_off), raised);
+        assert_eq!(pinned_ids(&session, 0), [base, img_on, img_off]);
 
         assert!(session.start_text(500.0, 400.0));
         session.keep_typed(None, TextEmbed::new("Typing".into(), 0xFF11_2233, 20.0, 200.0), 80.0, 40.0);
@@ -409,7 +434,7 @@ mod tests {
 
         let txt_on = session.add_text(TextEmbed::new("Note".into(), 0xFF11_2233, 20.0, 200.0), 80.0, 40.0).unwrap();
         assert_eq!(embed_key(&session, txt_on), raised);
-        assert_eq!(pinned_ids(&session, 0), [img_off, base, img_on, txt_on]);
+        assert_eq!(pinned_ids(&session, 0), [base, img_on, img_off, txt_on]);
 
         let txt_off = add_text_at(&mut session, 100.0, 500.0, "Away");
         assert_eq!(embed_key(&session, txt_off), OrderKey::default());
@@ -418,12 +443,12 @@ mod tests {
     #[test]
     fn copy_and_paste_preserve_drawing_order_across_old_ink_raised_embed_and_new_ink() {
         let mut session = session();
+        let under = add_image(&mut session, 280.0, 110.0);
         draw_line(&mut session, 1, 60.0, 100.0, 140.0, 120.0);
         let mid = add_image(&mut session, 120.0, 110.0);
-        assert!(session.reorder_embed(mid, LayerStep::Top));
+        assert!(!session.reorder_embed(mid, LayerStep::Top));
         let mid_key = embed_key(&session, mid);
         draw_line(&mut session, 2, 110.0, 110.0, 150.0, 130.0);
-        let under = add_image(&mut session, 280.0, 110.0);
         assert_eq!(embed_key(&session, under), OrderKey::default());
 
         session.set_tool(Tool::Select);
@@ -434,7 +459,7 @@ mod tests {
         assert_eq!(session.selection_count(), 4);
         assert!(session.copy_selection());
 
-        assert!(matches!(session.clipboard[0], Clip::Embed { source_id, raised: false, .. } if source_id == under));
+        assert!(matches!(session.clipboard[0], Clip::Embed { source_id, raised: true, .. } if source_id == under));
         assert!(matches!(session.clipboard[1], Clip::Ink(_)));
         assert!(matches!(session.clipboard[2], Clip::Embed { source_id, raised: true, .. } if source_id == mid));
         assert!(matches!(session.clipboard[3], Clip::Ink(_)));
@@ -446,14 +471,14 @@ mod tests {
             .map(|e| (e.id, e.order.clone()))
             .collect();
         assert_eq!(pasted_embeds.len(), 2);
-        assert_eq!(pasted_embeds[0].1, OrderKey::default());
-        assert!(pasted_embeds[1].1 > mid_key);
+        assert!(pasted_embeds[0].1 > mid_key);
+        assert!(pasted_embeds[1].1 > pasted_embeds[0].1);
 
         let tiles = session.scene_by_id(0).unwrap().tiles();
         assert!(tiles.len() >= old_tiles + 2);
         let pasted_old_ink_key = &tiles[old_tiles].order;
         let pasted_new_ink_key = &tiles[tiles.len() - 1].order;
-        assert_eq!(pasted_old_ink_key, &mid_key);
+        assert_eq!(pasted_old_ink_key, &pasted_embeds[0].1);
         assert_eq!(pasted_new_ink_key, &pasted_embeds[1].1);
 
         let undo_count = session.history.undo.len();
@@ -477,7 +502,7 @@ mod tests {
         let mut session = session();
         draw_line(&mut session, 1, 100.0, 100.0, 260.0, 100.0);
         let mid = add_image(&mut session, 200.0, 100.0);
-        assert!(session.reorder_embed(mid, LayerStep::Top));
+        assert!(!session.reorder_embed(mid, LayerStep::Top));
         assert!(session.resize_pinned_embed(mid, [500.0, 500.0, 64.0, 48.0], None, true));
         let mid_key = embed_key(&session, mid);
         draw_line(&mut session, 2, 100.0, 200.0, 260.0, 200.0);
@@ -534,7 +559,7 @@ mod tests {
         let p0 = session.list_pages()[0].page_id;
         draw_line(&mut session, 1, 450.0, 380.0, 550.0, 420.0);
         let a = add_image(&mut session, 500.0, 400.0);
-        assert!(session.reorder_embed(a, LayerStep::Top));
+        assert!(!session.reorder_embed(a, LayerStep::Top));
         let raised = embed_key(&session, a);
         draw_line(&mut session, 2, 460.0, 390.0, 540.0, 410.0);
 
@@ -612,7 +637,7 @@ mod tests {
         session.set_pen_style(1, 3.0);
         draw_line(&mut session, 1, 480.0, 400.0, 520.0, 400.0);
         let image = add_image(&mut session, 500.0, 400.0);
-        assert!(session.reorder_embed(image, LayerStep::Top));
+        assert!(!session.reorder_embed(image, LayerStep::Top));
         for n in 2..=3 {
             session.set_pen_style(n, 3.0);
             draw_line(&mut session, n as u64, 480.0, 400.0, 520.0, 400.0);
@@ -637,7 +662,7 @@ mod tests {
         session.infinite_scene_mut().start_fresh_tile();
         draw_line(&mut session, 2, 480.0, 400.0, 520.0, 400.0);
         let image = add_image(&mut session, 500.0, 400.0);
-        assert!(session.reorder_embed(image, LayerStep::Top));
+        assert!(!session.reorder_embed(image, LayerStep::Top));
         assert!(session.reorder_embed(image, LayerStep::Bottom));
         session.clear_selection();
         session.moved_ink(vec![(0, 0)]);

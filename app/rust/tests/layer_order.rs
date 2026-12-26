@@ -59,7 +59,7 @@ fn raise_write_undo_redo_save_reopen_and_write_again_keep_order() {
         fresh(kind);
         draw_line(1, 560.0, 360.0, 720.0, 440.0);
         let img = add_image_at(640.0, 400.0);
-        assert!(reorder_embed(img, LayerStep::Top));
+        assert!(!reorder_embed(img, LayerStep::Top));
         draw_line(2, 580.0, 380.0, 700.0, 420.0);
 
         let after_write = save_document(ID.to_vec()).unwrap();
@@ -118,7 +118,7 @@ fn float_pin_copy_paste_clone_move_and_erase_keep_order() {
     fresh(SpaceKind::Infinite);
     draw_line(1, 200.0, 200.0, 320.0, 220.0);
     let img = add_image_at(260.0, 210.0);
-    assert!(reorder_embed(img, LayerStep::Top));
+    assert!(!reorder_embed(img, LayerStep::Top));
     draw_line(2, 220.0, 210.0, 340.0, 230.0);
 
     let saved_initial = save_document(ID.to_vec()).unwrap();
@@ -180,7 +180,7 @@ fn damaged_or_oversized_key_leaves_loaded_canvas_untouched() {
     fresh(SpaceKind::Infinite);
     draw_line(1, 300.0, 300.0, 400.0, 320.0);
     let img = add_image_at(350.0, 310.0);
-    assert!(reorder_embed(img, LayerStep::Top));
+    assert!(!reorder_embed(img, LayerStep::Top));
     let good = save_document(ID.to_vec()).unwrap();
     assert_eq!(version(&good), 14);
 
@@ -202,7 +202,7 @@ fn write_after_reopening_above_raised_embed_starts_new_tile() {
         fresh(kind);
         draw_line(1, 560.0, 360.0, 720.0, 440.0);
         let img = add_image_at(640.0, 400.0);
-        assert!(reorder_embed(img, LayerStep::Top));
+        assert!(!reorder_embed(img, LayerStep::Top));
         let saved = save_document(ID.to_vec()).unwrap();
         assert_eq!(version(&saved), 14);
 
@@ -393,7 +393,7 @@ fn eraser_leaves_hidden_ink_alone_in_both_modes_and_keeps_edge_undo_and_cancel()
             fresh(SpaceKind::Infinite);
             draw_line(1, 500.0, 400.0, 780.0, 400.0);
             let card = add_named_image(file, [580.0, 340.0, 120.0, 120.0]);
-            assert!(reorder_embed(card, LayerStep::Top));
+            assert!(!reorder_embed(card, LayerStep::Top));
             draw_line(2, 600.0, 430.0, 680.0, 430.0);
             assert_eq!(stroke_count(), 2);
 
@@ -430,7 +430,7 @@ fn eraser_leaves_hidden_ink_alone_in_both_modes_and_keeps_edge_undo_and_cancel()
     let c3 = add_named_image("opaque.png", [640.0, 340.0, 80.0, 120.0]);
     assert!(reorder_embed(c1, LayerStep::Top));
     assert!(reorder_embed(c2, LayerStep::Top));
-    assert!(reorder_embed(c3, LayerStep::Top));
+    assert!(!reorder_embed(c3, LayerStep::Top));
     sweep(Tool::ErasePart, 20, 290.0, 400.0, 810.0, 400.0);
     assert_eq!(stroke_count(), 2, "only the two shielded spans remain");
     undo();
@@ -441,7 +441,7 @@ fn eraser_leaves_hidden_ink_alone_in_both_modes_and_keeps_edge_undo_and_cancel()
     fresh(SpaceKind::Infinite);
     draw_line(1, 400.0, 400.0, 700.0, 400.0);
     let card = add_named_image("opaque.png", [500.0, 340.0, 100.0, 120.0]);
-    assert!(reorder_embed(card, LayerStep::Top));
+    assert!(!reorder_embed(card, LayerStep::Top));
     let before = save_document(ID.to_vec()).unwrap();
     set_tool(Tool::ErasePart);
     pointer_down(30, 450.0, 400.0, None, 300_000);
@@ -453,7 +453,7 @@ fn eraser_leaves_hidden_ink_alone_in_both_modes_and_keeps_edge_undo_and_cancel()
     fresh(SpaceKind::Infinite);
     draw_line(1, 400.0, 400.0, 700.0, 400.0);
     let card = add_named_image("opaque.png", [500.0, 340.0, 100.0, 120.0]);
-    assert!(reorder_embed(card, LayerStep::Top));
+    assert!(!reorder_embed(card, LayerStep::Top));
     sweep(Tool::EraseStroke, 40, 450.0, 400.0, 650.0, 400.0);
     assert_eq!(stroke_count(), 0);
 }
@@ -466,7 +466,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     draw_line(2, 420.0, 420.0, 700.0, 420.0);
     draw_line(3, 250.0, 400.0, 340.0, 400.0);
     let card = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(card, LayerStep::Top));
+    assert!(!reorder_embed(card, LayerStep::Top));
     draw_line(4, 510.0, 370.0, 590.0, 370.0);
 
     let tap_hidden = tap_select(10, 550.0, 400.0);
@@ -502,13 +502,13 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     fresh(SpaceKind::Infinite);
     draw_line(1, 482.0, 400.0, 580.0, 400.0);
     let edge_card = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(edge_card, LayerStep::Top));
+    assert!(!reorder_embed(edge_card, LayerStep::Top));
     assert!(tap_select(23, 477.0, 400.0).selection.is_none(), "tap 3px outside card must not pick hidden ink");
 
     fresh(SpaceKind::Infinite);
     draw_line(1, 520.0, 400.0, 580.0, 400.0);
     let trans = add_named_image("transparent.png", [480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(trans, LayerStep::Top));
+    assert!(!reorder_embed(trans, LayerStep::Top));
     assert!(tap_select(24, 550.0, 400.0).selection.unwrap().has_embed);
     for mode in [SelectMode::Lasso, SelectMode::Rectangle] {
         area_select(mode, 25, [460.0, 320.0, 640.0, 480.0]);
@@ -517,7 +517,8 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
 
     fresh(SpaceKind::Infinite);
     draw_line(1, 520.0, 400.0, 580.0, 400.0);
-    add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
+    let unraised = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
+    assert!(reorder_embed(unraised, LayerStep::Bottom));
     let unraised_tap = tap_select(26, 550.0, 400.0).selection.unwrap();
     assert!(unraised_tap.has_ink && !unraised_tap.has_embed, "unraised image lets tap pick ink");
     for mode in [SelectMode::Lasso, SelectMode::Rectangle] {
@@ -548,7 +549,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
         fresh(SpaceKind::Infinite);
         draw_line(1, 520.0, 400.0, 580.0, 400.0);
         let img = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
-        assert!(reorder_embed(img, LayerStep::Top));
+        assert!(!reorder_embed(img, LayerStep::Top));
         assert!(float_embed(img));
         if state != FloatingState::Open {
             assert!(set_floating_embed_state(img, state));
@@ -572,7 +573,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     let cy = f64::from(page_rect[1] + page_rect[3]) * 0.5;
     draw_line(1, cx - 25.0, cy, cx + 25.0, cy);
     let pcard = add_named_image("opaque.png", [cx - 60.0, cy - 50.0, 120.0, 100.0]);
-    assert!(reorder_embed(pcard, LayerStep::Top));
+    assert!(!reorder_embed(pcard, LayerStep::Top));
     assert!(tap_select(50, cx, cy).selection.unwrap().has_embed);
     area_select(SelectMode::Lasso, 51, [cx - 80.0, cy - 70.0, cx + 80.0, cy + 70.0]);
     assert_eq!(selection_count(), 1);
@@ -587,7 +588,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     clear_selection();
     assert_eq!(page_stroke_count(0), 2, "overflow stroke exists on page 0");
     let ocard = add_named_image("opaque.png", [ox - 60.0, oy - 50.0, 120.0, 100.0]);
-    assert!(reorder_embed(ocard, LayerStep::Top));
+    assert!(!reorder_embed(ocard, LayerStep::Top));
     assert!(tap_select(54, ox, oy).selection.unwrap().has_embed, "overflow card shields tap");
     area_select(SelectMode::Lasso, 55, [ox - 80.0, oy - 70.0, ox + 80.0, oy + 70.0]);
     assert_eq!(selection_count(), 1, "overflow card shields lasso");
@@ -601,7 +602,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     let p2y = f64::from(page2_rect[1] + page2_rect[3]) * 0.5;
     draw_line(57, p2x - 25.0, p2y, p2x + 25.0, p2y);
     let p2card = add_named_image("opaque.png", [p2x - 60.0, p2y - 50.0, 120.0, 100.0]);
-    assert!(reorder_embed(p2card, LayerStep::Top));
+    assert!(!reorder_embed(p2card, LayerStep::Top));
     assert!(tap_select(58, p2x, p2y).selection.unwrap().has_embed, "page 2 card shields tap");
     area_select(SelectMode::Lasso, 59, [p2x - 80.0, p2y - 70.0, p2x + 80.0, p2y + 70.0]);
     assert_eq!(selection_count(), 1, "page 2 card shields lasso");
@@ -621,7 +622,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     let y_span = stroke_points_y_span(&save_document(ID.to_vec()).unwrap());
     assert!(y_span > 10.0, "stroke must actually rotate: y_span={y_span}");
     let rcard = add_named_image("opaque.png", [480.0, 330.0, 140.0, 140.0]);
-    assert!(reorder_embed(rcard, LayerStep::Top));
+    assert!(!reorder_embed(rcard, LayerStep::Top));
     assert!(tap_select(62, 550.0, 400.0).selection.unwrap().has_embed);
     area_select(SelectMode::Rectangle, 63, [460.0, 310.0, 640.0, 490.0]);
     assert_eq!(selection_count(), 1);
@@ -634,7 +635,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
         frame(W, H, 8_333, None);
         draw_line(1, 610.0, 400.0, 670.0, 400.0);
         let zcard = add_named_image("opaque.png", [580.0, 340.0, 120.0, 120.0]);
-        assert!(reorder_embed(zcard, LayerStep::Top));
+        assert!(!reorder_embed(zcard, LayerStep::Top));
         assert!(tap_select(70, 640.0, 400.0).selection.unwrap().has_embed, "zoom {zoom}");
         area_select(SelectMode::Lasso, 71, [560.0, 320.0, 720.0, 480.0]);
         assert_eq!(selection_count(), 1, "zoom {zoom}");
@@ -652,7 +653,7 @@ fn edge_part_erase_then_stroke_erase_leaves_hidden_rest_and_no_undo_step_and_hal
         set_pen_style(0xFF00_0000, 6.0);
         draw_line_flat(1, 500.0, 400.0, edge_x + 80.0, 400.0 + (i as f64 - 10.0) * 1.5);
         let card = add_named_image("opaque.png", [edge_x, 340.0, 120.0, 120.0]);
-        assert!(reorder_embed(card, LayerStep::Top));
+        assert!(!reorder_embed(card, LayerStep::Top));
         let wipe_x0 = 490.0;
         let wipe_x1 = edge_x - 2.0;
         sweep(Tool::ErasePart, 10, wipe_x0, 400.0, wipe_x1, 400.0);
@@ -678,7 +679,7 @@ fn edge_part_erase_then_stroke_erase_leaves_hidden_rest_and_no_undo_step_and_hal
     set_pen_style(0xFF00_0000, 6.0);
     draw_line_flat(1, 440.0, 420.0, 560.0, 300.0);
     let corner_card = add_named_image("opaque.png", [480.0, 340.0, 120.0, 120.0]);
-    assert!(reorder_embed(corner_card, LayerStep::Top));
+    assert!(!reorder_embed(corner_card, LayerStep::Top));
     sweep(Tool::ErasePart, 20, 430.0, 430.0, 570.0, 290.0);
     let after_corner = save_document(ID.to_vec()).unwrap();
     let undo_after_corner = debug_session_stats().undo_len;
@@ -692,7 +693,7 @@ fn edge_part_erase_then_stroke_erase_leaves_hidden_rest_and_no_undo_step_and_hal
     set_pen_style(0xFF00_0000, 6.0);
     draw_line_flat(1, 500.0, 341.0, 600.0, 341.0);
     let top_card = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(top_card, LayerStep::Top));
+    assert!(!reorder_embed(top_card, LayerStep::Top));
     let tap_vis = tap_select(30, 550.0, 339.0).selection.unwrap();
     assert!(tap_vis.has_ink && !tap_vis.has_embed, "tap on visible half picks line");
     let tap_card = tap_select(31, 550.0, 344.0).selection.unwrap();
@@ -704,7 +705,7 @@ fn edge_part_erase_then_stroke_erase_leaves_hidden_rest_and_no_undo_step_and_hal
     set_pen_style(0xFF00_0000, 6.0);
     draw_line_flat(1, 500.0, 341.0, 600.0, 341.0);
     let top_card = add_named_image("opaque.png", [480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(top_card, LayerStep::Top));
+    assert!(!reorder_embed(top_card, LayerStep::Top));
     sweep(Tool::EraseStroke, 33, 500.0, 339.0, 600.0, 339.0);
     assert_eq!(stroke_count(), 0, "EraseStroke erases half-visible edge line");
 }
@@ -720,6 +721,8 @@ fn layer_room_reports_touching_ink_and_embeds_on_endless_and_pages() {
     assert_eq!(layer_room(alone), LayerRoom { above: false, below: false });
 
     let card = add_image_at(800.0, 600.0);
+    assert_eq!(layer_room(card), LayerRoom { above: false, below: true });
+    assert!(reorder_embed(card, LayerStep::Bottom));
     assert_eq!(layer_room(card), LayerRoom { above: true, below: false });
 
     assert!(reorder_embed(card, LayerStep::Top));
@@ -742,6 +745,8 @@ fn layer_room_reports_touching_ink_and_embeds_on_endless_and_pages() {
     fresh(SpaceKind::Pages);
     draw_line(3, 620.0, 400.0, 660.0, 400.0);
     let p = add_image_at(640.0, 400.0);
+    assert_eq!(layer_room(p), LayerRoom { above: false, below: true });
+    assert!(reorder_embed(p, LayerStep::Bottom));
     assert_eq!(layer_room(p), LayerRoom { above: true, below: false });
     assert!(reorder_embed(p, LayerStep::Top));
     assert_eq!(layer_room(p), LayerRoom { above: false, below: true });

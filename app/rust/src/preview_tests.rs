@@ -165,7 +165,7 @@ fn preview_interleaves_raised_embed_between_old_and_new_ink_on_infinite_and_page
     infinite.pointer_move(1, 700.0, 600.0, None, 5_000);
     infinite.pointer_up(1, 10_000);
     let id = add_preview_image(&mut infinite, [500.0, 600.0]);
-    assert!(infinite.reorder_embed(id, LayerStep::Top));
+    assert!(!infinite.reorder_embed(id, LayerStep::Top));
     infinite.set_pen_style(blue, 8.0);
     infinite.pointer_down(2, 300.0, 620.0, None, 15_000);
     infinite.pointer_move(2, 700.0, 620.0, None, 20_000);
@@ -195,7 +195,7 @@ fn preview_interleaves_raised_embed_between_old_and_new_ink_on_infinite_and_page
     pages.pointer_move(1, cx + 100.0, cy, None, 5_000);
     pages.pointer_up(1, 10_000);
     let id = add_preview_image(&mut pages, [cx, cy]);
-    assert!(pages.reorder_embed(id, LayerStep::Top));
+    assert!(!pages.reorder_embed(id, LayerStep::Top));
     pages.set_pen_style(blue, 8.0);
     pages.pointer_down(2, cx - 100.0, cy + 20.0, None, 15_000);
     pages.pointer_move(2, cx + 100.0, cy + 20.0, None, 20_000);

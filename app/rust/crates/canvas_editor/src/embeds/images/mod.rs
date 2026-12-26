@@ -172,6 +172,12 @@ impl Session {
             });
             center = center.shifted(delta);
         }
+        let scene = self.scene_by_id(pid).unwrap();
+        let mut order = scene.highest_key();
+        if scene.highest_ink_key() == Some(&order) {
+            let Some(next) = canvas_model::order::after(&order) else { return AddOutcome::empty(AddStatus::Failed); };
+            order = next;
+        }
         let mut x = -half[0];
         let mut changes = vec![];
         for (item, w, h) in accepted {
@@ -183,10 +189,9 @@ impl Session {
             x += w * scale;
             let place = EmbedPlace::Pinned { origin, size, window: image_page_width(w * scale) };
             let scene = self.scene_by_id_mut(pid).unwrap();
-            let order = scene.order_for_new_embed(&place);
             let embed = Embed {
                 id, name: embed_name("Image", &item.name, id), content: EmbedContent::Image { asset_id },
-                place, order, damaged: false,
+                place, order: order.clone(), damaged: false,
             };
             let index = scene.place_embed(embed.clone());
             changes.push(EmbedChange::Added(Some(pid), index, embed));
