@@ -588,6 +588,8 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
+enum PenKind { pressure, fountain, ballpoint }
+
 class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
@@ -600,6 +602,7 @@ class DeviceSettings {
     this.defaultPdfTool = PdfTool.select,
     this.pdfTools = const {},
     this.pdfHighlightColor,
+    this.penKind = PenKind.pressure,
     this.penColor = DrawingPresets.darkInk,
     this.penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
@@ -644,6 +647,7 @@ class DeviceSettings {
   final PdfTool defaultPdfTool;
   final Map<String, Map<int, PdfTool>> pdfTools;
   final int? pdfHighlightColor;
+  final PenKind penKind;
   final int penColor;
   final double penWidth;
   final int highlighterColor;
@@ -716,6 +720,7 @@ class DeviceSettings {
     PdfTool? defaultPdfTool,
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
+    PenKind? penKind,
     int? penColor,
     double? penWidth,
     int? highlighterColor,
@@ -761,6 +766,7 @@ class DeviceSettings {
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
     pdfTools: pdfTools ?? this.pdfTools,
     pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
+    penKind: penKind ?? this.penKind,
     penColor: penColor ?? this.penColor,
     penWidth: penWidth ?? this.penWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,

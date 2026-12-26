@@ -332,6 +332,27 @@ void main() {
     }
   });
 
+  for (final kind in [PenKind.fountain, PenKind.ballpoint]) {
+    testWidgets('native pressure ink stays off for ${kind.name}', (tester) => on(TargetPlatform.android, () async {
+      final enabled = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
+        if (call.method == 'setEnabled') enabled.add(call.arguments);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
+      await open(tester, inkLayer: true, settings: _settings.copyWith(penKind: kind));
+      await tester.pump();
+      final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: PointerDeviceKind.stylus);
+      await tester.pump(_hold);
+      await tester.pump();
+      await lift(tester, pen);
+      await (await press(tester, const [Offset(500, 600), Offset(700, 640)], kind: PointerDeviceKind.stylus)).cancel();
+      await tester.pump();
+      expect(enabled, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }));
+  }
+
   testWidgets('the native ink layer lets go of a straightened stroke until the pen lifts', (tester) => on(TargetPlatform.android, () async {
     final enabled = <Object?>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {

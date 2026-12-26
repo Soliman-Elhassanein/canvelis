@@ -108,6 +108,7 @@ class CanvasDrawing {
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
+      _host.settings.penKind == PenKind.pressure &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
