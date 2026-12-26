@@ -9,6 +9,7 @@ import 'package:canvelis/embeds/pdf_reading.dart';
 import 'package:canvelis/embeds/pdf_window.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/theme/brand.dart' show pdfLineColor;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -312,6 +313,26 @@ void main() {
     expect(field, findsNothing);
   }
 
+  testWidgets('selected text and a text mark have the same popup and button sizes', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    await selectSome(tester, tester.getRect(find.byType(PdfPagesView)));
+    final popup = find.byKey(const ValueKey('pdf-popup'));
+    List<Size> sizes() => [
+      tester.getSize(popup),
+      for (final button in find.descendant(of: popup, matching: find.byType(IconButton)).evaluate()) button.size!,
+    ];
+    final selected = sizes();
+    await tester.tap(find.byTooltip('Highlight'));
+    await wait(tester, 5);
+    final mark = readingOf(tester).pdf.marks[2]!.single as PdfTextMark;
+    final line = mark.lines.first;
+    await click(tester, onScreen(tester, 0, (line.left + line.right) / 2, (line.top + line.bottom) / 2));
+    expect(find.byTooltip('Remove'), findsOneWidget);
+    expect(sizes(), selected);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('editing a PDF highlight keeps its id through colour, kind, removal and undo', (tester) async {
     add(link: 'reading.pdf', pages: [(2, 7)]);
     await open(tester);
@@ -344,10 +365,15 @@ void main() {
     expect(find.byTooltip('Remove'), findsNothing);
     reading.goTo(2);
     await wait(tester, 3);
-    await choose('Green');
+    await choose('Highlight color');
+    await tester.tap(find.byTooltip('Green'));
+    await wait(tester, 5);
     expect(mark().color, 0xFF34C759);
     await choose('Underline');
     expect(mark().kind, PdfTextMarkKind.underline);
+    await choose('Highlight');
+    expect(mark().color, isNot(pdfLineColor.toARGB32()));
+    await undo(tester);
     await choose('Remove');
     expect(reading.pdf.marks[2], isEmpty);
     await undo(tester);
@@ -379,6 +405,8 @@ void main() {
     expect(find.byTooltip('Remove'), findsNothing);
     await click(tester, onScreen(tester, 0, .24, .3), kind: PointerDeviceKind.stylus);
     expect(find.byTooltip('Underline'), findsNothing);
+    await tester.tap(find.byTooltip('Highlight color'));
+    await wait(tester, 2);
     await tester.tap(find.byTooltip('Green'));
     await wait(tester, 3);
     expect(list().skip(1), before.skip(1));
