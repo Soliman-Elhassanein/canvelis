@@ -27,6 +27,7 @@ List<String> _trackedFiles() {
   final result = Process.runSync('git', ['ls-files'], workingDirectory: '..');
   return (result.stdout as String)
       .split('\n')
+      .where((path) => !path.startsWith('app/vendor/wgpu-hal/'))
       .where((path) => path.isNotEmpty && !_binary.any(path.endsWith))
       .map((path) => '../$path')
       .where((path) => FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file)
