@@ -11,7 +11,7 @@ Never _missing() => throw UnsupportedError('PDF files are not available on the w
 Future<PdfBook> readPdfBook(String path, {String? password}) async => _missing();
 Future<PdfContents> openPdf(String path, {String? password}) async => _missing();
 Future<void> closePdf(String path) async {}
-Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted}) async => _missing();
+Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted, bool overlayNotes = false}) async => _missing();
 Future<PdfPageText> readPdfText(String path, int page) async => _missing();
 Future<List<PdfMatch>> searchPdf(String path, String typed, List<int> pages, {bool Function()? wanted}) async => _missing();
 Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool patient = false, bool Function()? wanted}) async =>

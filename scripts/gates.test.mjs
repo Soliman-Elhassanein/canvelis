@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { appTests, runSteps } from './gates.mjs';
 
@@ -25,4 +27,15 @@ test('a failed step survives completion of the other steps', async () => {
     { name: 'flutter test', cmd: 'exit 0' },
   ]);
   assert.deepEqual(rows.map(({ result }) => result), ['FAIL', 'PASS', 'PASS']);
+});
+
+test('steps that share a queue never overlap', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'gates-'));
+  const mark = JSON.stringify(path.join(folder, 'finished'));
+  const rows = await runSteps([
+    { name: 'first', cmd: `node -e 'setTimeout(() => require("fs").writeFileSync(${mark}, ""), 200)'`, queue: 'gpu' },
+    { name: 'second', cmd: `node -e 'require("fs").accessSync(${mark})'`, queue: 'gpu' },
+  ]);
+  rmSync(folder, { recursive: true });
+  assert.deepEqual(rows.map(({ result }) => result), ['PASS', 'PASS']);
 });

@@ -749,12 +749,14 @@ impl FrameOut {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct Canvas {
     pub(crate) session: Session,
     pub(crate) frames: Frames,
 }
 
+#[cfg(test)]
 impl std::ops::Deref for Canvas {
     type Target = Session;
 
@@ -763,21 +765,20 @@ impl std::ops::Deref for Canvas {
     }
 }
 
+#[cfg(test)]
 impl std::ops::DerefMut for Canvas {
     fn deref_mut(&mut self) -> &mut Session {
         &mut self.session
     }
 }
 
+#[cfg(test)]
 impl Canvas {
     pub(crate) fn frame(&mut self, width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
         let read = FrameRead::for_frame(&mut self.session, width, height);
         self.frames.frame(read, frame_interval_us, None)
     }
-}
 
-#[cfg(test)]
-impl Canvas {
     pub(crate) fn defer_meshes(&mut self, tiles: Vec<u64>) {
         let read = FrameRead::of(&mut self.session);
         self.frames.defer_meshes(&read, tiles);

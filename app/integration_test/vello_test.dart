@@ -1,7 +1,6 @@
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
-import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/widgets.dart';
@@ -47,12 +46,7 @@ void main() {
           );
           core.pointerUp(id: id, tUs: BigInt.from(n * 10000 + 8000));
         }
-        await tester.pumpWidget(
-          Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox.fromSize(size: size, child: const SpikeApp()),
-          ),
-        );
+        await tester.pumpWidget(appAt(size));
         final target = find.byWidgetPredicate(
           (w) => w is CustomPaint && w.painter is CanvasPainter,
         );
@@ -109,10 +103,7 @@ void main() {
     (tester) async {
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox.fromSize(size: size, child: const SpikeApp()),
-        ));
+        await tester.pumpWidget(appAt(size));
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         await tester.pump();
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;

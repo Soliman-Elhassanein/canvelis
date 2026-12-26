@@ -60,6 +60,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _down(PointerDownEvent event) {
+    if (_reading.marking.notePointer != null) return _reading.marking.endNote(cancel: true);
     if (_held.length >= 2 || _picking != null || _marking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
@@ -69,11 +70,16 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _reading.focus.requestFocus();
     _pressed = event.localPosition;
     _hold?.cancel();
+    _reading.marking.dismiss();
+    if (_held.isEmpty && event.buttons & kMiddleMouseButton == 0 && _reading.marking.pressNote(_pressed, event.pointer)) {
+      _lastClick = null;
+      return;
+    }
     if (press == PdfPress.select && _held.isEmpty) {
       _picking = event.pointer;
       return;
     }
-    if (marks && !_reading.marking.hasNoteAt(event.localPosition)) {
+    if (marks) {
       _held.clear();
       _speed = null;
       _marking = event.pointer;
@@ -148,7 +154,6 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _click(PointerUpEvent event, {required bool twice}) {
-    if (_reading.marking.openNoteAt(event.localPosition)) return;
     final last = _lastClick;
     _lastClick = (time: event.timeStamp, at: event.localPosition);
     if (twice && last != null && event.timeStamp - last.time < kDoubleTapTimeout &&
@@ -156,10 +161,17 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       unawaited(_reading.pickWordOrAddNote(event.localPosition));
     } else {
       _reading.picker.clear();
+      _reading.marking.openMark(event.localPosition);
     }
   }
 
   void _move(PointerMoveEvent event) {
+    if (event.pointer == _reading.marking.notePointer) {
+      if (_reading.marking.dragging || (event.localPosition - _pressed).distance > _slop) {
+        _reading.marking.dragNote(event.localPosition);
+      }
+      return;
+    }
     if (event.pointer == _picking) return _pickMove(event.localPosition);
     if (event.pointer == _marking) {
       if (_erasing) {
@@ -208,6 +220,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (event.pointer == _reading.marking.notePointer) return _reading.marking.endNote(cancel: event is PointerCancelEvent);
     if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
     _hold?.cancel();

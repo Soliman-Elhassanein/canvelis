@@ -51,13 +51,11 @@ class CopyResult {
     required this.path,
     required this.finalName,
     required this.renamedOnCollision,
-    required this.canvasesCopied,
   });
 
   final String path;
   final String finalName;
   final bool renamedOnCollision;
-  final int canvasesCopied;
 }
 
 class SearchMatch {
@@ -695,17 +693,17 @@ class CanvasFolder {
     );
   }
 
-  static Future<(Uint8List bytes, bool reIdentified)> _prepareCopyBytes(
+  static Future<Uint8List> _prepareCopyBytes(
     String sourceFilePath,
     bool isCanvas,
   ) async {
     final rawBytes = await File(sourceFilePath).readAsBytes();
-    if (!isCanvas) return (rawBytes, false);
+    if (!isCanvas) return rawBytes;
     final updated = await core.replaceCanvasId(
       bytes: rawBytes,
       newId: LocalStore.newCanvasId(),
     );
-    return updated != null ? (updated, true) : (rawBytes, false);
+    return updated ?? rawBytes;
   }
 
   static Future<CopyResult> copyEntry(
@@ -730,7 +728,7 @@ class CanvasFolder {
       final (_, ext) = _splitName(sourceBase, isCanvasFile: true);
       final stagePath = ctx.join(realDest, '.canvelis-copy-$token$ext');
       try {
-        final (outBytes, reIdentified) = await _prepareCopyBytes(
+        final outBytes = await _prepareCopyBytes(
           cleanSource,
           isCanvasFileName(sourceBase),
         );
@@ -745,7 +743,6 @@ class CanvasFolder {
           path: placed.path,
           finalName: placed.finalName,
           renamedOnCollision: placed.renamed,
-          canvasesCopied: reIdentified ? 1 : 0,
         );
       } finally {
         if (FileSystemEntity.typeSync(stagePath, followLinks: false) != FileSystemEntityType.notFound) {
@@ -778,15 +775,13 @@ class CanvasFolder {
     }
 
     final stageRoot = ctx.join(realDest, '.canvelis-copy-$token');
-    var copiedCanvases = 0;
     try {
       await Directory(stageRoot).create();
       for (final relDir in relDirs) {
         await Directory(ctx.joinAll([stageRoot, ...relDir])).create(recursive: true);
       }
       for (final file in files) {
-        final (outBytes, reIdentified) = await _prepareCopyBytes(file.sourcePath, file.isCanvas);
-        if (reIdentified) copiedCanvases++;
+        final outBytes = await _prepareCopyBytes(file.sourcePath, file.isCanvas);
         await File(ctx.joinAll([stageRoot, ...file.relParts])).writeAsBytes(outBytes, flush: true);
       }
       final placed = await moveNoReplaceWithNumbering(
@@ -799,7 +794,6 @@ class CanvasFolder {
         path: placed.path,
         finalName: placed.finalName,
         renamedOnCollision: placed.renamed,
-        canvasesCopied: copiedCanvases,
       );
     } finally {
       if (FileSystemEntity.typeSync(stageRoot, followLinks: false) != FileSystemEntityType.notFound) {

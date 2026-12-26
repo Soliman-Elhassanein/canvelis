@@ -143,7 +143,7 @@ void main() {
           .whereType<CanvasPainter>()
           .first;
 
-      Future<void> waitForDirectReady() async {
+      Future<void> waitForDirectReady({int? afterRender}) async {
         final v = (painter().presenter as TilePictures).vello;
         final direct = v is DirectVelloTiles ? v : null;
         if (direct == null) return;
@@ -151,8 +151,11 @@ void main() {
         while (DateTime.now().isBefore(deadline)) {
           await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
           await tester.pump();
-          if ((direct.texture?.exactCovering ?? false) && direct.texture?.failure == null) break;
+          final texture = direct.texture;
+          if (texture == null || !texture.exactCovering || texture.failure != null) continue;
+          if (afterRender == null || (direct.usedInLastPaint && texture.rendered > afterRender)) return;
         }
+        if (afterRender != null) fail('The recoloured selection did not reach the displayed texture at $size');
       }
 
       void rebuild() {
@@ -330,10 +333,11 @@ void main() {
       expect(wholeCloneReused, greaterThan(0), reason: 'whole-tile clone at $size must alias retained tiles');
       expect(wholeCloneChangedMeshes, 0, reason: 'whole-tile clone at $size must resend zero meshes');
 
+      final beforeRestyle = direct?.texture?.rendered;
       core.restyleSelection(highlighter: false, color: 0xffc62828, merge: false);
       rebuild();
       await tester.pump(const Duration(milliseconds: 16));
-      await waitForDirectReady();
+      await waitForDirectReady(afterRender: beforeRestyle);
       final liveWholeCloneEditedBytes = await _screen(tester);
       final liveWholeCloneEditedPath = pictures.lastInkPath.name;
 
