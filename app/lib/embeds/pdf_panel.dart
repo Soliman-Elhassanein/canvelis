@@ -45,7 +45,7 @@ class _Contents extends StatefulWidget {
 }
 
 class _ContentsState extends State<_Contents> {
-  static const _rowHeight = 44.0;
+  double get _rowHeight => widget.reading.column ? 48 : 44;
 
   late final List<PdfContentsRow> _rows = contentsRows(
     pdfChapters(widget.reading.pdf.contents!.book),

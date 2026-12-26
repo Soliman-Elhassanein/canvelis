@@ -6,6 +6,7 @@ import '../../theme/brand.dart' show embedRadius, embedShadows;
 import 'vello_compose.dart' show VelloCanvas;
 
 const embedBarHeight = 49.0;
+const pinnedUseWidth = 80.0;
 const _smallestBar = 24.0;
 
 Rect? embedBar(Rect picture, double zoom, Size screen) {
@@ -74,7 +75,12 @@ extension PinnedCard on EmbedFrame {
 
   double get pageZoom => pageZoomOf(rect[2], pageWidth);
 
-  Rect? bar(Size viewport) => embedBar(pictureRect, pageZoom, viewport);
+  Rect? bar(Size viewport, {bool inUse = false}) {
+    final picture = pictureRect;
+    final minimum = kind == EmbedKind.pdf && !fullLength ? pinnedUseWidth : text ? _smallestBar : 56.0;
+    if (!inUse && (picture.width < minimum || picture.height < (text ? _smallestBar : embedBarHeight))) return null;
+    return Rect.fromLTWH(picture.left, picture.top - embedBarHeight, math.max(minimum, picture.width), embedBarHeight);
+  }
 
-  RRect card(Size viewport) => embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
+  RRect card(Size viewport, {bool inUse = false}) => embedCard(bar(viewport, inUse: inUse)?.expandToInclude(pictureRect) ?? pictureRect);
 }

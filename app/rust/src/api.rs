@@ -220,7 +220,8 @@ pub struct EmbedFrame {
     pub text_stamp: u32,
     pub kind: EmbedKind,
     pub page_width: f64,
-    pub rect: Vec<f32>,
+    pub rect: Vec<f64>,
+    pub full_length: bool,
     pub damaged: bool,
     pub selected: bool,
     pub ink_from: Option<u32>,
@@ -476,6 +477,7 @@ pub struct PdfEmbedOut {
     pub width: f64,
     pub height: f64,
     pub marks_stay: bool,
+    pub full_length: bool,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -492,7 +494,18 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
         zoom: pdf.view.zoom.into(),
         width, height,
         marks_stay: pdf.marks_stay,
+        full_length: pdf.window_size.is_some(),
     })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_grew_over_content(id: u32) -> bool {
+    session().pdf_grew_over_content(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pdf_length(id: u32, height: Option<f64>) -> bool {
+    session().set_pdf_length(id, height)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -553,6 +566,11 @@ pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn finish_pdf_erase(id: u32, remove: Vec<u32>, outside: bool) -> Option<u64> {
+    session().finish_pdf_erase(id, &remove, outside)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn change_pdf_marks(id: u32, remove: Vec<u32>, add: Vec<PdfMarkData>) -> bool {
     session().change_pdf_marks(id, &remove, add.into_iter().map(PdfMark::from).collect())
 }
@@ -609,6 +627,9 @@ pub fn gesture_active() -> bool {
     let session = session();
     !session.idle() || session.has_uncommitted_edit()
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ink_above_embed(x: f64, y: f64) -> bool { session().ink_above_embed(x, y) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }

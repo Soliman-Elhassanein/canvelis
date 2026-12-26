@@ -120,6 +120,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _feed.align(_host.stackKey);
       _view.remeasure();
       _drawing.remeasure();
+      if (InkLayer.supported) _embeds.followNativeInk();
     },
     penDown: () => _host.input.drawing,
   );
@@ -141,6 +142,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
+    undo: _undo,
     activateSelect: () => _drawing.activate(Tool.select),
     preparePaste: _drawing.prepareSelect,
     clearPopovers: _drawing.clearPopovers,
@@ -252,6 +254,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _controller,
         _host.ink,
         _texts,
+        _embeds,
         frames: _frames,
         drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
@@ -447,7 +450,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         prefs: _prefs,
         title: widget.title,
         canvasPath: widget.canvasPath,
-        drawPdf: _host.images.drawPdf,
+        drawPdf: _embeds.pdfWindows.exportPictures,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
         onPrefsChanged: () => _frames.changed(FrameReason.tools));
@@ -532,6 +535,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         if (!_embeds.delete()) _selection.delete();
       },
       closeOrClear: _closeOrClear,
+      searchPdf: _embeds.searchPdf,
       previousView: _navigation.viewBack,
       fitAll: _navigation.fitAll,
       stepPage: _navigation.stepPage,
@@ -560,6 +564,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
 
   void _closeOrClear() {
+    if (_embeds.closeSearch()) return;
     if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
@@ -649,6 +654,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     SchedulerBinding.instance.removeTimingsCallback(_feed.inkTimings);
     _host.ink
       ..clear()
+      ..followPdfPages(const [])
       ..followPalette(null)
       ..dispose();
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
@@ -706,7 +712,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _texts.typing && keyboardShown ? null : _minimap.take(viewport);
+        final map = _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
@@ -746,6 +752,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
           if (!_texts.typing) ?dropRegion,
+          ?_embeds.inkOverlay(viewport),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
           ?_drawing.ring,
@@ -808,7 +815,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           _drawing.palette(layout),
           ?_drawing.popover(layout, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
               onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
-          ?_drawing.menuHint(layout),
+          ?(_embeds.inkHint(layout) ?? _drawing.menuHint(layout)),
           if (_inspector case final section?)
             Positioned(
               top: 0,
@@ -826,7 +833,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                 ),
               )),
             ),
-          ..._embeds.pdfPopups(),
+          ..._embeds.pdfPopups(layout),
+          ?_embeds.searchBar(),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
@@ -846,12 +854,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, this._texts,
+  _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds,
       {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
   final CanvasTexts _texts;
+  final CanvasEmbeds _embeds;
   final FrameOwner frames;
   final CanvasDrawing drawing;
   final double Function() pixelRatio;
@@ -866,6 +875,7 @@ class _CanvasInputSink implements InputSink {
   @override
   void cancel() {
     _touched();
+    _embeds.cancelInk();
     _texts.cancel();
     _controller.cancelStroke();
     _ink.clear();
@@ -874,6 +884,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void down(InputSample sample) {
+    if (_embeds.beginInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.down(_point(sample));
     _controller.pointerDown(_point(sample));
@@ -882,6 +893,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void move(InputSample sample) {
+    if (_embeds.moveInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.move(_point(sample));
     _controller.pointerMove(_point(sample));
@@ -892,8 +904,8 @@ class _CanvasInputSink implements InputSink {
   void up(InputSample sample) {
     _touched();
     if (_texts.chosen) return _texts.up();
-    if (sample.kind == InputKind.cancel && _controller.tool == CanvasTool.shape) return cancel();
-    _controller.pointerUp(sample.pointer, sample.timeUs);
+    if (sample.kind == InputKind.cancel && (_controller.tool == CanvasTool.shape || _embeds.startedOnPage)) return cancel();
+    if (!_embeds.finishInk()) _controller.pointerUp(sample.pointer, sample.timeUs);
     drawing.strokeEnded();
   }
 
@@ -901,7 +913,7 @@ class _CanvasInputSink implements InputSink {
   void finish() {
     _touched();
     _texts.up();
-    _controller.finishStroke();
+    if (!_embeds.finishInk()) _controller.finishStroke();
     drawing.strokeEnded();
   }
 

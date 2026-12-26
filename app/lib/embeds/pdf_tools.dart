@@ -81,9 +81,13 @@ class PdfTools {
     _ => SystemMouseCursors.precise,
   };
 
-  PdfPen pen(int id) {
+  PdfPen pen(int id) => _pen(_inHand(id) == PdfTool.highlighter);
+
+  PdfPen get dockPen => _pen(controller.tool == CanvasTool.highlight);
+
+  PdfPen _pen(bool highlighter) {
     final settings = prefs.settings;
-    return _inHand(id) == PdfTool.highlighter
+    return highlighter
         ? (color: settings.highlighterColor, width: settings.highlighterWidth, highlighter: true)
         : (color: settings.penColor, width: settings.penWidth, highlighter: false);
   }

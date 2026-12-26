@@ -15,6 +15,7 @@ use crate::session::Session;
 pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
+use pdf::{restore_window, window_size};
 pub use placing::{LayerRoom, LayerStep};
 pub(crate) use web::{pins_as_picture, swap_picture};
 
@@ -606,6 +607,43 @@ mod tests {
         let copy_id = session.list_pages()[1].page_id;
         assert_eq!(tile_keys(&session, copy_id), tile_keys(&session, p0));
         assert_eq!(session.scene_by_id(copy_id).unwrap().embeds[0].order, raised);
+    }
+
+    #[test]
+    fn a_full_length_pdf_steps_between_ink_and_remains_one_item_under_text() {
+        use canvas_model::pdf::{PageRange, PdfLink};
+
+        let mut s = session();
+        draw_line(&mut s, 1, 400.0, 360.0, 500.0, 360.0);
+        let rect = [200.0, 100.0, 540.0, 400.0];
+        let link = PdfLink::Copy { file_name: "book.pdf".into() };
+        let book = s.add_pdf("Book", link, vec![PageRange { first: 0, count: 500 }], rect).unwrap();
+        assert!(s.pin_embed(book, rect, None));
+        assert!(s.reorder_embed(book, LayerStep::Top));
+        draw_line(&mut s, 2, 400.0, 620.0, 500.0, 620.0);
+        let key = embed_key(&s, book);
+        assert!(s.set_pdf_length(book, Some(371000.0)));
+        assert_eq!(embed_key(&s, book), key);
+        let note = add_text_at(&mut s, 800.0, 600.0, "Margin");
+        assert!(s.resize_pinned_embed(note, [420.0, 680.0, 80.0, 40.0], None, true));
+        let hit = |s: &Session| s.infinite_scene().embed_at(&s.view.camera, s.view.viewport, [450.0, 700.0]);
+        assert_eq!(hit(&s), Some(note));
+        assert!(s.set_text_background(note, Some(0xFFFF_FFFF)));
+        let ink = |s: &Session| [360.0, 620.0].map(|y| s.ink_above_embed(450.0, y));
+        assert_eq!(ink(&s), [false, true]);
+        for step in [LayerStep::Up, LayerStep::Down, LayerStep::Top, LayerStep::Bottom] {
+            assert!(s.reorder_embed(book, step));
+            let above = matches!(step, LayerStep::Down | LayerStep::Bottom);
+            assert_eq!(ink(&s), [above; 2]);
+            assert_eq!(hit(&s), Some(if step == LayerStep::Top { book } else { note }));
+            s.undo();
+            assert_eq!(embed_key(&s, book), key);
+            assert_eq!(ink(&s), [false, true]);
+            assert_eq!(pinned_ids(&s, 0), [book, note]);
+            assert_eq!(s.pdf_embed(book).unwrap().1[1], 371000.0);
+        }
+        assert!(s.set_pdf_length(book, None));
+        assert_eq!(embed_key(&s, book), key);
     }
 
     #[test]

@@ -128,10 +128,31 @@ class OpenPdf extends ChangeNotifier {
     if (trouble == PdfTrouble.locked) ready = _read(typed: password);
   }
 
+  final links = <int, List<PdfLink>>{};
   final marks = <int, List<PdfMark>>{};
   final _asked = <int>{};
   final _undrawn = <({int page, PdfMark mark}), bool>{};
   Iterable<({int page, PdfMark mark})> get undrawn => _undrawn.keys;
+
+  Future<void> wantLinks(List<int> pages) async {
+    final missing = [for (final page in pages) if (!links.containsKey(page)) page];
+    if (missing.isEmpty) return;
+    for (final page in missing) {
+      links[page] = const [];
+    }
+    try {
+      final targets = await readPdfLinks(path, missing, wanted: () => !_disposed);
+      if (_disposed) return;
+      for (final (i, page) in missing.indexed) {
+        links[page] = targets[i];
+      }
+      if (targets.any((links) => links.isNotEmpty)) notifyListeners();
+    } on PdfJobDropped {
+      return;
+    } catch (error, stack) {
+      logFailure('Reading the links of a PDF failed', error, stack);
+    }
+  }
 
   Future<void> wantMarks(List<int> pages, {bool patient = false}) async {
     final missing = [for (final page in pages) if (_asked.add(page)) page];

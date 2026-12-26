@@ -84,6 +84,8 @@ impl Session {
         let mut places = Vec::new();
         for clip in clips {
             let Clip::Embed { name, rect: [x, y, width, height], window, content, .. } = clip else { continue; };
+            if matches!(content, ClipContent::Pdf(pdf) if pdf.window_size.is_some())
+                && matches!(self.document.space, canvas_model::document::Space::Pages { .. }) { return None; }
             let point = [at[0] + x, at[1] + y];
             let size = [width / cam.zoom, height / cam.zoom];
             if !point.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size(size) { return None; }

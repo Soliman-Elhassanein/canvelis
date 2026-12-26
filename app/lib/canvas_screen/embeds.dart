@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
+import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart' show EmbedKindName, FloatingPicture, ListedPicture, PinnedPicture;
@@ -13,6 +16,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../canvas/render/vello_texture.dart' show inkMoved;
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_bar.dart' show pinnedEmbedGroup;
@@ -26,9 +30,13 @@ import '../embeds/image_intake.dart';
 import '../embeds/live_pages.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/page_presses.dart';
+import '../embeds/open_pdf.dart';
+import '../embeds/pdf_column_ink.dart';
 import '../embeds/pdf_import.dart';
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
+import '../embeds/pdf_search_bar.dart';
+import '../embeds/pdf_speaker.dart';
 import '../embeds/pdf_tools.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
@@ -39,10 +47,11 @@ import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
-import '../screens/canvas_controls.dart' show LayerMenu, layerPlace;
+import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint, layerPlace;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
-import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import '../screens/depth_gauge.dart';
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, InkMark, LayerStep;
 import 'canvas_host.dart';
 
 Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut> floating, double pixelRatio) {
@@ -53,7 +62,7 @@ Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut
   }
 
   for (final embed in pinned) {
-    if (!embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
+    if (!embed.fullLength && !embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
   }
   for (final embed in floating) {
     if (embed.state == FloatingState.open && embed.kind == EmbedKind.image && !embed.damaged) {
@@ -68,6 +77,7 @@ class CanvasEmbeds {
     this._host, {
     required this.activateSelect,
     required this.preparePaste,
+    required this.undo,
     required this.clearPopovers,
     required this.openList,
     required this.closeInspector,
@@ -81,12 +91,15 @@ class CanvasEmbeds {
     required this.dropText,
     required this.joinText,
   }) {
-    _windows;
+    _windows.search = _openSearch;
+    _windows.jumpColumn = _jumpColumn;
+    _windows.eraseShields = _eraseShields;
   }
 
   final CanvasHost _host;
   final VoidCallback activateSelect;
   final VoidCallback preparePaste;
+  final VoidCallback undo;
   final VoidCallback clearPopovers;
   final VoidCallback openList;
   final VoidCallback closeInspector;
@@ -222,10 +235,212 @@ class CanvasEmbeds {
     cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
   );
 
+  final _searchFocus = FocusNode();
+  int? _searchId;
+  final _cards = <int, Rect>{};
+  InkMark? _previous;
+
+  void _trackWindows(FrameOut frame) {
+    final moved = inkMoved(_previous, frame.mark);
+    _previous = frame.mark;
+    _cards.removeWhere((id, _) => id != _windows.lastTouched && id != _searchId && id != _windows.focused && !_windows.tracksColumn(id));
+    if (moved != null) {
+      _cards.updateAll((_, card) => (card.topLeft * moved.scale + Offset(moved.x, moved.y)) & (card.size * moved.scale));
+    }
+    for (final embed in _pinned.where((e) => e.pdf)) {
+      _cards[embed.id] = embed.pictureRect;
+    }
+    for (final embed in frame.floatingEmbeds) {
+      _cards.remove(embed.id);
+    }
+    for (final MapEntry(key: id, value: rect) in _cards.entries) {
+      if (_windows.tracksColumn(id) && !_pinned.any((e) => e.id == id)) _windows.readingOf(id)!.hideColumn(rect);
+    }
+    if (_searchId case final id? when _windows.readingOf(id)?.finder == null) _searchId = null;
+  }
+
+  void searchPdf() {
+    final visible = [
+      for (final e in actions.floating) if (e.pdf && e.state == FloatingState.open) e.id,
+      for (final e in _pinned) if (e.pdf && e.card(_host.feed.viewport!).outerRect.overlaps(Offset.zero & _host.feed.viewport!)) e.id,
+    ];
+    final last = _windows.focused ?? _windows.lastTouched;
+    if (last != null && (visible.contains(last) || _cards.containsKey(last) && _host.engine.pdfEmbed(last) != null)) {
+      _openSearch(last);
+    } else if (visible.length == 1) {
+      _openSearch(visible.single);
+    } else {
+      _host.toasts.show(visible.isEmpty ? 'No PDF in view to search.' : 'Click the PDF you want to search.');
+    }
+  }
+
+  Future<void> _openSearch(int id) async {
+    _windows.lastTouched = id;
+    if (_cards.containsKey(id) && !_windows.inUse(id) && _windows.readingOf(id)?.column != true) {
+      _windows.use(id);
+      await _host.frames.drawn;
+    }
+    final reading = _windows.readingOf(id);
+    if (reading == null) return;
+    await reading.pdf.ready;
+    if (!_host.mounted() || reading != _windows.readingOf(id) || reading.scroll == null) return;
+    if (_searchId != id) closeSearch();
+    _searchId = id;
+    reading.openFinder((match) => _showWindow(id, match));
+    _host.frames.changed(FrameReason.tools);
+    _searchFocus.requestFocus();
+  }
+
+  void _jumpColumn(Rect page, Rect? line) {
+    final size = _host.feed.viewport;
+    if (size == null || size.width <= 16 || page.isEmpty) return;
+    final phone = size.width < 600;
+    final top = _layout.titleBottom + 8;
+    final searching = line != null && _searchId != null;
+    final covered = searching && _searchRect(page).overlaps(line);
+    final scale = page.width / 516;
+    final factor = scale < .62 ? (phone ? size.width / 540 : ((size.width - 160) / 540).clamp(0.0, 1.5)) / scale : 1.0;
+    if (!covered && line != null && factor == 1 && line.left >= 8 && line.right <= size.width - 8 &&
+        line.top >= top && line.bottom <= size.height - 100) {
+      return;
+    }
+    final anchor = line?.topCenter ?? page.topCenter;
+    var x = size.width / 2 + (anchor.dx - page.center.dx) * factor;
+    if (factor == 1 && page.left >= 0 && page.right <= size.width) x = anchor.dx;
+    if (line != null) {
+      final half = (line.width * factor / 2).clamp(0.0, size.width / 2 - 8);
+      x = x.clamp(8 + half, size.width - 8 - half);
+    }
+    var y = top + (line == null ? 8 : (size.height - top - 70) / 3);
+    if (searching && (line.top - page.top) * factor < 64) y = top + 56;
+    _host.navigate(() {
+      _host.controller.beginMinimap(size.aspectRatio);
+      if (factor != 1) _host.controller.zoomAt(anchor.dx, anchor.dy, factor);
+      _host.controller
+        ..pan(x - anchor.dx, y - anchor.dy)
+        ..endMinimap();
+      return true;
+    });
+  }
+
+  void _showWindow(int id, Rect match) {
+    final picture = _windowArea(id);
+    final size = _host.feed.viewport;
+    if (picture == null || size == null) return;
+    final area = Rect.fromLTRB(8, _layout.titleBottom + 8, size.width - (size.width < 600 ? 8 : 64), size.height - 78);
+    final card = picture.expandToInclude(picture.translate(0, -embedBarHeight));
+    var hit = (picture.bottomLeft + match.topLeft * picture.width) & (match.size * picture.width);
+    final reading = _windows.readingOf(id)!;
+    final scroll = reading.scroll!;
+    final bar = _searchRect(picture);
+    if (bar.overlaps(hit)) {
+      final scale = picture.width / scroll.width;
+      final before = scroll.spot(0).top;
+      reading.scrollBy(0, (hit.top - bar.bottom - 8) / scale);
+      hit = hit.translate(0, (scroll.spot(0).top - before) * scale);
+    }
+    if (!_cards.containsKey(id)) return;
+    if (hit.left >= 8 && hit.right <= size.width - 8 && hit.top >= area.top && hit.bottom <= area.bottom) return;
+    double shift(double start, double end, double low, double high, double first, double last) {
+      if (end - start > high - low) return first < low ? low - first + 30 : last > high ? high - last - 30 : 0;
+      return start < low ? low - start : end > high ? high - end : 0;
+    }
+    final dx = shift(card.left, card.right, area.left, area.right, hit.left, hit.right);
+    final dy = shift(card.top, card.bottom, area.top, area.bottom, hit.top, hit.bottom);
+    if (dx == 0 && dy == 0) return;
+    _host.navigate(() {
+      _host.controller
+        ..beginMinimap(size.aspectRatio)
+        ..pan(dx, dy)
+        ..endMinimap();
+      return true;
+    });
+  }
+
+  bool closeSearch() {
+    final id = _searchId;
+    if (id == null) return false;
+    _searchId = null;
+    _windows.readingOf(id)?.closeFinder();
+    _host.focus.requestFocus();
+    _host.frames.changed(FrameReason.tools);
+    return true;
+  }
+
+  late CanvasChromeLayout _layout;
+
+  Rect? _windowArea(int id) {
+    final fit = actions.shownFit(id);
+    if (fit == null) return _cards[id];
+    return Rect.fromLTRB(fit.rect.left, fit.rect.top + embedBarHeight * fit.zoom, fit.rect.right, fit.rect.bottom);
+  }
+
+  Rect _searchRect(Rect page, {Rect? avoid}) {
+    final layout = _layout;
+    final size = layout.viewport;
+    final top = layout.titleBottom + 8;
+    final bottom = math.max(top, size.height - layout.bottomSafe - 48);
+    Rect place(double y) {
+      y = y.clamp(top, bottom);
+      var right = size.width - layout.rightSafe;
+      if (layout.gaugeVisible && !layout.gaugeOnLeft && y + 48 > layout.gaugeTop && y < layout.gaugeTop + layout.gaugeHeight) {
+        if (right - layout.leftSafe >= 284 + DepthGauge.width + 8) {
+          right -= DepthGauge.width + 8;
+        } else {
+          y = top;
+        }
+      }
+      final width = math.min(right - layout.leftSafe, (page.width - 16).clamp(284.0, 330.0).toDouble());
+      final x = (page.right - 8 - width).clamp(layout.leftSafe, math.max(layout.leftSafe, right - width));
+      return Rect.fromLTWH(x.toDouble(), y, width, 48);
+    }
+    final rect = place(page.top + 8);
+    if (avoid == null || !rect.overlaps(avoid)) return rect;
+    return place(avoid.bottom + 8 <= bottom ? avoid.bottom + 8 : avoid.top - 56);
+  }
+
+  Widget? searchBar() {
+    final id = _searchId;
+    if (id == null) return null;
+    final reading = _windows.readingOf(id);
+    final finder = reading?.finder;
+    final scroll = reading?.scroll;
+    final area = _windowArea(id);
+    if (reading == null || finder == null || scroll == null || area == null) return null;
+    return ListenableBuilder(
+      listenable: reading,
+      builder: (_, child) {
+        final scale = reading.column ? 1.0 : area.width / scroll.width;
+        final origin = reading.columnView?.topLeft ?? area.topLeft;
+        Rect sheet(int index) {
+          final at = scroll.spot(index);
+          return (origin + Offset(at.left, at.top) * scale) & Size(at.width * scale, at.height * scale);
+        }
+        final page = reading.column ? sheet(scroll.currentIndex) : area;
+        Rect? hit;
+        if (finder.current case final index?) {
+          final match = finder.matches[index];
+          final paper = sheet(scroll.layout.indexOf(match.page)!);
+          for (final line in match.lines) {
+            final rect = pdfPartRect(line, paper);
+            hit = hit?.expandToInclude(rect) ?? rect;
+          }
+        }
+        return Positioned.fromRect(rect: _searchRect(page, avoid: hit), child: child!);
+      },
+      child: TapRegion(groupId: pinnedEmbedGroup, child: PdfSearchBar(
+        key: ObjectKey(finder), finder: finder, focus: _searchFocus, onClose: closeSearch,
+      )),
+    );
+  }
+
   void followHistory() {
+    _openedAt.clear();
     _windows.followHistory();
     _websites.followHistory();
   }
+
+  PdfWindows get pdfWindows => _windows;
 
   Future<void> savePdfs() => _windows.save();
 
@@ -250,6 +465,10 @@ class CanvasEmbeds {
   }
 
   bool _keepsNote(PdfReading reading, PointerDownEvent press) {
+    if (reading.columnView case final rect?) {
+      final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+      return reading.marking.pressesOpenNote(canvas.globalToLocal(press.position) - rect.topLeft);
+    }
     final view = reading.viewKey.currentContext?.findRenderObject() as RenderBox?;
     if (view != null && reading.marking.pressesOpenNote(view.globalToLocal(press.position))) return true;
     final id = _windows.pinnedAs(reading);
@@ -259,12 +478,17 @@ class CanvasEmbeds {
     return card == null || !card.contains(canvas.globalToLocal(press.position));
   }
 
-  Iterable<Widget> pdfPopups() => [
+  Iterable<Widget> pdfPopups(CanvasChromeLayout layout) => [
+    if (_windows.speaker case final speaker?)
+      Positioned(left: layout.leftSafe, right: layout.rightSafe, bottom: layout.clearBottom, child: ListenableBuilder(
+        listenable: speaker,
+        builder: (_, _) => speaker.inColumn ? Material(child: PdfPlayer(speaker: speaker)) : const SizedBox.shrink(),
+      )),
     for (final reading in _windows.popups)
       if (_windows.pinnedAs(reading) case final id when id == null || _pinned.any((embed) => embed.id == id))
         Positioned.fill(key: ObjectKey(reading), child: TapRegion(groupId: pinnedEmbedGroup, child: PdfPopup(
           reading: reading,
-          windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
+          windowRect: () => reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext),
           copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
           onCopy: () => _copyText(reading),
           highlight: _host.settings.pdfHighlightColor ?? _host.settings.highlighterColor,
@@ -321,9 +545,120 @@ class CanvasEmbeds {
   late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
   EmbedFrame? _pageAt(Offset at) {
-    if (canvasHeld() || onHandle(at)) return null;
+    return canvasHeld() || onHandle(at) ? null : _pictureAt(at);
+  }
+
+  EmbedFrame? _pictureAt(Offset at) {
     final top = _pinned.where((embed) => embed.card(_host.feed.viewport!).contains(at)).lastOrNull;
     return top != null && top.pictureRect.contains(at) ? top : null;
+  }
+
+  PdfColumnInk? _ink;
+  bool _startedOnPage = false;
+  bool get startedOnPage => _startedOnPage;
+  bool _explainInk = false;
+
+  bool beginInk(PointerSample sample) {
+    _startedOnPage = false;
+    final tool = _host.controller.tool;
+    final erase = tool == CanvasTool.erasePart || tool == CanvasTool.eraseStroke;
+    if (!erase && tool != CanvasTool.draw && tool != CanvasTool.highlight) return false;
+    final at = Offset(sample.x, sample.y);
+    final embed = _pictureAt(at);
+    if (embed == null || !embed.fullLength) return false;
+    final reading = _windows.readingOf(embed.id);
+    if (reading == null) return false;
+    if (reading.pdf.trouble == PdfTrouble.locked) {
+      _host.toasts.show('This PDF is locked with a password. Canvelis never saves it, so it asks each time.');
+      return false;
+    }
+    final view = reading.columnView;
+    if (view == null || reading.placeOn(at - view.topLeft) == null) return false;
+    if (reading.pdf.contents!.readOnly) {
+      _host.toasts.show("Canvelis can't write to “${embed.name}”. The file may be read-only, or the disk may be full.");
+      return false;
+    }
+    _windows.lastTouched = embed.id;
+    _ink = PdfColumnInk(embed.id, reading, erase ? null : _pdfTools.dockPen)..add(sample);
+    _startedOnPage = true;
+    return !erase;
+  }
+
+  bool moveInk(PointerSample sample) {
+    final ink = _ink;
+    if (ink == null) return false;
+    if (ink.add(sample)) return !ink.erasing;
+    _ink = null;
+    if (ink.erasing) return false;
+    _host.controller.pointerDown(ink.samples.first);
+    for (final raw in ink.samples.skip(1)) {
+      _host.controller.pointerMove(raw);
+    }
+    return false;
+  }
+
+  void cancelInk() => _ink = null;
+
+  bool finishInk() {
+    final ink = _ink;
+    _ink = null;
+    if (ink == null) return false;
+    if (ink.erasing) {
+      _windows.finishErase(ink);
+    } else {
+      ink.reading.marking.addInk(ink.marks);
+      _explainInk = true;
+    }
+    return true;
+  }
+
+  void followNativeInk() {
+    final canvas = _host.stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (canvas == null || !canvas.hasSize || !_host.ink.enabled) return;
+    final origin = canvas.localToGlobal(Offset.zero);
+    _host.ink.followPdfPages([
+      for (final embed in _pinned.where((e) => e.fullLength))
+        if (_windows.readingOf(embed.id) case final reading? when reading.pdf.contents?.readOnly == false)
+          if (reading.columnView case final view?)
+            for (final spot in reading.scroll!.visible)
+              Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height).shift(view.topLeft + origin),
+    ]);
+  }
+
+  List<RRect> _above(int index, Size viewport) => [
+    for (final e in _pinned.skip(index + 1)) e.card(viewport),
+  ];
+
+  List<RRect> _eraseShields(int id, PdfReading reading) {
+    final index = _pinned.indexWhere((e) => e.id == id);
+    if (index < 0 || index == _pinned.length - 1) return const [];
+    final view = reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext);
+    if (view == null || view.isEmpty) return const [];
+    final scale = reading.width / view.width;
+    return [
+      for (final card in _above(index, _host.feed.viewport!))
+        if (card.outerRect.overlaps(view)) RRect.fromRectAndRadius(
+          Rect.fromPoints((card.outerRect.topLeft - view.topLeft) * scale, (card.outerRect.bottomRight - view.topLeft) * scale),
+          card.tlRadius * scale,
+        ),
+    ];
+  }
+
+  Widget? inkOverlay(Size viewport) {
+    final ink = _ink;
+    if (ink == null || ink.erasing || ink.reading.columnView == null) return null;
+    final index = _pinned.indexWhere((e) => e.id == ink.id);
+    if (index < 0) return null;
+    return ink.overlay(_pinned[index].card(viewport), _above(index, viewport));
+  }
+
+  Widget? inkHint(CanvasChromeLayout layout) {
+    if (!_explainInk || !_host.prefs.hintOpen('pdfInk')) return null;
+    return HintSlot.bottom(layout: layout, child: _host.quiet(OneTimeHint(
+      key: const ValueKey('pdf-ink-hint'),
+      text: 'Ink on a page is saved in the PDF. Ink that crosses the edge stays on the canvas.',
+      onDismiss: () => _host.dismissHint('pdfInk'),
+    )));
   }
 
   late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, inUse: _inUse);
@@ -350,13 +685,14 @@ class CanvasEmbeds {
     final inks = !tool.handSelected && event.kind == PointerDeviceKind.mouse &&
         const {CanvasTool.draw, CanvasTool.highlight, CanvasTool.shape}.contains(tool.tool);
     if (!alone || !(inks || tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
+    if (embed != null && embed.pdf) _windows.lastTouched = embed.id;
     final again = last != null && event.kind == last.event.kind && event.timeStamp - last.event.timeStamp < embedDoublePressTime &&
         (event.position - last.event.position).distance < embedDoublePressSlop;
     if (!again) {
       _lastPress = (event: event, at: at, draws: draws);
       return false;
     }
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
       if (inks) {
@@ -366,7 +702,7 @@ class CanvasEmbeds {
       editText(embed.id, at: at);
       return true;
     }
-    if (inks || !embed.pdf) return false;
+    if (inks || !embed.pdf || embed.fullLength) return false;
     _inUse.use(embed);
     return true;
   }
@@ -384,6 +720,69 @@ class CanvasEmbeds {
     _host.controller.selectImages([id]);
     _host.frames.changed(FrameReason.selection);
   });
+
+  final _opening = <int>{};
+  final _openedAt = <int, ({double top, double width, double shift, PdfPlace place})>{};
+
+  Future<void> _toggleLength(EmbedFrame embed) async {
+    final id = embed.id;
+    if (!_opening.add(id)) return;
+    final layout = await _windows.layoutFor(id).whenComplete(() => _opening.remove(id));
+    if (!_host.mounted()) return;
+    final current = _pinned.where((e) => e.id == id && e.fullLength == embed.fullLength).firstOrNull;
+    final pdf = _host.engine.pdfEmbed(id);
+    if (current == null || pdf == null) return;
+    final rect = current.pictureRect;
+    final reading = _windows.readingOf(id);
+    reading?.marking.keepNote();
+    reading?.settleNow();
+    final controller = _host.controller;
+    double shift;
+    if (!embed.fullLength) {
+      if (layout == null || layout.pages.isEmpty) return;
+      final place = reading?.place ?? (page: pdf.page, down: pdf.down, across: pdf.across, zoom: pdf.zoom);
+      final scroll = PdfScroll(layout, place, width: rect.width, height: rect.height);
+      final anchor = rect.height * 0.4;
+      final index = layout.indexOf(scroll.place.page)!;
+      final start = layout.slotTop(index) + scroll.place.down * layout.slotHeight(index);
+      shift = anchor - (start * rect.width + anchor / scroll.zoom);
+      if (!_host.engine.setPdfLength(id, layout.height * current.pageWidth)) return;
+      _openedAt[id] = (top: rect.top, width: rect.width, shift: shift, place: place);
+      if (_host.engine.pdfGrewOverContent(id)) {
+        _host.toasts.show('What is above the PDF shows on the pages. What is below is covered. Nothing was moved.',
+            actionLabel: 'Undo', onAction: () {
+          if (_host.engine.pdfGrewOverContent(id)) undo();
+        });
+      }
+    } else {
+      final warned = _host.engine.pdfGrewOverContent(id);
+      if (!_host.engine.setPdfLength(id, null)) return;
+      final window = _host.engine.pdfEmbed(id)!;
+      final opened = _openedAt.remove(id);
+      if (opened != null && rect.width == opened.width && (rect.top - opened.top - opened.shift).abs() < 0.001) {
+        controller.setPdfView(id, opened.place);
+        shift = -opened.shift;
+      } else {
+        final top = rect.top < 0 ? 74 + embedBarHeight : rect.top;
+        shift = top - rect.top;
+        if (layout != null && layout.pages.isNotEmpty) {
+          final height = rect.width * window.height / window.width;
+          final scroll = PdfScroll(layout, (page: layout.pages.first, down: 0, across: 0, zoom: 1),
+              width: rect.width, height: height)..scrollBy(0, shift);
+          final page = reading?.page;
+          controller.setPdfView(id, page == null || page == scroll.place.page
+              ? scroll.place
+              : (page: page, down: 0, across: 0, zoom: 1));
+        }
+      }
+      if (warned) _host.toasts.hide();
+    }
+    if (_searchId == id) closeSearch();
+    _windows.lengthChanged(id);
+    if (shift != 0) controller.pan(0, shift);
+    controller.edited();
+    _host.frames.changed(FrameReason.image);
+  }
 
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
     if (embed.text) {
@@ -454,9 +853,10 @@ class CanvasEmbeds {
       accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      onLength: _host.space.pages ? null : _toggleLength,
       onCorner: _cornerPressed,
       titleOf: _title,
-      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
+      textButton: (embed) => _background(embed.id, embed.pictureRect.width, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
@@ -525,14 +925,19 @@ class CanvasEmbeds {
     });
   }
 
-  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_inUse.id != null ||
+  bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
+      frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
+
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
+      frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
-    _windows.follow(frame.floatingEmbeds);
+    _layout = layout;
+    _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
@@ -541,6 +946,7 @@ class CanvasEmbeds {
         for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
+    _openedAt.removeWhere((id, _) => floating.contains(id));
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
@@ -550,6 +956,12 @@ class CanvasEmbeds {
         })
           embed,
     ];
+    for (final embed in _pinned.where((e) => e.fullLength)) {
+      final rect = embed.pictureRect;
+      final visible = rect.intersect(Offset.zero & layout.viewport);
+      if (!visible.isEmpty) _windows.readingOf(embed.id)?.showColumn(rect, visible, _host.feed.pixelRatio);
+    }
+    _trackWindows(_host.feed.visibleFrame ?? frame);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
@@ -614,6 +1026,7 @@ class CanvasEmbeds {
       onActions: actions.showActions,
       onFocus: (id) {
         _inUse.release();
+        if (actions.floating.any((e) => e.id == id && e.pdf)) _windows.lastTouched = id;
         actions.focus(id);
       },
       onPin: actions.pin,
@@ -669,6 +1082,7 @@ class CanvasEmbeds {
   void cancelIntake() => _intake.cancel();
 
   void dispose() {
+    _searchFocus.dispose();
     _windows.dispose();
     _websites.dispose();
     actions.dispose();
