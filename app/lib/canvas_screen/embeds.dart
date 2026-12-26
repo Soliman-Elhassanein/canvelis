@@ -573,7 +573,7 @@ class CanvasEmbeds {
 
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
     child: CanvasDropRegion(
-      images: _intake.acceptsImages,
+      images: _intake.acceptsImageDrops,
       onText: dropText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,

@@ -250,7 +250,10 @@ class _PdfSheetState extends State<PdfSheet> {
     return Container(
       height: widget.phone ? 300 : 248,
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: t.sheetPlain, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+        color: Theme.of(context).inputDecorationTheme.fillColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
       foregroundDecoration: BoxDecoration(
         border: Border.all(color: t.line),
         borderRadius: BorderRadius.circular(10),

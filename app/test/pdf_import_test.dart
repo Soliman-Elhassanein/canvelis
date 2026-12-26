@@ -100,6 +100,23 @@ void main() {
         expect(find.byTooltip('Close'), size.width < 600 ? findsOneWidget : findsNothing);
         for (final show in ['Whole PDF', 'Chapters', 'Page range']) {
           await tap(tester, find.text(show));
+          if (show == 'Chapters') {
+            final list = find.byKey(const ValueKey('pdf-chapters'));
+            final panel = find.ancestor(of: list, matching: find.byType(Container)).first;
+            final background = (tester.widget<Container>(panel).decoration! as BoxDecoration).color!;
+            void readable(Color foreground, Color ground) {
+              final light = [foreground.computeLuminance(), ground.computeLuminance()]..sort();
+              expect((light.last + 0.05) / (light.first + 0.05), greaterThanOrEqualTo(4.5));
+            }
+
+            readable(tester.widget<Text>(find.text('Caches')).style!.color!, background);
+            readable(tester.widget<Text>(find.text('62–99')).style!.color!, background);
+            readable(tester.widget<Icon>(find.byIcon(Icons.chevron_right)).color!, background);
+            final tick = tester.widget<Checkbox>(find.descendant(of: list, matching: find.byType(Checkbox)).first);
+            readable(tick.side!.color, background);
+            readable(tick.activeColor!, background);
+            readable(tick.checkColor!, tick.activeColor!);
+          }
           expect(tester.takeException(), isNull);
           expect(tester.getSize(_add).height, greaterThanOrEqualTo(48));
         }
