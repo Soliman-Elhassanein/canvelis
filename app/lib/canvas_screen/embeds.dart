@@ -316,7 +316,7 @@ class CanvasEmbeds {
   );
 
   List<EmbedFrame> _pinned = const [];
-  ({PointerDownEvent event, Offset at})? _lastPress;
+  ({PointerDownEvent event, Offset at, bool draws})? _lastPress;
 
   late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
@@ -343,7 +343,7 @@ class CanvasEmbeds {
   bool _cornerPressed(EmbedFrame embed, PointerDownEvent event) => embed.text &&
       pressTaken(event, (_host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(event.position), alone: true);
 
-  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone}) {
+  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone, bool draws = true}) {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
@@ -353,16 +353,15 @@ class CanvasEmbeds {
     final again = last != null && event.kind == last.event.kind && event.timeStamp - last.event.timeStamp < embedDoublePressTime &&
         (event.position - last.event.position).distance < embedDoublePressSlop;
     if (!again) {
-      _lastPress = (event: event, at: at);
+      _lastPress = (event: event, at: at, draws: draws);
       return false;
     }
     final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
       if (inks) {
-        if (!tool.takeBackDot(last.at.dx, last.at.dy) && tool.tool != CanvasTool.shape) return false;
+        if (last.draws && !tool.takeBackDot(last.at.dx, last.at.dy) && tool.tool != CanvasTool.shape) return false;
         _host.feed.invalidatePresentation();
-        activateSelect();
       }
       editText(embed.id, at: at);
       return true;
