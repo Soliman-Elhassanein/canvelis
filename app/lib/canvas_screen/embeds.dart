@@ -37,7 +37,7 @@ import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
-import '../screens/canvas_controls.dart' show LayerMenu;
+import '../screens/canvas_controls.dart' show LayerMenu, layerPlace;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
@@ -448,7 +448,10 @@ class CanvasEmbeds {
       actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
 
   void reorder(ImageLayerStep step) {
-    if ((actions.keyboardTarget ?? actions.selected) case final id?) actions.reorder(id, step);
+    final id = actions.keyboardTarget ?? actions.selected;
+    if (id == null && (_inUse.id != null || actions.focused != null || _host.controller.selectionCount == 0)) return;
+    final image = id == null ? null : actions.item(id);
+    if (actions.layerSteps(image, actions.layerRoom(id)).contains(step)) actions.reorder(id, step);
   }
 
   bool dismissMenus() {
@@ -513,7 +516,7 @@ class CanvasEmbeds {
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
-          selected: selected);
+          selected: selected, hasEmbed: frame.selection?.hasEmbed ?? false);
   }
 
   Widget panel() => EmbedsList(
@@ -581,25 +584,25 @@ class CanvasEmbeds {
   Widget? layerMenu() {
     final item = actions.layerMenuItem;
     final menu = actions.layerMenu;
-    if (menu == null || item == null) return null;
+    if (menu == null) return null;
+    final name = actions.layerName(item);
+    final place = layerPlace(item, menu.room);
     return LayerMenuSlot(
       anchor: menu.anchor,
       focus: actions.layerMenuFocus,
       onDismiss: actions.dismissLayerMenu,
       child: LayerMenu(
         key: const ValueKey('layer-menu'),
-        name: item.name,
-        index: item.layerIndex,
-        count: item.layerCount,
-        room: menu.room,
-        note: actions.layerNote(item, menu.room, pages: _host.space.pages),
+        heading: place == null ? name : '$name · $place',
+        enabled: {for (final step in actions.layerSteps(item, menu.room)) step.bridge},
+        note: actions.layerNote(item, menu.room),
         keys: {
           LayerStep.top: _host.keyText(AppShortcuts.layerTop),
           LayerStep.up: _host.keyText(AppShortcuts.layerUp),
           LayerStep.down: _host.keyText(AppShortcuts.layerDown),
           LayerStep.bottom: _host.keyText(AppShortcuts.layerBottom),
         },
-        onStep: (step) => actions.reorder(item.id, step.app),
+        onStep: (step) => actions.reorder(menu.id, step.app),
       ),
     );
   }

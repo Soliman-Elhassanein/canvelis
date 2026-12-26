@@ -331,6 +331,7 @@ class CanvasController {
   }
 
   bool reorderImage(int id, ImageLayerStep step) => _editedIf(_engine.reorderEmbed(id, step));
+  bool reorderSelection(ImageLayerStep step) => _editedIf(_engine.reorderSelection(step));
 
   void appendPage() {
     _engine.jumpToPage(_engine.addPage(afterActive: false), 0);

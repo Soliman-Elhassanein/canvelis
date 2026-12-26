@@ -200,7 +200,7 @@ class CanvasSelection {
   Widget? actionBar(
     CanvasChromeLayout layout, {
     required void Function(int id) onFloat,
-    required void Function(int id, Rect anchor) onLayer,
+    required void Function(int? id, Rect anchor) onLayer,
     required ValueChanged<int> onRename,
   }) {
     final box = _box;
@@ -225,7 +225,7 @@ class CanvasSelection {
         hasEmbed: _hasEmbed,
         embedKind: picture?.kind,
         onFloat: !floats ? null : () => onFloat(picture.id),
-        onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
+        onLayer: () => onLayer(picture?.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
         onRename: picture == null ? null : () => onRename(picture.id),
       ),
     );

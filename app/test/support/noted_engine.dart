@@ -256,6 +256,9 @@ abstract class NotedEngine implements CanvasEngine {
   bool reorderEmbed(int id, ImageLayerStep step) => answer('reorderEmbed($id, ${step.name})', (e) => e.reorderEmbed(id, step));
 
   @override
+  bool reorderSelection(ImageLayerStep step) => answer('reorderSelection(${step.name})', (e) => e.reorderSelection(step));
+
+  @override
   int addPage({required bool afterActive}) => answer('addPage($afterActive)', (e) => e.addPage(afterActive: afterActive));
 
   @override

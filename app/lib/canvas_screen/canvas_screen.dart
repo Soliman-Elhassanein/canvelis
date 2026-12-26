@@ -465,7 +465,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       items: canvasCommands(
         bookmarks: _rust.bookmarks(),
         pages: pages,
-        images: _embeds.actions.commands(pages: pages),
+        images: _embeds.actions.commands(),
         on: CanvasCommandActions(
           jumpBookmark: _bookmarks.jump,
           paper: _pages.setPattern,
