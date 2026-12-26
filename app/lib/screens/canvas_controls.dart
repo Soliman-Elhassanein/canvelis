@@ -1497,6 +1497,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
     this.onAddImage,
     this.onAddPdf,
     this.onAddWebsite,
+    this.onAddVisual,
     this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
@@ -1505,6 +1506,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
   final VoidCallback? onAddImage;
   final VoidCallback? onAddPdf;
   final VoidCallback? onAddWebsite;
+  final VoidCallback? onAddVisual;
   final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
@@ -1546,7 +1548,9 @@ class DockMoreOptionsPopover extends StatelessWidget {
                 addRow('dock-add-pdf', Icons.picture_as_pdf, 'Add PDF', addPdf),
               if (onAddWebsite case final addWebsite?)
                 addRow('dock-add-website', Icons.language, 'Add website', addWebsite),
-              if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
+              if (onAddVisual case final addVisual?)
+                addRow('dock-add-visual', Icons.auto_awesome, 'Add visual', addVisual),
+              if (onAddImage != null || onAddPdf != null || onAddWebsite != null || onAddVisual != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
                   minTileHeight: 48,

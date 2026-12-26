@@ -638,7 +638,7 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web, Text }
+pub enum _EmbedKind { Image, Pdf, Web, Text, Visual }
 
 #[flutter_rust_bridge::frb(mirror(TextEmbed))]
 pub struct _TextEmbed {
@@ -710,6 +710,30 @@ pub struct _EmbedListItem {
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual(name: String, code: String, rect: Vec<f64>) -> Result<u32, String> {
+    session().add_visual(&name, &code, rect.try_into().map_err(|_| "Invalid visual rectangle")?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn visual(id: u32) -> Option<(String, u8, u8)> {
+    session().visual(id).map(|(code, shown, count)| (code.into(), shown, count))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_code(id: u32, code: String) -> Result<bool, String> { session().set_visual_code(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual_version(id: u32, code: String) -> Result<bool, String> { session().add_visual_version(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn choose_visual_version(id: u32, version: u8) -> bool { session().choose_visual_version(id, version) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_picture(id: u32, png: Vec<u8>) -> bool {
+    web_picture(png).is_some_and(|picture| session().set_visual_picture(id, &picture))
 }
 
 #[flutter_rust_bridge::frb(sync)]

@@ -197,6 +197,28 @@ void keepTyped({
   height: height,
 );
 
+int addVisual({
+  required String name,
+  required String code,
+  required List<double> rect,
+}) =>
+    RustLib.instance.api.crateApiAddVisual(name: name, code: code, rect: rect);
+
+(String, int, int)? visual({required int id}) =>
+    RustLib.instance.api.crateApiVisual(id: id);
+
+bool setVisualCode({required int id, required String code}) =>
+    RustLib.instance.api.crateApiSetVisualCode(id: id, code: code);
+
+bool addVisualVersion({required int id, required String code}) =>
+    RustLib.instance.api.crateApiAddVisualVersion(id: id, code: code);
+
+bool chooseVisualVersion({required int id, required int version}) =>
+    RustLib.instance.api.crateApiChooseVisualVersion(id: id, version: version);
+
+bool setVisualPicture({required int id, required List<int> png}) =>
+    RustLib.instance.api.crateApiSetVisualPicture(id: id, png: png);
+
 int? addWeb({
   required String name,
   required String address,
@@ -1251,7 +1273,7 @@ class EmbedFrame {
           seeThrough == other.seeThrough;
 }
 
-enum EmbedKind { image, pdf, web, text }
+enum EmbedKind { image, pdf, web, text, visual }
 
 class EmbedListItem {
   final int id;
