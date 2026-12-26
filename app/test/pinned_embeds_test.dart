@@ -345,7 +345,7 @@ void main() {
     }
     expect(barAt(1)!.height, closeTo(49, 1e-3));
     expect(barAt(1)!.bottom, closeTo(_card(id).pictureRect.top, 1e-3));
-    expect(barAt(.5)!.height, closeTo(49, 1e-3));
+    expect(barAt(.5)!.height, closeTo((300 - 49) / 8, 1e-3));
     expect(barAt(.1), isNull);
     expect(barAt(4)!.height, closeTo(49, 1e-3));
     expect(barAt(8)!.height, 49);

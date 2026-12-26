@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'local_store_io.dart';
 import 'web_page.dart';
+import 'web_blocking.dart';
 
 typedef WebEvent = Map<String, Object?>;
 
@@ -19,7 +20,13 @@ class WebHelper {
 
   bool get visual => _profile == null;
 
-  static final shared = WebHelper();
+  static final shared = WebHelper().._followSettings();
+
+  void _followSettings() {
+    if (includesBlocking && supportsBlocking) {
+      webBlocking.addListener(() => tell(0, 'blocking', webBlocking.configuration));
+    }
+  }
 
   static const _startTries = 6;
   static const _tryAgainAfter = Duration(seconds: 1);
@@ -136,7 +143,12 @@ class WebHelper {
         ? await ready.future.timeout(const Duration(seconds: 3), onTimeout: () => WebTrouble.unsafe)
         : await ready.future;
     if (visual && trouble != null) unawaited(process.stdin.close());
-    if (trouble == null) _process = process;
+    if (trouble == null) {
+      _process = process;
+      if (!visual && includesBlocking && supportsBlocking && webBlocking.enabled) {
+        _write(0, 'blocking', webBlocking.configuration);
+      }
+    }
     return trouble;
   }
 

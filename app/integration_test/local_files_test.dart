@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'canvas_core_benchmark.dart' show replayBounds;
+
 double percentile(List<int> values, double fraction) {
   if (values.isEmpty) return 0;
   final sorted = values..sort();
@@ -85,7 +87,8 @@ void main() {
     await tester.pump();
     final canvas = tester.getRect(find.byWidgetPredicate(
       (widget) => widget is CustomPaint && widget.painter is CanvasPainter));
-    return Rect.fromLTRB(canvas.left + 200, canvas.top + 160, canvas.right - 40, canvas.bottom - 40);
+    final palette = tester.getRect(find.byKey(const ValueKey('floating-palette')));
+    return replayBounds(canvas, palette);
   }
 
   Future<void> replay(WidgetTester tester, Rect area) async {
@@ -130,7 +133,7 @@ void main() {
     final quietWork = frameWork(plain);
     final quietHandoff = cutoffToHandoff(plain);
     final quiet = deliveredInputs(plain);
-    expect(quiet, greaterThan(0));
+    expect(quiet, 6 * (12 + 2) + (24 + 2) + 24, reason: 'every stroke, pan and scroll reaches the canvas');
     expect(quietWork, isNotEmpty);
 
     final saving = RunRecords();
