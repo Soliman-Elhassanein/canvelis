@@ -36,3 +36,6 @@ canvelis_core = { path = ".", features = ["lock-hooks"] }
 [features]
 update-test = []
 lock-hooks = []
+
+[patch.crates-io]
+wgpu-hal = { path = "../vendor/wgpu-hal" }
