@@ -121,9 +121,11 @@ class HelperPage extends WebPage {
     if (cut) tell('cut');
   }
 
-  Future<void> paste() async {
+  Future<bool> paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (text != null && text.isNotEmpty) tell('insert', {'text': text});
+    if (text == null || text.isEmpty) return false;
+    tell('insert', {'text': text});
+    return true;
   }
 
   @override

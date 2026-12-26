@@ -219,6 +219,35 @@ void main() {
     });
   });
 
+  testWidgets('a focused Linux website leaves a PNG paste to the canvas and keeps text', (tester) async {
+    final helper = _Helper();
+    final tab = WebTab(address: 'https://a.example/', start: (address) => HelperPage(address, helper: helper), sites: _Sites(), onSettled: (_) {});
+    addTearDown(tab.dispose);
+    tab.open();
+    var image = true;
+    var pastes = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('canvelis/clipboard'),
+        (_) async => [image ? 'image/png' : 'text/plain']);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData' && !image ? {'text': 'words'} : null);
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Actions(
+      actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => pastes++)},
+      child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example')),
+    )));
+    tab.focus.requestFocus();
+    await tester.pump();
+    expect(tab.focus.hasPrimaryFocus, isTrue);
+    for (final png in [true, false]) {
+      image = png;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(pastes, 1);
+    }
+    expect(helper.told('insert').single, {'text': 'words'});
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a scaled Linux page keeps its size, is drawn sharp, and hears the pointer in its own units', (tester) async {
     tester.view
       ..physicalSize = const Size(1000, 800)

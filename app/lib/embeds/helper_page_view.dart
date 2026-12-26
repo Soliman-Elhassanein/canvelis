@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/web_keys.dart';
+import 'embed_clipboard.dart';
 
 class HelperPageView extends StatefulWidget {
   const HelperPageView({super.key, required this.page, required this.focus, required this.accepts,
@@ -124,6 +125,13 @@ class _HelperPageViewState extends State<HelperPageView> {
     }
   }
 
+  Future<void> _paste() async {
+    if (await _page.paste()) return;
+    if (await EmbedClipboard.system.canPaste(internal: false) && mounted && widget.focus.hasPrimaryFocus) {
+      Actions.maybeInvoke(context, const PasteTextIntent(SelectionChangedCause.keyboard));
+    }
+  }
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     final code = windowsKeyCode(event);
     final down = event is! KeyUpEvent;
@@ -141,7 +149,7 @@ class _HelperPageViewState extends State<HelperPageView> {
       final edit = switch (code) {
         0x43 => () => _page.copy(),
         0x58 => () => _page.copy(cut: true),
-        0x56 => _page.paste,
+        0x56 => _paste,
         _ => null,
       };
       if (edit != null) {
