@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
@@ -52,6 +53,7 @@ Future<void> _openField(WidgetTester tester) async {
   await tester.tapAt(title);
   await tester.pump();
   expect(_field, findsOneWidget);
+  expect(find.byTooltip('Pin to canvas'), findsNothing);
   final field = tester.widget<TextField>(_field);
   expect(field.focusNode!.hasFocus, isTrue);
   expect(field.controller!.selection, TextSelection(baseOffset: 0, extentOffset: _name().length));
@@ -65,6 +67,21 @@ Future<void> _enter(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  for (final floating in [false, true]) {
+    testWidgets('drag the ${floating ? 'floating' : 'pinned'} image title with mouse, finger and pen', (tester) => onLinux(() async {
+      await openCanvas(tester);
+      await (floating ? floatImage : addImage)(tester, zoom: 6);
+      final title = find.byType(EmbedTitle);
+      for (final kind in [ui.PointerDeviceKind.mouse, ui.PointerDeviceKind.touch, ui.PointerDeviceKind.stylus]) {
+        final start = tester.getRect(title).centerLeft + const Offset(20, 0);
+        const by = Offset(60, 30);
+        await tester.dragFrom(start, by, kind: kind);
+        await _settle(tester);
+        expect(tester.getRect(title).centerLeft + const Offset(20, 0), start + by, reason: kind.name);
+      }
+    }));
+  }
 
   final kinds = <String, Future<void> Function(WidgetTester)>{
     'a pinned picture': (tester) => addImage(tester, zoom: 6),

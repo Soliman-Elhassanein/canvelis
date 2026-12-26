@@ -235,6 +235,9 @@ class RustEngine implements CanvasEngine {
       color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
+  bool setTextBackground(int id, int? background) => core.setTextBackground(id: id, background: background);
+
+  @override
   bool? changeText(int id, TextContent content, {required double width, required double height}) => core.changeText(id: id,
       text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
@@ -248,6 +251,9 @@ class RustEngine implements CanvasEngine {
 
   @override
   bool reorderEmbed(int id, ImageLayerStep step) => core.reorderEmbed(id: id, step: step.bridge);
+
+  @override
+  bool reorderSelection(ImageLayerStep step) => core.reorderSelection(step: step.bridge);
 
   @override
   int addPage({required bool afterActive}) => core.addPage(afterActive: afterActive);
@@ -357,7 +363,7 @@ class RustEngine implements CanvasEngine {
   List<core.BookmarkOut> bookmarks() => core.bookmarks();
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
-  core.LayerRoom layerRoom(int id) => core.layerRoom(id: id);
+  core.LayerRoom layerRoom(int? id) => id == null ? core.selectionLayerRoom() : core.layerRoom(id: id);
 
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);

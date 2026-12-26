@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 
 import '../../src/rust/api.dart' show EmbedFrame, TextEmbed;
-import '../../theme/brand.dart' show darkTextColor, highlightColor, selectionColor;
+import '../../theme/brand.dart' show darkTextColor, lightTextColor, highlightColor, selectionColor;
 import 'text_marks.dart';
 
 const textBoxPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 4);
@@ -50,8 +50,25 @@ class TextBlock {
   Rect get area => at & painter.size;
 }
 
+Color readableTextColor(Color color, Color? background) {
+  if (background == null) return color;
+  final ground = background.computeLuminance() + .05;
+  double contrast(Color ink) {
+    final value = ink.computeLuminance() + .05;
+    return math.max(value, ground) / math.min(value, ground);
+  }
+  if (contrast(color) >= 4.5) return color;
+  if (contrast(darkTextColor) >= 4.5) return darkTextColor;
+  if (contrast(lightTextColor) >= 4.5) return lightTextColor;
+  return ground >= .225 ? Colors.black : Colors.white;
+}
+
 class TextBoxLayout {
-  TextBoxLayout(String text, {required this.color, required this.size, required double width, bool hug = false}) {
+  TextBoxLayout.fromEmbed(TextEmbed text, double width) : this(text.text, color: Color(text.color), size: text.size,
+      width: width, background: text.background == null ? null : Color(text.background!));
+
+  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background})
+      : color = readableTextColor(color, background) {
     var sections = [for (final line in textLines(text)) ?_section(text, line)];
     if (sections.isEmpty) sections = [for (final line in textLines(text)) ?_section(text, asWritten(line))];
     final inner = math.max(1.0, width - textBoxPadding.horizontal);
@@ -71,9 +88,13 @@ class TextBoxLayout {
       if (room < inner) across(room);
     }
     _stack(sections, room);
+    if (background case final fill?) {
+      shapes.insert(0, (box: RRect.fromRectAndRadius(Offset.zero & box, Radius.zero), line: const [], color: fill, stroke: 0));
+    }
   }
 
   final Color color;
+  final Color? background;
   final double size;
   final shapes = <TextShape>[];
   final blocks = <TextBlock>[];
@@ -281,7 +302,7 @@ void paintTextBox(Canvas canvas, TextBoxLayout layout, Rect at, double scale, {S
 }
 
 void paintTextEmbed(Canvas canvas, TextEmbed text, Rect at, double width) {
-  final layout = TextBoxLayout(text.text, color: Color(text.color), size: text.size, width: width);
+  final layout = TextBoxLayout.fromEmbed(text, width);
   paintTextBox(canvas, layout, at, at.width / width);
   layout.dispose();
 }

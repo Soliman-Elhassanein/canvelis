@@ -175,7 +175,14 @@ impl Session {
                 let step = [LayerStep::Up, LayerStep::Down, LayerStep::Top, LayerStep::Bottom][self.rng.below(4) as usize];
                 let floating = self.rng.below(2) == 0;
                 if let Some(e) = self.pick_embed(floating) {
-                    reorder_embed(e.id, step);
+                    let room = layer_room(e.id);
+                    let moved = reorder_embed(e.id, step);
+                    if !floating {
+                        assert_eq!(moved, match step {
+                            LayerStep::Top | LayerStep::Up => room.above,
+                            LayerStep::Bottom | LayerStep::Down => room.below,
+                        });
+                    }
                 }
             }
             "undo" => undo(),

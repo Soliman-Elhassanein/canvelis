@@ -46,14 +46,21 @@ pub struct TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
 
 impl TextEmbed {
     pub fn new(text: String, color: u32, size: f64, wrap: f64) -> Self {
+        Self { text, color: color | 0xFF00_0000, size, wrap, background: None, stamp: 0 }.with_background(None)
+    }
+
+    pub fn with_background(mut self, color: Option<u32>) -> Self {
+        self.background = color.map(|value| value | 0xFF00_0000);
         let mut hasher = DefaultHasher::new();
-        (&text, color, size.to_bits(), wrap.to_bits()).hash(&mut hasher);
-        Self { text, color: color | 0xFF00_0000, size, wrap, stamp: hasher.finish() as u32 }
+        (&self.text, self.color, self.size.to_bits(), self.wrap.to_bits(), self.background).hash(&mut hasher);
+        self.stamp = hasher.finish() as u32;
+        self
     }
 
     pub fn is_valid(&self) -> bool {

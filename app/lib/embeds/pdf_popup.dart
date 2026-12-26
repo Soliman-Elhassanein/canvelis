@@ -101,7 +101,7 @@ class PdfPopup extends StatelessWidget {
           for (final (name, color) in highlights)
             TapRegion(
               groupId: reading,
-              child: PdfHeaderButton.picture(_ColorDot(color: Color(color), chosen: color == current), name, () {
+              child: PdfHeaderButton.picture(ColorDot(color: Color(color), chosen: color == current), name, () {
                 close();
                 mark(PdfTextMarkKind.highlight, color: color)();
               }, selected: color == current),
@@ -128,10 +128,10 @@ class PdfPopup extends StatelessWidget {
   }
 }
 
-class _ColorDot extends StatelessWidget {
-  const _ColorDot({required this.color, required this.chosen});
+class ColorDot extends StatelessWidget {
+  const ColorDot({super.key, required this.color, required this.chosen});
 
-  final Color color;
+  final Color? color;
   final bool chosen;
 
   @override
@@ -146,6 +146,7 @@ class _ColorDot extends StatelessWidget {
         border: Border.all(color: t.line),
         boxShadow: chosen ? [BoxShadow(color: t.ink, spreadRadius: 5), BoxShadow(color: t.surface, spreadRadius: 3)] : null,
       ),
+      child: color == null ? const Icon(Icons.block, size: 22) : null,
     );
   }
 }

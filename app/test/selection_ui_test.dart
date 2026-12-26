@@ -15,6 +15,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+import 'support/controller_sequences.dart';
+import 'support/recording_engine.dart';
+
 List<(int, bool)> committedRuns(Size size) {
   core.invalidateTiles();
   final frame = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(16_667));
@@ -41,7 +44,7 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings) async {
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings settings, {Sequence? log}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -50,7 +53,9 @@ void main() {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
-      home: CanvasScreen(inkLayer: false, settings: settings, onUpdateSettings: (next) async => saved = next),
+      home: CanvasScreen(inkLayer: false, settings: settings,
+        engine: log == null ? null : (engine) => RecordingEngine(engine, log),
+        onUpdateSettings: (next) async => saved = next),
     ));
     await tester.pump();
   }
@@ -76,6 +81,27 @@ void main() {
 
   const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
   const desktop = Size(1440, 900);
+
+  testWidgets('one stroke moves once and keeps its layer menu and selection', (tester) => onLinux(() async {
+    final log = Sequence()..step('open');
+    await open(tester, desktop, settings, log: log);
+    await path(tester, [const Offset(720, 330), const Offset(720, 570)]);
+    await drawAndSelect(tester, const Offset(650, 450), const Offset(790, 450));
+    expect(core.selectionCount(), 1);
+    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await tester.pump();
+    expect(find.text('1 stroke · on top'), findsOneWidget);
+    InkWell row(String step) => tester.widget<InkWell>(find.byKey(ValueKey('layer-$step')));
+    expect(row('up').onTap, isNull);
+    log.step('move');
+    await tester.tap(find.byKey(const ValueKey('layer-down')));
+    await tester.pump();
+    expect(log.steps.last.calls.where((call) => call.startsWith('reorder')), ['reorderSelection(down) -> true']);
+    expect(core.selectionCount(), 1);
+    expect(find.text('1 stroke · at the bottom'), findsOneWidget);
+    expect(row('down').onTap, isNull);
+    expect(row('up').onTap, isNotNull);
+  }));
 
   testWidgets('a selected image has no rotate target and Pen switches tools to write on it',
       (tester) => onLinux(() async {

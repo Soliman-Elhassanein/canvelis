@@ -213,6 +213,13 @@ impl Session {
         }
     }
 
+    pub(crate) fn layer_selection(&self) -> &SelectState { &self.interaction.select }
+
+    pub(crate) fn moved_ink(&mut self, strokes: Vec<(usize, usize)>) {
+        self.interaction.select.strokes = strokes.into();
+        self.interaction.select.forget_rest();
+    }
+
     pub fn selection_count(&self) -> u32 { (self.interaction.select.strokes.len() + self.interaction.select.embeds.len()) as u32 }
 
     pub fn can_paste(&self) -> bool { !self.clipboard.is_empty() }

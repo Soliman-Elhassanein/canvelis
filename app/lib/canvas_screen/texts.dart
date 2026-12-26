@@ -163,7 +163,8 @@ class CanvasTexts {
     final width = _host.feed.lastFrame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
     if (content == null || width == null) return null;
     return TypedText(id: id, text: more == null ? content.text : '${content.text}\n$more',
-        color: content.color, size: content.size, wrap: content.wrap, width: width);
+        color: content.color, size: content.size, wrap: content.wrap, width: width,
+        background: content.background == null ? null : Color(content.background!));
   }
 
   void edit(int id) {

@@ -462,7 +462,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       items: canvasCommands(
         bookmarks: _rust.bookmarks(),
         pages: pages,
-        images: _embeds.actions.commands(pages: pages),
+        images: _embeds.actions.commands(),
         on: CanvasCommandActions(
           jumpBookmark: _bookmarks.jump,
           paper: _pages.setPattern,
@@ -518,6 +518,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     return true;
   }
 
+  Future<void> _paste() => _embeds.paste(_pointers.hover);
+
   Map<ShortcutActivator, VoidCallback> get _shortcuts => canvasShortcuts(
     _settings.shortcutOverrides,
     eraser: _settings.eraserMode.tool,
@@ -542,7 +544,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       duplicate: () {
         if (!_embeds.clone()) _selection.duplicate();
       },
-      paste: () => _embeds.paste(_pointers.hover),
+      paste: _paste,
       layer: _embeds.reorder,
       nudge: (step) {
         if (!_embeds.step(move: step)) _selection.nudge(step);
@@ -662,7 +664,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
     final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
+    final screen = Actions(
+      actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
+      child: CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
@@ -819,7 +823,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
         ]);
       }),
-    )));
+    ))));
 
     if (widget.onBack == null) return screen;
     return PopScope(

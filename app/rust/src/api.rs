@@ -224,6 +224,7 @@ pub struct EmbedFrame {
     pub damaged: bool,
     pub selected: bool,
     pub ink_from: Option<u32>,
+    pub bar_ink_from: Option<u32>,
     pub see_through: bool,
 }
 
@@ -624,8 +625,12 @@ pub struct _TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_text_background(id: u32, background: Option<u32>) -> bool { session().set_text_background(id, background) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn text_embed(id: u32) -> Option<TextEmbed> { session().text_embed(id).cloned() }
@@ -742,6 +747,12 @@ pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn reorder_embed(id: u32, step: LayerStep) -> bool { session().reorder_embed(id, step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn reorder_selection(step: LayerStep) -> bool { session().reorder_selection(step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn selection_layer_room() -> LayerRoom { session().selection_layer_room() }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn layer_room(id: u32) -> LayerRoom { session().layer_room(id) }

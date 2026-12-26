@@ -48,7 +48,8 @@ fn hash_of(value: impl Hash) -> u64 {
 }
 
 fn draw(cells: &mut Cells, scene: &Scene, camera: &Camera, hidden: &[(usize, usize)], pages: &[[f64; 4]], own: usize) {
-    for (id, tile) in scene.tiles().iter().enumerate() {
+    for id in scene.drawing_ids() {
+        let tile = &scene.tiles()[id];
         let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
         let at = camera.canvas_to_screen(&tile.origin, W, H);
         for (index, stroke) in tile.strokes.iter().enumerate() {

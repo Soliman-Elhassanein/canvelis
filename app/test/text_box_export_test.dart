@@ -45,6 +45,13 @@ void main() {
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.zero);
   });
 
+  testWidgets('text background is exported behind the words', (tester) async {
+    final id = addText('River');
+    expect(core.setTextBackground(id: id, background: 0xFF38BDF8), isTrue);
+    final svg = utf8.decode(await export(tester, ExportFormat.svg));
+    expect(svg, contains('#38bdf8'));
+  });
+
   Future<String> readBack(WidgetTester tester, Uint8List pdf) async => (await tester.runAsync(() async {
     final folder = await Directory.systemTemp.createTemp('canvelis-text-');
     final path = '${folder.path}/text.pdf';

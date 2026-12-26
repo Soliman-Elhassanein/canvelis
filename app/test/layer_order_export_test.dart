@@ -125,7 +125,7 @@ void main() {
 
     _stroke(1, 200, 520, 800, 520, color: _red, width: 44);
     final cardId = await _addSolidCard(340, 420, 320, 360);
-    expect(core.reorderEmbed(id: cardId, step: core.LayerStep.top), isTrue);
+    expect(core.reorderEmbed(id: cardId, step: core.LayerStep.top), isFalse);
     _stroke(2, 200, 680, 800, 680, color: _red, width: 44);
     _stroke(3, 500, 350, 500, 850, color: _highlighterGreen, width: 40, highlight: true);
 
@@ -206,7 +206,7 @@ void main() {
 
     _stroke(1, edgeX - 240, upperY, edgeX + 240, upperY, color: _red, width: 44);
     final cardId = await _addSolidCard(cardLeft, cardTop, cardW, cardH);
-    expect(core.reorderEmbed(id: cardId, step: core.LayerStep.top), isTrue);
+    expect(core.reorderEmbed(id: cardId, step: core.LayerStep.top), isFalse);
     _stroke(2, edgeX - 240, lowerY, edgeX + 240, lowerY, color: _red, width: 44);
 
     final export = CanvasExport(
@@ -311,7 +311,7 @@ void main() {
     for (final (i, midY) in middles.indexed) {
       _stroke(2 * i + 1, edgeX - 180, midY - 50, edgeX + 180, midY - 50, color: _red, width: 30);
       final card = await _addSolidCard(edgeX - 130, midY - 100, 240, 200);
-      expect(core.reorderEmbed(id: card, step: core.LayerStep.top), isTrue);
+      expect(core.reorderEmbed(id: card, step: core.LayerStep.top), isFalse);
       _stroke(2 * i + 2, edgeX - 180, midY + 50, edgeX + 180, midY + 50, color: _red, width: 30);
     }
 

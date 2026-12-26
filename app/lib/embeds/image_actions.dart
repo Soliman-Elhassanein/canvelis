@@ -9,7 +9,7 @@ import '../canvas/render/embed_images.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
-import '../screens/canvas_controls.dart' show layerPlace;
+import '../screens/canvas_controls.dart' show layerPlace, selectionLabel;
 import '../screens/command_bar.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, LayerRoom;
 import 'embed_clipboard.dart';
@@ -36,7 +36,7 @@ class CanvasImageActions extends ChangeNotifier {
   final CanvasController controller;
 
   final List<EmbedListItem> Function() list;
-  final LayerRoom Function(int id) layerRoom;
+  final LayerRoom Function(int? id) layerRoom;
   final void Function(String text) announce;
   final void Function(String message, {String? actionLabel, VoidCallback? onAction}) toast;
 
@@ -60,9 +60,10 @@ class CanvasImageActions extends ChangeNotifier {
 
   int? actionsFor;
   int? focused;
-  ({int id, Rect anchor, LayerRoom room})? layerMenu;
+  ({int? id, Rect anchor, LayerRoom room})? layerMenu;
 
   EmbedFrame? _selected;
+  bool _hasEmbed = false;
   Rect area = Rect.zero;
   Rect areaWithoutInspector = Rect.zero;
   List<FloatingEmbedOut> floating = const [];
@@ -77,11 +78,12 @@ class CanvasImageActions extends ChangeNotifier {
   EmbedListItem? item(int id) => list().where((e) => e.id == id).firstOrNull;
 
   void showFrame(List<FloatingEmbedOut> embeds, {required Rect area, required Rect withoutInspector,
-      required EmbedFrame? selected}) {
+      required EmbedFrame? selected, bool hasEmbed = false}) {
     floating = embeds;
     this.area = area;
     areaWithoutInspector = withoutInspector;
     _selected = selected;
+    _hasEmbed = hasEmbed;
     final open = {for (final e in embeds) if (e.state == FloatingState.open) e.id};
     if (!open.contains(actionsFor)) actionsFor = null;
     if (!open.contains(focused)) focused = null;
@@ -94,8 +96,12 @@ class CanvasImageActions extends ChangeNotifier {
   }
 
   EmbedListItem? get layerMenuItem {
-    final menu = layerMenu;
-    final item = menu == null ? null : this.item(menu.id);
+    final id = layerMenu?.id;
+    if (id == null) {
+      if (layerMenu != null && controller.selectionCount == 0) layerMenu = null;
+      return null;
+    }
+    final item = this.item(id);
     if (item == null) layerMenu = null;
     return item;
   }
@@ -335,27 +341,40 @@ class CanvasImageActions extends ChangeNotifier {
     _changed();
   }
 
-  void reorder(int id, ImageLayerStep step) {
-    if (!controller.reorderImage(id, step)) return;
+  String layerName(EmbedListItem? image) => image?.name ?? selectionLabel(controller.selectionCount, _hasEmbed);
+
+  Set<ImageLayerStep> layerSteps(EmbedListItem? image, LayerRoom room) {
+    final floating = image != null && image.floating;
+    return {
+      if (room.above) ImageLayerStep.top,
+      if (floating ? image.layerIndex > 0 : room.above) ImageLayerStep.up,
+      if (floating ? image.layerIndex < image.layerCount - 1 : room.below) ImageLayerStep.down,
+      if (room.below) ImageLayerStep.bottom,
+    };
+  }
+
+  void reorder(int? id, ImageLayerStep step) {
+    final changed = id == null ? controller.reorderSelection(step) : controller.reorderImage(id, step);
+    if (!changed) return;
     final room = layerRoom(id);
     final menu = layerMenu;
     if (menu != null && menu.id == id) layerMenu = (id: id, anchor: menu.anchor, room: room);
     _changed();
-    final image = item(id);
-    if (image == null) return;
+    final image = id == null ? null : item(id);
+    if (id != null && image == null) return;
     final moved = switch (step) {
       ImageLayerStep.up => 'moved up',
       ImageLayerStep.down => 'moved down',
       ImageLayerStep.top => 'moved to top',
       ImageLayerStep.bottom => 'moved to bottom',
     };
-    announce('${image.name} $moved: ${layerPlace(image.layerIndex, image.layerCount, room)}.');
+    final place = layerPlace(image, room);
+    announce('${layerName(image)} $moved${place == null ? '' : ': $place'}.');
   }
 
-  String? layerNote(EmbedListItem image, LayerRoom room, {required bool pages}) {
-    if (!image.floating) {
-      if (image.layerCount > 1 || room.above || room.below) return null;
-      return 'Add or clone another ${image.kind.noun} on this ${pages ? 'page' : 'canvas'} to change the order.';
+  String? layerNote(EmbedListItem? image, LayerRoom room) {
+    if (image == null || !image.floating) {
+      return room.above || room.below ? null : 'Nothing touches this, so there is no order to change.';
     }
     final kind = image.kind.noun;
     if (phone) return 'Only one floating $kind can be open on a phone.';
@@ -363,8 +382,8 @@ class CanvasImageActions extends ChangeNotifier {
     return image.layerCount > 1 ? null : 'Float or clone another $kind to change the order.';
   }
 
-  void toggleLayerMenu(int id, Rect anchor) {
-    if (layerMenu?.id == id) {
+  void toggleLayerMenu(int? id, Rect anchor) {
+    if (layerMenu != null && layerMenu?.id == id) {
       dismissLayerMenu();
       return;
     }
@@ -372,7 +391,7 @@ class CanvasImageActions extends ChangeNotifier {
     layerMenu = (id: id, anchor: anchor, room: layerRoom(id));
     _changed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_disposed && layerMenu?.id == id) layerMenuFocus.requestFocus();
+      if (!_disposed && layerMenu != null && layerMenu?.id == id) layerMenuFocus.requestFocus();
     });
   }
 
@@ -389,13 +408,24 @@ class CanvasImageActions extends ChangeNotifier {
     return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, kind: embed.kind, pageWidth: embed.pageWidth);
   }
 
-  List<CommandItem> commands({required bool pages}) {
+  CommandItem _layerCommand(ImageLayerStep step, EmbedListItem? image) {
+    final (label, shortcut) = switch (step) {
+      ImageLayerStep.top => ('Move to top', AppShortcuts.layerTop),
+      ImageLayerStep.up => ('Move up', AppShortcuts.layerUp),
+      ImageLayerStep.down => ('Move down', AppShortcuts.layerDown),
+      ImageLayerStep.bottom => ('Move to bottom', AppShortcuts.layerBottom),
+    };
+    return CommandItem(kind: CommandKind.command, label: label, detail: '${layerName(image)} · ${keyText(shortcut)}',
+      keywords: const ['layer', 'order', 'image'], run: () => reorder(image?.id, step));
+  }
+
+  List<CommandItem> commands() {
     final selected = this.selected;
     final focus = focused;
     final floatingImage = focus == null ? null : item(focus);
     final target = layerTarget;
     final image = target == null ? null : item(target);
-    final room = image == null ? null : layerRoom(image.id);
+    final room = image == null && controller.selectionCount == 0 ? null : layerRoom(target);
     final shown = floatingImage == null || floatingImage.state != FloatingState.open
         ? null
         : _shown(floatingImage.id);
@@ -406,16 +436,9 @@ class CanvasImageActions extends ChangeNotifier {
       if (floatingImage != null && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
           keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),
-      if (image != null && room != null && layerNote(image, room, pages: pages) == null)
-        for (final (step, label, shortcut, enabled) in [
-          (ImageLayerStep.top, 'Move to top', AppShortcuts.layerTop, room.above),
-          (ImageLayerStep.up, 'Move up', AppShortcuts.layerUp, image.layerIndex > 0),
-          (ImageLayerStep.down, 'Move down', AppShortcuts.layerDown, image.layerIndex < image.layerCount - 1),
-          (ImageLayerStep.bottom, 'Move to bottom', AppShortcuts.layerBottom, room.below),
-        ])
-          if (enabled)
-            CommandItem(kind: CommandKind.command, label: label, detail: '${image.name} · ${keyText(shortcut)}',
-              keywords: const ['layer', 'order', 'image'], run: () => reorder(image.id, step)),
+      if (room != null && layerNote(image, room) == null)
+        for (final step in layerSteps(image, room))
+          _layerCommand(step, image),
     ];
   }
 

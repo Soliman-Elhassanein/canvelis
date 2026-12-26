@@ -447,7 +447,7 @@ fn raised_card_splits_same_color_runs_and_sets_ink_from_on_infinite_and_pages() 
     pen(&mut infinite, red);
     draw(&mut infinite, 1, &[[400.0, 400.0], [520.0, 400.0]]);
     let id = add_image(&mut infinite, [500.0, 400.0]);
-    assert!(infinite.reorder_embed(id, LayerStep::Top));
+    assert!(!infinite.reorder_embed(id, LayerStep::Top));
     draw(&mut infinite, 2, &[[480.0, 400.0], [600.0, 400.0]]);
     pen(&mut infinite, blue);
     draw(&mut infinite, 3, &[[480.0, 420.0], [600.0, 420.0]]);
@@ -473,7 +473,7 @@ fn raised_card_splits_same_color_runs_and_sets_ink_from_on_infinite_and_pages() 
     draw(&mut pages, 1, &[[r[2] - 80.0, mid_y - 20.0], [r[2] + 80.0, mid_y - 20.0]]);
     let id = add_image(&mut pages, [r[2] - 40.0, mid_y]);
     assert!(pages.resize_pinned_embed(id, [r[2] - 32.0, mid_y - 24.0, 64.0, 48.0], None, true));
-    assert!(pages.reorder_embed(id, LayerStep::Top));
+    assert!(!pages.reorder_embed(id, LayerStep::Top));
     draw(&mut pages, 2, &[[r[2] - 80.0, mid_y + 20.0], [r[2] + 80.0, mid_y + 20.0]]);
 
     let handle = snapshot(&pages);

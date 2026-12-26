@@ -39,6 +39,8 @@ class PinnedEmbeds extends StatefulWidget {
     required this.controls,
     required this.onResize,
     required this.titleOf,
+    this.textButton,
+    this.barInk,
     required this.onHold,
     required this.onSignal,
     required this.onTouchpad,
@@ -55,6 +57,8 @@ class PinnedEmbeds extends StatefulWidget {
   final bool Function(PointerDownEvent event) accepts;
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
+  final CustomPainter? Function(EmbedFrame embed, Rect bar)? barInk;
+  final Widget Function(EmbedFrame)? textButton;
   final EmbedTitle Function(int id, String name) titleOf;
   final void Function(int id, PointerEvent event) onHold;
   final void Function(PointerSignalEvent event) onSignal;
@@ -160,8 +164,10 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   Widget _barOf(EmbedFrame embed) {
     final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
-    if (embed.kind == EmbedKind.image) return EmbedBar(title: EmbedTitle(key: key, name: name, onRename: onRename));
     final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
+    if (!embed.kind.windowed) {
+      return EmbedBar(title: title, children: [if (embed.text) ?widget.textButton?.call(embed)]);
+    }
     return embed.pdf
         ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
             on: _inUse.pdfs.inUse(embed.id),
@@ -192,15 +198,18 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     rect: bar,
     child: ClipPath(
       clipper: _Uncovered(embed.card(widget.viewport), [for (final card in covering) card], bar.topLeft),
-      child: scaledEmbedBar(bar, TapRegion(
-        groupId: pinnedEmbedGroup,
-        child: Listener(
-          onPointerDown: (_) {
-            if (embed.id != _inUse.id) _inUse.release();
-          },
-          child: Material(child: _barOf(embed)),
-        ),
-      )),
+      child: CustomPaint(
+        foregroundPainter: widget.barInk?.call(embed, bar),
+        child: scaledEmbedBar(bar, TapRegion(
+          groupId: pinnedEmbedGroup,
+          child: Listener(
+            onPointerDown: (_) {
+              if (embed.id != _inUse.id) _inUse.release();
+            },
+            child: Material(child: _barOf(embed)),
+          ),
+        )),
+      ),
     ),
   );
 

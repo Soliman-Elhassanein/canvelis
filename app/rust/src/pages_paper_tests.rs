@@ -1490,6 +1490,9 @@ fn layer_steps_move_one_place_or_to_an_end_within_their_group() {
     let mut core = a4_pages_core(false);
     core.frame(W, H, 0);
     let pinned = add_centered(&mut core, &[clean_item(), clean_item(), clean_item()]).added;
+    for &id in &pinned {
+        assert!(core.resize_pinned_embed(id, [450.0, 350.0, 80.0, 60.0], None, true));
+    }
     let floats = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), clean_item()]).added;
     for &id in &floats { assert!(core.float_embed(id)); }
     core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], window: 340.0, state: FloatingState::Minimized };

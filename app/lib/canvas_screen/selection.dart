@@ -58,13 +58,13 @@ class CanvasSelection {
 
   List<Widget> chrome(Size window, Widget Function(List<Rect> areas) handles) {
     final (shown, box) = (_shown, _boxOf(_shown));
-    if (shown == null || box == null || !box.isFinite) return const [];
+    if (shown == null || (box == null && shown.outline.length < 4) || box?.isFinite == false) return const [];
     return [
       Positioned.fill(child: IgnorePointer(child: CustomPaint(
         key: const ValueKey('selection-chrome'),
-        painter: _Chrome(_host.pictures, box, angle: shown.angle, turns: !shown.hasEmbed),
+        painter: _Chrome(_host.pictures, box, shown),
       ))),
-      handles([
+      if (box != null) handles([
         for (final area in [moveHandle(box), if (!shown.hasEmbed) rotateHandle(box)])
           if (inWindow(area, window)) area,
       ]),
@@ -200,7 +200,7 @@ class CanvasSelection {
   Widget? actionBar(
     CanvasChromeLayout layout, {
     required void Function(int id) onFloat,
-    required void Function(int id, Rect anchor) onLayer,
+    required void Function(int? id, Rect anchor) onLayer,
     required ValueChanged<int> onRename,
   }) {
     final box = _box;
@@ -225,7 +225,7 @@ class CanvasSelection {
         hasEmbed: _hasEmbed,
         embedKind: picture?.kind,
         onFloat: !floats ? null : () => onFloat(picture.id),
-        onLayer: picture == null ? null : () => onLayer(picture.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
+        onLayer: () => onLayer(picture?.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
         onRename: picture == null ? null : () => onRename(picture.id),
       ),
     );
@@ -233,18 +233,21 @@ class CanvasSelection {
 }
 
 class _Chrome extends CustomPainter {
-  const _Chrome(this.pictures, this.box, {required this.angle, required this.turns});
+  const _Chrome(this.pictures, this.box, this.selection);
 
   final TilePictures? pictures;
-  final Rect box;
-  final double angle;
-  final bool turns;
+  final Rect? box;
+  final SelectionOut selection;
 
   @override
-  void paint(Canvas canvas, Size size) =>
-      pictures?.paintSelectionBox(canvas..clipRect(Offset.zero & size), box, angle, turns: turns);
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    if (selection.outline.length >= 4) pictures?.paintSelectionOutline(canvas, selection.outline);
+    if (box case final box?) pictures?.paintSelectionBox(canvas, box, selection.angle, turns: !selection.hasEmbed);
+  }
 
   @override
   bool shouldRepaint(_Chrome old) =>
-      pictures != old.pictures || box != old.box || angle != old.angle || turns != old.turns;
+      pictures != old.pictures || box != old.box || selection.angle != old.selection.angle ||
+      selection.hasEmbed != old.selection.hasEmbed || selection.outline != old.selection.outline;
 }

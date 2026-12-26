@@ -154,7 +154,7 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
-enum _Pull { move, resize, scale }
+enum _Pull { move, title, resize, scale }
 
 class _Drag {
   _Drag(this.embed, this.pointer, this.start, this.from, this.pull) : rect = from.rect, width = from.width;
@@ -338,10 +338,10 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag.moved) widget.onMove(drag.embed.id, floatingRectOf(drag.embed), drag.embed.pageWidth, true);
   }
 
-  Widget _input(FloatingEmbedOut embed, Widget child) =>
+  Widget _input(FloatingEmbedOut embed, Widget child, {_Pull pull = _Pull.move}) =>
       Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) => _down(embed, event, _Pull.move),
+        onPointerDown: (event) => _down(embed, event, pull),
         onPointerMove: _move,
         onPointerUp: _up,
         onPointerCancel: _cancel,
@@ -381,10 +381,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (strip != null)
       SizedBox(
         height: strip.height,
-        child: Listener(
-          onPointerDown: (_) => widget.onFocus(embed.id),
-          child: scaledEmbedBar(strip, Material(child: EmbedBar(title: widget.titleOf(embed.id, embed.name)))),
-        ),
+        child: _input(embed, scaledEmbedBar(strip, Material(child: EmbedBar(title: widget.titleOf(embed.id, embed.name)))), pull: _Pull.title),
       ),
     Expanded(
       key: ValueKey('floating-picture-${embed.id}'),
