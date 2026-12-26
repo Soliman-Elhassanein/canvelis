@@ -7930,6 +7930,7 @@ impl SseDecode for crate::api::SelectionOut {
         let mut var_hasEmbed = <bool>::sse_decode(deserializer);
         let mut var_hasInk = <bool>::sse_decode(deserializer);
         let mut var_stretch = <Option<crate::api::Stretch>>::sse_decode(deserializer);
+        let mut var_paperColor = <Option<u32>>::sse_decode(deserializer);
         return crate::api::SelectionOut {
             outline: var_outline,
             bounds: var_bounds,
@@ -7943,6 +7944,7 @@ impl SseDecode for crate::api::SelectionOut {
             has_embed: var_hasEmbed,
             has_ink: var_hasInk,
             stretch: var_stretch,
+            paper_color: var_paperColor,
         };
     }
 }
@@ -10240,6 +10242,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SelectionOut {
             self.has_embed.into_into_dart().into_dart(),
             self.has_ink.into_into_dart().into_dart(),
             self.stretch.into_into_dart().into_dart(),
+            self.paper_color.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12684,6 +12687,7 @@ impl SseEncode for crate::api::SelectionOut {
         <bool>::sse_encode(self.has_embed, serializer);
         <bool>::sse_encode(self.has_ink, serializer);
         <Option<crate::api::Stretch>>::sse_encode(self.stretch, serializer);
+        <Option<u32>>::sse_encode(self.paper_color, serializer);
     }
 }
 

@@ -8,7 +8,7 @@ import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
-import 'package:canvelis/src/rust/api.dart' show FrameOut, Stretch;
+import 'package:canvelis/src/rust/api.dart' show FrameOut, PaperPattern, PaperSpecOut, SelectionOut, SpaceKind, Stretch;
 import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -340,6 +340,37 @@ void main() {
     expect(frames.asked, hasLength(1));
   });
 
+  for (final (size, active) in const [(ui.Size(375, 667), 4), (ui.Size(768, 1024), 5), (ui.Size(1440, 900), 5)]) {
+    test('dragged highlighter uses page 5 paper with page ${active + 1} active at $size', () async {
+      final presenter = TilePictures(
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
+      )..viewport = size;
+      addTearDown(presenter.dispose);
+      const dark = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xff1c1c1e, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xff000000, imageCoverFit: true);
+      final mesh = square(0, 0, 20, 20);
+      final reference = tile(1, mesh: mesh, x: 40, y: 40, highlighter: true);
+      final frame = FrameOut(
+        pinnedEmbeds: const [], floatingEmbeds: const [], tiles: const [], activeMesh: triangles([]),
+        spaceKind: SpaceKind.pages, activePageIndex: active, pageCount: 6,
+        pages: [
+          page(5, [0, 0, 300, 300], [reference], paper: dark),
+          page(6, [0, 320, 300, 620], []),
+        ],
+        selection: SelectionOut(
+          hasEmbed: false, hasInk: true, outline: Float32List(0), bounds: Float32List.fromList([80, 40, 100, 60]),
+          mesh: mesh, styles: reference.changedStyles, pivot: Float32List.fromList([80, 40]),
+          scale: 1, angle: 0, moved: Float32List(2), paperColor: dark.paperColor,
+        ),
+      );
+      presenter.update(frame);
+      final committed = await _pixel(presenter, frame, 50, 50);
+      expect(committed, isNot(await _pixel(presenter, frame, 70, 50)));
+      expect(await _pixel(presenter, frame, 90, 50), committed);
+    });
+  }
+
   test('live ink remains visible when the full CPU raster exceeds its pixel budget', () async {
     final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
     final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
@@ -363,18 +394,27 @@ void main() {
     expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
   });
 
-  test('ink being stretched shows its new shape without the direct texture', () async {
-    final presenter = TilePictures(
-      vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
-      screenUpload: ScreenUpload(_DelayedCompositor()),
-    )..viewport = const ui.Size(200, 100);
-    addTearDown(presenter.dispose);
-    final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
-        stretch: const Stretch(drag: 1, x: 4, y: 1)));
-    presenter.update(frame);
-    expect(await _pixel(presenter, frame, 100, 50), isNot(_white));
-    expect(await _pixel(presenter, frame, 50, 80), _white);
-  });
+  for (final x in [4.0, 2.0, 0.5, -1.0]) {
+    test('ink stretched by $x keeps its shape on release without the direct texture', () async {
+      final presenter = TilePictures(
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
+      )..viewport = const ui.Size(200, 100);
+      addTearDown(presenter.dispose);
+      final left = x < 0 ? 20 * x : 0.0;
+      final right = x < 0 ? 0.0 : 20 * x;
+      final held = infinite([], selection: selected(mesh: square(left, 0, right, 20),
+          bounds: [40 + left, 40, 40 + right, 60], pivot: [40, 40], stretch: Stretch(drag: 1, x: x, y: 1)));
+      final released = infinite([tile(1, mesh: square(40 + left, 40, 40 + right, 60))]);
+      for (final frame in [held, released]) {
+        presenter.update(frame);
+        for (final px in [39 + left, 41 + left, 39 + right, 41 + right]) {
+          expect(await _pixel(presenter, frame, px.toInt(), 50), px > 40 + left && px < 40 + right ? isNot(_white) : _white);
+        }
+        expect(await _pixel(presenter, frame, 50, 80), _white);
+      }
+    });
+  }
 
   final tooMuch = [
     tile(1, mesh: spread(10, 10, right: 1900, bottom: 1100)),
