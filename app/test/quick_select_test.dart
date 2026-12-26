@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/pump.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,7 +81,7 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pump();
       if (handSelected(tester)) {
-        await tester.tap(find.byTooltip('Pen'));
+        await tapDockTool(tester, 'Pen');
         await tester.pump();
       }
       const at = Offset(270, 320);

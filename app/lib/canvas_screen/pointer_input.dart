@@ -108,6 +108,7 @@ class CanvasPointerInput {
 
   void _down(PointerDownEvent event) {
     cancelHold();
+    if (_host.settings.compact) _host.closePopovers();
     if (pages.owns(event)) return;
     if (pages.takeTouchFor(event) case final first?) _down(first);
     if (pressTaken(event)) return;

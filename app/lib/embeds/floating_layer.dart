@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, TextEmbed;
 import '../theme/brand.dart';
+import '../screens/action_strip.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
@@ -102,6 +103,7 @@ class FloatingLayer extends StatefulWidget {
     super.key,
     required this.embeds,
     required this.area,
+    this.compactScale,
     required this.phone,
     required this.images,
     required this.pixelRatio,
@@ -141,6 +143,7 @@ class FloatingLayer extends StatefulWidget {
   final int? typing;
 
   final Rect area;
+  final double? compactScale;
   final bool phone;
   final EmbedImages images;
   final double pixelRatio;
@@ -172,7 +175,7 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
-enum _Pull { move, words, title, resize, scale }
+enum _Pull { move, grip, words, title, resize, scale }
 
 class _Drag {
   _Drag(this.embed, this.pointer, this.start, this.from, this.pull) : rect = from.rect, width = from.width;
@@ -358,6 +361,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       widget.onMove(drag.embed.id, fit.rect, fit.width, true);
       return;
     }
+    if (drag.pull == _Pull.grip) return _toggleActions(drag.embed.id);
     if (drag.pull != _Pull.move) return;
     final last = _lastTap;
     if (last != null && last.id == drag.embed.id && event.timeStamp - last.time <= embedDoublePressTime &&
@@ -499,10 +503,10 @@ class FloatingLayerState extends State<FloatingLayer> {
           _corner(embed, _Pull.resize, rect.width),
           _corner(embed, _Pull.scale, rect.width),
           Positioned(
-            left: rect.width / 2 - 24,
+            left: rect.width / 2 - 24 * (widget.compactScale ?? 1),
             top: 0,
-            width: 48,
-            height: floatingGripHeight * (!embed.kind.windowed ? 2 : 1 + math.min(1, fit.zoom)),
+            width: 48 * (widget.compactScale ?? 1),
+            height: widget.compactScale != null ? 48 * widget.compactScale! : floatingGripHeight * (!embed.kind.windowed ? 2 : 1 + math.min(1, fit.zoom)),
             child: widget.controls(_keyboardTarget(embed.id, _input(embed, Semantics(
               button: true,
               enabled: true,
@@ -510,7 +514,7 @@ class FloatingLayerState extends State<FloatingLayer> {
               onTap: () => _toggleActions(embed.id),
               expanded: widget.actionsFor == embed.id,
               child: Tooltip(
-                message: 'Drag to move · double-click for actions',
+                message: widget.compactScale == null ? 'Drag to move · double-click for actions' : 'Drag to move · tap for actions',
                 excludeFromSemantics: true,
                 waitDuration: const Duration(milliseconds: 800),
                 child: Align(
@@ -533,7 +537,7 @@ class FloatingLayerState extends State<FloatingLayer> {
                   ),
                 ),
               ),
-            ))), 0.4),
+            ), pull: widget.compactScale == null ? _Pull.move : _Pull.grip)), 0.4),
           ),
         ]),
       ),
@@ -567,8 +571,9 @@ class FloatingLayerState extends State<FloatingLayer> {
 
   Widget _bar(FloatingEmbedOut embed, FloatingFit fit, BrandTokens t) {
     final columns = widget.area.width >= 6 * _barHeight ? 6 : (widget.area.width ~/ _barHeight).clamp(1, 3).toInt();
-    final width = columns * _barHeight;
-    final height = (6 / columns).ceil() * _barHeight;
+    final scale = widget.compactScale;
+    final width = scale == null ? columns * _barHeight : math.min(widget.area.width, 6 * _barHeight * scale);
+    final height = scale == null ? (6 / columns).ceil() * _barHeight : _barHeight * scale;
     final rect = fit.card;
     final above = rect.top - floatingGripHeight - _barGap - height;
     final below = rect.bottom + _barGap;
@@ -602,6 +607,8 @@ class FloatingLayerState extends State<FloatingLayer> {
       tooltip: tooltip,
       onPressed: onPressed,
     );
+    Widget row(List<Widget> children) => scale == null ? Wrap(children: children) : FittedBox(child:
+        SizedBox(width: width / scale, height: _barHeight, child: ActionStrip(children: children)));
     return Positioned(
       key: ValueKey('floating-actions-${embed.id}'),
       left: bar.left,
@@ -618,10 +625,15 @@ class FloatingLayerState extends State<FloatingLayer> {
               height: height,
               child: FocusTraversalGroup(
                 policy: WidgetOrderTraversalPolicy(),
-                child: Wrap(children: [
+                child: row([
                   button(Icons.push_pin, 'Pin to canvas', 'Pin to canvas', () => widget.onPin(embed.id, fit), focus: _firstAction),
                   button(Icons.library_add, 'Clone (Ctrl+D)', 'Clone ${embed.name}', () => widget.onClone(embed.id)),
-                  button(Icons.layers, 'Layer: move up or down', 'Layer', () => widget.onLayer(embed.id, layerAt)),
+                  Builder(builder: (anchor) => button(Icons.layers, 'Layer: move up or down', 'Layer', () {
+                    if (scale == null) return widget.onLayer(embed.id, layerAt);
+                    final box = anchor.findRenderObject()! as RenderBox;
+                    final transform = box.getTransformTo(context.findRenderObject());
+                    widget.onLayer(embed.id, MatrixUtils.transformRect(transform, Offset.zero & box.size));
+                  })),
                   button(Icons.edit, 'Rename', 'Rename ${embed.name}', () => widget.onRename(embed.id)),
                   button(Icons.minimize, 'Minimize', 'Minimize ${embed.name}', () => widget.onMinimize(embed.id)),
                   button(Icons.close, 'Close (stays in Embeds)', 'Close ${embed.name}', () => widget.onClose(embed.id)),

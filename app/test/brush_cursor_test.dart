@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -100,7 +102,7 @@ void main() {
       expect(cursor(tester).visible, isTrue);
       expect(cursor(tester).diameter, settings.highlighterWidth);
 
-      await tester.tap(find.byTooltip('Eraser'));
+      await tapDockTool(tester, 'Eraser');
       await tester.pump();
       expect(
         canvasRegion(tester).cursor,
@@ -110,7 +112,7 @@ void main() {
       expect(cursor(tester).visible, isTrue);
       expect(cursor(tester).diameter, eraserCursorDiameterPx);
 
-      await tester.tap(find.byTooltip('Select'));
+      await tapDockTool(tester, 'Select');
       await tester.pump();
       expect(canvasRegion(tester).cursor, CanvasImageCursor.select(core.SelectMode.lasso));
       expect(cursor(tester).kind, CanvasCursorKind.selectLasso);
@@ -124,7 +126,7 @@ void main() {
       expect(cursor(tester).kind, CanvasCursorKind.selectRectangle);
       expect(cursor(tester).visible, isTrue);
 
-      await tester.tap(find.byTooltip('Hand'));
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(cursor(tester).visible, isFalse);
       expect(canvasRegion(tester).cursor, SystemMouseCursors.grab);
@@ -137,7 +139,7 @@ void main() {
       await tester.pump();
       expect(canvasRegion(tester).cursor, SystemMouseCursors.grab);
 
-      await tester.tap(find.byTooltip('Pen'));
+      await tapDockTool(tester, 'Pen');
       await tester.pump();
       expect(canvasRegion(tester).cursor, CanvasImageCursor.brush(diameter: settings.penWidth));
       expect(cursor(tester).visible, isTrue);

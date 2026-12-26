@@ -10,6 +10,7 @@ final class InkLayer: NSObject, FlutterPlugin {
   private var overlay: InkOverlay?
   private var prediction = false
   private var paletteBounds: [Double]?
+  private var compactControls: [CGRect] = []
   private var pdfPages: [CGRect] = []
 
   private init(channel: FlutterMethodChannel) {
@@ -40,6 +41,7 @@ final class InkLayer: NSObject, FlutterPlugin {
           view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
           controller.view.addSubview(view)
           view.paletteBounds = paletteBounds
+          view.compactControls = compactControls
           view.pdfPages = pdfPages
           overlay = view
         } catch {
@@ -58,12 +60,18 @@ final class InkLayer: NSObject, FlutterPlugin {
       prediction = enabled
       overlay?.prediction = enabled
       result(nil)
-    case "setPdfPages":
+    case "setPdfPages", "setCompactControls":
       let values = call.arguments as? [Double] ?? []
-      pdfPages = stride(from: 0, to: values.count - 3, by: 4).map { i in
+      let bounds = stride(from: 0, to: values.count - 3, by: 4).map { i in
         CGRect(x: values[i], y: values[i + 1], width: values[i + 2] - values[i], height: values[i + 3] - values[i + 1])
       }
-      overlay?.pdfPages = pdfPages
+      if call.method == "setPdfPages" {
+        pdfPages = bounds
+        overlay?.pdfPages = bounds
+      } else {
+        compactControls = bounds
+        overlay?.compactControls = bounds
+      }
       result(nil)
     case "setPaletteBounds":
       paletteBounds = call.arguments as? [Double]
@@ -138,6 +146,7 @@ private final class InkOverlay: UIView {
   private var nextBatch = 0
 
   var paletteBounds: [Double]?
+  var compactControls: [CGRect] = []
   var pdfPages: [CGRect] = []
 
   var prediction = false {
@@ -275,6 +284,7 @@ private final class InkOverlay: UIView {
     for touch in changed {
       if touch.phase == .began && activeTouch == nil {
         guard touch.type == .direct || touch.type == .pencil || touch.type == .indirectPointer else { continue }
+        if compactControls.contains(where: { $0.contains(touch.location(in: self)) }) { continue }
         if pdfPages.contains(where: { $0.contains(touch.location(in: self)) }) { continue }
         if let bounds = paletteBounds, bounds.count == 4 {
           let point = touch.location(in: self)

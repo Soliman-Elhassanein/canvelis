@@ -9,6 +9,8 @@ import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
 
+enum CompactPanel { tools, map, gauge }
+
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
 
 class ToolControls extends ChangeNotifier {
@@ -37,6 +39,15 @@ class ToolControls extends ChangeNotifier {
   final void Function({required bool prediction}) feelChanged;
   final void Function(HighlighterOverlap overlap) overlapChanged;
 
+  CompactPanel? panel;
+
+  void togglePanel(CompactPanel value) {
+    final next = panel == value ? null : value;
+    close();
+    panel = next;
+    notifyListeners();
+  }
+
   bool styleOpen = false;
   bool selectModeOpen = false;
   bool shapesOpen = false;
@@ -50,9 +61,10 @@ class ToolControls extends ChangeNotifier {
   Rect? moreButton;
   Rect? dock;
 
-  bool get anyOpen => styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
+  bool get anyOpen => panel != null || styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
 
   void clear() {
+    panel = null;
     styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = moreOpen = addingColor = false;
     moreButton = null;
     dock = null;
@@ -89,6 +101,18 @@ class ToolControls extends ChangeNotifier {
       return;
     }
     activate(tool);
+  }
+
+  void toggleStyle() {
+    final open = styleOpen || restyleTool != null;
+    close();
+    if (open) return;
+    if (inkSelected()) {
+      _restyle(Tool.draw, Tool.draw);
+      return;
+    }
+    styleOpen = true;
+    notifyListeners();
   }
 
   void hold(Tool tool) {
@@ -243,6 +267,7 @@ class ToolControlsPopover extends StatelessWidget {
       presets: highlighting ? settings.highlighterPresets : settings.penPresets,
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
+      onPreset: settings.compact ? controls.close : null,
       onChanged: controls.setBrush,
       onPickColor: restyling ? null : onPickColor,
       pens: highlighting || restyling ? null : settings,

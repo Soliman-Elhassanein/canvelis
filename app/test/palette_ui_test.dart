@@ -18,6 +18,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
 class _Page extends WebPage {
   _Page(super.address, this.capture);
 
@@ -705,13 +707,13 @@ void main() {
       }
       expect(core.canUndo(), isFalse);
       expect(core.navigationRevision(), revision);
-      await tester.tap(find.byTooltip('Select'));
+      await tapDockTool(tester, 'Select');
       await tester.pump();
       expect(palette, findsNothing);
-      await tester.tap(find.byTooltip('Highlighter'));
+      await tapDockTool(tester, 'Highlighter');
       await tester.pump();
       expect(find.byTooltip('Quick color Yellow'), findsOneWidget);
-      await tester.tap(find.byTooltip('Hand'));
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(palette, findsNothing);
     }

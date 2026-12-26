@@ -20,6 +20,18 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('compact restores the legacy header choice across restarts', () async {
+    expect(DeviceSettings.fromJson({}).layout, CanvasLayout.full);
+    for (final hidden in [true, false]) {
+      final legacy = DeviceSettings.fromJson({'keepHeaderHidden': hidden});
+      expect(legacy.layout, hidden ? CanvasLayout.hideHeader : CanvasLayout.full);
+      await SettingsStore(directory: root.path).save(legacy.withLayout(CanvasLayout.compact));
+      final restarted = await SettingsStore(directory: root.path).load();
+      expect(restarted.layout, CanvasLayout.compact);
+      expect(restarted.withLayout(restarted.fullLayout).layout, legacy.layout);
+    }
+  });
+
   test('picked colors survive restart without changing saved colors or legacy reads', () async {
     for (final palette in <List<int>?>[null, [], [0xFF123456]]) {
       final next = DeviceSettings(penPalette: palette, highlighterPalette: palette,

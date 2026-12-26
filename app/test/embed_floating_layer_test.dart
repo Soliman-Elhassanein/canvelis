@@ -683,7 +683,7 @@ void main() {
             ),
           ));
           await tester.pump();
-          await tester.tap(find.byTooltip('Select'));
+          await tapDockTool(tester, 'Select');
           await tester.pump();
           final id = await addImage(tester, zoom: 3);
           core.selectEmbeds(ids: [id]);

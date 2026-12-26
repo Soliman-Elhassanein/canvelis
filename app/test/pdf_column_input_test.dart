@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/heavy_scene.dart';
 import 'support/pdf_windows.dart';
+import 'support/pump.dart' show tapDockTool;
 
 const stride = 516 * 842 / 595 + 12;
 
@@ -138,7 +139,7 @@ void main() {
       expect(core.setPdfLength(id: id, height: 12 + stride * 500), isTrue);
       core.pan(dx: 0, dy: -stride * 249 * w / 540);
       await open(tester, size: size);
-      await tester.tap(find.byTooltip('Select'));
+      await tapDockTool(tester, 'Select');
       await wait(tester, 3);
       final r = reading(tester, id);
       final spot = r.scroll!.spot(249);
