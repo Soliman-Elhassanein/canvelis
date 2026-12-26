@@ -524,6 +524,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         if (!_embeds.delete()) _selection.delete();
       },
       closeOrClear: _closeOrClear,
+      searchPdf: _embeds.searchPdf,
       previousView: _navigation.viewBack,
       fitAll: _navigation.fitAll,
       stepPage: _navigation.stepPage,
@@ -552,6 +553,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
 
   void _closeOrClear() {
+    if (_embeds.closeSearch()) return;
     if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
@@ -809,6 +811,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               )),
             ),
           ..._embeds.pdfPopups(),
+          ?_embeds.searchBar(layout),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),

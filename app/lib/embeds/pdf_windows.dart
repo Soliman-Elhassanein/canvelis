@@ -51,6 +51,8 @@ class PdfWindows {
   final void Function(OpenPdf pdf, Object error) saveFailed;
   final void Function(int id, String path) find;
 
+  late final ValueChanged<int> search;
+  int? lastTouched;
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
@@ -93,6 +95,7 @@ class PdfWindows {
       onSettled: (place) {
         if (controller.setPdfView(id, place)) redrawLater(id);
       },
+      find: () => search(id),
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..addListener(() {
@@ -159,6 +162,7 @@ class PdfWindows {
   void _scroll(int id, void Function(PdfReading reading) by) {
     if (_disposed || inUse(id) || engine.pdfEmbed(id) == null) return;
     final reading = _windows[id] ??= _start(id);
+    lastTouched = id;
     by(reading);
     final timer = _scrolled[id];
     _scrolled[id] = Timer(_scrollRests, () => unawaited(_restScrolled(id)));
@@ -245,6 +249,7 @@ class PdfWindows {
     _forgetScroll(id);
     _used.add(id);
     if (_focused != id) controller.clearSelection();
+    lastTouched = id;
     _focused = id;
     (_windows[id] ??= _start(id)).focus.requestFocus();
     frames.changed(FrameReason.pdfPage);

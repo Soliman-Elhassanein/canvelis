@@ -69,6 +69,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     final marks = press == PdfPress.draw || press == PdfPress.erase;
     _fling.stop();
     _reading.focus.requestFocus();
+    _mayFollowLink = _held.isEmpty && event.buttons & kMiddleMouseButton == 0;
     _pressed = event.localPosition;
     _hold?.cancel();
     _reading.marking.dismiss();
@@ -109,6 +110,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   int? _picking;
   int? _marking;
   bool _erasing = false;
+  bool _mayFollowLink = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
   ({Duration time, Offset at})? _lastClick;
@@ -163,6 +165,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     } else {
       _reading.picker.clear();
       _reading.marking.openMark(event.localPosition);
+      if (_mayFollowLink && _reading.marking.edit == null) _reading.followLink(event.localPosition);
     }
   }
 
@@ -182,7 +185,10 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       }
       return;
     }
-    if ((event.localPosition - _pressed).distance > _slop) _hold?.cancel();
+    if ((event.localPosition - _pressed).distance > _slop) {
+      _mayFollowLink = false;
+      _hold?.cancel();
+    }
     final from = _held[event.pointer];
     if (from == null) return;
     final to = event.localPosition;
@@ -280,8 +286,15 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       },
       child: MouseRegion(
         cursor: widget.cursor,
-        child: RepaintBoundary(
-          child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
+        child: ListenableBuilder(
+          listenable: _reading,
+          child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading))),
+          builder: (_, child) => Stack(fit: StackFit.expand, children: [
+            child!,
+            if (widget.cursor != SystemMouseCursors.precise)
+              for (final hit in _reading.visibleLinks)
+                Positioned.fromRect(rect: hit.rect, child: const MouseRegion(cursor: SystemMouseCursors.click)),
+          ]),
         ),
       ),
     );
