@@ -11,6 +11,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+class _DeskPreviews extends PreviewCache {
+  _DeskPreviews({required super.cacheDirectory});
+
+  final pending = <Future<PreviewResult>>{};
+
+  @override
+  Future<PreviewResult> getPreview(String canvasPath, {
+    HighlighterOverlap overlap = HighlighterOverlap.blend,
+    String? title,
+  }) {
+    final preview = super.getPreview(canvasPath, overlap: overlap, title: title);
+    pending.add(preview);
+    return preview.whenComplete(() => pending.remove(preview));
+  }
+}
+
 Future<void> _frames(WidgetTester tester, int count) async {
   for (var i = 0; i < count; i++) {
     await tester.pump();
@@ -39,10 +55,16 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   setUpAll(() async => RustLib.init());
 
-  Future<Directory> desk(WidgetTester tester, int canvases, {Stopwatch? watch}) async {
+  Future<void> desk(WidgetTester tester, int canvases, {Stopwatch? watch}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1440, 900);
     final root = await Directory.systemTemp.createTemp('canvelis-perf-');
+    final previews = _DeskPreviews(cacheDirectory: '${root.path}/cache');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await Future.wait(previews.pending);
+      await root.delete(recursive: true);
+    });
     final folder = Directory('${root.path}/Canvases')..createSync();
     final bytes = await _canvasBytes();
     for (var i = 0; i < canvases; i++) {
@@ -56,16 +78,15 @@ void main() {
     await tester.pumpWidget(CanvelisApp(
       initialSettings: settings,
       settingsStore: store,
-      previewCache: PreviewCache(cacheDirectory: '${root.path}/cache'),
+      previewCache: previews,
       trashStore: TrashStore(),
       journalDirectory: '${root.path}/journal',
       inkLayer: false,
     ));
-    return root;
   }
 
   testWidgets('zoom-open and zoom-close keep frames under budget', (tester) async {
-    final root = await desk(tester, 1);
+    await desk(tester, 1);
     await _until(tester, find.text('Canvas 0000'));
     await _frames(tester, 30);
     await binding.watchPerformance(() async {
@@ -83,13 +104,11 @@ void main() {
     debugPrint('PERF zoom_switch worst=$worst average=$average');
     expect(worst, lessThanOrEqualTo(32), reason: 'no frame over 32 ms');
     expect(average, lessThanOrEqualTo(16.7), reason: 'typical frame within 16.7 ms');
-    await tester.pumpWidget(const SizedBox.shrink());
-    await root.delete(recursive: true);
   });
 
   testWidgets('the Desk with 1,000 canvases opens in under a second and scrolls smoothly', (tester) async {
     final watch = Stopwatch();
-    final root = await desk(tester, 1000, watch: watch);
+    await desk(tester, 1000, watch: watch);
     await _until(tester, find.byKey(const ValueKey('desk')));
     await _until(tester, find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
         (w.key! as ValueKey<String>).value.startsWith('desk-sheet-')));
@@ -108,7 +127,5 @@ void main() {
     final average = (summary['average_frame_build_time_millis'] as num) + (summary['average_frame_rasterizer_time_millis'] as num);
     debugPrint('PERF desk_scroll average=$average worst=${(summary['worst_frame_build_time_millis'] as num) + (summary['worst_frame_rasterizer_time_millis'] as num)}');
     expect(average, lessThanOrEqualTo(16.7), reason: 'Desk scrolls at 60 fps on average');
-    await tester.pumpWidget(const SizedBox.shrink());
-    await root.delete(recursive: true);
   });
 }

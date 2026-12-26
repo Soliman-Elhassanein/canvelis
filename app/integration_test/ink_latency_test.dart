@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart' show coreChanged;
+
 const realCanvas = String.fromEnvironment('PERF_CANVAS');
 const resultsPath = String.fromEnvironment('PERF_OUT');
 const stress = bool.fromEnvironment('PERF_STRESS');
@@ -120,6 +122,8 @@ void main() {
   }
 
   Future<List<Phase>> run(WidgetTester tester, String name, {int? seeded, int pumpsAfterClone = 20}) async {
+    tester.view.physicalSize = viewport * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
     final records = RunRecords();
     final phases = <Phase>[];
     var mark = 0;
@@ -157,9 +161,10 @@ void main() {
     phase('open');
 
     for (var i = 0; i < 30; i++) {
+      coreChanged(tester);
       await tester.pump();
     }
-    phase('idle');
+    phase('no-input redraw');
 
     await drag(const Offset(900, 520), const Offset(260, 90), 90, kind: PointerDeviceKind.stylus);
     phase('pen');
@@ -308,7 +313,7 @@ void main() {
   }
 
   void steady(List<Phase> phases, String scenario) {
-    for (final name in ['idle', 'pen', 'drag', 'pen after clone']) {
+    for (final name in ['no-input redraw', 'pen', 'drag', 'pen after clone']) {
       final p = phases.firstWhere((p) => p.name == name);
       final timed = p.field('frame_us');
       expect(timed.length, greaterThanOrEqualTo(20), reason: '$scenario $name: only ${timed.length} steady frames timed');
