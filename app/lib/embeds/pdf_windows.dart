@@ -66,7 +66,7 @@ class PdfWindows {
   bool tracksColumn(int id) {
     final reading = _windows[id];
     return reading != null && reading.column &&
-        (id == lastTouched || reading.finder != null || reading.marking.note != null);
+        (id == lastTouched || reading.finder != null || reading.marking.note != null || speaker?.speaksIn(reading) == true);
   }
 
   String _pathOf(PdfEmbedOut pdf) => switch (folder()) {
@@ -424,6 +424,7 @@ class PdfWindows {
   }
 
   void followHistory() {
+    if (speaker?.inColumn == true) speaker!.stop();
     for (final (:step, :redone) in _steps.isEmpty ? const <({int step, bool redone})>[] : controller.takeOutsideSteps()) {
       if (_steps[step] case (:final path, :final changes)) {
         unawaited(_replay(path, redone ? changes : undoneChanges(changes)));

@@ -810,7 +810,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                 ),
               )),
             ),
-          ..._embeds.pdfPopups(),
+          ..._embeds.pdfPopups(layout),
           ?_embeds.searchBar(layout),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),

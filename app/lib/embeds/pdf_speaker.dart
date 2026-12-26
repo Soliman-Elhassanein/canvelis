@@ -23,6 +23,7 @@ class PdfSpeaker extends ChangeNotifier {
   Object? _run;
 
   int get page => _page;
+  bool get inColumn => _reading?.column == true;
   bool get paused => _run == null;
   bool speaksIn(PdfReading reading) => _reading == reading;
 
@@ -52,6 +53,7 @@ class PdfSpeaker extends ChangeNotifier {
   void _start(PdfReading reading, List<({int page, Future<String> Function() text})> texts) {
     stop();
     _reading = reading;
+    reading.onColumnRest = _follow;
     _page = texts.first.page;
     _ahead.addAll(texts);
     resume();
@@ -61,6 +63,15 @@ class PdfSpeaker extends ChangeNotifier {
     final run = _run = Object();
     notifyListeners();
     unawaited(_go(run));
+  }
+
+  void _follow() {
+    final reading = _reading;
+    if (paused || reading == null || !reading.column || _parts.isEmpty) return;
+    final scroll = reading.scroll!;
+    if (reading.columnView == null || !scroll.visible.any((spot) => scroll.layout.pages[spot.index] == page)) {
+      reading.goTo(page);
+    }
   }
 
   Future<void> _go(Object run) async {
@@ -84,6 +95,7 @@ class PdfSpeaker extends ChangeNotifier {
       _parts = parts;
       _next = 0;
       _page = page;
+      _follow();
       notifyListeners();
     }
   }
@@ -96,6 +108,7 @@ class PdfSpeaker extends ChangeNotifier {
 
   void stop() {
     if (_reading == null) return;
+    _reading!.onColumnRest = null;
     _reading = null;
     _ahead.clear();
     _parts = const [];
@@ -109,6 +122,7 @@ class PdfSpeaker extends ChangeNotifier {
 
   @override
   void dispose() {
+    _reading?.onColumnRest = null;
     _run = null;
     _speech.dispose();
     super.dispose();

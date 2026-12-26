@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -31,6 +32,7 @@ import '../embeds/pdf_import.dart';
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
 import '../embeds/pdf_search_bar.dart';
+import '../embeds/pdf_speaker.dart';
 import '../embeds/pdf_tools.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
@@ -380,7 +382,12 @@ class CanvasEmbeds {
     return card == null || !card.contains(canvas.globalToLocal(press.position));
   }
 
-  Iterable<Widget> pdfPopups() => [
+  Iterable<Widget> pdfPopups(CanvasChromeLayout layout) => [
+    if (_windows.speaker case final speaker?)
+      Positioned(left: layout.leftSafe, right: layout.rightSafe, bottom: layout.clearBottom, child: ListenableBuilder(
+        listenable: speaker,
+        builder: (_, _) => speaker.inColumn ? Material(child: PdfPlayer(speaker: speaker)) : const SizedBox.shrink(),
+      )),
     for (final reading in _windows.popups)
       if (_windows.pinnedAs(reading) case final id when id == null || _pinned.any((embed) => embed.id == id))
         Positioned.fill(key: ObjectKey(reading), child: TapRegion(groupId: pinnedEmbedGroup, child: PdfPopup(

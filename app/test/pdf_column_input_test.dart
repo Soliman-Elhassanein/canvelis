@@ -198,6 +198,81 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('reading aloud follows the next page and stops on undo, removal and close', (tester) async {
+    const channel = MethodChannel('canvelis/speech');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var utterance = 0;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'stop') {
+        stops++;
+        return null;
+      }
+      utterance = (call.arguments as Map)['id'] as int;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final id = column();
+    core.changePdfMarks(id: id, remove: [], add: [
+      core.PdfMarkData(page: 0, kind: core.PdfMarkKind.note, places: Float32List.fromList([.1, .1]),
+          color: 0xffffdd00, width: 0, text: 'Undo'),
+    ]);
+    await select(tester);
+    final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+    final r = pdfs.readingOf(id)!;
+    Future<void> speak() async {
+      await tester.dragFrom(const Offset(360, 270), const Offset(250, 48), kind: PointerDeviceKind.mouse);
+      await wait(tester, 4);
+      await tester.tap(find.byTooltip('Read from here'));
+      await wait(tester, 4);
+      expect(pdfs.speaker!.speaksIn(pdfs.readingOf(id)!), isTrue);
+    }
+    await speak();
+    for (var part = 0; part < 40 && pdfs.speaker!.page == 0; part++) {
+      await messenger.handlePlatformMessage(channel.name,
+          channel.codec.encodeMethodCall(MethodCall('ended', [utterance, true])), (_) {});
+      await tester.pump();
+    }
+    await wait(tester, 8);
+    expect(r.page, 1);
+    expect(find.byTooltip('Stop reading'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester, 4);
+    expect(core.pdfMarks(id: id), isEmpty);
+    expect(stops, 1);
+    await speak();
+    expect(core.deleteEmbed(id: id), isTrue);
+    pdfs.frames.changed(FrameReason.image);
+    await wait(tester, 4);
+    expect(stops, 2);
+    core.undo();
+    pdfs.frames.changed(FrameReason.history);
+    await wait(tester);
+    await speak();
+    await close(tester);
+    expect(stops, greaterThan(2));
+  });
+
+  testWidgets('speech returns to the page after the canvas moves away', (tester) async {
+    const channel = MethodChannel('canvelis/speech');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'speak' ? true : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final id = column();
+    await select(tester);
+    final r = reading(tester, id);
+    await tester.dragFrom(const Offset(360, 270), const Offset(250, 48), kind: PointerDeviceKind.mouse);
+    await wait(tester, 4);
+    await tester.tap(find.byTooltip('Read from here'));
+    await wait(tester, 4);
+    await wheel(tester, const Offset(420, 360), 900);
+    await wait(tester, 5);
+    expect(r.page, 0);
+    await close(tester);
+  });
+
   testWidgets('Hand, trackpad, touch and the wheel beside the book stay on the canvas', (tester) async {
     final id = column();
     await open(tester);
