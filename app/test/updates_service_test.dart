@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:canvelis/canvas/adapters/failure_log.dart' show failuresWritten;
 import 'package:canvelis/updates/install_kind.dart';
 import 'package:canvelis/updates/update_service.dart';
 import 'package:canvelis/updates/update_state.dart';
@@ -135,6 +136,7 @@ void main() {
 
   tearDown(() async {
     await host.close();
+    await failuresWritten();
     root.deleteSync(recursive: true);
   });
 
