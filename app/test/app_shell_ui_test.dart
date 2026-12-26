@@ -402,11 +402,11 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.text('Right'));
     await _pumpRealIo(tester);
-    await tester.scrollUntilVisible(find.text('Finger to pan'), 200,
+    await tester.scrollUntilVisible(find.text('Move the canvas'), 200,
         scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
     await _pumpRealIo(tester);
-    await tester.tap(find.text('Finger to pan'));
+    await tester.tap(find.text('Move the canvas'));
     await _pumpRealIo(tester);
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
@@ -415,7 +415,7 @@ void main() {
     final reloaded = await loadSettings(tester, store);
     expect(reloaded.defaultToolPosition, ToolPosition.right);
     expect(reloaded.palmRejection, isFalse);
-    expect(reloaded.fingerToPan, isFalse);
+    expect(reloaded.fingerToPan, isTrue);
 
     await tester.pumpWidget(buildApp(reloaded, store));
     await pumpUntilFound(tester, find.text('CanvasA'));
@@ -500,6 +500,19 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
+  testWidgets('dismissing pen setup discards pending changes', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: const Scaffold()));
+    final result = showPenDetectedDialog(context: tester.element(find.byType(Scaffold)), initialPalmRejection: true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OneFingerChoice>(find.byType(OneFingerChoice)).selected, isTrue);
+    await tester.tap(find.text('Draw'));
+    await tester.tap(find.text('Palm rejection'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
+  });
+
   testWidgets('pen popup appears once after first pen stroke lifts, never on finger-only', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1024, 768);
@@ -527,7 +540,7 @@ void main() {
     await pumpUntilFound(tester, find.text('Pen detected'));
     expect(core.canUndo(), isTrue);
 
-    await tester.tap(find.text('Finger to pan'));
+    await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Done'));
     await pumpUntilGone(tester, find.text('Pen detected'));
@@ -783,6 +796,7 @@ void main() {
     var saved = await loadSettings(tester, store);
     expect(saved.penPopupShown, isTrue);
     expect(saved.palmRejection, isFalse);
+    expect(saved.fingerToPan, isTrue);
 
     await tester.tap(find.byTooltip('Back'));
     await pumpUntilFound(tester, find.byType(CanvasesScreen));
@@ -791,17 +805,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await tester.pump();
 
-    await tester.scrollUntilVisible(find.text('Finger to pan'), 200,
+    await tester.scrollUntilVisible(find.text('Move the canvas'), 200,
         scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
     await tester.pump();
-    await tester.tap(find.text('Finger to pan'));
+    await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester, 8);
 
     expect(find.textContaining('SettingsSaveException'), findsNothing);
     final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
     expect(switches[0].value, isTrue);
-    expect(switches[1].value, isFalse);
+    expect(tester.widget<OneFingerChoice>(find.byType(OneFingerChoice)).selected, isFalse);
 
     saved = await loadSettings(tester, store);
     expect(saved.palmRejection, isTrue);
@@ -883,12 +897,15 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await _pumpRealIo(tester);
+    await tester.ensureVisible(find.text('Move the canvas'));
+    await tester.pump();
     await tester.tap(find.text('Palm rejection'));
     await _pumpRealIo(tester);
-    await tester.tap(find.text('Finger to pan'));
+    await tester.tap(find.text('Move the canvas'));
     await _pumpRealIo(tester);
     await tester.tap(find.byTooltip('Close'));
     await _pumpRealIo(tester);
+    expect((await loadSettings(tester, store)).fingerToPan, isTrue);
     expect(checks, 1, reason: 'rebuilds from settings toggles must not re-list the canvas root');
 
     await tester.pumpWidget(const SizedBox.shrink());

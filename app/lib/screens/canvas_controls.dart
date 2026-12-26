@@ -11,6 +11,7 @@ import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
+import 'settings_sheet.dart' show OneFingerChoice;
 import '../theme/brand.dart';
 
 class CanvasTopBar extends StatelessWidget {
@@ -1301,34 +1302,18 @@ Widget canvasViewSection({
   );
 });
 
-Future<void> showPenDetectedDialog({
+Future<({bool palmRejection, bool fingerToPan})?> showPenDetectedDialog({
   required BuildContext context,
   required bool initialPalmRejection,
-  required bool initialFingerToPan,
-  required Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => _PenDetectedDialog(
-      initialPalmRejection: initialPalmRejection,
-      initialFingerToPan: initialFingerToPan,
-      onChanged: onChanged,
-    ),
-  );
-}
+}) => showDialog<({bool palmRejection, bool fingerToPan})>(
+  context: context,
+  builder: (context) => _PenDetectedDialog(initialPalmRejection),
+);
 
 class _PenDetectedDialog extends StatefulWidget {
-  const _PenDetectedDialog({
-    required this.initialPalmRejection,
-    required this.initialFingerToPan,
-    required this.onChanged,
-  });
+  const _PenDetectedDialog(this.initialPalmRejection);
 
   final bool initialPalmRejection;
-  final bool initialFingerToPan;
-  final Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged;
 
   @override
   State<_PenDetectedDialog> createState() => _PenDetectedDialogState();
@@ -1336,7 +1321,7 @@ class _PenDetectedDialog extends StatefulWidget {
 
 class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   late bool _palmRejection = widget.initialPalmRejection;
-  late bool _fingerToPan = widget.initialFingerToPan;
+  bool _fingerToPan = true;
 
   @override
   Widget build(BuildContext context) {
@@ -1344,7 +1329,7 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1386,27 +1371,11 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 subtitle: const Text('Ignore touch while your pen is active'),
                 activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
-                onChanged: (value) async {
-                  setState(() => _palmRejection = value);
-                  await widget.onChanged(
-                    palmRejection: value,
-                    fingerToPan: _fingerToPan,
-                  );
-                },
+                onChanged: (value) => setState(() => _palmRejection = value),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Finger to pan'),
-                subtitle: const Text('Drag with one finger to pan the canvas'),
-                activeThumbColor: BrandTokens.of(context).ink,
-                value: _fingerToPan,
-                onChanged: (value) async {
-                  setState(() => _fingerToPan = value);
-                  await widget.onChanged(
-                    palmRejection: _palmRejection,
-                    fingerToPan: value,
-                  );
-                },
+              OneFingerChoice(
+                selected: _fingerToPan,
+                onSelected: (value) => setState(() => _fingerToPan = value),
               ),
               const SizedBox(height: 12),
               Align(
@@ -1417,7 +1386,10 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                   child: Tooltip(
                     message: 'Done',
                     child: FilledButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => Navigator.of(context).pop((
+                        palmRejection: _palmRejection,
+                        fingerToPan: _fingerToPan,
+                      )),
                       style: FilledButton.styleFrom(
                         backgroundColor: BrandTokens.of(context).ink,
                         minimumSize: const Size(88, 48),

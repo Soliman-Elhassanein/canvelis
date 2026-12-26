@@ -56,7 +56,7 @@ Future<void> showSettingsSheet({
 
 enum SettingsSection {
   general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
-  drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
+  drawing('Drawing', 'Tool position, palm rejection, one finger', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   about('About', 'Version, updates', Icons.info_outline);
 
@@ -455,25 +455,9 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         ),
       ),
-      Semantics(
-        toggled: _settings.fingerToPan,
-        label: 'Finger to pan',
-        child: Tooltip(
-          message: 'Pan with one finger instead of drawing',
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Finger to pan',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text(
-              'Drag with one finger to move around the canvas',
-              style: TextStyle(fontSize: 13, color: t.graphite),
-            ),
-            value: _settings.fingerToPan,
-            onChanged: (value) => _save(_settings.copyWith(fingerToPan: value)),
-          ),
-        ),
+      OneFingerChoice(
+        selected: _settings.fingerToPan,
+        onSelected: (value) => _save(_settings.copyWith(fingerToPan: value)),
       ),
       Semantics(
         toggled: _settings.holdToStraighten,
@@ -999,6 +983,34 @@ class ToolPositionSelector extends StatelessWidget {
     tooltipPrefix: 'Place tools on',
     onSelected: onSelected,
   );
+}
+
+class OneFingerChoice extends StatelessWidget {
+  const OneFingerChoice({super.key, required this.selected, required this.onSelected});
+
+  final bool selected;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('One finger', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
+        Text('Two fingers always move and zoom', style: TextStyle(fontSize: 13, color: t.graphite)),
+        const SizedBox(height: 8),
+        OptionRow<bool>(
+          values: const [false, true],
+          selected: selected,
+          label: (pan) => pan ? 'Move the canvas' : 'Draw',
+          semanticsPrefix: 'One finger',
+          tooltipPrefix: 'One finger:',
+          onSelected: onSelected,
+        ),
+      ],
+    );
+  }
 }
 
 class OptionRow<T> extends StatelessWidget {
