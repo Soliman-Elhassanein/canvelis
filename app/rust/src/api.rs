@@ -228,6 +228,7 @@ pub struct EmbedFrame {
     pub damaged: bool,
     pub selected: bool,
     pub ink_from: Option<u32>,
+    pub see_through: bool,
 }
 
 #[derive(Clone, Debug)]

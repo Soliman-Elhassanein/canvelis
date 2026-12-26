@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use canvas_model::asset::{
-    match_asset, validate_image_params, ImageAsset, ImageMime, MAX_IMAGE_ASSETS, MAX_IMAGE_ASSET_BYTES,
-    MAX_TOTAL_ASSET_BYTES,
+    match_asset, may_be_see_through, validate_image_params, ImageAsset, ImageMime, MAX_IMAGE_ASSETS,
+    MAX_IMAGE_ASSET_BYTES, MAX_TOTAL_ASSET_BYTES,
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
@@ -1104,7 +1104,8 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             validate_image_params(data, width_px, height_px, mime)?;
             let (sha256, existing) = match_asset(&assets, data);
             let bytes = existing.map_or_else(|| Arc::from(data), |asset| Arc::clone(&asset.bytes));
-            assets.push(ImageAsset { id, mime, width_px, height_px, bytes, sha256 });
+            let see_through = existing.map_or_else(|| may_be_see_through(mime, &bytes), |asset| asset.see_through);
+            assets.push(ImageAsset { id, mime, width_px, height_px, bytes, sha256, see_through });
         }
         validate_paper(&default_paper, space_kind, &asset_ids)?;
 
@@ -1216,7 +1217,8 @@ mod tests {
 
     fn sample_asset(id: u32, mime: ImageMime, width_px: u32, height_px: u32, bytes: Vec<u8>) -> ImageAsset {
         let sha256 = match_asset(&[], &bytes).0;
-        ImageAsset { id, mime, width_px, height_px, bytes: bytes.into(), sha256 }
+        let see_through = may_be_see_through(mime, &bytes);
+        ImageAsset { id, mime, width_px, height_px, bytes: bytes.into(), sha256, see_through }
     }
 
     fn tiny_png() -> Vec<u8> {

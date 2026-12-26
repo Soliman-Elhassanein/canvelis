@@ -88,7 +88,9 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.pageWidth == next.pageWidth &&
     listEquals(last.rect, next.rect) &&
     last.damaged == next.damaged &&
-    last.selected == next.selected;
+    last.selected == next.selected &&
+    last.inkFrom == next.inkFrom &&
+    last.seeThrough == next.seeThrough;
 
 bool _sameWindow(FloatingEmbedOut last, FloatingEmbedOut next) =>
     last.id == next.id &&

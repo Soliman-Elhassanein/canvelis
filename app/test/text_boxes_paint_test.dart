@@ -17,6 +17,7 @@ List<EmbedFrame> _crowd({double zoom = 0.5, Offset shift = Offset.zero}) => [
   for (var i = 0; i < 144; i++)
     EmbedFrame(
       id: i, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120, damaged: false, selected: false,
+      seeThrough: true,
       rect: Float32List.fromList([i % 12 * 130 * zoom + shift.dx, i ~/ 12 * 90 * zoom + shift.dy, 120 * zoom, 70 * zoom]),
     ),
 ];
@@ -77,7 +78,7 @@ void main() {
     expect(_inkIn(await _shot(texts, [...all]..remove(gone)), place), 0);
     final [left, top, width, height] = gone.rect;
     final moved = EmbedFrame(id: gone.id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120, damaged: false,
-        selected: true, rect: Float32List.fromList([left + 500, top, width, height]));
+        selected: true, seeThrough: true, rect: Float32List.fromList([left + 500, top, width, height]));
     await _shot(texts, all);
     final dragged = await _shot(texts, [for (final frame in all) frame.id == gone.id ? moved : frame]);
     expect(_inkIn(dragged, place), 0);

@@ -212,6 +212,7 @@ type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 
 fn pinned_frames(
     scene: &Scene,
+    assets: &[canvas_model::asset::ImageAsset],
     camera: &Camera,
     viewport: [f64; 2],
     pid: u64,
@@ -232,11 +233,21 @@ fn pinned_frames(
             }
             tile_pos as u32
         });
+        let see_through = match embed.content.kind() {
+            canvas_model::embed::EmbedKind::Text => true,
+            canvas_model::embed::EmbedKind::Image if !embed.damaged => embed
+                .content
+                .asset_id()
+                .and_then(|id| assets.iter().find(|asset| asset.id == id))
+                .is_some_and(|asset| asset.see_through),
+            _ => false,
+        };
         EmbedFrame {
             id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or(0, |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
             ink_from,
+            see_through,
         }
     }).collect()
 }
@@ -442,7 +453,7 @@ impl Frames {
         if document.space_kind == SpaceKind::Infinite {
             let tiles: Vec<VisibleTile> = plan.scenes.into_iter().flat_map(|scene| scene.tiles).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(0, &document.scene);
-            let pinned_embeds = pinned_frames(&document.scene, &view.camera, view.viewport, 0, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&document.scene, &document.assets, &view.camera, view.viewport, 0, marks, &tiles, &patched);
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
@@ -504,7 +515,7 @@ impl Frames {
             let h_px = page.height_mm * PX_PER_MM;
             let tiles: Vec<VisibleTile> = scene_plan.tiles.into_iter().map(VisibleTile::from).collect();
             let patched = self.patches.resolve(page.id, &page.scene);
-            let pinned_embeds = pinned_frames(&page.scene, page_cam, [width, height], page.id, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&page.scene, &document.assets, page_cam, [width, height], page.id, marks, &tiles, &patched);
             let screen_bound = |v: f64, fallback: f64| {
                 if v.is_finite() { v.clamp(-1e6, width.max(height) + 1e6) as f32 } else { fallback as f32 }
             };
@@ -956,5 +967,31 @@ mod tests {
         assert_eq!(raised.frames.patch_searches() - searches_before, 0);
         assert!(raised.frames.patch_tile_checks() - checks_before <= 50 + 200);
         assert!(second.pinned_embeds.iter().any(|e| e.ink_from.is_some()));
+    }
+
+    #[test]
+    fn embed_frame_marks_text_and_alpha_png_as_see_through_only() {
+        let mut canvas = endless();
+        let add_bytes = |canvas: &mut Canvas, bytes: &[u8], mime: ImageMime, name: &str, x: f64| -> u32 {
+            let item = IntakeItem { bytes: bytes.into(), mime, width_px: 64, height_px: 48, name: name.into(), sha256: sha256(bytes) };
+            let ticket = canvas.begin_add_images(AddAt::Point(x, 200.0));
+            canvas.add_images(&ticket, &[item]).added[0]
+        };
+        let opaque = add_bytes(&mut canvas, include_bytes!("../../test/fixtures/embeds/clean/opaque.png"), ImageMime::Png, "opaque.png", 100.0);
+        let alpha = add_bytes(&mut canvas, include_bytes!("../../test/fixtures/embeds/clean/transparent.png"), ImageMime::Png, "alpha.png", 250.0);
+        let jpeg = add_bytes(&mut canvas, include_bytes!("../../test/fixtures/embeds/clean/baseline.jpg"), ImageMime::Jpeg, "photo.jpg", 400.0);
+        let damaged = add_bytes(&mut canvas, include_bytes!("../../test/fixtures/embeds/clean/transparent.png"), ImageMime::Png, "broken.png", 550.0);
+        canvas.session.infinite_scene_mut().embeds.iter_mut().find(|e| e.id == damaged).unwrap().damaged = true;
+        canvas.session.publish();
+        assert!(canvas.start_text(700.0, 200.0));
+        let text = canvas.add_text(canvas_model::embed::TextEmbed::new("Hi".into(), 0xFF00_0000, 16.0, 0.0), 80.0, 40.0).unwrap();
+
+        let frame = canvas.frame(W, H, 8_333);
+        let see = |id: u32| frame.pinned_embeds.iter().find(|e| e.id == id).unwrap().see_through;
+        assert!(!see(opaque));
+        assert!(see(alpha));
+        assert!(!see(jpeg));
+        assert!(!see(damaged));
+        assert!(see(text));
     }
 }

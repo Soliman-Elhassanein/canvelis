@@ -352,6 +352,7 @@ mod tests {
     }
 
     fn preview_asset(id: u32, bytes: std::sync::Arc<[u8]>) -> ImageAsset {
+        let see_through = canvas_model::asset::may_be_see_through(canvas_model::asset::ImageMime::Png, &bytes);
         ImageAsset {
             id,
             mime: canvas_model::asset::ImageMime::Png,
@@ -359,6 +360,7 @@ mod tests {
             height_px: 48,
             bytes,
             sha256: [0; 32],
+            see_through,
         }
     }
 

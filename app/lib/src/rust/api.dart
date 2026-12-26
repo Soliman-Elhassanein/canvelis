@@ -1205,6 +1205,7 @@ class EmbedFrame {
   final bool damaged;
   final bool selected;
   final int? inkFrom;
+  final bool seeThrough;
 
   const EmbedFrame({
     required this.id,
@@ -1217,6 +1218,7 @@ class EmbedFrame {
     required this.damaged,
     required this.selected,
     this.inkFrom,
+    required this.seeThrough,
   });
 
   @override
@@ -1230,7 +1232,8 @@ class EmbedFrame {
       rect.hashCode ^
       damaged.hashCode ^
       selected.hashCode ^
-      inkFrom.hashCode;
+      inkFrom.hashCode ^
+      seeThrough.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1246,7 +1249,8 @@ class EmbedFrame {
           rect == other.rect &&
           damaged == other.damaged &&
           selected == other.selected &&
-          inkFrom == other.inkFrom;
+          inkFrom == other.inkFrom &&
+          seeThrough == other.seeThrough;
 }
 
 enum EmbedKind { image, pdf, web, text }

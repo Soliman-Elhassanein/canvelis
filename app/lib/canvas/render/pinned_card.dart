@@ -26,8 +26,7 @@ RRect embedCard(Rect whole) => RRect.fromRectAndRadius(whole, Radius.circular(ma
 
 void paintCardShadow(Canvas canvas, RRect card, Size viewport) {
   final screen = Offset.zero & viewport;
-  final seen = embedShadows.map((shadow) => card.outerRect.shift(shadow.offset).inflate(shadow.spreadRadius + 3 * shadow.blurSigma))
-      .reduce((a, b) => a.expandToInclude(b));
+  final seen = card.outerRect.inflate(cardShadowReach);
   if (!seen.overlaps(screen)) return;
   final near = screen.inflate(_beyondScreen);
   final shown = RRect.fromRectAndRadius(card.outerRect.intersect(near), card.tlRadius);
@@ -47,6 +46,19 @@ void paintCardShadow(Canvas canvas, RRect card, Size viewport) {
     canvas.drawRRect(shown.inflate(shadow.spreadRadius).shift(shadow.offset), shadow.toPaint());
   }
   canvas.restore();
+}
+
+final cardShadowReach = embedShadows
+    .map((shadow) => shadow.offset.distance + shadow.spreadRadius + 3 * shadow.blurSigma)
+    .reduce(math.max);
+
+void clipOutCards(Canvas canvas, List<RRect> cards, Size viewport) {
+  for (final card in cards) {
+    canvas.clipPath(Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect((Offset.zero & viewport).expandToInclude(card.outerRect).inflate(1))
+      ..addRRect(card));
+  }
 }
 
 const _beyondScreen = 100.0;

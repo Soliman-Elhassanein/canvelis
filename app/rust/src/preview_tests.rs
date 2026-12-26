@@ -218,7 +218,7 @@ fn preview_orders_out_of_order_tiles_and_tracks_ink_from_under_tight_decimation_
     let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
 
     let mut meta = canvas_format::DocumentMeta::infinite_default();
-    meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32] });
+    meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32], see_through: canvas_model::asset::may_be_see_through(ImageMime::Png, png) });
     meta.embeds.push(Embed {
         id: 1,
         name: "Raised".into(),
@@ -249,7 +249,7 @@ fn preview_orders_out_of_order_tiles_and_tracks_ink_from_under_tight_decimation_
     assert_eq!(empty.embeds[0].ink_from, 0);
 
     let mut unraised_meta = canvas_format::DocumentMeta::infinite_default();
-    unraised_meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32] });
+    unraised_meta.assets.push(ImageAsset { id: 1, mime: ImageMime::Png, width_px: 64, height_px: 48, bytes: png.as_slice().into(), sha256: [0; 32], see_through: canvas_model::asset::may_be_see_through(ImageMime::Png, png) });
     unraised_meta.embeds.push(Embed {
         id: 1,
         name: "Flat".into(),
