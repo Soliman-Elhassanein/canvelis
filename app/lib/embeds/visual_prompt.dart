@@ -15,28 +15,37 @@ class VisualPrompt extends StatelessWidget {
   final VisualWindows windows;
   final VisualDraft draft;
 
+  static const _layoutWidth = 560.0;
+
+  static double heightFor(VisualDraft draft, double width) => (draft.height ?? 0) * width / _layoutWidth;
+
   static Widget below(VisualWindows windows, VisualDraft draft, Rect box, Rect area) {
-    final width = math.min(math.max(0.0, area.width), math.max(draft.details ? 460.0 : 310.0, box.width));
+    final scale = box.width / _layoutWidth;
     return Positioned(
-      left: box.left.clamp(area.left, math.max(area.left, area.right - width)),
+      left: box.left,
       top: box.bottom,
-      width: width,
+      width: box.width,
       child: TapRegion(
         key: const ValueKey('visual-prompt'),
         groupId: pinnedEmbedGroup,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: math.max(0, area.bottom - box.bottom)),
-          child: NotificationListener<ScrollMetricsNotification>(
-            onNotification: (event) {
-              if (event.depth != 0 || windows.prompt != draft) return false;
-              final height = event.metrics.extentTotal;
-              if (height != draft.height) {
-                draft.height = height;
-                draft.changed();
-              }
-              return false;
-            },
-            child: VisualPrompt(windows, draft, key: ObjectKey(draft)),
+        child: FittedBox(
+          fit: BoxFit.fitWidth,
+          child: ConstrainedBox(
+            constraints: BoxConstraints.tightFor(
+              width: _layoutWidth,
+            ).copyWith(maxHeight: math.max(0, area.bottom - box.bottom) / scale),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (event) {
+                if (event.depth != 0 || windows.prompt != draft) return false;
+                final height = event.metrics.extentTotal;
+                if (height != draft.height) {
+                  draft.height = height;
+                  draft.changed();
+                }
+                return false;
+              },
+              child: VisualPrompt(windows, draft, key: ObjectKey(draft)),
+            ),
           ),
         ),
       ),

@@ -62,12 +62,8 @@ void _joined(WidgetTester tester) {
   final box = tester.getRect(find.byType(VisualBox));
   final prompt = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
   expect(prompt.top, closeTo(box.bottom, .01));
-  final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
-  expect(prompt.left, greaterThanOrEqualTo(0));
-  expect(prompt.right, lessThanOrEqualTo(width));
-  expect(prompt.right, greaterThan(box.left));
-  expect(prompt.left, lessThan(box.right));
-  expect(prompt.width, greaterThanOrEqualTo(310));
+  expect(prompt.left, closeTo(box.left, .01));
+  expect(prompt.width, closeTo(box.width, .01));
 }
 
 Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool dark = false, double scale = 1}) async {
@@ -326,6 +322,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, skip: !Platform.isLinux);
 
+  for (final dark in [false, true]) {
+    testWidgets('floating prompt scales with the box in dark mode $dark', (tester) async {
+      await _open(tester, 1280, saved: false, dark: dark);
+      final id = core.listEmbeds().single.id;
+      double? ratio;
+      for (final width in [560.0, 280.0, 140.0]) {
+        expect(core.moveFloatingEmbed(id: id, rect: [300, 150, width, width * .75], width: 560, commit: true), isTrue);
+        coreChanged(tester);
+        await frames(tester);
+        _joined(tester);
+        final box = tester.getRect(find.byType(VisualBox));
+        final button = tester.getRect(find.text('AI settings'));
+        ratio ??= button.height / box.width;
+        expect(button.height / box.width, closeTo(ratio, .0001));
+        expect(find.text('AI settings').hitTestable(), findsOneWidget);
+        await keep(tester, 'prompt-${dark ? 'dark' : 'light'}-${box.width.round()}');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
+
   testWidgets('small visual keeps its whole prompt on screen', (tester) async {
     await _open(tester, 820);
     final id = core.listEmbeds().single.id;
@@ -335,7 +352,7 @@ void main() {
     await frames(tester);
     await _tap(tester, find.text('What is sent'));
     final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
-    expect(panel.width, greaterThanOrEqualTo(310));
+    _joined(tester);
     expect(panel.right, lessThanOrEqualTo(820));
     expect(panel.top, closeTo(tester.getBottomLeft(find.byType(VisualBox)).dy, .01));
     expect(tester.getBottomRight(find.textContaining('64,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
@@ -408,6 +425,7 @@ void main() {
         final client = await _open(tester, width, saved: false, dark: dark)..checkFault = AiFault.offline;
         Future<void> shot(String name) => keep(tester, '$name-$width-${dark ? 'dark' : 'light'}');
         Future<void> tap(String label) => _tap(tester, find.text(label));
+        if (width == 375) await shot('prompt');
         await tester.enterText(find.byType(TextField), _words);
         await frames(tester);
         expect(find.byType(TextField), findsOneWidget);

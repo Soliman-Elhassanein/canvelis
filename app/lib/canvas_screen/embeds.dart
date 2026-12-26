@@ -433,7 +433,7 @@ class CanvasEmbeds {
     }
     final box = pinnedOnPixels(embed.pictureRect, _host.feed.pixelRatio);
     final area = _layout.floatingArea;
-    final room = math.min(area.height, draft.height ?? 0.0);
+    final room = math.min(area.height, VisualPrompt.heightFor(draft, box.width));
     final placement = (draft.target, area, room, box.bottom);
     if (_lastPrompt != placement) {
       _lastPrompt = placement;
