@@ -60,7 +60,7 @@ class WindowsWebPage extends WebPage {
 
   @override
   void go(String address) {
-    follow(address: address, loading: true);
+    requested(address);
     if (_ready) unawaited(controller.loadUrl(address));
   }
 
