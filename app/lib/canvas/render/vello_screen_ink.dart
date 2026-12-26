@@ -31,12 +31,30 @@ class ScreenInk {
   int _runs = 0;
   bool rendered = false;
 
-  void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement, {bool blended = true}) {
+  void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement, {List<(ui.Path, ui.Paint)>? marks}) {
     final (a: a, b: b, c: c, d: d, x: tx, y: ty) = placement;
+    var mark = 0;
     for (final layer in ink.layers) {
       final blend = layer.blend;
-      if (!blended && blend != ui.BlendMode.srcOver) continue;
-      if (blend != ui.BlendMode.srcOver) flush(canvas);
+      if (blend != ui.BlendMode.srcOver) {
+        flush(canvas);
+        if (marks != null) {
+          while (mark < marks.length && marks[mark].$2.blendMode == ui.BlendMode.srcOver) {
+            mark++;
+          }
+          final (path, paint) = marks[mark++];
+          canvas.save();
+          if (b == 0 && c == 0) {
+            canvas.translate(tx, ty);
+            canvas.scale(a, d);
+          } else {
+            canvas.transform(Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1]));
+          }
+          canvas.drawPath(path, paint);
+          canvas.restore();
+          continue;
+        }
+      }
       final offsets = ink.contourOffsets;
       double xAt(int i) => (a * ink.points[i] + c * ink.points[i + 1] + tx) * ratio;
       double yAt(int i) => (b * ink.points[i] + d * ink.points[i + 1] + ty) * ratio;

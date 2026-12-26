@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data' show Float32List;
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/app/canvas_controller.dart';
@@ -414,6 +415,38 @@ void main() {
     await tester.pump(_tick);
     expect(drawing(tester), sharp);
     await close(tester);
+  });
+
+  test('a failed rough retry leaves the last recorded layers together', () {
+    final pictures = TilePictures();
+    final feed = CanvasFeed(
+      memory: PictureMemory(),
+      frames: Frames(),
+      controller: CanvasController(FakeEngine()),
+      input: CanvasInput(_NoInput()),
+      records: records,
+      ink: InkLayer((_) {}),
+      presenter: pictures,
+      frameOf: (_, _, _) => throw UnimplementedError(),
+      onStrokeStart: () {},
+    );
+    addTearDown(feed.dispose);
+    addTearDown(pictures.dispose);
+    void show(core.FrameOut frame) => feed.present(frame, const Size(375, 667),
+        reasons: {FrameReason.texture}, assets: const {}, deskColor: Colors.white);
+    final good = infiniteFrame([]);
+    show(good);
+    final recording = feed.recording;
+    pictures.screenUpload.releaseHeld();
+    final failed = infiniteFrame([], selection: core.SelectionOut(
+      bounds: Float32List(4), outline: Float32List(0), pivot: Float32List(2), moved: Float32List(2),
+      hasInk: true, hasEmbed: false, angle: 0, scale: 1,
+    ));
+    show(failed);
+    expect(feed.recording, same(recording));
+    expect(feed.visibleFrame, same(good));
+    show(good);
+    expect(feed.recording, isNot(same(recording)));
   });
 
   test('a drawing is used again only while all that the app puts in it is the same', () async {

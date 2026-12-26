@@ -216,6 +216,62 @@ const _white = 0xffffffff;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+  test('rough ink with a cache hit between two misses', () async {
+    final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
+    final presenter = TilePictures(vello: cache)..viewport = wide;
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(2, mesh: square(0, 0, 1920, 1200)),
+      tile(5, mesh: square(0, 0, 30, 30)),
+      tile(1, mesh: square(0, 0, 1920, 1200)),
+    ]);
+    presenter.update(frame);
+    await _until(() => cache.ready == 1);
+    expect(await _pixel(presenter, frame, 10, 10), _red);
+  });
+
+  for (final (size, ratio) in const [(ui.Size(375, 667), 3.0), (ui.Size(768, 1024), 2.0), (wide, 1.0)]) {
+    for (final cachedFirst in [true, false]) {
+      test('rough ink respects overlap at $size with cached first $cachedFirst', () async {
+        final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
+        final presenter = TilePictures(vello: cache)
+          ..viewport = size
+          ..pixelRatio = ratio;
+        addTearDown(presenter.dispose);
+        final cached = tile(5, mesh: square(0, 0, 30, 30));
+        final miss = tile(1, mesh: square(0, 0, size.width, size.height));
+        final frame = infinite(cachedFirst ? [cached, miss] : [miss, cached]);
+        presenter.update(frame);
+        await _until(() => cache.ready == 1);
+        expect(await _pixel(presenter, frame, 10, 10, ratio: ratio), cachedFirst ? _red : 0x0277bdff);
+        expect(cache.debugDraws, cachedFirst ? 2 : 1, reason: 'only a leading hit also draws before the sharp attempt fails');
+      });
+    }
+  }
+
+  test('rough ink keeps a blended mark over a pen', () async {
+    final presenter = TilePictures()..viewport = wide;
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(1, mesh: square(0, 0, 1920, 1200)),
+      tile(5, mesh: square(0, 0, 30, 30), highlighter: true),
+    ]);
+    presenter.update(frame);
+    expect(await _pixel(presenter, frame, 10, 10), 0x952828ff);
+  });
+
+  test('rough ink budget failure keeps the last complete picture', () async {
+    final presenter = TilePictures()..viewport = wide;
+    addTearDown(presenter.dispose);
+    final good = infinite([tile(1, mesh: square(0, 0, 30, 30))]);
+    presenter.update(good);
+    expect(await _pixel(presenter, good, 10, 10), _red);
+    final missing = infinite([tile(5, mesh: square(0, 0, 30, 30))],
+        selection: selected(bounds: [0, 0, 40, 40], pivot: [20, 20]));
+    presenter.update(missing);
+    expect(await _pixel(presenter, missing, 10, 10), _red);
+    expect(presenter.screenFrame, same(good));
+  });
 
   test('finished tiles ask for no frame on a sharp still canvas and refill past 256', () async {
     final frames = Frames();
