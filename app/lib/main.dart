@@ -287,7 +287,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   Future<ui.AppExitResponse> _finishExit() async {
     await _activeCanvasFlush?.call();
     if (!kIsWeb && Platform.isLinux) {
-      await widget.settingsStore.saved.timeout(const Duration(seconds: 1), onTimeout: () {
+      await widget.settingsStore.pendingSaves.timeout(const Duration(seconds: 1), onTimeout: () {
         logFailure('Saving settings on quit timed out');
       });
       await failuresWritten();

@@ -28,7 +28,7 @@ Future<void> _withPlatform(TargetPlatform platform, Future<void> Function() body
 
 class _StuckSettings extends SettingsStore {
   @override
-  final saved = Completer<void>().future;
+  final pendingSaves = Completer<void>().future;
 }
 
 void main() {

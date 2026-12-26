@@ -961,7 +961,7 @@ class SettingsStore {
   CanvasHandle? _handle;
   bool _corruptOnLoad = false;
   Future<void> _saveChain = Future.value();
-  Future<void> get saved => _saveChain;
+  Future<void> get pendingSaves => _saveChain;
 
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';
