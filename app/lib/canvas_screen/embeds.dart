@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -32,6 +33,7 @@ import '../embeds/pdf_import.dart';
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
 import '../embeds/pdf_search_bar.dart';
+import '../embeds/pdf_speaker.dart';
 import '../embeds/pdf_tools.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
@@ -82,6 +84,7 @@ class CanvasEmbeds {
     required this.editText,
   }) {
     _windows.search = _openSearch;
+    _windows.jumpColumn = _jumpColumn;
   }
 
   final CanvasHost _host;
@@ -214,15 +217,18 @@ class CanvasEmbeds {
   void _trackWindows(FrameOut frame) {
     final moved = inkMoved(_previous, frame.mark);
     _previous = frame.mark;
-    _cards.removeWhere((id, _) => id != _windows.lastTouched && id != _searchId && id != _windows.focused);
+    _cards.removeWhere((id, _) => id != _windows.lastTouched && id != _searchId && id != _windows.focused && !_windows.tracksColumn(id));
     if (moved != null) {
       _cards.updateAll((_, card) => (card.topLeft * moved.scale + Offset(moved.x, moved.y)) & (card.size * moved.scale));
     }
     for (final embed in _pinned.where((e) => e.pdf)) {
-      _cards[embed.id] = embed.card(_host.feed.viewport!).outerRect;
+      _cards[embed.id] = embed.fullLength ? embed.pictureRect : embed.card(_host.feed.viewport!).outerRect;
     }
     for (final embed in frame.floatingEmbeds) {
       _cards.remove(embed.id);
+    }
+    for (final MapEntry(key: id, value: rect) in _cards.entries) {
+      if (_windows.tracksColumn(id) && !_pinned.any((e) => e.id == id)) _windows.readingOf(id)!.hideColumn(rect);
     }
     if (_searchId case final id? when _windows.readingOf(id)?.finder == null) _searchId = null;
   }
@@ -244,7 +250,7 @@ class CanvasEmbeds {
 
   Future<void> _openSearch(int id) async {
     _windows.lastTouched = id;
-    if (_cards.containsKey(id) && !_windows.inUse(id) && !_pinned.any((e) => e.id == id && e.fullLength)) {
+    if (_cards.containsKey(id) && !_windows.inUse(id) && _windows.readingOf(id)?.column != true) {
       _windows.use(id);
       await _host.frames.drawn;
     }
@@ -257,6 +263,35 @@ class CanvasEmbeds {
     reading.openFinder((match) => _showWindow(id, match));
     _host.frames.changed(FrameReason.tools);
     _searchFocus.requestFocus();
+  }
+
+  void _jumpColumn(Rect page, Rect? line) {
+    final size = _host.feed.viewport;
+    if (size == null || size.width <= 16 || page.isEmpty) return;
+    final phone = size.width < 600;
+    final top = phone ? 122.0 : 66.0;
+    final scale = page.width / 516;
+    final factor = scale < .62 ? (phone ? size.width / 540 : ((size.width - 160) / 540).clamp(0.0, 1.5)) / scale : 1.0;
+    if (line != null && factor == 1 && line.left >= 8 && line.right <= size.width - 8 &&
+        line.top >= top && line.bottom <= size.height - 100) {
+      return;
+    }
+    final anchor = line?.topCenter ?? page.topCenter;
+    var x = size.width / 2 + (anchor.dx - page.center.dx) * factor;
+    if (factor == 1 && page.left >= 0 && page.right <= size.width) x = anchor.dx;
+    if (line != null) {
+      final half = (line.width * factor / 2).clamp(0.0, size.width / 2 - 8);
+      x = x.clamp(8 + half, size.width - 8 - half);
+    }
+    final y = top + (line == null ? 8 : (size.height - top - 70) / 3);
+    _host.navigate(() {
+      _host.controller.beginMinimap(size.aspectRatio);
+      if (factor != 1) _host.controller.zoomAt(anchor.dx, anchor.dy, factor);
+      _host.controller
+        ..pan(x - anchor.dx, y - anchor.dy)
+        ..endMinimap();
+      return true;
+    });
   }
 
   void _showWindow(int id, Rect match) {
@@ -340,6 +375,10 @@ class CanvasEmbeds {
   }
 
   bool _keepsNote(PdfReading reading, PointerDownEvent press) {
+    if (reading.columnView case final rect?) {
+      final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+      return reading.marking.pressesOpenNote(canvas.globalToLocal(press.position) - rect.topLeft);
+    }
     final view = reading.viewKey.currentContext?.findRenderObject() as RenderBox?;
     if (view != null && reading.marking.pressesOpenNote(view.globalToLocal(press.position))) return true;
     final id = _windows.pinnedAs(reading);
@@ -349,12 +388,17 @@ class CanvasEmbeds {
     return card == null || !card.contains(canvas.globalToLocal(press.position));
   }
 
-  Iterable<Widget> pdfPopups() => [
+  Iterable<Widget> pdfPopups(CanvasChromeLayout layout) => [
+    if (_windows.speaker case final speaker?)
+      Positioned(left: layout.leftSafe, right: layout.rightSafe, bottom: layout.clearBottom, child: ListenableBuilder(
+        listenable: speaker,
+        builder: (_, _) => speaker.inColumn ? Material(child: PdfPlayer(speaker: speaker)) : const SizedBox.shrink(),
+      )),
     for (final reading in _windows.popups)
       if (_windows.pinnedAs(reading) case final id when id == null || _pinned.any((embed) => embed.id == id))
         Positioned.fill(key: ObjectKey(reading), child: TapRegion(groupId: pinnedEmbedGroup, child: PdfPopup(
           reading: reading,
-          windowRect: () => _host.rectInStack(reading.viewKey.currentContext),
+          windowRect: () => reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext),
           copyLabel: 'Copy (${_host.keyText(AppShortcuts.copy)})',
           onCopy: () => _copyText(reading),
           highlight: _host.settings.pdfHighlightColor ?? _host.settings.highlighterColor,
@@ -448,7 +492,7 @@ class CanvasEmbeds {
       editText(embed.id);
       return true;
     }
-    if (!embed.pdf) return false;
+    if (!embed.pdf || embed.fullLength) return false;
     _inUse.use(embed);
     return true;
   }
@@ -691,6 +735,11 @@ class CanvasEmbeds {
         })
           embed,
     ];
+    for (final embed in _pinned.where((e) => e.fullLength)) {
+      final rect = embed.pictureRect;
+      final visible = rect.intersect(Offset.zero & layout.viewport);
+      if (!visible.isEmpty) _windows.readingOf(embed.id)?.showColumn(rect, visible, _host.feed.pixelRatio);
+    }
     _trackWindows(_host.feed.visibleFrame ?? frame);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);

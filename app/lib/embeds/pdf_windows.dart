@@ -52,6 +52,7 @@ class PdfWindows {
   final void Function(int id, String path) find;
 
   late final ValueChanged<int> search;
+  void Function(Rect page, Rect? line)? jumpColumn;
   int? lastTouched;
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
@@ -61,6 +62,12 @@ class PdfWindows {
   final _built = <int, PdfWindow>{};
 
   PdfReading? readingOf(int id) => _windows[id];
+
+  bool tracksColumn(int id) {
+    final reading = _windows[id];
+    return reading != null && reading.column &&
+        (id == lastTouched || reading.finder != null || reading.marking.note != null || speaker?.speaksIn(reading) == true);
+  }
 
   String _pathOf(PdfEmbedOut pdf) => switch (folder()) {
     _ when pdf.original => pdf.link,
@@ -98,7 +105,8 @@ class PdfWindows {
       find: () => search(id),
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
-    )..addListener(() {
+    )..jumpColumn = jumpColumn
+    ..addListener(() {
       if (reading.column) images.pdfPageChanged();
       final now = _hasPick(reading);
       if (now == picked) return;
@@ -269,7 +277,7 @@ class PdfWindows {
   }
 
   void use(int id) {
-    if (_disposed || engine.pdfEmbed(id) == null) return;
+    if (_disposed || engine.pdfEmbed(id)?.fullLength != false) return;
     _forgetScroll(id);
     _used.add(id);
     if (_focused != id) controller.clearSelection();
@@ -440,6 +448,7 @@ class PdfWindows {
   }
 
   void followHistory() {
+    if (speaker?.inColumn == true) speaker!.stop();
     for (final (:step, :redone) in _steps.isEmpty ? const <({int step, bool redone})>[] : controller.takeOutsideSteps()) {
       if (_steps[step] case (:final path, :final changes)) {
         unawaited(_replay(path, redone ? changes : undoneChanges(changes)));
@@ -488,12 +497,15 @@ class PdfWindows {
 
   void follow(List<FloatingEmbedOut> embeds, {Set<int> columns = const {}}) {
     for (final id in [..._used, ..._scrolled.keys]) {
-      if (embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
+      if (columns.contains(id) || embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
     }
     _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (_windows.isEmpty) return;
     final open = {...columns, for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used, ..._scrolled.keys};
-    final gone = [for (final id in _windows.keys) if (!open.contains(id)) id];
+    final gone = [
+      for (final id in _windows.keys)
+        if (!open.contains(id) && !(tracksColumn(id) && engine.pdfEmbed(id)?.fullLength == true)) id,
+    ];
     if (gone.isEmpty) return;
     final readings = [for (final id in gone) _windows.remove(id)!];
     if (readings.contains(_picked)) _picked = null;
@@ -570,8 +582,9 @@ class PdfWindows {
       await pdf.ready;
       final contents = pdf.contents;
       if (contents == null) return null;
-      final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), readingOf(id)?.place ?? _placeOf(embed),
-          width: embed.width, height: embed.height);
+      final reading = readingOf(id);
+      final place = reading == null || reading.column ? _placeOf(embed) : reading.place;
+      final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), place, width: embed.width, height: embed.height);
       _pictured[id] = scroll.currentPage;
       return await _draw(pdf, scroll.layout, scroll.visible, Size(embed.width, embed.height),
           side / math.max(embed.width, embed.height), marks);

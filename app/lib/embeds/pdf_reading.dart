@@ -85,6 +85,7 @@ class PdfReading extends ChangeNotifier {
     if (_finder != null || pages == null) return;
     _finder = PdfFinder(path: pdf.path, pages: pages, startPage: () => page, show: (match) {
       reveal(match.page, match.lines);
+      if (column) return;
       final scroll = _scroll!;
       final spot = spotOf(scroll.layout.indexOf(match.page)!);
       if (spot == null || match.lines.isEmpty) return;
@@ -105,6 +106,7 @@ class PdfReading extends ChangeNotifier {
     final index = scroll?.layout.indexOf(page);
     if (index == null) return;
     if (lines.isEmpty) return goTo(page);
+    if (column) return _jump(index, line: lines.first);
     if (scroll!.reveal(index, lines.first)) _moved();
   }
 
@@ -159,6 +161,54 @@ class PdfReading extends ChangeNotifier {
     picker
       ..begin(place, words: true)
       ..finish();
+  }
+
+  Timer? _edge;
+  Offset _pointer = Offset.zero;
+  double _past = 0;
+  ({Duration time, Offset at})? _lastClick;
+
+  void stopPicking() {
+    _edge?.cancel();
+    _edge = null;
+  }
+
+  bool pressNote(Offset at, int pointer) {
+    if (!marking.pressNote(at, pointer)) return false;
+    _lastClick = null;
+    return true;
+  }
+
+  void dragPick(Offset start, Offset to, {double? viewportHeight, ValueChanged<double>? pan}) {
+    if (!picker.picking) {
+      if ((to - start).distance < 3) return;
+      pick(start);
+    }
+    pickTo(to);
+    _pointer = to + (columnView?.topLeft ?? Offset.zero);
+    final bottom = (viewportHeight ?? _size.height) - 24;
+    _past = _pointer.dy < 24 ? _pointer.dy - 24 : _pointer.dy > bottom ? _pointer.dy - bottom : 0;
+    if (_past == 0) return stopPicking();
+    _edge ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (pan == null) {
+        scrollBy(0, _past / 4);
+      } else {
+        pan(_past / 4);
+      }
+      pickTo(_pointer - (columnView?.topLeft ?? Offset.zero));
+    });
+  }
+
+  void click(Offset at, Duration time, {required bool twice, required bool links}) {
+    final last = _lastClick;
+    _lastClick = (time: time, at: at);
+    if (twice && last != null && time - last.time < kDoubleTapTimeout && (at - last.at).distance < 8) {
+      unawaited(pickWordOrAddNote(at));
+    } else {
+      picker.clear();
+      marking.openMark(at);
+      if (links && marking.edit == null) followLink(at);
+    }
   }
 
   void pickTo(Offset at) {
@@ -245,11 +295,37 @@ class PdfReading extends ChangeNotifier {
   Rect? _column;
   Offset _inset = Offset.zero;
   bool get column => _column != null;
+  Rect? get columnView => column && !_size.isEmpty ? (_column!.topLeft + _inset) & _size : null;
+
+  void Function(Rect page, Rect? line)? jumpColumn;
+
+  void _jump(int index, {PdfPart? line, double down = 0}) {
+    final rect = _column!;
+    final layout = _scroll!.layout;
+    final sheet = Rect.fromLTWH(rect.left + PdfLayout.gap * rect.width, rect.top + layout.pageTop(index) * rect.width,
+        PdfLayout.pageWidth * rect.width, layout.pageHeight(index) * rect.width);
+    jumpColumn?.call(sheet.translate(0, down * sheet.height), line == null ? null : pdfPartRect(line, sheet));
+  }
+
+  void hideColumn(Rect rect) {
+    if (!column) return;
+    _column = rect;
+    if (_size.isEmpty) return;
+    _size = Size.zero;
+    stopPicking();
+    _settle?.cancel();
+    _settle = null;
+    pdf.rasters?.release(this);
+  }
 
   void showColumn(Rect rect, Rect visible, double ratio) {
     final inset = visible.topLeft - rect.topLeft;
     if (rect == _column && _size == visible.size && _inset == inset && _pixelRatio == ratio) return;
-    if (!column && _scroll != null) pdf.rasters!.addListener(redraw);
+    if (!column && _scroll != null) {
+      settleNow();
+      _place = place;
+      pdf.rasters!.addListener(redraw);
+    }
     _column = rect;
     _inset = inset;
     _size = visible.size;
@@ -289,17 +365,22 @@ class PdfReading extends ChangeNotifier {
   }
 
   void scrollBy(double dx, double dy) {
-    if (marking.notePointer != null) return;
+    if (column || marking.notePointer != null) return;
     if (_scroll == null) _early += Offset(dx, dy);
     if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
   }
 
   void zoomAt(Offset at, double factor) {
-    if (marking.notePointer != null) return;
+    if (column || marking.notePointer != null) return;
     if (_scroll?.zoomAt(at.dx, at.dy, factor) ?? false) _moved();
   }
 
   void goTo(int page, {double down = 0}) {
+    if (column) {
+      final index = _scroll?.layout.indexOf(page);
+      if (index != null) _jump(index, down: down);
+      return;
+    }
     final next = (page: page, down: down, across: place.across, zoom: place.zoom);
     if (_scroll case final scroll?) {
       scroll.goTo(next);
@@ -332,7 +413,7 @@ class PdfReading extends ChangeNotifier {
       _want();
       notifyListeners();
     }
-    if (!_unsaved) return;
+    if (column || !_unsaved) return;
     _unsaved = false;
     onSettled(place);
   }
@@ -346,7 +427,7 @@ class PdfReading extends ChangeNotifier {
   void _want() {
     final scroll = _scroll;
     final rasters = pdf.rasters;
-    if (scroll == null || rasters == null || _drawnScale <= 0) return;
+    if (scroll == null || rasters == null || _drawnScale <= 0 || _size.isEmpty) return;
     final scaling = column && _scale != _drawnScale;
     final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
     final spots = scroll.visible;
@@ -374,6 +455,7 @@ class PdfReading extends ChangeNotifier {
     } else {
       settleNow();
     }
+    stopPicking();
     _disposed = true;
     _finder?.dispose();
     pdf

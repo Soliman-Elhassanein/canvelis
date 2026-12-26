@@ -5,6 +5,19 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import 'pdf_reading.dart';
 
+void paintPdfHighlight(Canvas canvas, Rect rect, Color color) {
+  if (canvas is VelloCanvas) {
+    canvas
+      ..saveLayer(null, Paint()..blendMode = BlendMode.multiply)
+      ..drawRect(rect, Paint()..color = color)
+      ..restore();
+  } else {
+    canvas.drawRect(rect, Paint()
+      ..color = color
+      ..blendMode = BlendMode.multiply);
+  }
+}
+
 void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
   final color = Color(mark.color);
   final point = page.width / size.width;
@@ -14,16 +27,7 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
       for (final line in lines) {
         final rect = pdfPartRect(line, page);
         if (kind == PdfTextMarkKind.highlight) {
-          if (canvas is VelloCanvas) {
-            canvas
-              ..saveLayer(null, Paint()..blendMode = BlendMode.multiply)
-              ..drawRect(rect, Paint()..color = color)
-              ..restore();
-          } else {
-            canvas.drawRect(rect, Paint()
-              ..color = color
-              ..blendMode = BlendMode.multiply);
-          }
+          paintPdfHighlight(canvas, rect, color);
         } else {
           final y = kind == PdfTextMarkKind.underline ? rect.bottom - point : rect.center.dy;
           canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), Paint()

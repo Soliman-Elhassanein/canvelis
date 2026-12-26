@@ -115,6 +115,9 @@ int? cloneEmbed({required int id}) =>
 
 bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 
+bool inkAboveEmbed({required double x, required double y}) =>
+    RustLib.instance.api.crateApiInkAboveEmbed(x: x, y: y);
+
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
@@ -2075,6 +2078,7 @@ class PdfEmbedOut {
   final double width;
   final double height;
   final bool marksStay;
+  final bool fullLength;
 
   const PdfEmbedOut({
     required this.original,
@@ -2087,6 +2091,7 @@ class PdfEmbedOut {
     required this.width,
     required this.height,
     required this.marksStay,
+    required this.fullLength,
   });
 
   @override
@@ -2100,7 +2105,8 @@ class PdfEmbedOut {
       zoom.hashCode ^
       width.hashCode ^
       height.hashCode ^
-      marksStay.hashCode;
+      marksStay.hashCode ^
+      fullLength.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2116,7 +2122,8 @@ class PdfEmbedOut {
           zoom == other.zoom &&
           width == other.width &&
           height == other.height &&
-          marksStay == other.marksStay;
+          marksStay == other.marksStay &&
+          fullLength == other.fullLength;
 }
 
 class PdfMarkData {
