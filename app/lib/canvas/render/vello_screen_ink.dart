@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../src/rust/api.dart' show velloScreenRuns;
-import 'vello_tiles.dart' show VelloInk, clipPolygon;
+import 'vello_tiles.dart' show InkPoints, VelloInk;
 
 typedef InkPlacement = ({double a, double b, double c, double d, double x, double y});
 
@@ -21,7 +21,7 @@ class ScreenInk {
   final int maxRuns;
   final ui.Rect _region;
   final _words = <int>[];
-  final _points = <double>[];
+  final _points = InkPoints();
   final _counts = <int>[];
   double _left = double.infinity;
   double _top = double.infinity;
@@ -56,11 +56,15 @@ class ScreenInk {
         final startCount = _counts.length;
         for (; contour < endContour; contour++) {
           if (misses(contour)) continue;
-          final first = offsets[contour], end = offsets[contour + 1];
+          final first = offsets[contour], end = offsets[contour + 1], start = _points.length;
+          if (start + end - first > 1 << 24) {
+            throw const ScreenInkBudgetExceeded();
+          }
           var left = double.infinity, top = double.infinity;
           var right = double.negativeInfinity, bottom = double.negativeInfinity;
           for (var i = first; i < end; i += 2) {
             final x = xAt(i), y = yAt(i);
+            _points.add(x, y);
             left = math.min(left, x);
             top = math.min(top, y);
             right = math.max(right, x);
@@ -68,16 +72,10 @@ class ScreenInk {
           }
           if (right < _region.left - 1 || bottom < _region.top - 1 ||
               left > _region.right + 1 || top > _region.bottom + 1) {
+            _points.length = start;
             continue;
           }
-          if (_points.length + end - first > 1 << 24) {
-            throw const ScreenInkBudgetExceeded();
-          }
           if (left >= _region.left && top >= _region.top && right <= _region.right && bottom <= _region.bottom) {
-            for (var i = first; i < end; i += 2) {
-              _points.add(xAt(i));
-              _points.add(yAt(i));
-            }
             _counts.add((end - first) ~/ 2);
             _left = math.min(_left, left);
             _top = math.min(_top, top);
@@ -85,23 +83,18 @@ class ScreenInk {
             _bottom = math.max(_bottom, bottom);
             continue;
           }
-          final polygon = <double>[];
-          for (var i = first; i < end; i += 2) {
-            polygon
-              ..add(xAt(i))
-              ..add(yAt(i));
+          _points.clip(start, _region);
+          if (_points.length - start < 6) {
+            _points.length = start;
+            continue;
           }
-          final clipped = clipPolygon(polygon, <double>[], _region);
-          if (clipped.length < 6) continue;
-          for (var i = 0; i < clipped.length; i += 2) {
-            _points.add(clipped[i]);
-            _points.add(clipped[i + 1]);
-            _left = math.min(_left, clipped[i]);
-            _top = math.min(_top, clipped[i + 1]);
-            _right = math.max(_right, clipped[i]);
-            _bottom = math.max(_bottom, clipped[i + 1]);
+          for (var i = start; i < _points.length; i += 2) {
+            _left = math.min(_left, _points[i]);
+            _top = math.min(_top, _points[i + 1]);
+            _right = math.max(_right, _points[i]);
+            _bottom = math.max(_bottom, _points[i + 1]);
           }
-          _counts.add(clipped.length ~/ 2);
+          _counts.add((_points.length - start) ~/ 2);
         }
         if (_counts.length != startCount) {
           _words.addAll([0, ink.colors[f], _counts.length - startCount]);
@@ -113,7 +106,7 @@ class ScreenInk {
   }
 
   void flush(ui.Canvas canvas, {ui.BlendMode blend = ui.BlendMode.srcOver}) {
-    if (_points.isEmpty) return;
+    if (_points.length == 0) return;
     final rect = ui.Rect.fromLTRB(_left, _top, _right, _bottom).inflate(1);
     if (!rect.isFinite) throw const ScreenInkBudgetExceeded();
     final box = rect.intersect(_region);
@@ -153,7 +146,7 @@ class ScreenInk {
       }
     }
     _words.clear();
-    _points.clear();
+    _points.length = 0;
     _counts.clear();
     _left = _top = double.infinity;
     _right = _bottom = double.negativeInfinity;

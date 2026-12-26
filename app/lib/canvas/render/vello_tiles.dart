@@ -1614,7 +1614,7 @@ class VelloTiles implements PictureHolder {
     final counts = <int>[];
     final colors = <int>[];
     final fillCounts = <int>[];
-    final a = <double>[], b = <double>[];
+    final part = InkPoints();
     var i = layer.contourStart;
     for (var f = layer.fillStart; f < layer.fillEnd; f++) {
       final before = counts.length;
@@ -1627,20 +1627,18 @@ class VelloTiles implements PictureHolder {
             continue;
           }
           if (!(box.left >= clip.left && box.right <= clip.right && box.top >= clip.top && box.bottom <= clip.bottom)) {
-            a.clear();
+            part.length = 0;
             for (var p = start; p < start + n; p++) {
-              a
-                ..add(source.points[p * 2])
-                ..add(source.points[p * 2 + 1]);
+              part.add(source.points[p * 2], source.points[p * 2 + 1]);
             }
-            final clipped = clipPolygon(a, b, clip);
-            if (clipped.length < 6) continue;
-            for (var p = 0; p < clipped.length; p += 2) {
+            part.clip(0, clip);
+            if (part.length < 6) continue;
+            for (var p = 0; p < part.length; p += 2) {
               points
-                ..add(clipped[p] - origin.dx)
-                ..add(clipped[p + 1] - origin.dy);
+                ..add(part[p] - origin.dx)
+                ..add(part[p + 1] - origin.dy);
             }
-            counts.add(clipped.length ~/ 2);
+            counts.add(part.length ~/ 2);
             if (points.length > VelloInk._maxFloats) return null;
             continue;
           }
@@ -1812,47 +1810,37 @@ class VelloTiles implements PictureHolder {
   }
 }
 
-List<double> clipPolygon(List<double> polygon, List<double> spare, ui.Rect rect) {
-  var input = polygon, output = spare;
-  for (var edge = 0; edge < 4 && input.isNotEmpty; edge++) {
-    output.clear();
-    bool inside(double x, double y) => switch (edge) {
-          0 => x >= rect.left,
-          1 => x <= rect.right,
-          2 => y >= rect.top,
-          _ => y <= rect.bottom,
-        };
-    void cross(double x0, double y0, double x1, double y1) {
-      if (edge < 2) {
-        final k = edge == 0 ? rect.left : rect.right;
-        output
-          ..add(k)
-          ..add(y0 + (y1 - y0) * (k - x0) / (x1 - x0));
-      } else {
-        final k = edge == 2 ? rect.top : rect.bottom;
-        output
-          ..add(x0 + (x1 - x0) * (k - y0) / (y1 - y0))
-          ..add(k);
-      }
-    }
+class InkPoints {
+  var _values = Float64List(1024);
+  int length = 0;
 
-    final n = input.length ~/ 2;
-    for (var i = 0; i < n; i++) {
-      final px = input[((i + n - 1) % n) * 2], py = input[((i + n - 1) % n) * 2 + 1];
-      final x = input[i * 2], y = input[i * 2 + 1];
-      final now = inside(x, y), before = inside(px, py);
-      if (now) {
-        if (!before) cross(px, py, x, y);
-        output
-          ..add(x)
-          ..add(y);
-      } else if (before) {
-        cross(px, py, x, y);
-      }
-    }
-    final swap = input;
-    input = output;
-    output = swap;
+  double operator [](int i) => _values[i];
+
+  void add(double x, double y) {
+    if (length + 2 > _values.length) _values = Float64List(_values.length * 2)..setRange(0, length, _values);
+    _values[length++] = x;
+    _values[length++] = y;
   }
-  return input;
+
+  void clip(int start, ui.Rect rect) {
+    for (final (axis, limit, sign) in [(0, rect.left, 1), (0, rect.right, -1), (1, rect.top, 1), (1, rect.bottom, -1)]) {
+      final end = length;
+      if (end == start) return;
+      var px = _values[end - 2], py = _values[end - 1];
+      var before = ((axis == 0 ? px : py) - limit) * sign >= 0;
+      for (var i = start; i < end; i += 2) {
+        final x = _values[i], y = _values[i + 1];
+        final now = ((axis == 0 ? x : y) - limit) * sign >= 0;
+        if (now != before) {
+          axis == 0 ? add(limit, py + (y - py) * (limit - px) / (x - px)) : add(px + (x - px) * (limit - py) / (y - py), limit);
+        }
+        if (now) add(x, y);
+        px = x;
+        py = y;
+        before = now;
+      }
+      _values.setRange(start, start + length - end, _values, end);
+      length = start + length - end;
+    }
+  }
 }

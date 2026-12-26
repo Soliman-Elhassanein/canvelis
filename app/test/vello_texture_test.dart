@@ -990,6 +990,91 @@ void main() {
       expect(await above(still, at), [false, false, false]);
     });
 
+    for (final outlines in [2000, 2001]) {
+      test('changed ink at $outlines outlines respects the patch limit', () async {
+        await settle(seen([_ink(1)]));
+        final count = core.renders.length;
+        presenter.update(infinite([tile(1, mesh: square(0, 0, 9, 9, copies: outlines))],
+            changed: const ChangedInk(left: 0, top: 0, right: 10, bottom: 10, onlyAdded: false)));
+        expect(texture.covering, isTrue);
+        expect(core.renders.length, count + (outlines > 2000 ? 1 : 0));
+      });
+    }
+
+    testWidgets('a late picture drops only the area it already holds', (tester) async {
+      final view = mark(1, 0, 0);
+      presenter.update(infinite([_ink(1), _ink(2, x: 75, y: 30), _ink(3, x: 40)], mark: view));
+      await tester.pump();
+      core.answer = null;
+      presenter.update(infinite([tile(2, x: 75, y: 30), tile(3, x: 40)], mark: view,
+          changed: const ChangedInk(left: 0, top: 0, right: 10, bottom: 10, onlyAdded: false)));
+      await tester.pump(const Duration(milliseconds: 250));
+      final late = core.renders.last;
+      presenter.update(infinite([tile(3, x: 40)], mark: view,
+          changed: const ChangedInk(left: 75.2, top: 30.1, right: 84.8, bottom: 39.9, onlyAdded: false)));
+      expect(texture.patch, isNull);
+      core.finish(late);
+      await tester.pump();
+      presenter.update(infinite([tile(3, x: 40)], mark: view));
+      expect(texture.patch, const ui.Rect.fromLTRB(73, 28, 87, 42));
+      presenter.dispose();
+    });
+
+    testWidgets('changed ink asks for a picture as soon as the 65th piece arrives', (tester) async {
+      final initial = _ink(1);
+      presenter.update(seen([initial]));
+      await tester.pump();
+      for (var i = 0; i < 65; i++) {
+        expect(core.renders, hasLength(1));
+        presenter.update(infinite([grown(1, 0, base: initial.base!.toInt(), after: i)], mark: mark(1, 0, 0),
+            changed: const ChangedInk(left: 0, top: 20, right: 10, bottom: 30, onlyAdded: true)));
+      }
+      expect(core.renders, hasLength(2));
+      await tester.pump();
+    });
+
+    testWidgets('changed ink waits 250 ms after ten quick additions for one picture', (tester) async {
+      final initial = _ink(1);
+      presenter.update(seen([initial]));
+      await tester.pump();
+      presenter.update(seen([tile(1)]));
+      for (var i = 0; i < 10; i++) {
+        presenter.update(infinite([grown(1, 0, base: initial.base!.toInt(), after: i)], mark: mark(1, 0, 0),
+            changed: const ChangedInk(left: 0, top: 20, right: 10, bottom: 30, onlyAdded: true)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(const Duration(milliseconds: 229));
+      expect(core.renders, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(core.renders, hasLength(2));
+    });
+
+    for (final (name, wait, view) in [
+      ('250 ms after the edit', 250, (int step) => mark(1, step * 0.5, 0)),
+      ('at once when ink comes in past an edge', 16, (int step) => mark(1, step * 10.0, 0)),
+      ('at once when zoomed far', 16, (int step) => mark(1.0 + step * 2, 0, 0)),
+    ]) {
+      testWidgets('changed ink asks for a picture $name while the view keeps moving', (tester) async {
+        FrameOut frame(InkMark at, {bool send = false, ChangedInk? changed}) {
+          VisibleTile placed(int id, double x) => tile(id,
+              x: at.x + x * at.scale, y: at.y + 40 * at.scale, scale: at.scale, mesh: send ? square(0, 0, 10, 10) : null);
+          return infinite([if (send) placed(1, 40), placed(2, 60), placed(3, -5)], mark: at, changed: changed);
+        }
+        presenter.update(frame(mark(1, 0, 0), send: true));
+        await tester.pump();
+        core.answer = null;
+        presenter.update(frame(mark(1, 0, 0), changed: const ChangedInk(left: 40, top: 40, right: 50, bottom: 50, onlyAdded: false)));
+        expect(texture.patch, isNotNull);
+        expect(core.renders, hasLength(1));
+        for (var step = 1; step * 10 <= wait + 10; step++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          presenter.update(frame(view(step)));
+        }
+        expect(core.renders, hasLength(2));
+        presenter.dispose();
+      });
+    }
+
     test('added ink moves with the image and never reaches past its part of the screen', () async {
       await settle(seen([_ink(1), _ink(2, x: 90)]));
       presenter.update(seen([tile(1), grown(2, 90)]));
@@ -1339,6 +1424,10 @@ void main() {
             call.target == target && transport.presented.any((frame) => frame.generation == call.generation));
         if (texture.layer != null) {
           canvas.save();
+          if (texture.layer case IgnorePointer(child: ClipPath(:final clipper, :final clipBehavior))) {
+            expect(clipBehavior, Clip.hardEdge);
+            canvas.clipPath(clipper!.getClip(size), doAntiAlias: false);
+          }
           if (texture.kept case final kept?) canvas.clipRect(kept);
           if (texture.moved case final moved?) canvas.transform(moved.storage);
           image(canvas, shown(7));
@@ -1388,6 +1477,56 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
     }
+
+    for (final pages in [false, true]) {
+      for (final undo in [false, true]) {
+        test('changed ink shows ${undo ? 'undo' : 'erase'} immediately on ${pages ? 'two pages' : 'dark paper'}', () async {
+          FrameOut frame({bool send = false, bool edit = false, double x = 0}) {
+            final tiles = [
+              box(1, 15, 20, 45, 28, x: x, send: send),
+              if (!edit || !undo)
+                box(2, 21, 17, edit ? 25 : 33, 31, marks: true, color: marker, x: x, send: send || edit && x == 0,
+                    base: edit ? BigInt.two : BigInt.one),
+            ];
+            final other = [box(3, 20, 70, 40, 80, x: x, send: send)];
+            final change = edit && x == 0 ? const ChangedInk(left: 21, top: 17, right: 33, bottom: 31, onlyAdded: false) : null;
+            final view = mark(1, x, 0);
+            return pages ? paged([
+              page(1, [10 + x, 5, 90 + x, 55], tiles, paper: night),
+              page(2, [10 + x, 60, 90 + x, 110], other),
+            ], mark: view, changed: change) : infinite([...tiles, ...other], paper: night, mark: view, changed: change);
+          }
+          await settled(frame);
+          core.answer = null;
+          final edited = frame(edit: true);
+          both(edited);
+          await looksPainted(edited, 'first frame');
+          final moved = frame(edit: true, x: 7);
+          both(moved);
+          await looksPainted(moved, 'moved');
+        });
+      }
+    }
+
+    test('changed ink joins distant edits even when the first frame was never painted', () async {
+      FrameOut frame({bool send = false, int step = 0}) => infinite([
+        if (step < 1) box(1, 10, 10, 20, 20, send: send),
+        if (step < 2) box(2, 80, 80, 90, 90, send: send),
+        box(3, 50, 50, 55, 55, send: send),
+      ], mark: mark(1, 0, 0), changed: switch (step) {
+        1 => const ChangedInk(left: 10, top: 10, right: 20, bottom: 20, onlyAdded: false),
+        2 => const ChangedInk(left: 80, top: 80, right: 90, bottom: 90, onlyAdded: false),
+        _ => null,
+      });
+      await settled(frame);
+      core.answer = null;
+      final before = await screen(presenter, frame());
+      both(frame(step: 1));
+      expect(core.renders, hasLength(1));
+      both(frame(step: 2));
+      expect(core.renders, hasLength(2));
+      expect((await screen(presenter, frame(step: 2))).buffer.asUint8List(), before.buffer.asUint8List());
+    });
 
     test('ink past an edge is faint beside the page, and the edge line lies over ink', () async {
       FrameOut frame({bool send = false}) => paged([
@@ -1524,6 +1663,32 @@ void main() {
       expect(texture.showsFloating, isTrue);
       await looksPainted(frame(selection: drag()), 'dragged ink');
     });
+
+    for (final width in [375.0, 768.0, 1280.0]) {
+      test('changed ink survives a real undo at width $width', () async {
+        final view = ui.Size(width, 720);
+        presenter.viewport = view;
+        rust.loadScene(seed: BigInt.zero, strokes: 0);
+        FrameOut read() => rust.frame(width: width, height: view.height, frameIntervalUs: BigInt.from(16000));
+        read();
+        for (final i in [1, 2]) {
+          final id = BigInt.from(i), time = BigInt.from(i * 100000);
+          rust.pointerDown(id: id, x: 100, y: i * 100.0, pressure: 0.5, tUs: time);
+          rust.pointerMove(id: id, x: 140, y: i * 100.0, pressure: 0.5, tUs: time + BigInt.from(8000));
+          rust.pointerUp(id: id, tUs: time + BigInt.from(16000));
+        }
+        presenter.update(read());
+        await pumpEventQueue();
+        presenter.update(read());
+        expect(texture.exactCovering, isTrue);
+        core.answer = null;
+        rust.undo();
+        final undone = read();
+        expect(undone.changed?.onlyAdded, isFalse);
+        presenter.update(undone);
+        expect(texture.layer, isA<IgnorePointer>().having((layer) => layer.child, 'clip', isA<ClipPath>()));
+      });
+    }
 
     test('no image of the pages before shows once a page with ink has come or gone at the end', () async {
       const view = ui.Size(800, 600);

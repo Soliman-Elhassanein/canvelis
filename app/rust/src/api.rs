@@ -324,7 +324,17 @@ pub struct InkMark {
 }
 
 #[derive(Clone, Debug)]
+pub struct ChangedInk {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub only_added: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct FrameOut {
+    pub changed: Option<ChangedInk>,
     pub mark: Option<InkMark>,
     pub presentation_epoch: Option<u64>,
     pub view_revision: Option<u32>,
@@ -1639,6 +1649,36 @@ mod tests {
         assert!(dropped.tiles.iter().any(|t| t.id == 0 && t.changed_mesh.is_some()), "a drop resends the moved ink");
         let landed = &dropped.pinned_embeds[0].rect;
         assert!((landed[1] - rect[1] - 30.0).abs() < 0.01 && landed[0] == rect[0], "{landed:?} from {rect:?}");
+    }
+
+    #[test]
+    fn the_bounds_sent_with_a_tile_hold_all_of_its_ink() {
+        for (width, zoom) in [(0.5, 0.3), (3.0, 1.0), (40.0, 1.0), (40.0, 6.0), (8.0, 900.0)] {
+            let mut core = Canvas::default();
+            core.frame(1000.0, 800.0, 0);
+            core.set_pen_style(0xFF00_0000, width);
+            for (id, turn) in [(1, 0.4), (2, 1.3), (3, 2.8)] {
+                let at = |i: i32| [300.0 + 60.0 * f64::from(i) * f64::cos(turn / 2.0), 400.0 + 90.0 * f64::sin(turn * f64::from(i))];
+                core.pointer_down(id, at(0)[0], at(0)[1], Some(0.2), 0);
+                for i in 1..8 {
+                    core.pointer_move(id, at(i)[0], at(i)[1], Some(0.2 + 0.1 * i as f32), i as u64 * 8_000);
+                }
+                core.pointer_up(id, 80_000);
+            }
+            core.zoom_at(420.0, 430.0, zoom);
+            let mut points = 0;
+            for tile in core.frame(1000.0, 800.0, 0).tiles {
+                let mesh = tile.changed_mesh.expect("a tile zoomed to is sent anew");
+                for point in mesh.outline_points.chunks(2).chain(mesh.vertices.chunks(2)) {
+                    points += 1;
+                    let x = point[0] * tile.transform.scale + tile.transform.translate_x;
+                    let y = point[1] * tile.transform.scale + tile.transform.translate_y;
+                    let past = (tile.bounds[0] - x).max(tile.bounds[1] - y).max(x - tile.bounds[2]).max(y - tile.bounds[3]);
+                    assert!(past < 0.5, "{past} px past the bounds, width {width}, zoom {zoom}");
+                }
+            }
+            assert!(points > 0, "width {width}, zoom {zoom}");
+        }
     }
 
     #[test]

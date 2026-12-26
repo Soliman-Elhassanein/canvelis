@@ -490,7 +490,9 @@ FrameOut infinite(
   int? view,
   RestedInk? rested,
   InkMark? mark,
+  ChangedInk? changed,
 }) => FrameOut(
+  changed: changed,
   mark: mark ?? markOf(tiles),
   viewRevision: view,
   rested: rested,
@@ -524,7 +526,8 @@ PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles,
       hasOverflow: overflow,
     );
 
-FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view}) => FrameOut(
+FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view, ChangedInk? changed}) => FrameOut(
+  changed: changed,
   viewRevision: view,
   mark: mark ?? markOf(const []),
   floatingEmbeds: const [],
