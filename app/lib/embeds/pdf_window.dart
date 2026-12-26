@@ -49,9 +49,10 @@ class PdfBar extends StatelessWidget {
               ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
           pinned: pinned,
           children: [
-            _PageButton(reading: reading, short: narrow),
+            PdfPageButton(reading: reading, short: narrow),
             PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
             PdfToolButton(choice: tool),
+            if (pinned?.grow case final grow?) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
           ],
         );
       },
@@ -186,6 +187,7 @@ class PdfRestingBar extends StatelessWidget {
             style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
       ),
       PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
+      if (pinned.grow case final grow?) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
     ],
   ));
 }
@@ -202,17 +204,19 @@ ButtonStyle _pageStyle(BrandTokens t) => TextButton.styleFrom(
   padding: const EdgeInsets.symmetric(horizontal: 6),
 );
 
-class _PageButton extends StatefulWidget {
-  const _PageButton({required this.reading, required this.short});
+class PdfPageButton extends StatefulWidget {
+  const PdfPageButton({super.key, required this.reading, required this.short, this.side = false, this.total});
 
   final PdfReading reading;
   final bool short;
+  final bool side;
+  final int? total;
 
   @override
-  State<_PageButton> createState() => _PageButtonState();
+  State<PdfPageButton> createState() => _PdfPageButtonState();
 }
 
-class _PageButtonState extends State<_PageButton> {
+class _PdfPageButtonState extends State<PdfPageButton> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _typing = false;
@@ -260,7 +264,7 @@ class _PageButtonState extends State<_PageButton> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (!widget.short) Text('Page ', style: style),
           SizedBox(
-            width: 56,
+            width: widget.side ? 36 : 56,
             child: DefaultTextEditingShortcuts(
               child: CallbackShortcuts(
                 bindings: {
@@ -292,9 +296,32 @@ class _PageButtonState extends State<_PageButton> {
           key: const ValueKey('pdf-page'),
           onPressed: _type,
           style: _pageStyle(t),
-          child: Text(_pageLabel(widget.reading.page, short: widget.short), style: style, maxLines: 1,
-              semanticsLabel: 'Page ${widget.reading.page + 1}. Go to page'),
+          child: _label(t, style),
         ),
+      ),
+    );
+  }
+
+  Widget _label(BrandTokens t, TextStyle style) {
+    final page = widget.reading.page + 1;
+    final total = widget.total;
+    if (total == null) {
+      return Text(_pageLabel(page - 1, short: widget.short), style: style, maxLines: 1, semanticsLabel: 'Page $page. Go to page');
+    }
+    return Semantics(
+      label: 'Page $page of $total. Go to page',
+      excludeSemantics: true,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: widget.side
+            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('$page', style: style.copyWith(fontWeight: FontWeight.bold)),
+                DecoratedBox(
+                  decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+                  child: Text('$total', style: TextStyle(fontSize: 11, color: t.graphite)),
+                ),
+              ])
+            : Text(widget.short ? '$page / $total' : 'Page $page of $total', style: style),
       ),
     );
   }

@@ -141,6 +141,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
+    undo: _undo,
     activateSelect: () => _drawing.activate(Tool.select),
     preparePaste: _drawing.prepareSelect,
     clearPopovers: _drawing.clearPopovers,
@@ -698,7 +699,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _texts.typing && keyboardShown ? null : _minimap.take(viewport);
+        final map = _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);

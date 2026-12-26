@@ -13,6 +13,7 @@ import 'embed_corner.dart';
 import 'embed_title.dart';
 import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
 import 'page_presses.dart';
+import 'pdf_column.dart';
 import 'pinned_in_use.dart';
 import 'web_window.dart';
 
@@ -38,6 +39,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.accepts,
     required this.controls,
     required this.onResize,
+    this.onLength,
     required this.titleOf,
     required this.onHold,
     required this.onSignal,
@@ -55,6 +57,7 @@ class PinnedEmbeds extends StatefulWidget {
   final bool Function(PointerDownEvent event) accepts;
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
+  final ValueChanged<EmbedFrame>? onLength;
   final EmbedTitle Function(int id, String name) titleOf;
   final void Function(int id, PointerEvent event) onHold;
   final void Function(PointerSignalEvent event) onSignal;
@@ -65,18 +68,25 @@ class PinnedEmbeds extends StatefulWidget {
 }
 
 class _Pull {
-  _Pull(this.embed, this.corner, this.pointer, this.start, this.resize);
+  _Pull(this.embed, this.corner, this.pointer, this.start, this.resize, this.first);
 
   final EmbedFrame embed;
   final EmbedCorner corner;
   final int pointer;
   final Offset start;
   final ResizePinned resize;
+  final Rect? first;
   Offset? by;
 
   void to(Offset next, {required bool commit}) {
     by = next;
     final from = embed.pictureRect;
+    if (first case final page?) {
+      final k = math.max(_leastScale(embed), 1 + (page.width * next.dx + page.height * next.dy) /
+          (page.width * page.width + page.height * page.height));
+      resize(embed, from.topLeft & (from.size * k), width: embed.pageWidth, commit: commit);
+      return;
+    }
     if (corner == EmbedCorner.lowerLeft) {
       resize(embed, scaledFromLeft(from, next, least: _leastScale(embed)), width: embed.pageWidth, commit: commit);
       return;
@@ -104,10 +114,10 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   PinnedInUse get _inUse => widget.inUse;
 
-  void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event) {
+  void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event, Rect? first) {
     if (_pull != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
-    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize);
+    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize, first);
   }
 
   void _pullMove(PointerMoveEvent event) {
@@ -127,19 +137,19 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   void _step(EmbedFrame embed, double by) {
     final rect = embed.pictureRect;
-    final k = math.max(_leastScale(embed), 1 + by / rect.longestSide);
+    final k = math.max(_leastScale(embed), 1 + by / (embed.fullLength ? rect.width : rect.longestSide));
     widget.onResize(embed, Rect.fromLTWH(rect.left, rect.top, rect.width * k, rect.height * k), width: embed.pageWidth, commit: true);
   }
 
-  Widget _corner(EmbedFrame embed, EmbedCorner corner) => Positioned.fromRect(
+  Widget _corner(EmbedFrame embed, EmbedCorner corner, {Rect? first}) => Positioned.fromRect(
     key: ValueKey('pinned-${corner == EmbedCorner.lowerLeft ? 'scale' : 'resize'}-${embed.id}'),
-    rect: EmbedCornerMark.areaOf(corner, embed.pictureRect),
+    rect: EmbedCornerMark.areaOf(corner, first ?? embed.pictureRect),
     child: TapRegion(
       groupId: pinnedEmbedGroup,
       child: widget.controls(EmbedCornerMark(
         corner,
         name: embed.kind.noun,
-        onDown: (event) => _pullDown(embed, corner, event),
+        onDown: (event) => _pullDown(embed, corner, event, first),
         onMove: _pullMove,
         onEnd: _pullEnd,
         onStep: (by) => _step(embed, by),
@@ -165,6 +175,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     return embed.pdf
         ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
             on: _inUse.pdfs.inUse(embed.id),
+            grow: widget.onLength == null ? null : () => widget.onLength!(embed),
             start: () => _inUse.use(embed),
             leave: () => unawaited(_inUse.pdfs.leave(embed.id)),
           ))
@@ -185,6 +196,21 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     final (:pointer, :embed, :down) = _held!;
     widget.onHold(embed.id, event.transformed(Matrix4.translationValues(0, down, 0)..multiply(event.transform ?? Matrix4.identity())));
     if (event is PointerUpEvent || event is PointerCancelEvent) _held = null;
+  }
+
+  Widget _column(EmbedFrame embed) {
+    final title = widget.titleOf(embed.id, embed.name);
+    return Positioned.fill(
+      key: ValueKey('pdf-column-${embed.id}'),
+      child: PdfColumn(
+        embed: embed,
+        viewport: widget.viewport,
+        reading: _inUse.pdfs.columnReading(embed.id),
+        title: EmbedTitle(key: title.key, name: title.name, onRename: title.onRename, onPress: (event) => _hold(embed, event)),
+        collapse: () => widget.onLength!(embed),
+        corner: (first) => _corner(embed, EmbedCorner.lowerRight, first: first),
+      ),
+    );
   }
 
   Widget _bar(EmbedFrame embed, Rect bar, Iterable<RRect> covering) => Positioned.fromRect(
@@ -232,10 +258,11 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       onPointerPanZoomEnd: _touchpad,
       child: Stack(children: [
         for (final (index, embed) in widget.embeds.indexed)
-          if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, widget.embeds.skip(index + 1).map((above) => above.card(widget.viewport))),
+          if (embed.fullLength) _column(embed)
+          else if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, widget.embeds.skip(index + 1).map((above) => above.card(widget.viewport))),
         ...widget.chrome,
         if (_used case final embed?) _ring(embed),
-        if (pullable case final embed?)
+        if (pullable case final embed? when !embed.fullLength)
           for (final corner in EmbedCorner.values)
             if (inWindow(EmbedCornerMark.areaOf(corner, embed.pictureRect), widget.viewport)) _corner(embed, corner),
         ...widget.marks,

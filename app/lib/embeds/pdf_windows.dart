@@ -127,6 +127,30 @@ class PdfWindows {
       PdfPagesArea(key: ObjectKey(reading), reading: reading, press: (event) => press(id, event), cursor: cursor(id),
           pen: () => pen(id), speaker: speaker, onFind: _findOf(id));
 
+  PdfReading columnReading(int id) => _windows[id] ??= _start(id);
+
+  Future<PdfLayout?> layoutFor(int id) async {
+    final known = readingOf(id)?.scroll?.layout;
+    if (known != null) return known;
+    final embed = engine.pdfEmbed(id);
+    if (embed == null) return null;
+    final pdf = _shelf.take(_pathOf(embed));
+    try {
+      await pdf.ready;
+      final contents = pdf.contents;
+      return contents == null ? null : pdfLayoutOf(_partsOf(embed), contents.sizes);
+    } finally {
+      _shelf.giveBack(pdf);
+    }
+  }
+
+  void lengthChanged(int id) {
+    _rest(id);
+    images.forgetPdf(id);
+    _pictured.remove(id);
+    lastTouched = id;
+  }
+
   Widget bar(int id, EmbedTitle title, PinnedUse pinned) => pinned.on
       ? PdfBar(reading: _windows[id] ??= _start(id), title: title, tool: _toolOf(id), pinned: pinned)
       : _restingBar(id, title, pinned, scrolled: shown(id) ? _windows[id] : null);

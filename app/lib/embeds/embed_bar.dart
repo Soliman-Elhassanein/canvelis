@@ -7,11 +7,12 @@ import 'embed_title.dart';
 const pinnedEmbedGroup = #pinnedEmbed;
 
 class PinnedUse {
-  const PinnedUse({required this.on, required this.start, required this.leave});
+  const PinnedUse({required this.on, required this.start, required this.leave, this.grow});
 
   final bool on;
   final VoidCallback start;
   final VoidCallback leave;
+  final VoidCallback? grow;
 }
 
 Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(
