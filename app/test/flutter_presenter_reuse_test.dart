@@ -17,31 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/frames.dart';
 
 const _size = ui.Size(120, 120);
-const _id = Transform(scale: 1, translateX: 0, translateY: 0);
 final _zeroBounds = Float32List(4);
-final _lightPaper = PaperSpecOut(
-  pattern: PaperPattern.blank,
-  paperColor: 0xffffffff,
-  basePattern: PaperPattern.blank,
-  spacingMm: 8,
-  marginEnabled: false,
-  marginMm: 20,
-  lineColor: 0xffd0d0d0,
-  imageAssetId: null,
-  imageCoverFit: false,
-);
-final _darkPaper = PaperSpecOut(
-  pattern: PaperPattern.blank,
-  paperColor: 0xff111111,
-  basePattern: PaperPattern.blank,
-  spacingMm: 8,
-  marginEnabled: false,
-  marginMm: 20,
-  lineColor: 0xff333333,
-  imageAssetId: null,
-  imageCoverFit: false,
-);
-
 Mesh _mixedMesh({required double triX, required double triY}) {
   return Mesh(
     vertices: Float32List.fromList([
@@ -84,48 +60,6 @@ List<StyleRun> _mixedRuns() => [
       ),
     ];
 
-FrameOut _frame(
-  List<VisibleTile> tiles, {
-  SelectionOut? selection,
-  PaperSpecOut? paper,
-}) =>
-    FrameOut(
-      mark: markOf(tiles),
-      floatingEmbeds: const [],
-      pinnedEmbeds: const [],
-      tiles: tiles,
-      activeMesh: Mesh(
-        vertices: Float32List(0),
-        indices: Uint32List(0),
-        outlinePoints: Float32List(0),
-        outlineCounts: Uint32List(0),
-      ),
-      activeStyle: null,
-      activeTransform: null,
-      selection: selection,
-      infinitePaper: paper ?? _lightPaper,
-      spaceKind: SpaceKind.infinite,
-      pages: const [],
-      activePageIndex: 0,
-      pageCount: 0,
-    );
-
-Future<int> _pixelAt(TilePictures presenter, FrameOut frame, int x, int y) async {
-  final recorder = ui.PictureRecorder();
-  presenter.paint(ui.Canvas(recorder), frame, selectionChrome: false);
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(_size.width.toInt(), _size.height.toInt());
-  final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-  final offset = (y * _size.width.toInt() + x) * 4;
-  final r = data.getUint8(offset);
-  final g = data.getUint8(offset + 1);
-  final b = data.getUint8(offset + 2);
-  final a = data.getUint8(offset + 3);
-  image.dispose();
-  picture.dispose();
-  return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
 SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionOut(
       bounds: Float32List.fromList([10, 10, 90, 90]),
       outline: Float32List(0),
@@ -135,7 +69,7 @@ SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionO
       angle: 0,
       hasInk: true,
       hasEmbed: false,
-      lifted: [VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: generation)],
+      lifted: [VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: generation)],
     );
 
 class _CountedTiles extends ListBase<VisibleTile> {
@@ -177,7 +111,7 @@ void main() {
     expect(clean.tiles.single.addedMesh, isNull);
     expect(engine.frame(120, 120, 8333).tiles, same(clean.tiles));
 
-    final texture = VelloTexture(frames: Frames(), core: _DirectTestCore(), transport: _DirectTestTransport())
+    final texture = VelloTexture(frames: Frames(), core: FakeDirectCore(), transport: FakeInkTransport())
       ..orderAllows = true
       ..viewport = _size;
     await texture.open();
@@ -186,12 +120,12 @@ void main() {
     addTearDown(presenter.dispose);
     presenter.update(first);
     final tiles = _CountedTiles(clean.tiles.single);
-    final light = _frame(tiles);
+    final light = infiniteFrame(tiles);
     presenter.update(light);
     tiles.reads = 0;
     presenter.update(light);
     expect(tiles.reads, 0);
-    final dark = _frame(tiles, paper: _darkPaper);
+    final dark = infiniteFrame(tiles, paper: darkPaper);
     tiles.reads = 0;
     presenter.update(dark);
     expect(tiles.reads, greaterThan(0));
@@ -203,14 +137,14 @@ void main() {
     direct.relieve();
     presenter.update(dark);
     expect(tiles.reads, greaterThan(0));
-    expect(await _pixelAt(presenter, dark, 40, 40), isNot(_darkPaper.paperColor));
+    expect(await pixelAt(presenter, dark, 40, 40), isNot(darkPaper.paperColor));
   });
 
   test('writing keeps the committed list while the live stroke moves', () async {
     newCanvas();
     final engine = RustEngine();
     engine.frame(120, 120, 8333);
-    final texture = VelloTexture(frames: Frames(), core: _DirectTestCore(), transport: _DirectTestTransport())
+    final texture = VelloTexture(frames: Frames(), core: FakeDirectCore(), transport: FakeInkTransport())
       ..orderAllows = true
       ..viewport = _size;
     await texture.open();
@@ -247,11 +181,11 @@ void main() {
     final presenter = TilePictures()..viewport = _size;
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(7);
-    final initial = _frame([
+    final initial = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
@@ -259,15 +193,15 @@ void main() {
       ),
     ]);
     presenter.update(initial);
-    expect(await _pixelAt(presenter, initial, 60, 60), 0xffc62828);
+    expect(await pixelAt(presenter, initial, 60, 60), 0xffc62828);
 
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: BigInt.from(1))));
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: BigInt.from(1))));
 
-    final dropped = _frame([
+    final dropped = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 80, triY: 80),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
@@ -275,32 +209,32 @@ void main() {
       ),
     ]);
     presenter.update(dropped);
-    expect(await _pixelAt(presenter, dropped, 60, 60), 0xffffffff);
-    expect(await _pixelAt(presenter, dropped, 90, 90), 0xffc62828);
+    expect(await pixelAt(presenter, dropped, 60, 60), 0xffffffff);
+    expect(await pixelAt(presenter, dropped, 90, 90), 0xffc62828);
   });
 
   test('lifted drop without contentGeneration does not restore lifted picture (F5)', () async {
     final presenter = TilePictures()..viewport = _size;
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(11);
-    final initial = _frame([
+    final initial = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
       ),
     ]);
     presenter.update(initial);
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId)));
-    final droppedNoMesh = _frame([
-      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds),
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId)));
+    final droppedNoMesh = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds),
     ]);
     presenter.update(droppedNoMesh);
-    expect(await _pixelAt(presenter, droppedNoMesh, 20, 20), 0xffffffff);
-    expect(await _pixelAt(presenter, droppedNoMesh, 60, 60), 0xffffffff);
+    expect(await pixelAt(presenter, droppedNoMesh, 20, 20), 0xffffffff);
+    expect(await pixelAt(presenter, droppedNoMesh, 60, 60), 0xffffffff);
   });
 
   test('opt-in retained handoff restores matching generation and rejects stale generation, overlap, paper, trim and dispose', () async {
@@ -308,11 +242,11 @@ void main() {
     final presenter = TilePictures(onRetainedAcks: ackLog.add)..viewport = _size;
     final tileId = BigInt.from(13);
     final gen1 = BigInt.from(42);
-    final initial = _frame([
+    final initial = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
@@ -324,41 +258,41 @@ void main() {
     expect(presenter.debugLiftedReused, 0);
     expect(ackLog.last, [RetainedTileAck(id: tileId, generation: gen1)]);
 
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
-    final retainedDrop = _frame([
-      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1),
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen1)));
+    final retainedDrop = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: gen1),
     ]);
     presenter.update(retainedDrop);
     expect(presenter.debugPicturesRecorded, 1);
     expect(presenter.debugLiftedReused, 1);
-    expect(await _pixelAt(presenter, retainedDrop, 60, 60), 0xffc62828);
+    expect(await pixelAt(presenter, retainedDrop, 60, 60), 0xffc62828);
 
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
-    final staleGenDrop = _frame([
-      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: BigInt.from(99)),
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen1)));
+    final staleGenDrop = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: BigInt.from(99)),
     ]);
     presenter.update(staleGenDrop);
     expect(presenter.debugLiftedReused, 1);
-    expect(await _pixelAt(presenter, staleGenDrop, 60, 60), 0xffffffff);
+    expect(await pixelAt(presenter, staleGenDrop, 60, 60), 0xffffffff);
 
     presenter.update(initial);
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen1)));
     presenter.overlap = HighlighterOverlap.darken;
     presenter.update(retainedDrop);
     expect(presenter.debugLiftedReused, 1);
 
     presenter.overlap = HighlighterOverlap.blend;
     presenter.update(initial);
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen1)));
-    presenter.update(_frame(
-      [VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen1)],
-      paper: _darkPaper,
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen1)));
+    presenter.update(infiniteFrame(
+      [VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: gen1)],
+      paper: darkPaper,
     ));
     expect(presenter.debugLiftedReused, 1);
 
     presenter.update(initial);
     expect(presenter.debugRetainedCount, 1);
-    presenter.update(_frame(const []));
+    presenter.update(infiniteFrame(const []));
     expect(presenter.debugRetainedCount, 0);
     expect(ackLog.last, isEmpty);
 
@@ -373,11 +307,11 @@ void main() {
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(17);
     final gen = BigInt.from(77);
-    final initial = _frame([
+    final initial = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
@@ -385,13 +319,13 @@ void main() {
       ),
     ]);
     presenter.update(initial);
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen)));
-    final dropped = _frame([
-      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen)));
+    final dropped = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: gen),
     ]);
     presenter.update(dropped);
     expect(presenter.debugLiftedReused, 0);
-    expect(await _pixelAt(presenter, dropped, 60, 60), 0xffffffff);
+    expect(await pixelAt(presenter, dropped, 60, 60), 0xffffffff);
   });
 
   test('VelloTiles protects >64 lifted tiles, keeps lifted geometry after relief and un-acks on overlap change', () async {
@@ -405,17 +339,17 @@ void main() {
         VisibleTile(
           base: BigInt.one,
           id: BigInt.from(i + 1),
-          transform: _id,
+          transform: unmoved,
           changedMesh: _mixedMesh(triX: 50, triY: 50),
           changedStyles: _mixedRuns(),
           bounds: _zeroBounds,
           contentGeneration: BigInt.from(i + 100),
         ),
     ];
-    presenter.update(_frame(tiles));
+    presenter.update(infiniteFrame(tiles));
     expect(ackLog.last.length, 70);
 
-    presenter.update(_frame(
+    presenter.update(infiniteFrame(
       const [],
       selection: SelectionOut(
         bounds: Float32List.fromList([10, 10, 90, 90]),
@@ -431,7 +365,7 @@ void main() {
             VisibleTile(
               base: BigInt.one,
               id: BigInt.from(i + 1),
-              transform: _id,
+              transform: unmoved,
               bounds: _zeroBounds,
               contentGeneration: BigInt.from(i + 100),
             ),
@@ -444,7 +378,7 @@ void main() {
       expect(vello.inkOf(BigInt.one), isNull);
       expect(ackLog.last.map((ack) => ack.id), unorderedEquals(tiles.map((tile) => tile.id)));
 
-    presenter.update(_frame(tiles.take(1).toList()));
+    presenter.update(infiniteFrame(tiles.take(1).toList()));
     expect(ackLog.last.length, 1);
     presenter.overlap = HighlighterOverlap.darken;
     expect(ackLog.last, isEmpty);
@@ -455,8 +389,8 @@ void main() {
     final direct = DirectVelloTiles(Frames(), fallback: fallback);
     final texture = VelloTexture(
       frames: Frames(),
-      core: _DirectTestCore(),
-      transport: _DirectTestTransport(),
+      core: FakeDirectCore(),
+      transport: FakeInkTransport(),
     );
     direct.texture = texture;
     await texture.open();
@@ -467,11 +401,11 @@ void main() {
 
     final tileId = BigInt.from(21);
     final gen = BigInt.from(501);
-    final initial = _frame([
+    final initial = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: tileId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: _mixedMesh(triX: 50, triY: 50),
         changedStyles: _mixedRuns(),
         bounds: _zeroBounds,
@@ -481,9 +415,9 @@ void main() {
     presenter.update(initial);
     expect(ackLog.last, [RetainedTileAck(id: tileId, generation: gen)]);
 
-    presenter.update(_frame(const [], selection: _liftedSelection(tileId, generation: gen)));
-    final retainedDrop = _frame([
-      VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: gen),
+    presenter.update(infiniteFrame(const [], selection: _liftedSelection(tileId, generation: gen)));
+    final retainedDrop = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: gen),
     ]);
     presenter.update(retainedDrop);
     expect(presenter.debugLiftedReused, 1);
@@ -491,7 +425,7 @@ void main() {
     texture.relieve();
     presenter.update(retainedDrop);
     expect(fallback.hasRetainedInk(tileId), isTrue);
-    expect(await _pixelAt(presenter, retainedDrop, 60, 60), 0xffc62828);
+    expect(await pixelAt(presenter, retainedDrop, 60, 60), 0xffc62828);
   });
 
   test('pure translation drop reuses floating image as top layer with zero toImageSync and exact pixels', () async {
@@ -554,11 +488,11 @@ void main() {
       return px;
     }
 
-    final fBg = _frame([
+    final fBg = infiniteFrame([
       VisibleTile(
         base: BigInt.one,
         id: bgId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: bgMesh,
         changedStyles: bgRun,
         bounds: Float32List.fromList([5, 5, 25, 25]),
@@ -569,12 +503,12 @@ void main() {
     await screenPixel(fBg, 15, 15);
     await screenPixel(fBg, 15, 15);
 
-    final fBoth = _frame([
-      VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
+    final fBoth = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: bgId, transform: unmoved, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
       VisibleTile(
         base: BigInt.one,
         id: fgId,
-        transform: _id,
+        transform: unmoved,
         changedMesh: fgMesh,
         changedStyles: fgRun,
         bounds: Float32List.fromList([30, 30, 50, 50]),
@@ -584,8 +518,8 @@ void main() {
     presenter.update(fBoth);
     expect(await screenPixel(fBoth, 40, 40), 0xffc62828);
 
-    final fDrag = _frame(
-      [VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1))],
+    final fDrag = infiniteFrame(
+      [VisibleTile(base: BigInt.one, id: bgId, transform: unmoved, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1))],
       selection: SelectionOut(
         bounds: Float32List.fromList([30, 30, 50, 50]),
         outline: Float32List(0),
@@ -599,7 +533,7 @@ void main() {
           VisibleTile(
             base: BigInt.one,
             id: fgId,
-            transform: _id,
+            transform: unmoved,
             bounds: Float32List.fromList([30, 30, 50, 50]),
             contentGeneration: BigInt.from(2),
           ),
@@ -609,8 +543,8 @@ void main() {
     presenter.update(fDrag);
     expect(await screenPixel(fDrag, 60, 55), 0xffc62828);
 
-    final fDrop = _frame([
-      VisibleTile(base: BigInt.one, id: bgId, transform: _id, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
+    final fDrop = infiniteFrame([
+      VisibleTile(base: BigInt.one, id: bgId, transform: unmoved, bounds: Float32List.fromList([5, 5, 25, 25]), contentGeneration: BigInt.from(1)),
       VisibleTile(
         base: BigInt.one,
         id: fgId,
@@ -627,7 +561,7 @@ void main() {
 
   test('VelloTexture composites main and floating textures on exact pure drop until merged main settles', () async {
     final core = _HoldDirectCore();
-    final transport = _DirectTestTransport();
+    final transport = FakeInkTransport();
     final texture = VelloTexture(frames: Frames(), core: core, transport: transport)
       ..orderAllows = true
       ..viewport = _size;
@@ -661,7 +595,7 @@ void main() {
     final bgTile = VisibleTile(
       base: BigInt.one,
       id: BigInt.from(1),
-      transform: _id,
+      transform: unmoved,
       changedMesh: bgMesh,
       changedStyles: run,
       bounds: Float32List.fromList([5, 5, 25, 25]),
@@ -691,7 +625,7 @@ void main() {
     );
     await pumpEventQueue();
     texture.show(
-      [VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds)],
+      [VisibleTile(base: BigInt.one, id: bgTile.id, transform: unmoved, bounds: bgTile.bounds)],
       1,
       view: 1,
       floating: VelloFloating(
@@ -709,7 +643,7 @@ void main() {
     core.holdNext = true;
     texture.show(
       [
-        VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds),
+        VisibleTile(base: BigInt.one, id: bgTile.id, transform: unmoved, bounds: bgTile.bounds),
         VisibleTile(
           base: BigInt.one,
           id: fgTile.id,
@@ -729,7 +663,7 @@ void main() {
     await pumpEventQueue();
     texture.show(
       [
-        VisibleTile(base: BigInt.one, id: bgTile.id, transform: _id, bounds: bgTile.bounds),
+        VisibleTile(base: BigInt.one, id: bgTile.id, transform: unmoved, bounds: bgTile.bounds),
         VisibleTile(
           base: BigInt.one,
           id: fgTile.id,
@@ -747,7 +681,7 @@ void main() {
   });
 }
 
-class _HoldDirectCore extends _DirectTestCore {
+class _HoldDirectCore extends FakeDirectCore {
   bool holdNext = false;
   final List<void Function()> _held = [];
 
@@ -769,50 +703,4 @@ class _HoldDirectCore extends _DirectTestCore {
     }
     _held.clear();
   }
-}
-
-class _DirectTestCore implements DirectCore {
-  @override
-  Future<VelloDirectTarget> open() async => VelloDirectTarget(
-        id: 1,
-        slots: 2,
-        adapter: 'Test GPU',
-        deviceUuid: Uint8List(16),
-        driverUuid: Uint8List(16),
-        entry: 0,
-        maxSide: 4096,
-        budgetBytes: BigInt.from(64 << 20),
-      );
-
-  @override
-  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
-          VelloPicture picture) async =>
-      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: picture.width, height: picture.height);
-
-  @override
-  VelloDirectStatus discard(int target, int slot, int generation) => VelloDirectStatus.ready;
-
-  @override
-  Future<void> close(int target) async {}
-}
-
-class _DirectTestTransport implements InkTextureTransport {
-  @override
-  set onFailed(void Function(int target, String reason)? callback) {}
-
-  @override
-  Future<List<int>> open(VelloDirectTarget target) async => [1, 2];
-
-  @override
-  Future<void> present(int target, int slot, int generation,
-      {required List<(int, int)> retire, required List<(int, int)> drop, int? width, int? height}) async {}
-
-  @override
-  Future<void> dropUnused(int target, int slot, int generation) async {}
-
-  @override
-  Future<void> close(int target) async {}
-
-  @override
-  Future<Map<String, Object?>> stats(int target) async => const {};
 }

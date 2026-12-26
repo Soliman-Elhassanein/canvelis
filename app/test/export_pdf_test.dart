@@ -10,43 +10,9 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/export_pages.dart';
+
 const _a4 = (595.276, 841.89);
-
-PaperSpecOut _paper(PaperPattern pattern, {int color = 0xFFFFFFFF, int? image}) => PaperSpecOut(
-  pattern: pattern,
-  paperColor: color,
-  basePattern: PaperPattern.lined,
-  spacingMm: 8,
-  marginEnabled: false,
-  marginMm: 25,
-  lineColor: 0xFFD6DCE6,
-  imageAssetId: image,
-  imageCoverFit: true,
-);
-
-ExportSheet _sheet(double l, double t, double r, double b, PaperSpecOut paper, {bool edge = false}) =>
-    ExportSheet(left: l, top: t, right: r, bottom: b, widthMm: 210, heightMm: 297, paper: paper, edge: edge);
-
-ExportStroke _run(int color, int start, int count, {bool highlighter = false, int? sheet, bool overflow = false}) =>
-    ExportStroke(
-      color: color,
-      highlighter: highlighter,
-      sheet: sheet,
-      overflow: overflow,
-      indexStart: start,
-      indexCount: count,
-      outlineStart: 0,
-      outlineCount: 0,
-      outlinePointStart: 0,
-      bounds: Float32List(4),
-    );
-
-Mesh _square(double x, double y, double size) => Mesh(
-  vertices: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
-  indices: Uint32List.fromList([0, 1, 2, 0, 3, 2]),
-  outlinePoints: Float32List(0),
-  outlineCounts: Uint32List(0),
-);
 
 ExportPage _page({
   double width = 595.276,
@@ -57,18 +23,8 @@ ExportPage _page({
   List<ExportEmbed> embeds = const [],
   Mesh? mesh,
   List<ExportStroke> strokes = const [],
-}) => ExportPage(
-  width: width,
-  height: height,
-  left: 0,
-  top: 0,
-  desk: desk,
-  infinitePaper: infinite,
-  sheets: sheets,
-  embeds: embeds,
-  mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
-  strokes: strokes,
-);
+}) => exportPage(width: width, height: height, desk: desk, infinite: infinite, sheets: sheets, embeds: embeds,
+    mesh: mesh, strokes: strokes);
 
 ExportGeometry _geometry(List<ExportPage> pages) => ExportGeometry(
   pages: pages,
@@ -144,9 +100,9 @@ void main() {
   test('a page canvas becomes one valid PDF page per page at the paper size', () {
     final pdf = _Pdf(writePdf(
       _geometry([
-        _page(sheets: [_sheet(0, 0, _a4.$1, _a4.$2, _paper(PaperPattern.lined))],
-          mesh: _square(100, 100, 50), strokes: [_run(0xFF202020, 0, 6, sheet: 0)]),
-        _page(sheets: [_sheet(0, 0, _a4.$1, _a4.$2, _paper(PaperPattern.grid))]),
+        _page(sheets: [exportSheet(0, 0, _a4.$1, _a4.$2, exportPaper(PaperPattern.lined))],
+          mesh: squareTriangles(100, 100, 50), strokes: [triangleRun(0xFF202020, 0, 6, sheet: 0)]),
+        _page(sheets: [exportSheet(0, 0, _a4.$1, _a4.$2, exportPaper(PaperPattern.grid))]),
       ]),
       overlap: HighlighterOverlap.blend,
     ));
@@ -173,9 +129,9 @@ void main() {
   test('highlighters blend as the screen does for each overlap setting and on dark paper', () {
     ExportGeometry highlight(int paper) => _geometry([
       _page(
-        sheets: [_sheet(0, 0, 300, 300, _paper(PaperPattern.blank, color: paper))],
-        mesh: _square(10, 10, 100),
-        strokes: [_run(0xFFF5C518, 0, 6, highlighter: true, sheet: 0)],
+        sheets: [exportSheet(0, 0, 300, 300, exportPaper(PaperPattern.blank, color: paper))],
+        mesh: squareTriangles(10, 10, 100),
+        strokes: [triangleRun(0xFFF5C518, 0, 6, highlighter: true, sheet: 0)],
       ),
     ]);
     String page(ExportGeometry g, HighlighterOverlap overlap) {
@@ -198,9 +154,9 @@ void main() {
           width: 750,
           height: 600,
           desk: 0xFFFFFFFF,
-          sheets: [_sheet(100, 50, 400, 500, _paper(PaperPattern.blank), edge: true)],
-          mesh: _square(380, 100, 60),
-          strokes: [_run(0xFFAA0000, 0, 6, sheet: 0, overflow: true)],
+          sheets: [exportSheet(100, 50, 400, 500, exportPaper(PaperPattern.blank), edge: true)],
+          mesh: squareTriangles(380, 100, 60),
+          strokes: [triangleRun(0xFFAA0000, 0, 6, sheet: 0, overflow: true)],
         ),
       ]),
       overlap: HighlighterOverlap.blend,
@@ -221,7 +177,7 @@ void main() {
     final pdf = _Pdf(writePdf(
       _geometry([
         _page(width: 300, height: 200, desk: 0xFFFFFFFF,
-          sheets: [_sheet(-1e9, -1e9, 1e9, 1e9, _paper(PaperPattern.dotted), edge: true)]),
+          sheets: [exportSheet(-1e9, -1e9, 1e9, 1e9, exportPaper(PaperPattern.dotted), edge: true)]),
       ]),
       overlap: HighlighterOverlap.blend,
     ));
@@ -236,12 +192,12 @@ void main() {
           width: 750,
           height: 600,
           infinite: ExportInfinitePaper(
-            paper: _paper(PaperPattern.dotted),
+            paper: exportPaper(PaperPattern.dotted),
             pattern: const InfinitePatternFrame(
               coarseSpacingPx: 64, fineSpacingPx: 16, fineAlpha: 0.5, phaseXPx: 3, phaseYPx: 5),
           ),
-          mesh: _square(10, 10, 5),
-          strokes: [_run(0xFF202020, 0, 6)],
+          mesh: squareTriangles(10, 10, 5),
+          strokes: [triangleRun(0xFF202020, 0, 6)],
         ),
       ]),
       overlap: HighlighterOverlap.blend,
@@ -256,15 +212,15 @@ void main() {
     final page = _page(
       width: 100,
       height: 100,
-      sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
+      sheets: [exportSheet(10, 10, 90, 90, exportPaper(PaperPattern.blank))],
       embeds: const [
         ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20, sheet: 0,
           overflow: true, damaged: false, inkFrom: 0),
         ExportEmbed(assetId: 2, left: 10, top: 20, right: 30, bottom: 35, pageWidth: 20, sheet: 0,
           overflow: false, damaged: false, inkFrom: 0),
       ],
-      mesh: _square(13, 21, 10),
-      strokes: [_run(0xFF000000, 0, 6, sheet: 0)],
+      mesh: squareTriangles(13, 21, 10),
+      strokes: [triangleRun(0xFF000000, 0, 6, sheet: 0)],
     );
     final jpeg = File('test/fixtures/embeds/clean/baseline.jpg').readAsBytesSync();
     final pdf = _Pdf(writePdf(_geometry([page]), overlap: HighlighterOverlap.blend, images: {
@@ -289,8 +245,8 @@ void main() {
     final rgba = Uint8List.fromList([255, 0, 0, 255, 0, 255, 0, 128]);
     final pdf = _Pdf(writePdf(
       _geometry([
-        _page(sheets: [_sheet(0, 0, _a4.$1, _a4.$2, _paper(PaperPattern.customImage, image: 1))]),
-        _page(sheets: [_sheet(0, 0, _a4.$1, _a4.$2, _paper(PaperPattern.customImage, image: 2))]),
+        _page(sheets: [exportSheet(0, 0, _a4.$1, _a4.$2, exportPaper(PaperPattern.customImage, image: 1))]),
+        _page(sheets: [exportSheet(0, 0, _a4.$1, _a4.$2, exportPaper(PaperPattern.customImage, image: 2))]),
       ]),
       overlap: HighlighterOverlap.blend,
       images: {1: PdfImage.jpeg(jpeg, 3, 2, components: 3), 2: PdfImage.rgba(rgba, 2, 1)},
@@ -327,7 +283,7 @@ void main() {
         embeds: const [ExportEmbed(assetId: 1, left: 20, top: 10, right: 80, bottom: 70, pageWidth: 60,
           overflow: false, damaged: false, inkFrom: 1)],
         mesh: mesh,
-        strokes: [_run(0xFFFF0000, 0, 6), _run(0xFFFF0000, 6, 6)],
+        strokes: [triangleRun(0xFFFF0000, 0, 6), triangleRun(0xFFFF0000, 6, 6)],
       ),
     ]), overlap: HighlighterOverlap.blend, images: images));
     final infStream = inf.content(inf.pages.single);
@@ -343,11 +299,11 @@ void main() {
         width: 200,
         height: 200,
         desk: 0xFFFFFFFF,
-        sheets: [_sheet(20, 20, 100, 180, _paper(PaperPattern.blank), edge: true)],
+        sheets: [exportSheet(20, 20, 100, 180, exportPaper(PaperPattern.blank), edge: true)],
         embeds: const [ExportEmbed(assetId: 1, left: 60, top: 10, right: 140, bottom: 70, pageWidth: 80,
           sheet: 0, overflow: true, damaged: false, inkFrom: 1)],
         mesh: mesh,
-        strokes: [_run(0xFFFF0000, 0, 6, sheet: 0, overflow: true), _run(0xFFFF0000, 6, 6, sheet: 0, overflow: true)],
+        strokes: [triangleRun(0xFFFF0000, 0, 6, sheet: 0, overflow: true), triangleRun(0xFFFF0000, 6, 6, sheet: 0, overflow: true)],
       ),
     ]), overlap: HighlighterOverlap.blend, images: images));
     final form = paged.formContent(paged.pages.single)!;
