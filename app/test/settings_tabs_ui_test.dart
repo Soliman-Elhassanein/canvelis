@@ -45,6 +45,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Palm rejection'), findsOneWidget);
         expect(find.text('Canvas folder'), findsNothing);
+        await tester.tap(tab(SettingsSection.websites));
+        await tester.pumpAndSettle();
+        expect(find.text('Sign in to a website'), findsOneWidget);
+        expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isFalse);
         await tester.tap(tab(SettingsSection.about));
         await tester.pumpAndSettle();
         expect(find.text('Every page has room around it, and every canvas goes deeper.'), findsOneWidget);
