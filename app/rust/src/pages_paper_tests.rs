@@ -9,14 +9,10 @@ use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
 use canvas_model::paper::MAX_PAGES;
 use crate::frames::Canvas;
 use sha2::{Digest, Sha256};
+use tiny_images::{tiny_jpeg, tiny_png};
 
-fn tiny_png() -> Vec<u8> {
-    vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]
-}
-
-fn tiny_jpeg() -> Vec<u8> {
-    vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F']
-}
+#[path = "../crates/canvas_format/src/tiny_images.rs"]
+mod tiny_images;
 
 fn a4_pages_core(infinite_zoom: bool) -> Canvas {
     let mut core = Canvas::default();
