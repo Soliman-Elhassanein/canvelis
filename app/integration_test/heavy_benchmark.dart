@@ -165,7 +165,7 @@ class _HeavyCanvas {
   Map<String, int> _rejects = const {};
 
   CanvasPainter get _painter => _tester.widget<CustomPaint>(_canvas).painter! as CanvasPainter;
-  TilePictures get _pictures => _painter.presenter as TilePictures;
+  FlutterPresenter get _pictures => _painter.presenter as FlutterPresenter;
   VelloTexture? get _texture => switch (_pictures.vello) {
     final DirectVelloTiles direct => direct.texture,
     _ => null,

@@ -42,7 +42,7 @@ void main() {
         await tester.pumpWidget(appAt(size));
         await tester.pump();
         final painter = canvasPainter(tester);
-        final direct = (painter.presenter as TilePictures).vello! as DirectVelloTiles;
+        final direct = (painter.presenter as FlutterPresenter).vello! as DirectVelloTiles;
         for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
           await tester.pump(const Duration(milliseconds: 20));
         }
@@ -132,7 +132,7 @@ void main() {
         await tester.pumpWidget(appAt(size));
         await tester.pump();
         CanvasPainter painter() => canvasPainter(tester);
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final direct = pictures.vello! as DirectVelloTiles;
         for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
           await tester.pump(const Duration(milliseconds: 20));
@@ -234,7 +234,7 @@ void main() {
         await tester.pumpWidget(appAt(size));
         await tester.pump();
         CanvasPainter painter() => canvasPainter(tester);
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
         Future<void> covered(String why, {bool fresh = true}) async {
@@ -406,7 +406,7 @@ void main() {
           await tester.pumpWidget(appAt(size));
           await tester.pump();
           CanvasPainter painter() => canvasPainter(tester);
-          final pictures = painter().presenter as TilePictures;
+          final pictures = painter().presenter as FlutterPresenter;
           final direct = pictures.vello! as DirectVelloTiles;
           for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
             await tester.pump(const Duration(milliseconds: 20));
@@ -458,7 +458,7 @@ void main() {
       await tester.pumpWidget(appAt(size));
       await tester.pump();
       CanvasPainter painter() => canvasPainter(tester);
-      final pictures = painter().presenter as TilePictures;
+      final pictures = painter().presenter as FlutterPresenter;
       final direct = pictures.vello! as DirectVelloTiles;
       for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
         await tester.pump(const Duration(milliseconds: 20));
@@ -558,7 +558,7 @@ void main() {
         coreChanged(tester);
         await tester.pump();
         CanvasPainter painter() => canvasPainter(tester);
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
         t += 1000000;
@@ -674,7 +674,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 20));
         }
         final painter = canvasPainter(tester);
-        final pictures = painter.presenter as TilePictures;
+        final pictures = painter.presenter as FlutterPresenter;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
         expect(texture.opened, isFalse, reason: 'Vulkan is disabled so direct stays off');
@@ -747,7 +747,7 @@ void main() {
       await tester.pumpWidget(appAt(size));
       await tester.pump();
       CanvasPainter painter() => canvasPainter(tester);
-      final pictures = painter().presenter as TilePictures;
+      final pictures = painter().presenter as FlutterPresenter;
       final direct = pictures.vello! as DirectVelloTiles;
       Future<void> matches(String step) async {
         final ratio = tester.view.devicePixelRatio;
@@ -923,7 +923,7 @@ void main() {
       await tester.pumpWidget(appAt(size));
       await tester.pump();
       CanvasPainter painter() => canvasPainter(tester);
-      final pictures = painter().presenter as TilePictures;
+      final pictures = painter().presenter as FlutterPresenter;
       final direct = pictures.vello! as DirectVelloTiles;
       Future<void> settle(String why) async {
         await tester.pump();

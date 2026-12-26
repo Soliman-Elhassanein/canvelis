@@ -75,7 +75,7 @@ FrameOut _frame({
     );
 
 Future<Uint8List> _render(
-  TilePictures presenter,
+  FlutterPresenter presenter,
   FrameOut frame, {
   double ratio = 1,
 }) async {
@@ -113,7 +113,7 @@ void main() {
   test(
     'Vello screen ink keeps exact 2x DPR pixels across pan, zoom reversal, and settled frames',
     () async {
-    final presenter = TilePictures()..viewport = _viewport;
+    final presenter = FlutterPresenter()..viewport = _viewport;
     addTearDown(presenter.dispose);
     final original = _frame(mesh: _mesh());
     presenter.update(original);
@@ -141,7 +141,7 @@ void main() {
   test(
     'Vello screen ink changes overlap style without reusing stale colors',
     () async {
-    final presenter = TilePictures()..viewport = _viewport;
+    final presenter = FlutterPresenter()..viewport = _viewport;
     addTearDown(presenter.dispose);
     final first = _frame(mesh: _mesh(), highlighter: true);
     presenter.update(first);

@@ -51,8 +51,8 @@ enum _FramePath {
   }
 }
 
-class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
-  TilePictures({
+class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
+  FlutterPresenter({
     EmbedImages? embeds,
     VelloTiles? vello,
     this.composer,
@@ -81,7 +81,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final _between = <void Function(ui.Canvas)>[];
   final _raised = RaisedCards();
   bool _raisedDeferred = false;
-  Map<BigInt, TileInk?> _pictureShows = const {};
+  Map<BigInt, TileInk?> _shownInk = const {};
   List<ui.Rect> _cardsPastEdges = const [];
   ui.Picture? _screenAbove;
   ui.Picture? _patchPicture;
@@ -161,7 +161,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   ({String outline, double ratio, ui.Size viewport, ui.Rect rect, ui.Image image})? _outlineImage;
   final _damagedImages = <(double, double, double, bool), ui.Image>{};
   @visibleForTesting
-  int get debugPicturesRecorded => _ink.picturesRecorded;
+  int get debugMeshUpdates => _ink.meshUpdates;
 
   @visibleForTesting
   int debugFaintLayers = 0;
@@ -179,10 +179,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   bool get debugLastSelectionDropped => _ink.lastSelectionDropped;
 
   @visibleForTesting
-  int get debugRetainedCount => _ink.retainedCount;
+  int get debugGenerationCount => _ink.generationCount;
 
   @visibleForTesting
-  int get debugPicturesCount => _ink.count;
+  int get debugInkTileCount => _ink.count;
 
   @visibleForTesting
   int get raisedGroups => _raised.lastGroups;
@@ -405,7 +405,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final covers = committed.isNotEmpty && v?.coversCommittedWithTexture == true;
     final hasRaised = RaisedCards.hasRaised(frame);
     _raisedDeferred = false;
-    _pictureShows = {
+    _shownInk = {
       if (hasRaised && covers)
         for (final piece in v!.addedInk.reversed) piece.id: _ink.before(piece.addedMesh!),
     };
@@ -1248,7 +1248,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   RaisedTileInk? _raisedInkOf(BigInt id) {
-    final retained = _pictureShows.containsKey(id) ? _pictureShows[id] : _ink[id];
+    final retained = _shownInk.containsKey(id) ? _shownInk[id] : _ink[id];
     if (retained == null) return null;
     return (token: retained, box: retained.box, inkFor: retained.inkFor);
   }
@@ -1761,9 +1761,9 @@ class CanvasPainter extends CustomPainter {
   }
 }
 
-extension ScreenExport on TilePictures {
-  TilePictures createExportPresenter({EmbedImages? decoded}) {
-    final copy = TilePictures(embeds: decoded)
+extension ScreenExport on FlutterPresenter {
+  FlutterPresenter createExportPresenter({EmbedImages? decoded}) {
+    final copy = FlutterPresenter(embeds: decoded)
       ..viewport = viewport
       ..overlap = overlap
       ..pixelRatio = pixelRatio

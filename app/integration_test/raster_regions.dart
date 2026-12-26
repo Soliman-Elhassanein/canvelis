@@ -17,7 +17,7 @@ const appendIdleFrames = 12;
 const burstGapUs = 100000;
 const previewMinScale = 0.5, previewMaxScale = 2.0;
 
-class RasterRegions extends TilePictures {
+class RasterRegions extends FlutterPresenter {
   RasterRegions({this.exactPanOnly = false, this.appendPatches = false, this.zoomPreview = false, super.embeds});
 
   final bool exactPanOnly;

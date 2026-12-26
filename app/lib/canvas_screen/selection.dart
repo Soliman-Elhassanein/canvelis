@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/values.dart';
-import '../canvas/render/flutter_presenter.dart' show TilePictures, moveHandle, rotateHandle;
+import '../canvas/render/flutter_presenter.dart' show FlutterPresenter, moveHandle, rotateHandle;
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
@@ -235,7 +235,7 @@ class CanvasSelection {
 class _Chrome extends CustomPainter {
   const _Chrome(this.pictures, this.box, this.selection);
 
-  final TilePictures? pictures;
+  final FlutterPresenter? pictures;
   final Rect? box;
   final SelectionOut selection;
 

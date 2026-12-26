@@ -53,7 +53,7 @@ void main() {
         await tester.pump();
         final painter =
             tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final pictures = painter.presenter as TilePictures;
+        final pictures = painter.presenter as FlutterPresenter;
         expect(tester.getSize(target), size);
         final cache = pictures.vello!;
         Future<void> settled(String step) async {
@@ -107,7 +107,7 @@ void main() {
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         await tester.pump();
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final cache = pictures.vello!;
         var t = 0;
         void stroke(double x0, double y0, double x1, double y1, {bool lift = true}) {

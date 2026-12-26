@@ -55,7 +55,7 @@ void main() {
       images.lookup(visual.picture, 64, 1);
       await ready.future;
       final size = Size(width, 600);
-      final presenter = TilePictures(embeds: images)..viewport = size..update(shown);
+      final presenter = FlutterPresenter(embeds: images)..viewport = size..update(shown);
       addTearDown(presenter.dispose);
       final origin = visual.pictureRect.topLeft;
       expect(await pixelAt(presenter, shown, origin.dx.round() + 8, origin.dy.round() + 8, size: size), 0xff3c5466);

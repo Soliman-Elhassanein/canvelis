@@ -47,7 +47,7 @@ class _Pictures {
   _Pictures(this.tester, this.ids) {
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((paint) => paint.painter)
         .whereType<CanvasPainter>().single;
-    images = (painter.presenter as TilePictures).embeds;
+    images = (painter.presenter as FlutterPresenter).embeds;
     final draw = images.drawPdf!;
     images.drawPdf = (id, side) async {
       drawn.add(id);

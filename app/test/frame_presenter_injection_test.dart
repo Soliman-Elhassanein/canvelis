@@ -74,7 +74,7 @@ void main() {
     }
     final kept = await decoded();
 
-    Future<Uint8List> paintImage(TilePictures presenter) async {
+    Future<Uint8List> paintImage(FlutterPresenter presenter) async {
       final frame = core.FrameOut(floatingEmbeds: const [], tiles: const [], activeMesh: _noMesh,
         pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float64List.fromList([0, 0, 8, 8]),
           kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false)],
@@ -92,7 +92,7 @@ void main() {
     }
 
     for (var i = 0; i < 2; i++) {
-      final presenter = TilePictures(embeds: images);
+      final presenter = FlutterPresenter(embeds: images);
       expect((await paintImage(presenter))[(4 * 8 + 4) * 4 + 3], 255, reason: 'presenter $i draws the shared image');
       presenter.dispose();
       expect(images.lookup(1, 12, 1), same(kept), reason: 'disposing presenter $i keeps the shared image');
@@ -120,7 +120,7 @@ void main() {
     await tester.pump();
 
     final presenter = made!;
-    expect(presenter, isNot(isA<TilePictures>()));
+    expect(presenter, isNot(isA<FlutterPresenter>()));
     expect(presenter.overlaps, isNotEmpty, reason: 'the highlighter setting reaches the presenter');
     expect(presenter.updates, isNotEmpty, reason: 'frames reach the injected presenter');
     expect(presenter.viewports.last, const Size(800, 600));

@@ -669,7 +669,7 @@ void main() {
   test('live pen ink goes to the layer above a covering texture exactly once', () async {
     final texture = await opened();
     final hook = DirectVelloTiles(Frames())..texture = texture;
-    final presenter = TilePictures(vello: hook)..viewport = const ui.Size(100, 50);
+    final presenter = FlutterPresenter(vello: hook)..viewport = const ui.Size(100, 50);
     addTearDown(presenter.dispose);
     final stroke = square(40, 10, 60, 30);
     presenter.update(infinite([_ink(1)]));
@@ -730,7 +730,7 @@ void main() {
   ]) {
     test('a committed highlighter is painted under the texture on $name', () async {
       final texture = await opened();
-      final presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)
+      final presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)
         ..viewport = const ui.Size(100, 50)
         ..overlap = overlap;
       final paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: paperColor, basePattern: PaperPattern.blank,
@@ -771,16 +771,16 @@ void main() {
   for (final overlap in HighlighterOverlap.values) {
     test('a strip coming into view shows its highlighters over its pens when they ${overlap.name}', () async {
       final texture = await opened();
-      final presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)
+      final presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)
         ..viewport = const ui.Size(100, 50)
         ..overlap = overlap;
-      final painter = TilePictures()
+      final painter = FlutterPresenter()
         ..viewport = const ui.Size(100, 50)
         ..overlap = overlap;
       const white = 0xffffffff;
       const paper = PaperSpecOut(pattern: PaperPattern.blank, paperColor: white, basePattern: PaperPattern.blank,
           spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: white, imageCoverFit: true);
-      Future<List<int>> colors(TilePictures from, FrameOut frame) async {
+      Future<List<int>> colors(FlutterPresenter from, FrameOut frame) async {
         final recorder = ui.PictureRecorder();
         from.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
         final image = await recorder.endRecording().toImage(100, 50);
@@ -811,7 +811,7 @@ void main() {
 
   group('on a screen too large to draw sharp at once', () {
     late EmbedImages images;
-    late TilePictures presenter;
+    late FlutterPresenter presenter;
     late VelloTexture texture;
 
     setUp(() async {
@@ -821,7 +821,7 @@ void main() {
       images = EmbedImages((_) => png.buffer.asUint8List());
       texture = await opened()
         ..viewport = wide;
-      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = wide;
+      presenter = FlutterPresenter(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = wide;
     });
 
     tearDown(() {
@@ -894,7 +894,7 @@ void main() {
   group('the last good image', () {
     const paper = 0xffffffff, clear = 0;
     late VelloTexture texture;
-    late TilePictures presenter;
+    late FlutterPresenter presenter;
 
     Future<List<int>> colors(void Function(ui.Canvas) paint, List<(int, int)> at) async {
       final recorder = ui.PictureRecorder();
@@ -935,7 +935,7 @@ void main() {
 
     setUp(() async {
       texture = await opened();
-      presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
+      presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
     });
 
     tearDown(() => presenter.dispose());
@@ -1326,7 +1326,7 @@ void main() {
         spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xff3a4150, imageCoverFit: true);
     late EmbedImages images;
     late VelloTexture texture;
-    late TilePictures presenter, painter;
+    late FlutterPresenter presenter, painter;
 
     setUp(() async {
       final recorder = ui.PictureRecorder();
@@ -1335,8 +1335,8 @@ void main() {
       images = EmbedImages((_) => png.buffer.asUint8List());
       texture = await opened()
         ..viewport = size;
-      presenter = TilePictures(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
-      painter = TilePictures(embeds: images)..viewport = size;
+      presenter = FlutterPresenter(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
+      painter = FlutterPresenter(embeds: images)..viewport = size;
     });
 
     tearDown(() {
@@ -1406,7 +1406,7 @@ void main() {
       }
     }
 
-    Future<ByteData> screen(TilePictures from, FrameOut frame, {Set<int> live = const {}}) async {
+    Future<ByteData> screen(FlutterPresenter from, FrameOut frame, {Set<int> live = const {}}) async {
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder)..clipRect(ui.Offset.zero & size);
       from.vello == null ? from.paintExportScreen(canvas, frame, pixelRatio: 1) : from.paint(canvas, frame, pixelRatio: 1);
@@ -1746,7 +1746,7 @@ void main() {
       const view = ui.Size(800, 600);
       final sheets = await opened()
         ..viewport = view;
-      final shown = TilePictures(vello: DirectVelloTiles(Frames())..texture = sheets,
+      final shown = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = sheets,
           onRetainedAcks: (acks) => rust.acknowledgeRetainedTiles(acks: acks))..viewport = view;
       addTearDown(shown.dispose);
       rust.loadScene(seed: BigInt.zero, strokes: 0);
@@ -1838,7 +1838,7 @@ void main() {
   group('selection drags', () {
     const paper = 0xffffffff, clear = 0;
     late VelloTexture texture;
-    late TilePictures presenter;
+    late FlutterPresenter presenter;
 
     Future<List<int>> colors(void Function(ui.Canvas) paint, List<(int, int)> at) async {
       final recorder = ui.PictureRecorder();
@@ -1860,7 +1860,7 @@ void main() {
 
     setUp(() async {
       texture = await opened();
-      presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
+      presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
       presenter.update(infinite([_ink(1), _ink(2, x: 40, y: 10)]));
       await pumpEventQueue();
     });

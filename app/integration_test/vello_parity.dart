@@ -57,7 +57,7 @@ typedef InkMatch = ({int ink, int lowerInk, int far, int stray, ByteData shown})
 Future<InkMatch> matchInk(WidgetTester tester, Size size, {bool selection = false, double lowerFrom = double.infinity}) async {
   final ratio = tester.view.devicePixelRatio;
   final CanvasPainter(:frame, :presenter) = canvasPainter(tester);
-  final pictures = presenter as TilePictures;
+  final pictures = presenter as FlutterPresenter;
   final width = (size.width * ratio).round();
   final shown = await screenPixels(ratio);
   final recorder = ui.PictureRecorder();
@@ -93,7 +93,7 @@ void expectInkMatch(InkMatch match, String step, {int oneIn = 100}) {
 }
 
 Future<Uint8List> shot(
-  TilePictures presenter,
+  FlutterPresenter presenter,
   FrameOut frame,
   double ratio, {
   required bool vello,
@@ -123,7 +123,7 @@ Future<Uint8List> shot(
 }
 
 Future<({int inside, double edges, int draws})> comparePaint(
-  TilePictures presenter,
+  FlutterPresenter presenter,
   FrameOut frame,
   double ratio,
 ) async {
@@ -183,7 +183,7 @@ void expectVelloMatch(({int inside, double edges, int draws}) result, int draws,
   expect(result.edges, lessThan(0.06), reason: '$step: share of edge pixels that differ');
 }
 
-void paintShownSelection(TilePictures pictures, ui.Canvas canvas, FrameOut frame) {
+void paintShownSelection(FlutterPresenter pictures, ui.Canvas canvas, FrameOut frame) {
   if (frame.selection case SelectionOut(bounds: [final left, final top, final right, final bottom], :final angle, :final hasEmbed)) {
     pictures.paintSelectionBox(canvas, ui.Rect.fromLTRB(left, top, right, bottom), angle, turns: !hasEmbed);
   }

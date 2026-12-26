@@ -110,7 +110,7 @@ FrameOut infiniteFrame(List<VisibleTile> tiles, {SelectionOut? selection, PaperS
       pageCount: 0,
     );
 
-Future<int> pixelAt(TilePictures presenter, FrameOut frame, int x, int y,
+Future<int> pixelAt(FlutterPresenter presenter, FrameOut frame, int x, int y,
     {double ratio = 1, ui.Size size = const ui.Size(120, 120)}) async {
   final recorder = ui.PictureRecorder();
   presenter.paint(ui.Canvas(recorder)..scale(ratio), frame, selectionChrome: false, pixelRatio: ratio);

@@ -112,7 +112,7 @@ void main() {
   }
 
   Future<void> open(WidgetTester tester, {int strokes = 12, bool paged = false,
-      TilePictures Function(EmbedImages images)? presenter}) async {
+      FlutterPresenter Function(EmbedImages images)? presenter}) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(InkLayer.channel, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(InkLayer.channel, null));
@@ -160,7 +160,7 @@ void main() {
     late PictureMemory memory;
     await open(tester, presenter: (images) {
       memory = images.memory;
-      return TilePictures(embeds: images);
+      return FlutterPresenter(embeds: images);
     });
     final binding = tester.binding;
     addTearDown(() => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
@@ -331,7 +331,7 @@ void main() {
 
   testWidgets('the GPU picture stays over a drawing that is used again, and its loss is drawn at once', (tester) async {
     final transport = _Transport();
-    await open(tester, presenter: (images) => TilePictures(
+    await open(tester, presenter: (images) => FlutterPresenter(
       embeds: images,
       vello: DirectVelloTiles(images.frames!, fallback: VelloTiles(images.frames!))
         ..texture = VelloTexture(frames: images.frames!, core: _Card(), transport: transport),
@@ -380,7 +380,7 @@ void main() {
     await canvas.show(records: records);
     final id = await canvas.pin('a.example', const Rect.fromLTWH(400, 200, 400, 300));
     await rest(tester);
-    TilePictures pictures() => painter(tester).presenter as TilePictures;
+    FlutterPresenter pictures() => painter(tester).presenter as FlutterPresenter;
     final still = drawing(tester);
     await canvas.press(const Offset(600, 350));
     canvas.pages.single.loaded();
@@ -402,7 +402,7 @@ void main() {
     }
     await hover(tester);
     await rest(tester);
-    TilePictures pictures() => painter(tester).presenter as TilePictures;
+    FlutterPresenter pictures() => painter(tester).presenter as FlutterPresenter;
     core.zoomAt(x: 700, y: 450, factor: 1.1);
     await hover(tester);
     await tester.pump(_tick);
@@ -418,7 +418,7 @@ void main() {
   });
 
   test('a failed rough retry leaves the last recorded layers together', () {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     final feed = CanvasFeed(
       memory: PictureMemory(),
       frames: Frames(),
@@ -453,7 +453,7 @@ void main() {
     core.loadScene(seed: BigInt.zero, strokes: 3);
     final first = await createTestImage(width: 2, height: 2);
     final second = await createTestImage(width: 3, height: 3);
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     final feed = CanvasFeed(
       memory: PictureMemory(),
       frames: Frames(),

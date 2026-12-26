@@ -58,20 +58,20 @@ class RetainedInk {
   final VelloTiles? vello;
   bool _disposed = false;
   final void Function(List<RetainedTileAck>)? onRetainedAcks;
-  final Map<BigInt, TileInk> _pictures = {};
+  final Map<BigInt, TileInk> _tiles = {};
   final _loose = Expando<TileInk>();
   final _beforeAdded = Expando<TileInk>();
   final _retained = <BigInt, _Generation>{};
   Map<BigInt, BigInt> _lastAcked = {};
   bool _retainedDirty = false;
   bool inkLost = false;
-  int picturesRecorded = 0;
+  int meshUpdates = 0;
   int liftedReused = 0;
   int clonedReused = 0;
   int lastChangedMeshTiles = 0;
   bool lastSelectionDropped = false;
   TileInk? _floatingMesh;
-  final _lifted = <BigInt, ({TileInk picture, _Generation? retained})>{};
+  final _lifted = <BigInt, ({TileInk ink, _Generation? retained})>{};
   List<core.VisibleTile>? _pieces;
 
   static final _noBounds = Float32List(4);
@@ -96,14 +96,14 @@ class RetainedInk {
     _syncRetainedAcks();
   }
 
-  TileInk? operator [](BigInt id) => _pictures[id];
+  TileInk? operator [](BigInt id) => _tiles[id];
   TileInk? before(Mesh mesh) => _beforeAdded[mesh];
-  int get retainedCount => _retained.length;
-  int get count => _pictures.length;
+  int get generationCount => _retained.length;
+  int get count => _tiles.length;
   bool get hasFloating => _floatingMesh != null || _pieces != null;
 
   void copyTo(RetainedInk copy) {
-    copy._pictures.addAll(_pictures);
+    copy._tiles.addAll(_tiles);
     copy._retained.addAll(_retained);
     copy._floatingMesh = _floatingMesh;
     copy._pieces = _pieces;
@@ -114,13 +114,13 @@ class RetainedInk {
     _disposed = true;
     vello?.onRetainedLost = null;
     _dropFloating();
-    _pictures.clear();
+    _tiles.clear();
     _retained.clear();
     _lastAcked.clear();
     onRetainedAcks?.call(const []);
   }
 
-  void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {
+  void _updateTiles(List<core.VisibleTile> tiles, {required bool darkPaper}) {
     for (final tile in tiles) {
       final mesh = tile.changedMesh;
       if (mesh == null) {
@@ -130,27 +130,27 @@ class RetainedInk {
             generation != null &&
             onRetainedAcks != null &&
             _retained[tile.id]?.generation != generation) {
-          final source = _pictures[sourceId] ?? _lifted[sourceId]?.picture;
+          final source = _tiles[sourceId] ?? _lifted[sourceId]?.ink;
           final sourceMeta = _retained[sourceId] ?? _lifted[sourceId]?.retained;
           if (source != null &&
               sourceMeta != null &&
               sourceMeta.overlap == overlap &&
               sourceMeta.darkPaper == darkPaper) {
-            _pictures[tile.id] = source;
+            _tiles[tile.id] = source;
             _retained[tile.id] = (generation: generation, darkPaper: darkPaper, overlap: overlap);
             _retainedDirty = true;
             clonedReused++;
           }
         }
         if (generation != null && _retained[tile.id]?.generation != generation) {
-          _pictures.remove(tile.id);
+          _tiles.remove(tile.id);
           if (_retained.remove(tile.id) != null) _retainedDirty = true;
         }
         continue;
       }
-      if (tile.addedMesh case final added? when tile.addedAfter != 0) _beforeAdded[added] = _pictures[tile.id];
-      _pictures[tile.id] = TileInk(mesh, tile.changedStyles, box: _ownBox(tile));
-      picturesRecorded++;
+      if (tile.addedMesh case final added? when tile.addedAfter != 0) _beforeAdded[added] = _tiles[tile.id];
+      _tiles[tile.id] = TileInk(mesh, tile.changedStyles, box: _ownBox(tile));
+      meshUpdates++;
       lastChangedMeshTiles++;
       if (tile.contentGeneration case final generation?) {
         _retained[tile.id] = (generation: generation, darkPaper: darkPaper, overlap: overlap);
@@ -176,7 +176,7 @@ class RetainedInk {
           continue;
         }
         _lifted.remove(tile.id);
-        _pictures[tile.id] = saved.picture;
+        _tiles[tile.id] = saved.ink;
         _retained[tile.id] = meta!;
         _retainedDirty = true;
         liftedReused++;
@@ -212,10 +212,10 @@ class RetainedInk {
       }
     }
     for (final MapEntry(:key, :value) in _retained.entries) {
-      check(key, value, _pictures[key]);
+      check(key, value, _tiles[key]);
     }
     for (final MapEntry(:key, :value) in _lifted.entries) {
-      check(key, value.retained, value.picture, lifted: true);
+      check(key, value.retained, value.ink, lifted: true);
     }
     if (mapEquals(current, _lastAcked)) return;
     _lastAcked = current;
@@ -242,18 +242,18 @@ class RetainedInk {
           for (final tile in tiles)
             if (tile.changedMesh != null || tile.contentGeneration != null)
               tile
-            else if (_pictures[tile.id] case final picture?
+            else if (_tiles[tile.id] case final ink?
                 when !vello.hasRetainedInk(tile.id, overlap: overlap, darkPaper: dark.contains(tile.id)))
               core.VisibleTile(
                 id: tile.id,
                 transform: tile.transform,
-                changedMesh: picture.mesh,
-                changedStyles: picture.styles,
+                changedMesh: ink.mesh,
+                changedStyles: ink.styles,
                 bounds: tile.bounds,
                 contentGeneration: tile.contentGeneration,
                 clonedFrom: tile.clonedFrom,
               )
-            else if (_pictures.containsKey(tile.id))
+            else if (_tiles.containsKey(tile.id))
               tile,
       ];
     }
@@ -337,16 +337,16 @@ class RetainedInk {
       }
     }
     for (final (tiles, dark, _) in changed) {
-      _recordTileList(tiles, darkPaper: dark);
+      _updateTiles(tiles, darkPaper: dark);
     }
     if (!same && vello != null) {
       _glow = [for (final sheet in sheetsOf(frame)) (sheet.page, _glowOf(sheet.inks, sheet.dark))];
     }
     vello?.glow = _glow;
-    if (!same && (frame.pages.isNotEmpty || _pictures.length != frame.tiles.length ||
-        !frame.tiles.every((tile) => _pictures.containsKey(tile.id)))) {
+    if (!same && (frame.pages.isNotEmpty || _tiles.length != frame.tiles.length ||
+        !frame.tiles.every((tile) => _tiles.containsKey(tile.id)))) {
       final visible = <BigInt>{for (final (tiles, _, _) in sheets) for (final tile in tiles) tile.id};
-      _pictures.removeWhere((id, _) {
+      _tiles.removeWhere((id, _) {
         if (visible.contains(id)) return false;
         if (_retained.remove(id) != null) _retainedDirty = true;
         return true;
@@ -357,8 +357,8 @@ class RetainedInk {
 
   List<Glow> floatingGlow(bool dark) {
     final glow = <Glow>[];
-    visitFloating((t, picture) {
-      if (picture?.highlightersFor(overlap, dark) case final paths? when paths.isNotEmpty) {
+    visitFloating((t, ink) {
+      if (ink?.highlightersFor(overlap, dark) case final paths? when paths.isNotEmpty) {
         glow.add((t ?? identity, paths));
       }
     });
@@ -392,7 +392,7 @@ class RetainedInk {
     PlacedInk inks(List<core.VisibleTile> tiles) => added == null
         ? [
             for (final tile in tiles)
-              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+              if (_tiles[tile.id] case final ink?) (tile.transform, ink),
           ]
         : [
             for (final piece in added)
@@ -415,8 +415,8 @@ class RetainedInk {
   }
 
   List<Glow> _glowOf(Iterable<(core.Transform, TileInk)> inks, bool dark) => [
-    for (final (transform, picture) in inks)
-      if (picture.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
+    for (final (transform, ink) in inks)
+      if (ink.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
   ];
 
   void _lift(List<core.VisibleTile> tiles, Float32List pivot) {
@@ -435,11 +435,11 @@ class RetainedInk {
         ),
     ];
     for (final tile in tiles) {
-      final picture = _pictures.remove(tile.id);
+      final ink = _tiles.remove(tile.id);
       final retained = _retained.remove(tile.id);
       if (retained != null) _retainedDirty = true;
-      if (picture == null) continue;
-      _lifted[tile.id] = (picture: picture, retained: retained);
+      if (ink == null) continue;
+      _lifted[tile.id] = (ink: ink, retained: retained);
     }
   }
 
@@ -455,7 +455,7 @@ class RetainedInk {
       draw(null, mesh);
     } else if (_pieces case final pieces?) {
       for (final piece in pieces) {
-        draw(piece.transform, _lifted[piece.id]?.picture);
+        draw(piece.transform, _lifted[piece.id]?.ink);
       }
     }
   }

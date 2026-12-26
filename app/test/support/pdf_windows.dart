@@ -77,7 +77,7 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(
       inkLayer: false,
-      presenter: plain ? (images) => TilePictures(embeds: images) : null,
+      presenter: plain ? (images) => FlutterPresenter(embeds: images) : null,
       onBack: onBack,
       canvasIdHex: 'c1',
       settings: settings ?? DeviceSettings(canvasFolder: folder.path, defaultPdfTool: pdfTool ?? PdfTool.select),

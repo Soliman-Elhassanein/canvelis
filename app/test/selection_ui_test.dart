@@ -229,7 +229,7 @@ void main() {
     await tester.pump();
     CanvasPainter painter() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((widget) => widget.painter).whereType<CanvasPainter>().single;
-    final pictures = painter().presenter as TilePictures;
+    final pictures = painter().presenter as FlutterPresenter;
     final drag = await tester.startGesture(const Offset(724, 474), kind: PointerDeviceKind.mouse);
     await tester.pump();
     await drag.moveBy(const Offset(20, 10));

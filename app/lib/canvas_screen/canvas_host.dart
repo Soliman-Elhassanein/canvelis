@@ -85,8 +85,8 @@ class CanvasHost {
 
   DeviceSettings get settings => prefs.settings;
 
-  TilePictures? get pictures => switch (presenter) {
-    final TilePictures pictures => pictures,
+  FlutterPresenter? get pictures => switch (presenter) {
+    final FlutterPresenter pictures => pictures,
     _ => null,
   };
 

@@ -145,7 +145,7 @@ class _Rig {
       if (!_ready.isCompleted) _ready.complete();
     });
     composer = VelloComposer(frames, preferGpu: gpu);
-    presenter = TilePictures(
+    presenter = FlutterPresenter(
       vello: vello,
       composer: composer,
       embeds: embeds,
@@ -157,7 +157,7 @@ class _Rig {
 
   late final VelloTiles vello;
   late final VelloComposer composer;
-  late final TilePictures presenter;
+  late final FlutterPresenter presenter;
 
   Future<ui.Image> paint(FrameOut frame, ui.Size size, double ratio, {double? pixelRatio}) =>
       _image((size.width * ratio).ceil(), (size.height * ratio).ceil(), (canvas) {
@@ -614,7 +614,7 @@ void main() {
     const size = ui.Size(160, 120);
     final tiles = [_tile(BigInt.from(900), square(10, 82, 150, 100), 0xFF1565C0)];
     final frame = _infinite(_paper(PaperPattern.blank), tiles, [_embed(1, photo, [30, 20, 100, 60])]);
-    final presenter = TilePictures();
+    final presenter = FlutterPresenter();
     addTearDown(presenter.dispose);
     presenter
       ..viewport = size

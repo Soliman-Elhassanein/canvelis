@@ -98,7 +98,7 @@ class _BenchWindow implements MixedBenchHost {
       tester.widget<CustomPaint>(canvasFinder).painter! as CanvasPainter;
 
   @override
-  TilePictures get pictures => painter.presenter as TilePictures;
+  FlutterPresenter get pictures => painter.presenter as FlutterPresenter;
 
   VelloTiles? get vello => pictures.vello;
 
@@ -1233,8 +1233,8 @@ void main() {
               'direct_reserved_bytes': rustStats.directReservedBytes.toInt(),
             },
             'dart_stats': {
-              'pictures_count': pics.debugPicturesCount,
-              'retained_count': pics.debugRetainedCount,
+              'ink_tile_count': pics.debugInkTileCount,
+              'generation_count': pics.debugGenerationCount,
               'image_bytes': pics.debugImageBytes,
               'direct_ink_count': window.direct?.texture?.debugInkCount ?? 0,
               'direct_sent_count': window.direct?.texture?.debugSentCount ?? 0,
