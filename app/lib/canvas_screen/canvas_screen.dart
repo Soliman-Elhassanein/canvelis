@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -623,6 +625,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     } catch (error, stack) {
       logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
+    if (!kIsWeb && Platform.isLinux) _prefs.saveWaitingBrushes();
     await failuresWritten();
   }
 

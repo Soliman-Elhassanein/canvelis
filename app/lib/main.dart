@@ -263,15 +263,23 @@ class _CanvelisAppState extends State<CanvelisApp> {
             ),
           );
           if (confirmed != true) return ui.AppExitResponse.cancel;
-          await _activeCanvasFlush?.call();
-          await widget.updates?.onExit();
-          return ui.AppExitResponse.exit;
+          return await _finishExit();
         } finally {
           _confirmingExit = false;
         }
       }
     }
+    return _finishExit();
+  }
+
+  Future<ui.AppExitResponse> _finishExit() async {
     await _activeCanvasFlush?.call();
+    if (!kIsWeb && Platform.isLinux) {
+      await widget.settingsStore.pendingSaves.timeout(const Duration(seconds: 1), onTimeout: () {
+        logFailure('Saving settings on quit timed out');
+      });
+      await failuresWritten();
+    }
     await widget.updates?.onExit();
     return ui.AppExitResponse.exit;
   }
