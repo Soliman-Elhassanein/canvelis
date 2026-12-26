@@ -67,7 +67,7 @@ int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) 
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
 Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool,
-    bool plain = false, DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
+    bool plain = false, bool inkLayer = false, DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -76,7 +76,7 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
     theme: CanvelisTheme.light(),
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(
-      inkLayer: false,
+      inkLayer: inkLayer,
       presenter: plain ? (images) => TilePictures(embeds: images) : null,
       onBack: onBack,
       canvasIdHex: 'c1',

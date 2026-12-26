@@ -59,13 +59,26 @@ void main() {
     expect((fountain.penColor, fountain.penWidth), (0xFFD93025, 5.0));
   });
 
+  test('old settings retain the effective finger mode and new choices survive before pen setup', () {
+    for (final shown in [false, true]) {
+      for (final pan in [false, true]) {
+        final old = DeviceSettings.fromJson({'penPopupShown': shown, 'fingerToPan': pan});
+        expect(old.fingerToPan, shown && pan);
+        final saved = old.copyWith(fingerToPan: pan).toJson();
+        expect(saved['fingerToPan'], pan);
+        expect(DeviceSettings.fromJson(saved).fingerToPan, pan);
+        expect(DeviceSettings.fromJson(saved).penPopupShown, shown);
+      }
+    }
+  });
+
   test('defaults match clarify-questions and restart keeps defaults and per-canvas overrides', () async {
     final store = SettingsStore(directory: root.path);
     final initial = await store.load();
     expect(initial.canvasFolder, isNull);
     expect(initial.defaultToolPosition, isNull);
     expect(initial.palmRejection, isTrue);
-    expect(initial.fingerToPan, isTrue);
+    expect(initial.fingerToPan, isFalse);
     expect(initial.penPopupShown, isFalse);
     expect(initial.effectiveDefaultPosition, ToolPosition.bottom);
     expect(initial.themeChoice, ThemeChoice.system);
@@ -131,7 +144,7 @@ void main() {
     final loaded = await store.load();
     expect(loaded.canvasFolder, isNull);
     expect(loaded.palmRejection, isTrue);
-    expect(loaded.fingerToPan, isTrue);
+    expect(loaded.fingerToPan, isFalse);
     expect(File(store.path!).readAsStringSync(), corrupt);
   });
 
@@ -142,14 +155,16 @@ void main() {
     expect((initial.highlighterColor, initial.highlighterWidth), (0xFFF5C518, 20.0));
     expect(initial.highlighterOverlap, HighlighterOverlap.blend);
     expect(initial.selectMode, SelectMode.lasso);
+    expect(initial.holdToErase, isTrue);
     expect((initial.shapeKind, initial.holdToStraighten), (ShapeKind.rectangle, true));
     await store.save(initial.copyWith(penColor: 0xFFD93025, penWidth: 1.5, highlighterColor: 0xFF38BDF8,
       highlighterWidth: 40, highlighterOverlap: HighlighterOverlap.darken, selectMode: SelectMode.rectangle, eraserMode: EraserMode.stroke,
-      shapeKind: ShapeKind.arrow, holdToStraighten: false));
+      shapeKind: ShapeKind.arrow, holdToStraighten: false, holdToErase: false));
     final restarted = await SettingsStore(directory: root.path).load();
     expect(restarted.highlighterOverlap, HighlighterOverlap.darken);
     expect(restarted.selectMode, SelectMode.rectangle);
     expect((restarted.shapeKind, restarted.holdToStraighten), (ShapeKind.arrow, false));
+    expect(restarted.holdToErase, isFalse);
     expect(restarted.eraserMode, EraserMode.stroke);
     expect((restarted.penColor, restarted.penWidth), (0xFFD93025, 1.5));
     expect((restarted.highlighterColor, restarted.highlighterWidth), (0xFF38BDF8, 40.0));
@@ -166,6 +181,7 @@ void main() {
     expect(bad.highlighterOverlap, HighlighterOverlap.blend);
     expect(bad.selectMode, SelectMode.lasso);
     expect((bad.shapeKind, bad.holdToStraighten), (ShapeKind.rectangle, true));
+    expect(bad.holdToErase, isTrue);
     expect(bad.eraserMode, EraserMode.part);
     expect((bad.penColor, bad.penWidth), (0xFF202020, 3.0));
     expect((bad.highlighterColor, bad.highlighterWidth), (0xFFF5C518, 48.0));

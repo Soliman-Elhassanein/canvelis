@@ -316,7 +316,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _ => null,
   };
 
-  void _pointed(PointerEvent event) => _frames.pointed();
+  void _pointed(PointerEvent event) {
+    if (event is PointerDownEvent) _pointers.otherPointerDown(event);
+    _frames.pointed();
+  }
 
   @override
   void initState() {
@@ -860,7 +863,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
         final content = Stack(key: _host.stackKey, children: [
           _pointers.surface(
-            cursor: cursor.cursor,
+            cursor: _pointers.temporarilyErasing ? SystemMouseCursors.none : cursor.cursor,
             child: Semantics(container: true, child: CustomPaint(painter: CanvasPainter(
               frame, _host.presenter, recording: _feed.recording, presentedFrame: _feed.visibleFrame,
               onGoToEmbed: _embeds.actions.goTo, textDirection: Directionality.of(context),
@@ -883,7 +886,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (!_texts.typing) ?dropRegion,
           ?_embeds.inkOverlay(viewport),
           ?_pages.pullSlot(layout),
-          if (!_picking) _drawing.brushCursor(_pointers.position, cursor.kind),
+          if (!_picking) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
           if (!_picking) ?_drawing.ring,
           _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
