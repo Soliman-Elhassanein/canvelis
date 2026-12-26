@@ -893,7 +893,8 @@ void main() {
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     final bar = find.byType(PdfSearchBar);
     final start = tester.getRect(bar);
-    expect(start.top, lessThan(30));
+    final pages = tester.getRect(find.byType(PdfPagesView));
+    expect(start.topRight, within(distance: 1, from: pages.topRight + const Offset(-8, 8)));
     await tester.enterText(field, 'evict');
     await wait(tester, 40);
     for (var i = 0; i < 20; i++) {

@@ -28,7 +28,7 @@ class PdfSearchBar extends StatelessWidget {
           color: t.surface,
           elevation: 4,
           shape: StadiumBorder(side: BorderSide(color: t.line)),
-          child: Row(children: [
+          child: LayoutBuilder(builder: (_, constraints) => Row(children: [
             const SizedBox(width: 14),
             Icon(Icons.search, size: 20, color: t.ink),
             const SizedBox(width: 8),
@@ -64,15 +64,18 @@ class PdfSearchBar extends StatelessWidget {
                 ),
               ),
             ),
-            Semantics(
-              liveRegion: true,
-              child: Text(_count, style: TextStyle(fontSize: 13, color: t.graphite)),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: (constraints.maxWidth - 220).clamp(0.0, 108.0)),
+              child: Semantics(
+                liveRegion: true,
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(_count, style: TextStyle(fontSize: 13, color: t.graphite))),
+              ),
             ),
             const SizedBox(width: 2),
             PdfHeaderButton(Icons.keyboard_arrow_up, 'Previous match', found ? () => finder.step(-1) : null, width: 44),
             PdfHeaderButton(Icons.keyboard_arrow_down, 'Next match', found ? () => finder.step(1) : null, width: 44),
             PdfHeaderButton(Icons.close, 'Close search', onClose, width: 44),
-          ]),
+          ])),
         ));
       },
     );
