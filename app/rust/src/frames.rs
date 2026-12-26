@@ -541,7 +541,7 @@ impl Frames {
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
             let (active_mesh, active_style, active_transform, positions) =
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
-            let selection = self.selection_out(interaction);
+            let selection = self.selection_out(read);
             return FrameOut {
                 tile_list: None,
                 tiles_changed_only: false,
@@ -668,7 +668,7 @@ impl Frames {
             });
         }
 
-        let selection = self.selection_out(interaction);
+        let selection = self.selection_out(read);
         FrameOut {
             tile_list: None,
             tiles_changed_only: false,
@@ -696,7 +696,8 @@ impl Frames {
         }
     }
 
-    fn selection_out(&mut self, interaction: &InteractionSnapshot) -> Option<SelectionOut> {
+    fn selection_out(&mut self, read: &FrameRead) -> Option<SelectionOut> {
+        let interaction = &read.interaction;
         let outline: Vec<f32> = interaction.lasso.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
         let bounds: Vec<f32> = interaction.selection_box.map(|b| b.map(|v| v as f32).to_vec()).unwrap_or_default();
         if outline.is_empty() && bounds.is_empty() {
@@ -723,7 +724,8 @@ impl Frames {
         });
         let has_embed = !interaction.selected_embeds.is_empty();
         let has_ink = !interaction.selection.is_empty();
-        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, stretch })
+        let paper_color = read.document.pages.iter().find(|page| page.id == interaction.selection_page).map(|page| page.paper.paper_color);
+        Some(SelectionOut { outline, bounds, mesh, styles, lifted, pivot, scale, angle, moved, has_embed, has_ink, stretch, paper_color })
     }
 }
 

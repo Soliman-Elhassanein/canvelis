@@ -296,6 +296,7 @@ pub struct SelectionOut {
     pub has_embed: bool,
     pub has_ink: bool,
     pub stretch: Option<Stretch>,
+    pub paper_color: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
