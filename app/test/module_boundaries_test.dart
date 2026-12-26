@@ -123,6 +123,16 @@ List<String> frameErrors(String file, String source) {
   ];
 }
 
+const _retainedInk = 'canvas/render/retained_ink.dart';
+final _retention = RegExp(r'\b(RetainedTileAck|VelloInk\.split)\s*\(');
+
+List<String> retentionErrors(String file, String source) => [
+  if (file.startsWith('canvas/render/') && file != _retainedInk)
+    for (final m in _retention.allMatches(source))
+      "lib/$file:${'\n'.allMatches(source.substring(0, m.start)).length + 1}: '${m[1]}' belongs in RetainedInk "
+          'so lifted pieces and acknowledged generations stay together.',
+];
+
 const _memory = 'canvas/render/picture_memory.dart';
 const _files = {'embeds/pdf_rasters.dart', 'embeds/open_pdf.dart', 'embeds/pdf_windows.dart', 'embeds/web_windows.dart', 'screens/paper_images.dart'};
 final _byteLimits = RegExp(r'\b\w*(bytes|budget|limit)\w*\s*(=|=>|:)[^;,]*?\b\d+\s*(<<\s*\d+|\*\s*1024\b)', caseSensitive: false);
@@ -206,6 +216,11 @@ void main() {
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
 
+  test('only retained ink splits selections and acknowledges generations', () {
+    final errors = [for (final MapEntry(key: file, value: source) in _libSources().entries) ...retentionErrors(file, source)];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
   test('only the picture memory limits kept pictures', () {
     final sources = _libSources();
     expect(sources.keys, containsAll([_memory, ..._files]));
@@ -221,6 +236,12 @@ void main() {
   group('the checks', () {
     const caller = "import 'package:flutter/widgets.dart';\nimport '../src/rust/api.dart' as core;\n";
     const types = "import '../src/rust/api.dart'\n    show PaperSpecOut,\n        SkipReason;\n";
+
+    test('fail on a second selection or acknowledgement owner', () {
+      const moved = 'VelloInk.split(mesh, styles); RetainedTileAck(id: id, generation: generation);';
+      expect(retentionErrors('canvas/render/flutter_presenter.dart', moved), hasLength(2));
+      expect(retentionErrors(_retainedInk, moved), isEmpty);
+    });
 
     test('fail on a new bridge caller and name file and line', () {
       expect(legacyErrors({'screens/a.dart': caller}, const [], 0), [

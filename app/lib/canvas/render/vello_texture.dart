@@ -1471,10 +1471,10 @@ class VelloTexture implements PictureHolder {
     final size = _size(ratio);
     if (size == null || floating.pieces.length > maxTiles) return null;
     final angle = floating.angle;
-    final (sin, cos) = angle == 0 ? (0.0, 1.0) : (math.sin(angle), math.cos(angle));
-    final k = floating.scale, held = floating.at;
+    final (_, _, xx, xy, yx, yy) = floating.geometryPose;
+    final held = floating.at;
     final box = MatrixUtils.transformRect(
-        Matrix4(k * cos, k * sin, 0, 0, -k * sin, k * cos, 0, 0, 0, 0, 1, 0, held.dx, held.dy, 0, 1), floating.box);
+        Matrix4(xx, yx, 0, 0, xy, yy, 0, 0, 0, 0, 1, 0, held.dx, held.dy, 0, 1), floating.box);
     final view = (ui.Offset.zero & viewport).deflate(_floatingMargin);
     final fits = !box.isEmpty && box.width <= view.width && box.height <= view.height;
     double inward(double before, double after) =>
@@ -1485,9 +1485,9 @@ class VelloTexture implements PictureHolder {
     final placed = <_Placed>[];
     for (final piece in floating.pieces) {
       final t = piece.transform;
-      final (x, y) = (k * t.translateX, k * t.translateY);
-      final dx = (at.dx + cos * x - sin * y) * ratio, dy = (at.dy + sin * x + cos * y) * ratio;
-      if (!_place(placed, piece, k * t.scale * ratio, angle, dx, dy)) return null;
+      final dx = (at.dx + xx * t.translateX + xy * t.translateY) * ratio;
+      final dy = (at.dy + yx * t.translateX + yy * t.translateY) * ratio;
+      if (!_place(placed, piece, floating.scale * t.scale * ratio, angle, dx, dy)) return null;
     }
     return _Key(size.$1, size.$2, placed,
         pose: floating.poseAt(at),

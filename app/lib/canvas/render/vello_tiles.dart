@@ -700,6 +700,11 @@ const InkPages noPages = (rects: [], of: {});
 
 typedef InkPose = (double x, double y, double xx, double xy, double yx, double yy);
 
+InkPose geometryAt(double x, double y, double angle, double scale) {
+  final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
+  return (x, y, cos, -sin, sin, cos);
+}
+
 class VelloFloating {
   const VelloFloating(this.pieces,
       {required this.at, required this.angle, required this.scale, this.stretch, this.box = ui.Rect.zero});
@@ -713,14 +718,14 @@ class VelloFloating {
 
   InkPose get pose => poseAt(at);
 
-  InkPose get geometryPose => _poseAt(at, null);
+  InkPose get geometryPose => geometryAt(at.dx, at.dy, angle, scale);
 
-  InkPose poseAt(ui.Offset at) => _poseAt(at, stretch);
-
-  InkPose _poseAt(ui.Offset at, Stretch? stretch) {
-    final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
-    final (sx, sy) = (stretch?.x ?? 1.0, stretch?.y ?? 1.0);
-    return (at.dx, at.dy, cos * sx, -sin * sy, sin * sx, cos * sy);
+  InkPose poseAt(ui.Offset at) {
+    final pose = geometryAt(at.dx, at.dy, angle, scale);
+    if (stretch case Stretch(:final x, :final y)) {
+      return (at.dx, at.dy, pose.$3 * x, pose.$4 * y, pose.$5 * x, pose.$6 * y);
+    }
+    return pose;
   }
 }
 
