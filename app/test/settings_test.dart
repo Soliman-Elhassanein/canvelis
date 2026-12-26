@@ -20,6 +20,24 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('picked colors survive restart without changing saved colors or legacy reads', () async {
+    for (final palette in <List<int>?>[null, [], [0xFF123456]]) {
+      final next = DeviceSettings(penPalette: palette, highlighterPalette: palette,
+          penColor: 0xFF010203, ballpointColor: 0xFF040506, dashedColor: 0xFF070809, highlighterColor: 0xFFAABBCC);
+      await SettingsStore(directory: root.path).save(next);
+      final read = await SettingsStore(directory: root.path).load();
+      expect(read.penPalette, palette);
+      expect(read.highlighterPalette, palette);
+      for (final pen in PenKind.values) {
+        expect(read.colorFor(pen), next.colorFor(pen));
+      }
+      expect(read.highlighterColor, next.highlighterColor);
+    }
+    final old = DeviceSettings.fromJson({'paletteVersion': 2, 'penColor': 0xFF010203});
+    expect(old.penColor, DrawingPresets.darkInk);
+    expect(DeviceSettings.fromJson({'paletteVersion': 2, 'penPalette': [], 'penColor': 0xFF010203}).penColor, 0xFF010203);
+  });
+
   test('old pen settings seed all pens and switching survives a restart', () async {
     final old = DeviceSettings.fromJson({'penColor': 0xFFD93025, 'penWidth': 5.0});
     expect((old.penKind, old.penColor, old.penWidth), (PenKind.fountain, 0xFFD93025, 5.0));

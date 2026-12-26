@@ -892,7 +892,7 @@ class DeviceSettings {
     'highlighterPrediction': highlighterPrediction,
     if (penPalette != null) 'penPalette': penPalette,
     if (highlighterPalette != null) 'highlighterPalette': highlighterPalette,
-    if (penPalette != null || highlighterPalette != null) 'paletteVersion': 2,
+    'paletteVersion': 3,
     if (penSizes != null) 'penSizes': penSizes,
     if (highlighterSizes != null) 'highlighterSizes': highlighterSizes,
     'selectMode': selectMode.name,
@@ -962,7 +962,8 @@ class DeviceSettings {
         }
       }
     }
-    final legacyPalette = json['paletteVersion'] != 2;
+    final pickedColors = json['paletteVersion'] == 3;
+    final legacyPalette = !pickedColors && json['paletteVersion'] != 2;
     final penPalette = DrawingPresets.pen.readPalette(json['penPalette'], legacy: legacyPalette);
     final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette'], legacy: legacyPalette);
     final pdfTools = json['pdfTools'];
@@ -984,14 +985,14 @@ class DeviceSettings {
       pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
       penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
       ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
-          .readColor(json['ballpointColor'], allowUnsaved: !legacyPalette && penPalette != null),
+          .readColor(json['ballpointColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
       dashedColor: json['dashedColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
-          .readColor(json['dashedColor'], allowUnsaved: !legacyPalette && penPalette != null),
+          .readColor(json['dashedColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
       ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
       dashedWidth: json['dashedWidth'] == null ? null : DrawingPresets.pen.readWidth(json['dashedWidth']),
-      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
-      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
+      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: pickedColors || !legacyPalette && highlighterPalette != null),
       penPalette: penPalette,
       highlighterPalette: highlighterPalette,
       penSizes: DrawingPresets.pen.readSizes(json['penSizes']),

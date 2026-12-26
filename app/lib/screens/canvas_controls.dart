@@ -157,6 +157,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.onColor,
     this.onWidth,
     this.onAddColor,
+    this.onPickColor,
     this.onMoveColor,
     this.onMoveSize,
     this.onAddSize,
@@ -170,6 +171,7 @@ class DrawingStylePopover extends StatefulWidget {
   final int paperColor;
 
   final ValueChanged<int>? onAddColor;
+  final Future<int?> Function()? onPickColor;
 
   final void Function(int from, int? to)? onMoveColor;
   final void Function(int from, int? to)? onMoveSize;
@@ -838,6 +840,8 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 DefaultTextEditingShortcuts(
                                   child: ColorPickerPanel(
                                     initial: Color(pickedColor ?? presets.defaultColor),
+                                    onPick: widget.onPickColor,
+                                    full: presets.colors.length >= BrushPresets.savedColorLimit,
                                     onAdd: (picked) => onAddColor!(picked.toARGB32()),
                                     onCancel: () => widget.onAdding?.call(false),
                                   ),
@@ -886,6 +890,49 @@ class _DeviceDraggable extends Draggable<_PresetDrag> {
   }
 }
 
+class _Dropper extends CustomPainter {
+  _Dropper(this.ink);
+
+  final Color ink;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final outline = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.6;
+    final path = Path()
+      ..moveTo(13, 5)
+      ..lineTo(16, 2)
+      ..cubicTo(19, -1, 24, 4, 21, 7)
+      ..lineTo(18, 10)
+      ..quadraticBezierTo(19.5, 11.5, 17.5, 12.5)
+      ..quadraticBezierTo(17, 13, 16, 12)
+      ..lineTo(11, 7)
+      ..cubicTo(9, 5, 11.5, 3.5, 13, 5)
+      ..lineTo(14.5, 6.5)
+      ..moveTo(11.5, 7.5)
+      ..lineTo(4.5, 14.5)
+      ..quadraticBezierTo(3.7, 15.3, 4, 16.5)
+      ..lineTo(3, 17.5)
+      ..lineTo(4.5, 19)
+      ..lineTo(5.5, 18)
+      ..quadraticBezierTo(6.7, 18.3, 7.5, 17.5)
+      ..lineTo(14.5, 10.5)
+      ..moveTo(6.5, 12.5)
+      ..lineTo(12.5, 12.5)
+      ..moveTo(3, 20)
+      ..cubicTo(-1.5, 24.5, 7.5, 24.5, 3, 20)
+      ..close();
+    canvas.drawPath(path, outline);
+  }
+
+  @override
+  bool shouldRepaint(_Dropper old) => old.ink != ink;
+}
+
 class _DashedCircle extends CustomPainter {
   const _DashedCircle(this.color);
 
@@ -910,9 +957,11 @@ class _DashedCircle extends CustomPainter {
 }
 
 class ColorPickerPanel extends StatefulWidget {
-  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel});
+  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel, required this.onPick, required this.full});
 
   final Color initial;
+  final Future<int?> Function()? onPick;
+  final bool full;
   final ValueChanged<Color> onAdd;
   final VoidCallback onCancel;
 
@@ -921,8 +970,9 @@ class ColorPickerPanel extends StatefulWidget {
 }
 
 class _ColorPickerPanelState extends State<ColorPickerPanel> {
-  late HSVColor _hsv = HSVColor.fromColor(widget.initial.withValues(alpha: 1));
-  late final _hex = TextEditingController(text: _hexOf(_hsv.toColor()));
+  late Color _color = widget.initial.withValues(alpha: 1);
+  late HSVColor _hsv = HSVColor.fromColor(_color);
+  late final _hex = TextEditingController(text: _hexOf(_color));
 
   static String _hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
@@ -934,19 +984,32 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
 
   void _set(HSVColor next) => setState(() {
     _hsv = next;
-    _hex.text = _hexOf(next.toColor());
+    _color = next.toColor();
+    _hex.text = _hexOf(_color);
   });
 
   void _typed(String text) {
     final digits = text.trim().replaceFirst('#', '');
     if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(digits)) return;
-    setState(() => _hsv = HSVColor.fromColor(Color(int.parse(digits, radix: 16)).withValues(alpha: 1)));
+    _rgb(0xff000000 | int.parse(digits, radix: 16));
+  }
+
+  void _rgb(int value) => setState(() {
+    _color = Color(value);
+    _hsv = HSVColor.fromColor(_color);
+  });
+
+  Future<void> _pick() async {
+    final value = await widget.onPick!();
+    if (!mounted || value == null) return;
+    _rgb(value);
+    _hex.text = _hexOf(_color);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final color = _hsv.toColor();
+    final color = _color;
     Widget knob(Color fill) => Container(
       width: 18,
       height: 18,
@@ -1024,6 +1087,13 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
             border: Border.all(color: t.graphite.withValues(alpha: 0.6), width: 1.5),
           ),
         ),
+        if (widget.onPick != null)
+          IconButton(
+            tooltip: 'Pick from canvas',
+            onPressed: _pick,
+            style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+            icon: CustomPaint(size: const Size.square(24), painter: _Dropper(t.ink)),
+          ),
         const SizedBox(width: 8),
         Expanded(child: TextField(
           key: const ValueKey('color-picker-hex'),
@@ -1038,7 +1108,9 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
         )),
-        const SizedBox(width: 6),
+      ]),
+      const SizedBox(height: 6),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
         OutlinedButton(
           onPressed: widget.onCancel,
           style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1048,10 +1120,10 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
         const SizedBox(width: 6),
         FilledButton(
           key: const ValueKey('color-picker-add'),
-          onPressed: () => widget.onAdd(_hsv.toColor()),
+          onPressed: () => widget.onAdd(_color),
           style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
             backgroundColor: t.ink, foregroundColor: t.onInk),
-          child: const Text('Add'),
+          child: Text(widget.full ? 'Use' : 'Add'),
         ),
       ]),
     ]);

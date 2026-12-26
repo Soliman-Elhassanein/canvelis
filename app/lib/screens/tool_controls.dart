@@ -176,7 +176,11 @@ class ToolControls extends ChangeNotifier {
   }
 
   void addColor(int color) {
-    if (!prefs.addColor(color)) return;
+    if (prefs.brushPresets.colors.length >= BrushPresets.savedColorLimit) {
+      prefs.setBrush(color, prefs.brushWidth);
+    } else if (!prefs.addColor(color)) {
+      return;
+    }
     addingColor = false;
     notifyListeners();
     brushChanged();
@@ -215,11 +219,12 @@ class ToolControls extends ChangeNotifier {
 }
 
 class ToolControlsPopover extends StatelessWidget {
-  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor});
+  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor, required this.onPickColor});
 
   final ToolControls controls;
   final Tool tool;
   final int paperColor;
+  final Future<int?> Function() onPickColor;
 
   @override
   Widget build(BuildContext context) {
@@ -239,6 +244,7 @@ class ToolControlsPopover extends StatelessWidget {
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
       onChanged: controls.setBrush,
+      onPickColor: restyling ? null : onPickColor,
       pens: highlighting || restyling ? null : settings,
       onPen: controls.setPen,
       onColor: restyling ? (color) => controls.restyle(color: color) : null,
@@ -250,8 +256,7 @@ class ToolControlsPopover extends StatelessWidget {
       onSmoothingChanged: restyling ? null : controls.setSmoothing,
       onPredictionChanged: restyling ? null : controls.setPrediction,
       forSelection: restyling,
-      onAddColor: restyling || prefs.brushPresets.colors.length >= BrushPresets.savedColorLimit
-          ? null : controls.addColor,
+      onAddColor: restyling ? null : controls.addColor,
       onClose: restyling ? null : controls.close,
       onMoveColor: restyling ? null : controls.moveColor,
       onMoveSize: restyling ? null : controls.moveSize,

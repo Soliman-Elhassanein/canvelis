@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +38,15 @@ class WebWindow extends StatelessWidget {
   );
 }
 
+class PageSnapshots extends InheritedWidget {
+  const PageSnapshots({super.key, required this.images, required super.child});
+
+  final Map<WebPage, ui.Image?> images;
+
+  @override
+  bool updateShouldNotify(PageSnapshots oldWidget) => images != oldWidget.images;
+}
+
 class WebPageArea extends StatelessWidget {
   const WebPageArea({super.key, required this.tab, required this.accepts, required this.zoom, this.onEscape});
 
@@ -50,12 +61,15 @@ class WebPageArea extends StatelessWidget {
     builder: (context, _) {
       final t = BrandTokens.of(context);
       final page = tab.page;
+      final snapshots = context.dependOnInheritedWidgetOfExactType<PageSnapshots>()?.images;
+      final frozen = snapshots?.containsKey(page) ?? false;
       final question = page != null && page.asking ? _question(t, page) : null;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (onEscape == null) ?question,
         Expanded(child: Stack(fit: StackFit.expand, children: [
           RepaintBoundary(key: tab.viewKey, child: Stack(fit: StackFit.expand, children: [
-            if (page != null) _pageView(page),
+            if (page != null) Offstage(offstage: frozen, child: _pageView(page)),
+            if (frozen) ColoredBox(color: t.desk, child: RawImage(image: snapshots![page], fit: BoxFit.fill)),
             if (page == null)
               _Notice(
                 text: 'This website opens when you ask for it.',

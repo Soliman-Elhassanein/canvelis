@@ -1003,6 +1003,34 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
+  Iterable<WebTab> get visibleTabs => _websites.visibleTabs;
+
+  bool readyToPick(FrameOut frame) {
+    bool pdfReady(int id) {
+      final reading = _windows.readingOf(id);
+      final scroll = reading?.scroll;
+      final rasters = reading?.pdf.rasters;
+      if (reading == null || scroll == null || rasters == null) return false;
+      return scroll.visible.every((spot) => rasters.whole(scroll.layout.pages[spot.index],
+          math.max(1, (spot.width * reading.pixelRatio).round())) != null);
+    }
+
+    for (final embed in _pinned) {
+      if (embed.damaged) continue;
+      if (embed.pdf && (embed.fullLength || _windows.shown(embed.id))) {
+        if (!pdfReady(embed.id)) return false;
+      } else if (!embed.text && !(embed.kind == EmbedKind.web && _inUse.id == embed.id) && !_host.images.has(embed.picture)) {
+        return false;
+      }
+    }
+    for (final embed in frame.floatingEmbeds.where((e) => e.state == FloatingState.open)) {
+      if (embed.damaged) continue;
+      if (embed.pdf && !pdfReady(embed.id)) return false;
+      if ((embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual) && !_host.images.has(embed.picture)) return false;
+    }
+    return true;
+  }
+
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
     _layout = layout;
     _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
