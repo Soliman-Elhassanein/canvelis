@@ -235,6 +235,9 @@ class RustEngine implements CanvasEngine {
       color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
+  bool setTextBackground(int id, int? background) => core.setTextBackground(id: id, background: background);
+
+  @override
   bool? changeText(int id, TextContent content, {required double width, required double height}) => core.changeText(id: id,
       text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 

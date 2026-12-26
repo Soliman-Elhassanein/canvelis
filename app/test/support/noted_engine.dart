@@ -230,6 +230,10 @@ abstract class NotedEngine implements CanvasEngine {
       answer('addText($content, $width, $height)', (e) => e.addText(content, width: width, height: height));
 
   @override
+  bool setTextBackground(int id, int? background) =>
+      answer('setTextBackground($id, $background)', (e) => e.setTextBackground(id, background));
+
+  @override
   bool? changeText(int id, TextContent content, {required double width, required double height}) =>
       answer('changeText($id, $content, $width, $height)', (e) => e.changeText(id, content, width: width, height: height));
 

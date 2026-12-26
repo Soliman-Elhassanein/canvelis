@@ -33,7 +33,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 14;
+pub const FORMAT_VERSION: u16 = 16;
+const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 14;
 const FORMAT_WITHOUT_ORDER: u16 = 13;
 const FORMAT_WITHOUT_TEXT: u16 = 12;
 const FORMAT_WITHOUT_IMAGE_WINDOW: u16 = 11;
@@ -196,7 +197,7 @@ pub fn classify(bytes: &[u8]) -> DocumentClass {
         return DocumentClass::Corrupt;
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version > FORMAT_VERSION {
+    if version == 15 || version > FORMAT_VERSION {
         return DocumentClass::NewerVersion;
     }
     match parse(bytes) {
@@ -300,6 +301,7 @@ impl Writer {
                 self.u32(text.color);
                 self.f64(text.size);
                 self.f64(text.wrap);
+                if version >= 16 { self.u32(text.background.unwrap_or(0)); }
             }
         }
         match &e.place {
@@ -550,7 +552,7 @@ impl Reader<'_> {
                     let picture = if floating { None } else { Some(self.u32()?) };
                     (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
-                3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed()?)), false),
+                3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
             let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
@@ -591,11 +593,13 @@ impl Reader<'_> {
         OrderKey::from_saved(self.take(len)?)
     }
 
-    fn text_embed(&mut self) -> Result<TextEmbed, String> {
+    fn text_embed(&mut self, version: u16) -> Result<TextEmbed, String> {
         let len = self.u32()? as usize;
         let text = String::from_utf8_lossy(self.take(len)?).into_owned();
         let kept = text[..text.floor_char_boundary(MAX_TEXT_BYTES)].to_owned();
-        Ok(TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?))
+        let words = TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?);
+        let color = if version >= 16 { self.u32()? } else { 0 };
+        Ok(if color == 0 { words } else { words.with_background(Some(color)) })
     }
 
     fn pdf(&mut self) -> Result<PdfEmbed, String> {
@@ -887,13 +891,14 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
+        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_VERSION,
         (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
-    let version = if needs_order(document) { FORMAT_VERSION } else { embed_version };
+    let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_TEXT_BACKGROUND) } else { embed_version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -992,8 +997,9 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         return Err("this file is not a Canvelis canvas".to_string());
     }
     let version = reader.u16()?;
-    if version > FORMAT_VERSION {
-        return Err(format!("this canvas uses format {version}, newer than this app's {FORMAT_VERSION}"));
+    if version == 15 || version > FORMAT_VERSION {
+        let supported = if version == 15 { FORMAT_WITHOUT_TEXT_BACKGROUND } else { FORMAT_VERSION };
+        return Err(format!("this canvas uses format {version}, newer than this app's {supported}"));
     }
     if version == 0 {
         return Err(format!("this canvas uses unknown format {version}"));
@@ -2086,6 +2092,25 @@ mod tests {
             place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [60.5, 35.25], window: 121.0 },
             order: OrderKey::default(), damaged: false,
         }
+    }
+
+    #[test]
+    fn text_background_uses_sixteen_only_when_needed() {
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds = vec![text(1, "one"), text(2, "two")];
+        let old = encoded(&meta).unwrap();
+        assert_eq!(old[4], 13);
+        assert_eq!(encoded(&parse(&old).unwrap().meta).unwrap(), old);
+        let mut other = old.clone();
+        other[4] = 15;
+        assert!(parse(&other).err().unwrap().contains("newer than this app"));
+        let EmbedContent::Text(words) = &mut meta.embeds[0].content else { unreachable!() };
+        *words = Arc::new((**words).clone().with_background(Some(0xFFFF_FFFF)));
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 16);
+        assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
+        meta.embeds[0] = text(1, "one");
+        assert_eq!(encoded(&meta).unwrap(), old);
     }
 
     #[test]

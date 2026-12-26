@@ -71,8 +71,21 @@ impl Session {
         Some(id)
     }
 
+    pub fn set_text_background(&mut self, id: u32, background: Option<u32>) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let embed = &mut self.embed_list_mut(scene)[index];
+        let Some(text) = embed.content.text() else { return false; };
+        let after = EmbedContent::Text(Arc::new(text.clone().with_background(background)));
+        if embed.content == after { return false; }
+        let before = std::mem::replace(&mut embed.content, after.clone());
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Shown { id, before, after }] });
+        true
+    }
+
     fn changed_text(embed: &Embed, text: TextEmbed, window: f64, height: f64) -> Option<(EmbedContent, EmbedPlace)> {
-        let (EmbedContent::Text(_), EmbedPlace::Pinned { origin, size, window: shown }) = (&embed.content, &embed.place) else { return None; };
+        let (EmbedContent::Text(old), EmbedPlace::Pinned { origin, size, window: shown }) = (&embed.content, &embed.place) else { return None; };
+        let text = text.with_background(old.background);
         let scale = size[0] / shown;
         let place = EmbedPlace::Pinned { origin: origin.clone(), size: [window * scale, height * scale], window };
         let valid = text.is_valid() && valid_size([window, height]);
@@ -153,6 +166,27 @@ mod tests {
     fn rect(session: &Session, id: u32) -> [f64; 4] {
         session.infinite_scene().embed_rects(&session.view.camera, session.view.viewport)
             .find(|(e, _)| e.id == id).unwrap().1.map(f64::round)
+    }
+
+    #[test]
+    fn text_background_is_one_step_and_survives_edit_and_paste() {
+        let mut session = session();
+        let id = add(&mut session, "First", [100.0, 50.0, 60.0, 35.0]).unwrap();
+        let white = Some(0xFFFF_FFFF);
+        assert!(session.set_text_background(id, white));
+        assert!(!session.set_text_background(id, white));
+        session.undo();
+        assert_eq!(session.text_embed(id).unwrap().background, None);
+        session.redo();
+        assert_eq!(session.text_embed(id).unwrap().background, white);
+        assert_eq!(session.change_text(id, text("Second"), 120.0, 35.0), Some(true));
+        session.select_embeds(&[id]);
+        session.copy_selection();
+        session.paste(500.0, 400.0);
+        assert_eq!(session.list_embeds().len(), 2);
+        for item in session.list_embeds() {
+            assert_eq!(session.text_embed(item.id).unwrap(), &text("Second").with_background(white));
+        }
     }
 
     #[test]

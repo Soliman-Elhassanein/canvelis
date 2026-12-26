@@ -304,6 +304,8 @@ class CanvasController {
     return id;
   }
 
+  bool setTextBackground(int id, int? background) => _editedIf(_engine.setTextBackground(id, background));
+
   bool? changeText(int id, TextContent content, {required double width, required double height}) {
     final changed = _engine.changeText(id, content, width: width, height: height);
     if (changed ?? false) edited();

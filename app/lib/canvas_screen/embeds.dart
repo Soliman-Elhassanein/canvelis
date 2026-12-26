@@ -34,6 +34,7 @@ import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
+import '../embeds/text_background.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
@@ -425,6 +426,14 @@ class CanvasEmbeds {
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
       titleOf: _title,
+      textButton: (embed) => TextBackground(
+        width: embed.pageWidth,
+        current: _host.pictures?.texts.of(embed)?.background?.toARGB32(),
+        highlights: _host.settings.highlighterPresets.colors,
+        choose: (color) {
+          if (_host.controller.setTextBackground(embed.id, color)) _host.frames.changed(FrameReason.text);
+        },
+      ),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,

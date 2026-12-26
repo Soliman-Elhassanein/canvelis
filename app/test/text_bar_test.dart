@@ -61,7 +61,7 @@ void main() {
     await type(tester, 'Hi');
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.escape);
-    final title = find.byType(EmbedTitle);
+    final title = find.byKey(ValueKey('pinned-bar-${onlyText(tester).id}'));
     final before = tester.getRect(title);
     expect(before.width, closeTo(onlyText(tester).pictureRect.width, .01));
     await key(tester, LogicalKeyboardKey.keyT);

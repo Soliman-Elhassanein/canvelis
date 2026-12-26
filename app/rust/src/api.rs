@@ -636,8 +636,12 @@ pub struct _TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_text_background(id: u32, background: Option<u32>) -> bool { session().set_text_background(id, background) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn text_embed(id: u32) -> Option<TextEmbed> { session().text_embed(id).cloned() }

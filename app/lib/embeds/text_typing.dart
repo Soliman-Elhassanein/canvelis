@@ -171,10 +171,11 @@ class _Room extends TextInputFormatter {
 }
 
 class TypedText {
-  TypedText({this.id, String text = '', required this.color, required this.size, required this.wrap, required this.width})
-    : typing = MarkdownTyping(text, color: Color(color), size: size);
+  TypedText({this.id, this.background, String text = '', required this.color, required this.size, required this.wrap, required this.width})
+    : typing = MarkdownTyping(text, color: readableTextColor(Color(color), background), size: size);
 
   final int? id;
+  final Color? background;
   final int color;
   final double size;
   double wrap;
@@ -219,7 +220,7 @@ class TextTypingField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final caret = math.min(2 / scale, textBoxPadding.right - _caretGap);
-    final style = textBoxStyle(Color(typed.color), typed.size);
+    final style = textBoxStyle(typed.typing.color, typed.size);
     return Positioned(
       left: at.dx,
       top: at.dy,
@@ -228,6 +229,7 @@ class TextTypingField extends StatelessWidget {
         alignment: Alignment.topLeft,
         child: DecoratedBox(
           decoration: BoxDecoration(
+            color: typed.background,
             border: Border.all(color: selectionColor, width: 1.5 / scale, strokeAlign: BorderSide.strokeAlignOutside),
             borderRadius: BorderRadius.circular(3 / scale),
           ),

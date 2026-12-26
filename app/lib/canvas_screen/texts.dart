@@ -107,7 +107,8 @@ class CanvasTexts {
     final width = _host.feed.lastFrame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
     if (typing || content == null || width == null) return;
     _host.controller.clearSelection();
-    _open(TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width));
+    _open(TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width,
+        background: content.background == null ? null : Color(content.background!)));
     _host.pictures?.texts.typed = id;
     _typed!.focus.requestFocus();
   }

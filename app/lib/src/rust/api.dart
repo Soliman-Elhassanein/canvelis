@@ -112,6 +112,11 @@ bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
 
+bool setTextBackground({required int id, int? background}) => RustLib
+    .instance
+    .api
+    .crateApiSetTextBackground(id: id, background: background);
+
 TextEmbed? textEmbed({required int id}) =>
     RustLib.instance.api.crateApiTextEmbed(id: id);
 
@@ -2392,6 +2397,7 @@ class TextEmbed {
   final int color;
   final double size;
   final double wrap;
+  final int? background;
   final int stamp;
 
   const TextEmbed({
@@ -2399,6 +2405,7 @@ class TextEmbed {
     required this.color,
     required this.size,
     required this.wrap,
+    this.background,
     required this.stamp,
   });
 
@@ -2408,6 +2415,7 @@ class TextEmbed {
       color.hashCode ^
       size.hashCode ^
       wrap.hashCode ^
+      background.hashCode ^
       stamp.hashCode;
 
   @override
@@ -2419,6 +2427,7 @@ class TextEmbed {
           color == other.color &&
           size == other.size &&
           wrap == other.wrap &&
+          background == other.background &&
           stamp == other.stamp;
 }
 
