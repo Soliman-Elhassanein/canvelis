@@ -23,6 +23,7 @@ class ScreenInk {
   final _words = <int>[];
   final _points = InkPoints();
   final _counts = <int>[];
+  final _bounds = <ui.Rect>[];
   double _left = double.infinity;
   double _top = double.infinity;
   double _right = double.negativeInfinity;
@@ -95,6 +96,7 @@ class ScreenInk {
           }
           if (left >= _region.left && top >= _region.top && right <= _region.right && bottom <= _region.bottom) {
             _counts.add((end - first) ~/ 2);
+            if (_region.width > 1023 || _region.height > 1023) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
             _left = math.min(_left, left);
             _top = math.min(_top, top);
             _right = math.max(_right, right);
@@ -113,6 +115,7 @@ class ScreenInk {
             _bottom = math.max(_bottom, _points[i + 1]);
           }
           _counts.add((_points.length - start) ~/ 2);
+          if (_region.width > 1023 || _region.height > 1023) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
         }
         if (_counts.length != startCount) {
           _words.addAll([0, ink.colors[f], _counts.length - startCount]);
@@ -138,36 +141,70 @@ class ScreenInk {
         values[i] = 1;
         values[i + 3] = 1;
       }
-      final words = Uint32List.fromList(_words);
-      final counts = Uint32List.fromList(_counts);
-      for (var y = 0; y < height; y += 1024) {
-        for (var x = 0; x < width; x += 1024) {
-          final points = Float32List(_points.length);
-          for (var i = 0; i < points.length; i += 2) {
-            points[i] = _points[i] - (left + x);
-            points[i + 1] = _points[i + 1] - (top + y);
-          }
-          final runs = velloScreenRuns(
-            width: math.min(1024, width - x),
-            height: math.min(1024, height - y),
-            words: words,
-            values: values,
-            points: points,
-            counts: counts,
-          );
-          if (runs == null) throw const ScreenInkBudgetExceeded();
-          _runs += runs.length ~/ 4;
-          if (_runs > maxRuns) throw const ScreenInkBudgetExceeded();
-          if (runs.isNotEmpty) rendered = true;
-          drawRuns(canvas, runs, left + x, top + y, blend, ratio);
-        }
-      }
+      rasterTiles(left, top, width, height, _words, values, _points, _counts, _bounds, (runs, x, y) {
+        if (runs == null) throw const ScreenInkBudgetExceeded();
+        _runs += runs.length ~/ 4;
+        if (_runs > maxRuns) throw const ScreenInkBudgetExceeded();
+        if (runs.isNotEmpty) rendered = true;
+        drawRuns(canvas, runs, x, y, blend, ratio);
+      });
     }
+    _bounds.clear();
     _words.clear();
     _points.length = 0;
     _counts.clear();
     _left = _top = double.infinity;
     _right = _bottom = double.negativeInfinity;
+  }
+
+  static void rasterTiles(int left, int top, int width, int height, List<int> commands, Float64List transforms,
+      InkPoints source, List<int> lengths, List<ui.Rect> bounds, void Function(Uint32List?, int, int) draw) {
+    final stride = transforms.length ~/ (commands.length ~/ 3);
+    final points = Float32List(source.length);
+    final counts = Uint32List(lengths.length);
+    final words = Uint32List(commands.length);
+    final values = Float64List(transforms.length);
+    for (var y = top; y < top + height; y += 1024) {
+      for (var x = left; x < left + width; x += 1024) {
+        final w = math.min(1024, left + width - x), h = math.min(1024, top + height - y);
+        final tile = width <= 1024 && height <= 1024
+            ? null
+            : ui.Rect.fromLTRB(x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0);
+        var point = 0, contour = 0, used = 0, kept = 0, word = 0, value = 0;
+        for (var op = 0; op < commands.length; op += 3) {
+          final first = kept, end = contour + commands[op + 2];
+          for (; contour < end; contour++) {
+            final count = lengths[contour];
+            if (tile != null && !tile.overlaps(bounds[contour])) {
+              point += 2 * count;
+              continue;
+            }
+            counts[kept++] = count;
+            final last = point + 2 * count;
+            while (point < last) {
+              points[used++] = source[point++] - x;
+              points[used++] = source[point++] - y;
+            }
+          }
+          if (first == kept) continue;
+          words[word++] = commands[op];
+          words[word++] = commands[op + 1];
+          words[word++] = kept - first;
+          values.setRange(value, value + stride, transforms, op ~/ 3 * stride);
+          value += stride;
+        }
+        if (kept == 0) continue;
+        final runs = velloScreenRuns(
+          width: w,
+          height: h,
+          words: Uint32List.sublistView(words, 0, word),
+          values: Float64List.sublistView(values, 0, value),
+          points: Float32List.sublistView(points, 0, used),
+          counts: Uint32List.sublistView(counts, 0, kept),
+        );
+        draw(runs, x, y);
+      }
+    }
   }
 
   static const _batch = 4096;

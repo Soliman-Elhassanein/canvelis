@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/preview_ink.dart';
 import 'package:canvelis/canvas/render/vello_screen_ink.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart';
@@ -97,6 +98,49 @@ void paintVelloInk(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  test('chunked ink keeps a hole across the seam, clipped edges and later fills in order', () async {
+    final mesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List.fromList([
+        -10, 1, 1120, 1, 1120, 50, -10, 50,
+        1018, 10, 1018, 20, 1030, 20, 1030, 10,
+        2, 55, 12, 55, 12, 62, 2, 62,
+        1038, 22, 1048, 22, 1048, 42, 1038, 42,
+      ]),
+      outlineCounts: Uint32List.fromList([4, 4, 4, 4]),
+    );
+    StyleRun style(int start, int count, int color) => StyleRun(
+      color: color, isHighlighter: false, indexStart: 0, indexCount: 0,
+      outlineStart: start, outlineCount: count, outlinePointStart: start * 8, bounds: Float32List(4),
+    );
+    final data = await pixels((canvas) {
+      canvas.translate(-1000, 0);
+      paintVelloInk(canvas, mesh, viewport: const ui.Size(1064, 64), styles: [
+        style(0, 3, 0xffff0000), style(3, 1, 0xff0000ff),
+      ]);
+    });
+    for (final x in [23, 24]) {
+      expect(alpha(data, x, 15), 0);
+      expect(rgb(data, x, 30), 0xff0000);
+    }
+    expect(rgb(data, 42, 30), 0x0000ff);
+    expect(rgb(data, 63, 30), 0xff0000);
+  });
+
+  test('a preview cap crosses into the next chunk when its centre stays in the first', () async {
+    final data = await pixels((canvas) {
+      canvas.translate(-1000, 0);
+      paintPreviewInk(canvas, const ui.Size(2048, 64), [
+        (points: Float32List.fromList([1023 / 2048, 0.5]), width: 10, color: 0xff112233, highlighter: false, group: 0),
+        (points: Float32List.fromList([1040 / 2048, 0.5]), width: 4, color: 0xffff0000, highlighter: false, group: 0),
+      ], ratio: 1, overlap: HighlighterOverlap.blend, darkPaper: (_, _) => false);
+    });
+    expect(rgb(data, 25, 32), 0x112233);
+    expect(rgb(data, 40, 32), 0xff0000);
+    expect(alpha(data, 45, 32), 0);
+  });
 
   test('changed visible stroke set replaces tile, unchanged tile replays transformed', () async {
     final pictures = FlutterPresenter();
