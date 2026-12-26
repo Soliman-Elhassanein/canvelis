@@ -146,7 +146,7 @@ class CanvasTexts {
     _press = null;
     if (press == null) return;
     if (press.on case final on?) {
-      edit(on);
+      edit(on, press.at);
     } else {
       _typed?.focus.requestFocus();
     }
@@ -167,10 +167,13 @@ class CanvasTexts {
         background: content.background == null ? null : Color(content.background!));
   }
 
-  void edit(int id) {
+  void edit(int id, Offset at) {
     finish();
     final typed = typing ? null : _boxOf(id);
     if (typed == null) return;
+    final shown = _host.feed.lastFrame!.pinned.firstWhere((embed) => embed.id == id);
+    final place = _host.pictures?.texts.of(shown)?.sourceAt((at - shown.pictureRect.topLeft) / shown.pageZoom);
+    if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
     _host.controller.clearSelection();
     _open(typed);
     _host.pictures?.texts.typed = id;

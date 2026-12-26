@@ -94,7 +94,7 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
-  final void Function(int id) editText;
+  final void Function(int id, Offset at) editText;
   final void Function(Offset, String) pasteText;
   final void Function(Offset, String) dropText;
 
@@ -338,7 +338,10 @@ class CanvasEmbeds {
     return _websites.renewPictures();
   }
 
-  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+  bool _cornerPressed(EmbedFrame embed, PointerDownEvent event) => embed.text &&
+      pressTaken(event, (_host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(event.position), alone: true);
+
+  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone}) {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
@@ -349,10 +352,10 @@ class CanvasEmbeds {
       _lastPress = event;
       return false;
     }
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
-      editText(embed.id);
+      editText(embed.id, at);
       return true;
     }
     if (!embed.pdf) return false;
@@ -443,6 +446,7 @@ class CanvasEmbeds {
       accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      onCorner: _cornerPressed,
       titleOf: _title,
       textButton: (embed) => TextBackground(
         width: embed.pageWidth,

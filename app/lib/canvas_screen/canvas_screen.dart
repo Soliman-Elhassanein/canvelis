@@ -154,7 +154,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.hold(event, select: select);
     },
     canvasIdHex: () => widget.canvasIdHex,
-    editText: (id) => _texts.edit(id),
+    editText: (id, at) => _texts.edit(id, at),
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
   );
@@ -508,7 +508,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
     if (_embeds.accepts(event) && _texts.pressTaken(event)) return true;
-    if (_embeds.pressTaken(event, alone: !_pointers.held)) return true;
+    if (_embeds.pressTaken(event, event.localPosition, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
       _ => false,
