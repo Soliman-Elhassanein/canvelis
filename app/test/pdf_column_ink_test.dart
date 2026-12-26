@@ -219,6 +219,22 @@ void main() {
     });
   }
 
+  testWidgets('a cancelled canvas stroke stays until one undo', (tester) async {
+    final id = pin();
+    await showBook(tester);
+    final pointer = await tester.startGesture(side, kind: PointerDeviceKind.mouse);
+    await pointer.moveTo(start);
+    await tester.pump();
+    await pointer.cancel();
+    await tester.pump();
+    expect(strokes(), 1);
+    expect(core.pdfMarks(id: id), isEmpty);
+    await history(tester);
+    expect(strokes(), 0);
+    expect(core.pdfEmbed(id: id)!.fullLength, isTrue);
+    await close(tester);
+  });
+
   testWidgets('cancel and a second finger discard ink on page 400 without a history entry', (tester) async {
     final id = pin(pages: 500);
     core.pan(dx: 0, dy: -399 * stride);

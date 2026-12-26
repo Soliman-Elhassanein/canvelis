@@ -885,7 +885,7 @@ class _CanvasInputSink implements InputSink {
   void up(InputSample sample) {
     _touched();
     if (_texts.chosen) return _texts.up();
-    if (sample.kind == InputKind.cancel && _controller.tool != CanvasTool.select) return cancel();
+    if (sample.kind == InputKind.cancel && (_controller.tool == CanvasTool.shape || _embeds.startedOnPage)) return cancel();
     if (!_embeds.finishInk()) _controller.pointerUp(sample.pointer, sample.timeUs);
     drawing.strokeEnded();
   }

@@ -460,9 +460,12 @@ class CanvasEmbeds {
   }
 
   PdfColumnInk? _ink;
+  bool _startedOnPage = false;
+  bool get startedOnPage => _startedOnPage;
   bool _explainInk = false;
 
   bool beginInk(PointerSample sample) {
+    _startedOnPage = false;
     final tool = _host.controller.tool;
     final erase = tool == CanvasTool.erasePart || tool == CanvasTool.eraseStroke;
     if (!erase && tool != CanvasTool.draw && tool != CanvasTool.highlight) return false;
@@ -483,6 +486,7 @@ class CanvasEmbeds {
     }
     _windows.lastTouched = embed.id;
     _ink = PdfColumnInk(embed.id, reading, erase ? null : _pdfTools.dockPen)..add(sample);
+    _startedOnPage = true;
     return !erase;
   }
 
