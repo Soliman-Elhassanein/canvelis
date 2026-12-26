@@ -33,7 +33,7 @@ Future<ByteData> _screen(WidgetTester tester) async {
 }
 
 Future<ByteData> _renderCpuFrame(
-  TilePictures refPresenter,
+  FlutterPresenter refPresenter,
   core.FrameOut frame,
   Size size,
   double ratio, {
@@ -144,7 +144,7 @@ void main() {
           .first;
 
       Future<void> waitForDirectReady({int? afterRender}) async {
-        final v = (painter().presenter as TilePictures).vello;
+        final v = (painter().presenter as FlutterPresenter).vello;
         final direct = v is DirectVelloTiles ? v : null;
         if (direct == null) return;
         final deadline = DateTime.now().add(const Duration(seconds: 6));
@@ -162,7 +162,7 @@ void main() {
         (tester.state(find.byType(CanvasScreen)) as dynamic).setState(() {});
       }
 
-      final pictures = painter().presenter as TilePictures;
+      final pictures = painter().presenter as FlutterPresenter;
       final direct = pictures.vello is DirectVelloTiles ? pictures.vello as DirectVelloTiles : null;
       await waitForDirectReady();
       final adapter = direct?.texture?.adapter;
@@ -357,7 +357,7 @@ void main() {
 
       core.acknowledgeRetainedTiles(acks: const []);
 
-      final refMixed = TilePictures();
+      final refMixed = FlutterPresenter();
       await core.openDocument(bytes: mixedDoc);
       core.invalidateTiles();
       final mixedRefBytes = await _renderCpuFrame(
@@ -380,7 +380,7 @@ void main() {
       _verifyParity(mixedCmp, step: 'mixed_live_write', size: size);
       entry['mixed_live_write'] = {...mixedCmp.toJson(), 'ink_path': mixedLivePath};
 
-      final refNested = TilePictures();
+      final refNested = FlutterPresenter();
       await core.openDocument(bytes: nestedDestDoc);
       core.invalidateTiles();
       final nestedDestRef = await _renderCpuFrame(
@@ -417,7 +417,7 @@ void main() {
         'dest': nestedDestCmp.toJson(),
       };
 
-      final ref100k = TilePictures();
+      final ref100k = FlutterPresenter();
       core.loadScene(seed: BigInt.from(7), strokes: 100000);
       core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
       core.zoomAt(

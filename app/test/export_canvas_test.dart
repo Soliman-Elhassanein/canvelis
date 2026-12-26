@@ -628,7 +628,7 @@ void _embedExportComparison() {
       const imagePath = 'test/fixtures/embeds/clean/1x1.png';
       final pages = kind == core.SpaceKind.pages;
       core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: kind).toNewCanvasConfig());
-      final pictures = TilePictures(
+      final pictures = FlutterPresenter(
         screenUpload: ScreenUpload(const BridgeCompositor(preferGpu: false)),
       )..viewport = size;
       addTearDown(pictures.dispose);

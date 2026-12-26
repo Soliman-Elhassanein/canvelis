@@ -216,6 +216,7 @@ class _Ink {
   final BigInt? generation;
   final _Glow? glow;
   final String? refused;
+  late final parts = VelloTexture._parts(tile!);
 
   ui.Rect on(double scale, double dx, double dy) => ui.Rect.fromLTRB(
       bounds!.left * scale + dx, bounds!.top * scale + dy, bounds!.right * scale + dx, bounds!.bottom * scale + dy);
@@ -360,7 +361,7 @@ class _Lane {
   _Key? rendering;
   _Shown? shown;
   _Shown? covering;
-  final bound = <_Shown>[];
+  _Shown? _bound;
   bool busy = false;
   bool opening = false;
   int openEpoch = 0;
@@ -373,24 +374,245 @@ class _Lane {
   int rendered = 0;
   int lateFrames = 0;
 
-  void forget() {
-    retry?.cancel();
-    retry = null;
-    shown = null;
-    covering = null;
+  Future<void> present(InkTextureTransport transport, int slot, _Key key) {
+    final bound = _bound;
+    if (shown case final last? when !last.used) shown = null;
+    _bound = null;
+    return transport.present(target!, slot, generation,
+        retire: [if (bound != null && bound.used) (bound.slot, bound.generation)],
+        drop: [if (bound != null && !bound.used) (bound.slot, bound.generation)],
+        width: key.width, height: key.height);
   }
 
-  void reset() {
-    forget();
-    target = null;
-    textures = const [];
-    sent.clear();
-    bound.clear();
-    wanted = null;
-    busyReplies = 0;
-    fullReplies = 0;
+  void presented(int slot, _Key key) => shown = _bound = _Shown(slot, generation, key);
+
+  Future<void>? dropUnused(InkTextureTransport transport) {
+    final unused = shown;
+    if (unused == null || unused.used) return null;
+    shown = null;
+    _bound = null;
+    return transport.dropUnused(target!, unused.slot, unused.generation);
+  }
+
+  Future<bool> open(VelloTexture view, InkTextureTransport transport) async {
+    opening = true;
+    final epoch = ++openEpoch;
+    VelloDirectTarget? native;
+    try {
+      native = await view._core.open().catchError((Object error) => throw _Recovery.classify('$error'));
+      final id = native.id.toInt();
+      if (epoch != openEpoch) {
+        native = null;
+        await view._close(id);
+        return false;
+      }
+      transport.onFailed = (id, reason) {
+        if (id == target) view._recovery.lost(this, reason);
+      };
+      final slots = await transport.open(native);
+      if (epoch != openEpoch) {
+        native = null;
+        await view._close(id, transport);
+        return false;
+      }
+      if (!floating) view._configure(native);
+      textures = slots;
+      target = id;
+      return true;
+    } catch (_) {
+      if (native != null) await view._close(native.id.toInt(), transport);
+      if (epoch != openEpoch) return false;
+      rethrow;
+    } finally {
+      opening = false;
+      if (!floating) view._recovery.opened();
+    }
+  }
+
+  void release(VelloTexture view, {String? failed}) {
+    openEpoch++;
+    final id = failure == null ? target : null;
+    failure = failed;
     size = null;
-    failure = null;
+    retry?.cancel();
+    retry = null;
+    shown = covering = _bound = null;
+    if (failed == null) {
+      target = null;
+      textures = const [];
+      sent.clear();
+      wanted = null;
+      busyReplies = fullReplies = 0;
+    }
+    if (id != null) unawaited(view._close(id, view._transport));
+  }
+}
+
+class _Recovery {
+  _Recovery(this.view);
+
+  final VelloTexture view;
+  Timer? retry;
+  Timer? _holding;
+  Timer? _firstWarning;
+  int attempts = 0;
+  int _pressureStreak = 0;
+  bool relieved = false;
+  bool _permanent = false;
+  bool _afterOpen = false;
+  String? failure;
+
+  void warn() {
+    if (!view.memory.hidden && _firstWarning == null) {
+      _firstWarning = Timer(view.pressureCooldown, () => _firstWarning = null);
+      return;
+    }
+    _firstWarning?.cancel();
+    _firstWarning = null;
+    relieve();
+  }
+
+  void resume() {
+    if (relieved && retry == null) unawaited(_recover());
+  }
+
+  void relieve() {
+    if (view._closed) return;
+    relieved = true;
+    view.memory.gpuShare = 0;
+    _pressureStreak = (_pressureStreak + 1).clamp(1, 4);
+    _stop();
+    view._shut();
+    if (!view.memory.hidden && !_permanent && (failure == null || attempts < VelloTexture.maxRecoveries)) {
+      retry = Timer(view.pressureCooldown * (1 << (_pressureStreak - 1)), _recover);
+    }
+    view._frames.changed(FrameReason.texture);
+  }
+
+  void failed(DirectUnavailable refusal) {
+    failure = refusal.reason;
+    if (refusal is! _TargetUnavailable) {
+      _permanent = true;
+    } else if (!_permanent && attempts < VelloTexture.maxRecoveries && retry == null && !relieved) {
+      retry = Timer(view.recoveryDelay * (1 << attempts), _recover);
+    }
+  }
+
+  int floatFailures = 0;
+
+  void lost(_Lane lane, String reason, {bool counts = true}) {
+    if (lane.floating) {
+      if (lane.failure != null || view._closed) return;
+      if (counts) floatFailures++;
+      lane.release(view, failed: reason);
+      view._report(DirectUnavailable(reason), 'vello floating texture');
+      view._frames.changed(FrameReason.texture);
+      return;
+    }
+    if (failure != null || view._closed) return;
+    final refusal = classify(reason);
+    view._report(refusal, 'vello texture');
+    _stop();
+    view._shut();
+    failed(refusal);
+    view._frames.changed(FrameReason.texture);
+  }
+
+  void wait(_Lane lane, {bool full = false}) {
+    if (!full && ++lane.busyReplies >= 32) return lost(lane, 'the compositor did not retire shared images');
+    if (full) view.letGo(Kept.spare, 0);
+    final delay = full ? view.recoveryDelay * (1 << math.min(lane.fullReplies++, 4)) : const Duration(milliseconds: 16);
+    lane.retry = Timer(delay, () {
+      lane.retry = null;
+      view._pump(lane);
+      if (!full) view._frames.changed(FrameReason.texture);
+    });
+  }
+
+  void opened() {
+    if (!_afterOpen) return;
+    _afterOpen = false;
+    if (retry == null && view._main.target == null) scheduleMicrotask(_recover);
+  }
+
+  Future<void> _recover() async {
+    retry = null;
+    final transport = view._transport;
+    if (view._closed || _permanent || transport == null || view._main.target != null ||
+        (relieved && view.memory.hidden)) {
+      return;
+    }
+    if (failure != null && attempts >= VelloTexture.maxRecoveries) {
+      relieved = false;
+      return;
+    }
+    if (view._main.opening) {
+      _afterOpen = true;
+      return;
+    }
+    final pressure = relieved;
+    final binding = SchedulerBinding.instance;
+    if (!binding.framesEnabled) {
+      binding.addPostFrameCallback((_) {
+        attempts = 0;
+        if (pressure == relieved) unawaited(_recover());
+      });
+      return;
+    }
+    if (view.writing) {
+      retry = Timer(view.recoveryDelay, _recover);
+      return;
+    }
+    if (failure != null) attempts++;
+    try {
+      if (!await view._openLane(view._main, transport)) return;
+      failure = null;
+      relieved = false;
+    } catch (error) {
+      if (view._closed || pressure != relieved) return;
+      relieved = false;
+      final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
+      view._report(refusal, 'vello texture');
+      failed(refusal);
+    }
+    view._frames.changed(FrameReason.texture);
+  }
+
+  void presented() {
+    if (attempts == 0) return;
+    _holding ??= Timer(view.heldAfter, () {
+      _holding = null;
+      attempts = 0;
+    });
+  }
+
+  void _stop() {
+    _holding?.cancel();
+    _holding = null;
+    retry?.cancel();
+    retry = null;
+    _afterOpen = false;
+  }
+
+  void dispose() {
+    _firstWarning?.cancel();
+    _stop();
+  }
+
+  static DirectUnavailable classify(String reason) =>
+      _isPermanentCapabilityRefusal(reason) ? DirectUnavailable(reason) : _TargetUnavailable(reason);
+
+  static bool _isPermanentCapabilityRefusal(String reason) {
+    final lower = reason.toLowerCase();
+    return lower.contains('software adapter') ||
+        lower.contains('no vulkan adapter') ||
+        lower.contains('lacks vk_') ||
+        lower.contains('does not export') ||
+        lower.contains('opaque fd') ||
+        lower.contains('opengl lacks ') ||
+        lower.contains('opengl runs on another gpu or driver') ||
+        lower.contains('no direct transport') ||
+        lower.contains('no texture plugin');
   }
 }
 
@@ -410,7 +632,7 @@ class VelloTexture implements PictureHolder {
     this.maxSideLimit,
     this.budgetBytesLimit,
   }) : memory = memory ?? PictureMemory() {
-    this.memory.join(this, onWarning: _warn, onResume: _resume);
+    this.memory.join(this, onWarning: _recovery.warn, onResume: _recovery.resume);
   }
 
   static const maxRecoveries = 3;
@@ -426,14 +648,10 @@ class VelloTexture implements PictureHolder {
   final int? maxSideLimit;
   final int? budgetBytesLimit;
 
-  int recoveries = 0;
-  int _floatFailures = 0;
+  late final _recovery = _Recovery(this);
+  int get recoveries => _recovery.attempts;
 
   String? adapter;
-  Timer? _recovery;
-  Timer? _holding;
-  Timer? _pressureTimer;
-  Timer? _firstWarning;
   Timer? _floatIdle;
   Timer? _mainSettle;
   Timer? _staleSince;
@@ -463,11 +681,6 @@ class VelloTexture implements PictureHolder {
   String? lastRefuseReason;
 
   final Map<String, int> refuseReasons = {};
-  bool _relieved = false;
-  bool _permanentFailure = false;
-  bool _retryPressureAfterOpen = false;
-  bool _retryRecoveryAfterOpen = false;
-  int _pressureStreak = 0;
   int _maxSide = 8192;
   int _budgetBytes = 0;
   int _slots = 3;
@@ -509,224 +722,43 @@ class VelloTexture implements PictureHolder {
   static bool get _platformHasTransport =>
       !kIsWeb && (Platform.isLinux || Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
 
-  bool get _canRecover => !_permanentFailure && recoveries < maxRecoveries;
-
   Future<void> open() async {
-    if (_main.target != null || _main.opening || _closed || _relieved) return;
+    if (_main.target != null || _main.opening || _closed || _recovery.relieved) return;
     try {
       if (mode == DirectMode.off) throw const DirectUnavailable('direct presentation is off');
       final transport = _transport ??= _platformHasTransport ? ChannelInkTransport.shared : null;
       if (transport == null) throw const DirectUnavailable('no transport for this platform');
       if (await _openLane(_main, transport)) _frames.changed(FrameReason.texture);
     } catch (error) {
-      if (_closed || _relieved) return;
+      if (_closed || _recovery.relieved) return;
       final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
-      failure = refusal.reason;
-      if (refusal is _TargetUnavailable) {
-        _scheduleRecovery();
-      } else {
-        _permanentFailure = true;
-      }
+      _recovery.failed(refusal);
       if (mode == DirectMode.force) throw refusal;
     }
   }
 
-  void _scheduleRecovery() {
-    if (_closed || _relieved || !_canRecover || _recovery != null) return;
-    _recovery = Timer(recoveryDelay * (1 << recoveries), _recover);
-  }
+  void relieve() => _recovery.relieve();
 
-  bool _afterReturn(Future<void> Function() recover) {
-    final binding = SchedulerBinding.instance;
-    if (binding.framesEnabled) return false;
-    binding.addPostFrameCallback((_) {
-      recoveries = 0;
-      unawaited(recover());
-    });
-    return true;
-  }
-
-  Future<void> _recover() async {
-    _recovery = null;
-    final transport = _transport;
-    if (_closed || _relieved || !_canRecover || transport == null || _main.target != null) return;
-    if (_main.opening) {
-      _retryRecoveryAfterOpen = true;
-      return;
-    }
-    if (_afterReturn(_recover)) return;
-    if (writing) {
-      _recovery = Timer(recoveryDelay, _recover);
-      return;
-    }
-    recoveries++;
-    try {
-      if (!await _openLane(_main, transport)) return;
-      failure = null;
-      _frames.changed(FrameReason.texture);
-    } catch (error) {
-      if (_closed || _relieved) return;
-      final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
-      failure = refusal.reason;
-      _report(refusal, 'vello texture');
-      if (refusal is _TargetUnavailable) {
-        _scheduleRecovery();
-      } else {
-        _permanentFailure = true;
-      }
-      _frames.changed(FrameReason.texture);
-    }
-  }
-
-  void _warn() {
-    if (!memory.hidden && _firstWarning == null) {
-      _firstWarning = Timer(pressureCooldown, () => _firstWarning = null);
-      return;
-    }
-    _firstWarning?.cancel();
-    _firstWarning = null;
-    relieve();
-  }
-
-  void _resume() {
-    if (_relieved && _pressureTimer == null) unawaited(_recoverFromPressure());
-  }
-
-  void relieve() {
-    if (_closed) return;
-    _relieved = true;
-    memory.gpuShare = 0;
-    _pressureStreak = (_pressureStreak + 1).clamp(1, 4);
-    _recovery?.cancel();
-    _recovery = null;
-    _retryRecoveryAfterOpen = false;
-    _retryPressureAfterOpen = false;
-    _floatIdle?.cancel();
-    _floatIdle = null;
-    _pressureTimer?.cancel();
-    _pressureTimer = null;
-    _shut();
-    if (!memory.hidden && !_permanentFailure && (failure == null || recoveries < maxRecoveries)) {
-      _pressureTimer = Timer(pressureCooldown * (1 << (_pressureStreak - 1)), _recoverFromPressure);
-    }
-    _frames.changed(FrameReason.texture);
-  }
-
-  Future<void> _recoverFromPressure() async {
-    _pressureTimer = null;
-    final transport = _transport;
-    if (_closed || memory.hidden || !_relieved || _permanentFailure || transport == null || _main.target != null) return;
-    final hadFailure = failure != null;
-    if (hadFailure && recoveries >= maxRecoveries) {
-      _relieved = false;
-      return;
-    }
-    if (_main.opening) {
-      _retryPressureAfterOpen = true;
-      return;
-    }
-    if (_afterReturn(_recoverFromPressure)) return;
-    if (writing) {
-      _pressureTimer = Timer(recoveryDelay, _recoverFromPressure);
-      return;
-    }
-    if (hadFailure) recoveries++;
-    try {
-      if (!await _openLane(_main, transport)) return;
-      failure = null;
-      _relieved = false;
-      _frames.changed(FrameReason.texture);
-    } catch (error) {
-      if (_closed || !_relieved) return;
-      _relieved = false;
-      final refusal = error is DirectUnavailable ? error : _TargetUnavailable('$error');
-      failure = refusal.reason;
-      _report(refusal, 'vello texture');
-      if (refusal is _TargetUnavailable) {
-        _scheduleRecovery();
-      } else {
-        _permanentFailure = true;
-      }
-      _frames.changed(FrameReason.texture);
-    }
+  void _configure(VelloDirectTarget target) {
+    _slots = target.slots;
+    _maxSide = target.maxSide;
+    final budget = target.budgetBytes.toInt();
+    _budgetBytes = math.min(budget, budgetBytesLimit ?? budget);
+    memory.cardBudget = _budgetBytes;
+    adapter = target.adapter;
   }
 
   Future<bool> _openLane(_Lane lane, InkTextureTransport transport) {
-    final future = _openLaneWork(lane, transport);
+    final future = lane.open(this, transport);
     final settled = future.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _pendingOpens.add(settled);
     settled.whenComplete(() => _pendingOpens.remove(settled));
     return future;
   }
 
-  Future<bool> _openLaneWork(_Lane lane, InkTextureTransport transport) async {
-    if (_closed) return false;
-    lane.opening = true;
-    final epoch = ++lane.openEpoch;
-    bool stale() => _closed || lane.openEpoch != epoch || (lane.floating && !opened);
-    VelloDirectTarget? target;
-    try {
-      target = await _core.open().catchError((Object e) {
-        final message = '$e';
-        throw _isPermanentCapabilityRefusal(message)
-            ? DirectUnavailable(message)
-            : _TargetUnavailable(message);
-      });
-      if (stale()) {
-        final id = target.id.toInt();
-        target = null;
-        await _trackClose(_closeCore(id));
-        return false;
-      }
-      transport.onFailed = (id, reason) {
-        if (id == lane.target) lane.floating ? _failFloating(reason) : _fail(reason);
-      };
-      final textures = await transport.open(target);
-      if (stale()) {
-        final id = target.id.toInt();
-        target = null;
-        await _trackClose(_closeLane(transport, id));
-        return false;
-      }
-      if (!lane.floating) {
-        _slots = target.slots;
-        _maxSide = target.maxSide;
-        final budget = target.budgetBytes.toInt();
-        _budgetBytes = math.min(budget, budgetBytesLimit ?? budget);
-        memory.cardBudget = _budgetBytes;
-        adapter = target.adapter;
-      }
-      lane
-        ..textures = textures
-        ..target = target.id.toInt();
-      return true;
-    } catch (_) {
-      if (target != null) {
-        await _trackClose(_closeLane(transport, target.id.toInt()));
-      }
-      if (stale()) return false;
-      rethrow;
-    } finally {
-      lane.opening = false;
-      if (!lane.floating && !_closed) {
-        if (_retryPressureAfterOpen) {
-          _retryPressureAfterOpen = false;
-          if (_relieved && _pressureTimer == null && _main.target == null) {
-            scheduleMicrotask(_recoverFromPressure);
-          }
-        } else if (_retryRecoveryAfterOpen) {
-          _retryRecoveryAfterOpen = false;
-          if (!_relieved && _recovery == null && _main.target == null) {
-            scheduleMicrotask(_recover);
-          }
-        }
-      }
-    }
-  }
-
   void prepareFloating({double? ratio}) {
     final transport = _transport;
-    if (!opened || _relieved || transport == null || _float.target != null || _float.opening || _float.failure != null) {
+    if (!opened || _recovery.relieved || transport == null || _float.target != null || _float.opening || _float.failure != null) {
       return;
     }
     final checkRatio = ratio ?? _lastRatio;
@@ -737,8 +769,8 @@ class VelloTexture implements PictureHolder {
     unawaited(_openLane(_float, transport).then((ok) {
       if (ok) _frames.changed(FrameReason.texture);
     }, onError: (Object error) {
-      if (!_closed && opened && !_relieved) {
-        _failFloating(error is DirectUnavailable ? error.reason : '$error');
+      if (!_closed && opened && !_recovery.relieved) {
+        _recovery.lost(_float, error is DirectUnavailable ? error.reason : '$error');
       }
     }));
   }
@@ -746,16 +778,10 @@ class VelloTexture implements PictureHolder {
   void _closeFloating() {
     _floatIdle?.cancel();
     _floatIdle = null;
-    _float.openEpoch++;
-    final transport = _transport;
-    final target = _float.target;
     final failed = _float.failure;
-    if (failed == null && _float.shown != null) _floatFailures = 0;
-    _float.reset();
-    if (_floatFailures >= maxRecoveries) _float.failure = failed;
-    if (transport != null && target != null && failed == null) {
-      unawaited(_trackClose(_closeLane(transport, target)));
-    }
+    if (failed == null && _float.shown != null) _recovery.floatFailures = 0;
+    _float.release(this);
+    if (_recovery.floatFailures >= maxRecoveries) _float.failure = failed;
   }
 
   @visibleForTesting
@@ -773,7 +799,7 @@ class VelloTexture implements PictureHolder {
 
   ui.Size viewport = ui.Size.zero;
 
-  String? failure;
+  String? get failure => _recovery.failure;
 
   String? get floatingFailure => _float.failure;
 
@@ -971,7 +997,7 @@ class VelloTexture implements PictureHolder {
         _ink.removeWhere((id, _) => !seen.contains(id));
       }
     }
-    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null);
+    final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null && _ink[piece.id]?.refused == null);
     final stillExact = reuse && _exact && identical(_main.covering, _main.shown);
     final main = _main..covering = null;
     _mainTransform = null;
@@ -1294,7 +1320,7 @@ class VelloTexture implements PictureHolder {
       lane.wanted = null;
       lane.busyReplies = 0;
       _lastFloatingPose = null;
-      if (lane.target != null || lane.opening || lane.failure != null && _floatFailures < maxRecoveries) {
+      if (lane.target != null || lane.opening || lane.failure != null && _recovery.floatFailures < maxRecoveries) {
         _floatIdle ??= Timer(floatingIdleDelay, _closeFloating);
       }
       return;
@@ -1425,7 +1451,7 @@ class VelloTexture implements PictureHolder {
       _refuse('missing_ink', record);
       return false;
     }
-    if (ink.tile == null) {
+    if (ink.tile == null || !record && ink.refused != null) {
       _refuse(ink.refused ?? 'missing_ink', record);
       return false;
     }
@@ -1451,12 +1477,25 @@ class VelloTexture implements PictureHolder {
     if (visible.isEmpty) return _refuse('no_tiles', true);
     if (visible.length + resting.length > maxTiles) return _refuse('too_many_tiles', true);
     final placed = <_Placed>[];
+    var total = visible.length + resting.length;
+    var translucent = false, highlighter = false;
     for (final tile in visible) {
+      final ink = _ink[tile.id];
+      if (ink != null) {
+        highlighter |= ink.glow != null;
+        if (ink.refused case final reason? when ink.tile != null) {
+          if (visible.length == 1) return _refuse(reason, true);
+          translucent |= reason == 'translucent_color';
+          total += ink.parts.length - 1;
+          if (total > maxTiles) return _refuse('too_many_tiles', true);
+        }
+      }
       final t = tile.transform;
       if (!_place(placed, tile, t.scale * ratio, 0, t.translateX * ratio, t.translateY * ratio, record: true)) {
         return null;
       }
     }
+    if (translucent && highlighter) return _refuse('translucent_color', true);
     return _Key(size.$1, size.$2, placed,
         inks: [for (final tile in visible) _ink[tile.id]!],
         bases: [for (final tile in visible) tile.base],
@@ -1471,10 +1510,10 @@ class VelloTexture implements PictureHolder {
     final size = _size(ratio);
     if (size == null || floating.pieces.length > maxTiles) return null;
     final angle = floating.angle;
-    final (sin, cos) = angle == 0 ? (0.0, 1.0) : (math.sin(angle), math.cos(angle));
-    final k = floating.scale, held = floating.at;
+    final (_, _, xx, xy, yx, yy) = floating.geometryPose;
+    final held = floating.at;
     final box = MatrixUtils.transformRect(
-        Matrix4(k * cos, k * sin, 0, 0, -k * sin, k * cos, 0, 0, 0, 0, 1, 0, held.dx, held.dy, 0, 1), floating.box);
+        Matrix4(xx, yx, 0, 0, xy, yy, 0, 0, 0, 0, 1, 0, held.dx, held.dy, 0, 1), floating.box);
     final view = (ui.Offset.zero & viewport).deflate(_floatingMargin);
     final fits = !box.isEmpty && box.width <= view.width && box.height <= view.height;
     double inward(double before, double after) =>
@@ -1485,9 +1524,9 @@ class VelloTexture implements PictureHolder {
     final placed = <_Placed>[];
     for (final piece in floating.pieces) {
       final t = piece.transform;
-      final (x, y) = (k * t.translateX, k * t.translateY);
-      final dx = (at.dx + cos * x - sin * y) * ratio, dy = (at.dy + sin * x + cos * y) * ratio;
-      if (!_place(placed, piece, k * t.scale * ratio, angle, dx, dy)) return null;
+      final dx = (at.dx + xx * t.translateX + xy * t.translateY) * ratio;
+      final dy = (at.dy + yx * t.translateX + yy * t.translateY) * ratio;
+      if (!_place(placed, piece, floating.scale * t.scale * ratio, angle, dx, dy)) return null;
     }
     return _Key(size.$1, size.$2, placed,
         pose: floating.poseAt(at),
@@ -1503,20 +1542,16 @@ class VelloTexture implements PictureHolder {
   static const _floatingMargin = 2.0;
 
   static const _maxRuns = 1024;
-  static const _anyContours = 1 << 30;
   static const maxTiles = 32768;
 
   static ({VelloInkTile? tile, ui.Rect? bounds, String? refused}) _inkTile(
       VisibleTile tile, HighlighterOverlap overlap, bool darkPaper) {
     final styles = tile.changedStyles;
     if (styles == null || styles.isEmpty) return (tile: null, bounds: null, refused: 'no_styles');
-    if (styles.any((run) => run.color >>> 24 != 0xff)) {
-      return (tile: null, bounds: null, refused: 'translucent_color');
-    }
-    final ink = VelloInk.of(tile.changedMesh!, styles,
-        overlap: overlap, darkPaper: darkPaper, layerLimit: _maxRuns, contourLimit: _anyContours);
+    final translucent = styles.any((run) => run.color >>> 24 != 0xff);
+    final ink = VelloInk.of(tile.changedMesh!, styles, overlap: overlap, darkPaper: darkPaper, frame: true);
     if (ink == null) return (tile: null, bounds: null, refused: 'not_drawable');
-    if (ink.colors.length > _maxRuns) return (tile: null, bounds: null, refused: 'too_many_runs');
+    final oversized = ink.points.length > VelloInk.maxFloats || ink.layers.length > _maxRuns;
     final blends = [
       for (final layer in ink.layers)
         for (var f = layer.fillStart; f < layer.fillEnd; f++) layer.blend,
@@ -1527,9 +1562,11 @@ class VelloTexture implements PictureHolder {
       final count = ink.fillCounts[f];
       runs.add(VelloInkRun(color: ink.colors[f], tint: VelloInk.tintOf(blends[f], ink.colors[f]), outlineStart: contour, outlineCount: count,
           outlinePointStart: point));
+      final start = point;
       for (var c = contour; c < contour + count; c++) {
         point += ink.counts[c] * 2;
       }
+      if (point - start > VelloInk.maxFloats) return (tile: null, bounds: null, refused: 'not_drawable');
       contour += count;
     }
     var lowX = double.infinity, lowY = double.infinity;
@@ -1548,8 +1585,40 @@ class VelloTexture implements PictureHolder {
     return (
       tile: VelloInkTile(id: tile.id, points: ink.points, counts: ink.counts, runs: runs),
       bounds: ui.Rect.fromLTRB(lowX, lowY, highX, highY),
-      refused: null,
+      refused: switch ((translucent, oversized, runs.length)) {
+        (true, _, _) => 'translucent_color',
+        (_, true, _) => 'not_drawable',
+        (_, _, > _maxRuns) => 'too_many_runs',
+        _ => null,
+      },
     );
+  }
+
+  static List<VelloInkTile> _parts(VelloInkTile tile) {
+    final runs = tile.runs;
+    if (runs.length <= _maxRuns && tile.points.length <= VelloInk.maxFloats) return [tile];
+    final parts = <VelloInkTile>[];
+    var first = 0;
+    while (first < runs.length) {
+      final point = runs[first].outlinePointStart, contour = runs[first].outlineStart;
+      var end = first + 1;
+      int pointAt(int i) => i == runs.length ? tile.points.length : runs[i].outlinePointStart;
+      while (end < runs.length && end - first < _maxRuns && pointAt(end + 1) - point <= VelloInk.maxFloats) {
+        end++;
+      }
+      parts.add(VelloInkTile(
+        id: tile.id,
+        points: Float32List.sublistView(tile.points, point, pointAt(end)),
+        counts: Uint32List.sublistView(tile.counts, contour, end == runs.length ? tile.counts.length : runs[end].outlineStart),
+        runs: [
+          for (var i = first; i < end; i++)
+            VelloInkRun(color: runs[i].color, tint: runs[i].tint, outlineCount: runs[i].outlineCount,
+                outlineStart: runs[i].outlineStart - contour, outlinePointStart: runs[i].outlinePointStart - point),
+        ],
+      ));
+      first = end;
+    }
+    return parts;
   }
 
   bool _working(_Lane lane) => lane.floating ? _floatOpened : opened;
@@ -1611,16 +1680,36 @@ class VelloTexture implements PictureHolder {
     final target = lane.target!;
     void fail(String reason) {
       if (lane.target != target) return;
-      lane.floating ? _failFloating(reason) : _fail(reason);
+      _recovery.lost(lane, reason);
     }
 
     try {
       final changed = <VelloInkTile>[];
       final versions = <BigInt, int>{};
-      for (final (id, version, _, _, _, _) in key.placed) {
-        if (lane.sent[id] == version || versions.containsKey(id)) continue;
-        changed.add(_ink[id]!.tile!);
-        versions[id] = version;
+      final keep = [for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id];
+      final placements = <VelloPlacement>[];
+      late final taken = keep.toSet();
+      late var spare = (BigInt.one << 63) - BigInt.one;
+      for (final (id, version, scale, angle, dx, dy) in key.placed) {
+        void place(BigInt part) => placements.add(
+            VelloPlacement(tile: part, page: key.pages.of[id], scale: scale, angle: angle, dx: dx, dy: dy));
+        place(id);
+        final ink = _ink[id]!;
+        final parts = ink.refused == null ? null : ink.parts;
+        if (lane.sent[id] != version && !versions.containsKey(id)) {
+          changed.add(parts?.first ?? ink.tile!);
+          versions[id] = version;
+        }
+        if (parts == null) continue;
+        for (final part in parts.skip(1)) {
+          while (taken.contains(spare)) {
+            spare -= BigInt.one;
+          }
+          keep.add(spare);
+          place(spare);
+          changed.add(VelloInkTile(id: spare, points: part.points, counts: part.counts, runs: part.runs));
+          spare -= BigInt.one;
+        }
       }
       final generation = ++lane.generation;
       final transport = _transport!;
@@ -1633,7 +1722,7 @@ class VelloTexture implements PictureHolder {
           target,
           generation,
           changed,
-          [for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id],
+          keep,
           VelloPicture(width: key.width, height: key.height, pages: [
             for (final page in key.pages.rects)
               VelloPage(
@@ -1641,16 +1730,13 @@ class VelloTexture implements PictureHolder {
                   top: page.top * key.ratio,
                   right: page.right * key.ratio,
                   bottom: page.bottom * key.ratio),
-          ], placements: [
-            for (final (id, _, scale, angle, dx, dy) in key.placed)
-              VelloPlacement(tile: id, page: key.pages.of[id], scale: scale, angle: angle, dx: dx, dy: dy),
-          ]));
+          ], placements: placements));
       if (_closed || lane.target != target || !_working(lane)) return;
       switch (frame.status) {
         case VelloDirectStatus.ready:
           lane.busyReplies = 0;
           lane.fullReplies = 0;
-          if (!lane.floating) _pressureStreak = 0;
+          if (!lane.floating) _recovery._pressureStreak = 0;
           _rememberSent(lane, key, versions);
           lane.rendered++;
           if (!_current(lane, key)) {
@@ -1658,53 +1744,27 @@ class VelloTexture implements PictureHolder {
             _core.discard(target, frame.slot, generation);
             return;
           }
-          final retire = [for (final b in lane.bound) if (b.used) (b.slot, b.generation)];
-          final drop = [for (final b in lane.bound) if (!b.used) (b.slot, b.generation)];
-          if (lane.shown case final last? when !last.used) lane.shown = null;
-          lane.bound.clear();
-          await transport.present(target, frame.slot, generation,
-              retire: retire, drop: drop, width: key.width, height: key.height);
+          await lane.present(transport, frame.slot, key);
           if (lane.target != target || !_working(lane)) return;
-          final shown = _Shown(frame.slot, generation, key);
-          lane.bound.add(shown);
-          lane.shown = shown;
+          lane.presented(frame.slot, key);
           if (!lane.floating) {
             _stopWaiting();
             _unseen = true;
-            if (recoveries > 0) {
-              _holding ??= Timer(heldAfter, () {
-                _holding = null;
-                recoveries = 0;
-              });
-            }
+            _recovery.presented();
           }
           _frames.changed(FrameReason.texture);
         case VelloDirectStatus.busy:
           _rememberSent(lane, key, versions);
-          if (lane.shown case final unused? when !unused.used) {
-            lane.shown = null;
-            lane.bound.remove(unused);
-            await transport.dropUnused(target, unused.slot, unused.generation);
+          if (lane.dropUnused(transport) case final dropped?) {
+            await dropped;
             return;
           }
-          if (++lane.busyReplies >= 32) {
-            fail('the compositor did not retire shared images');
-          } else {
-            lane.retry = Timer(const Duration(milliseconds: 16), () {
-              lane.retry = null;
-              _pump(lane);
-              _frames.changed(FrameReason.texture);
-            });
-          }
+          _recovery.wait(lane);
         case VelloDirectStatus.full when lane.floating:
-          _failFloating('no memory for a second image', counts: false);
+          _recovery.lost(lane, 'no memory for a second image', counts: false);
         case VelloDirectStatus.full:
           _rememberSent(lane, key, versions);
-          letGo(Kept.spare, 0);
-          lane.retry = Timer(recoveryDelay * (1 << math.min(lane.fullReplies++, 4)), () {
-            lane.retry = null;
-            _pump(lane);
-          });
+          _recovery.wait(lane, full: true);
         case VelloDirectStatus.stale:
         case VelloDirectStatus.lost:
         case VelloDirectStatus.gone:
@@ -1733,39 +1793,11 @@ class VelloTexture implements PictureHolder {
     lane.sent.addAll(versions);
   }
 
-  static bool _isPermanentCapabilityRefusal(String reason) {
-    final lower = reason.toLowerCase();
-    return lower.contains('software adapter') ||
-        lower.contains('no vulkan adapter') ||
-        lower.contains('lacks vk_') ||
-        lower.contains('does not export') ||
-        lower.contains('opaque fd') ||
-        lower.contains('opengl lacks ') ||
-        lower.contains('opengl runs on another gpu or driver') ||
-        lower.contains('no direct transport') ||
-        lower.contains('no texture plugin');
-  }
-
-  void _fail(String reason) {
-    if (failure != null || _closed) return;
-    failure = reason;
-    _report(DirectUnavailable(reason), 'vello texture');
-    _shut();
-    if (_isPermanentCapabilityRefusal(reason)) {
-      _permanentFailure = true;
-    } else {
-      _scheduleRecovery();
-    }
-    _frames.changed(FrameReason.texture);
-  }
-
   void _report(DirectUnavailable refusal, String library) {
     if (mode == DirectMode.force) FlutterError.reportError(FlutterErrorDetails(exception: refusal, library: library));
   }
 
   void _shut() {
-    _holding?.cancel();
-    _holding = null;
     _floatIdle?.cancel();
     _floatIdle = null;
     _mainSettle?.cancel();
@@ -1774,57 +1806,29 @@ class VelloTexture implements PictureHolder {
     _mainTransform = null;
     _stopWaiting();
     _unseen = false;
-    final transport = _transport;
-    for (final lane in [_main, _float]) {
-      lane.openEpoch++;
-      final (target, closed) = (lane.target, lane.failure != null);
-      lane.reset();
-      if (transport != null && target != null && !closed) unawaited(_trackClose(_closeLane(transport, target)));
+    _main.release(this);
+    _float.release(this);
+  }
+
+  Future<void> _close(int target, [InkTextureTransport? transport]) {
+    Future<void> release() async {
+      try {
+        if (transport != null) await transport.close(target);
+      } catch (_) {}
+      try {
+        await _core.close(target);
+      } catch (error) {
+        _report(error is DirectUnavailable ? error : DirectUnavailable('$error'), 'vello texture close');
+      }
     }
-  }
-
-  void _failFloating(String reason, {bool counts = true}) {
-    final lane = _float;
-    if (lane.failure != null || _closed) return;
-    if (counts) _floatFailures++;
-    lane
-      ..failure = reason
-      ..size = null
-      ..forget();
-    _report(DirectUnavailable(reason), 'vello floating texture');
-    final (transport, target) = (_transport, lane.target);
-    if (transport != null && target != null) unawaited(_trackClose(_closeLane(transport, target)));
-    _frames.changed(FrameReason.texture);
-  }
-
-  Future<void> _trackClose(Future<void> work) {
+    final work = release();
     _pendingCloses.add(work);
     return work.whenComplete(() => _pendingCloses.remove(work));
   }
 
-  Future<void> _closeCore(int target) async {
-    try {
-      await _core.close(target);
-    } catch (error) {
-      _report(error is DirectUnavailable ? error : DirectUnavailable('$error'), 'vello texture close');
-    }
-  }
-
-  Future<void> _closeLane(InkTextureTransport transport, int target) async {
-    try {
-      await transport.close(target);
-    } catch (_) {
-    } finally {
-      await _closeCore(target);
-    }
-  }
-
   Future<void> flushCloses() async {
     while (_pendingOpens.isNotEmpty || _pendingCloses.isNotEmpty) {
-      await Future.wait([
-        ...List<Future<void>>.of(_pendingOpens),
-        ...List<Future<void>>.of(_pendingCloses),
-      ]);
+      await Future.wait([..._pendingOpens, ..._pendingCloses]);
     }
   }
 
@@ -1845,39 +1849,12 @@ class VelloTexture implements PictureHolder {
   Future<void> dispose() => _disposeFuture ??= _dispose();
 
   Future<void> _dispose() async {
-    if (_closed) {
-      await flushCloses();
-      return;
-    }
     _closed = true;
-    _firstWarning?.cancel();
+    _recovery.dispose();
     memory
       ..gpuShare = 0
       ..leave(this);
-    _holding?.cancel();
-    _retryPressureAfterOpen = false;
-    _retryRecoveryAfterOpen = false;
-    _recovery?.cancel();
-    _recovery = null;
-    _pressureTimer?.cancel();
-    _pressureTimer = null;
-    _floatIdle?.cancel();
-    _floatIdle = null;
-    _mainSettle?.cancel();
-    _mainSettle = null;
-    _lastMotionWanted = null;
-    _mainTransform = null;
-    _stopWaiting();
-    _unseen = false;
-    final transport = _transport;
-    for (final lane in [_main, _float]) {
-      lane.openEpoch++;
-      final (target, failed) = (lane.target, lane.failure != null);
-      lane.reset();
-      if (transport != null && target != null && !failed) {
-        unawaited(_trackClose(_closeLane(transport, target)));
-      }
-    }
+    _shut();
     await flushCloses();
   }
 }
@@ -2268,7 +2245,7 @@ class DirectVelloTiles extends VelloTiles {
   @override
   int get debugPending {
     final direct = texture;
-    final opening = direct != null && (direct._main.opening || direct._recovery != null);
+    final opening = direct != null && (direct._main.opening || direct._recovery.retry != null && !direct._recovery.relieved);
     return super.debugPending + (opening ? 1 : 0);
   }
 

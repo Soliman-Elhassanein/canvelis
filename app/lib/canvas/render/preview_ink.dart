@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../settings.dart' show HighlighterOverlap;
-import '../../src/rust/api.dart' show velloScreenRuns;
+import 'vello_tiles.dart' show InkPoints;
 import 'highlighter.dart';
 import 'vello_screen_ink.dart';
 
@@ -22,38 +22,22 @@ void paintPreviewInk(
   final height = (size.height * ratio).ceil();
   final words = <int>[];
   final widths = <double>[];
-  final points = <double>[];
+  final points = InkPoints();
+  final bounds = <ui.Rect>[];
   final counts = <int>[];
   var blend = ui.BlendMode.srcOver;
   int? group;
 
   void flush() {
     if (words.isEmpty) return;
-    final commands = Uint32List.fromList(words);
-    final values = Float64List.fromList(widths);
-    final lengths = Uint32List.fromList(counts);
-    for (var y = 0; y < height; y += 1024) {
-      for (var x = 0; x < width; x += 1024) {
-        final local = Float32List(points.length);
-        for (var i = 0; i < points.length; i += 2) {
-          local[i] = points[i] - x;
-          local[i + 1] = points[i + 1] - y;
-        }
-        final runs = velloScreenRuns(
-          width: math.min(width - x, 1024),
-          height: math.min(height - y, 1024),
-          words: commands,
-          values: values,
-          points: local,
-          counts: lengths,
-        );
-        if (runs == null) throw StateError('Vello refused preview ink');
-        ScreenInk.drawRuns(canvas, runs, x, y, blend, ratio);
-      }
-    }
+    ScreenInk.rasterTiles(0, 0, width, height, words, Float64List.fromList(widths), points, counts, bounds, (runs, x, y) {
+      if (runs == null) throw StateError('Vello refused preview ink');
+      ScreenInk.drawRuns(canvas, runs, x, y, blend, ratio);
+    });
+    bounds.clear();
     words.clear();
     widths.clear();
-    points.clear();
+    points.length = 0;
     counts.clear();
   }
 
@@ -84,10 +68,17 @@ void paintPreviewInk(
       widths.add(lineWidth);
     }
     counts.add(pts.length ~/ 2);
+    var left = double.infinity, top = double.infinity;
+    var right = double.negativeInfinity, bottom = double.negativeInfinity;
     for (var i = 0; i + 1 < pts.length; i += 2) {
-      points.add(pts[i] * size.width * ratio);
-      points.add(pts[i + 1] * size.height * ratio);
+      final x = pts[i] * size.width * ratio, y = pts[i + 1] * size.height * ratio;
+      points.add(x, y);
+      left = math.min(left, x);
+      top = math.min(top, y);
+      right = math.max(right, x);
+      bottom = math.max(bottom, y);
     }
+    if (width > 1024 || height > 1024) bounds.add(ui.Rect.fromLTRB(left, top, right, bottom).inflate(lineWidth / 2));
   }
   flush();
 }

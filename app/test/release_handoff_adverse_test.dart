@@ -15,13 +15,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/frames.dart';
 
 const _size = ui.Size(120, 120);
-Future<(TilePictures, VisibleTile, VisibleTile)> _primeLiftedPair({
+Future<(FlutterPresenter, VisibleTile, VisibleTile)> _primeLiftedPair({
   double fgX0 = 30,
   double fgY0 = 30,
   double fgX1 = 50,
   double fgY1 = 50,
 }) async {
-  final presenter = TilePictures(onRetainedAcks: (_) {})..viewport = _size;
+  final presenter = FlutterPresenter(onRetainedAcks: (_) {})..viewport = _size;
   final bgTile = VisibleTile(
     base: BigInt.one,
     id: BigInt.from(30),
@@ -456,7 +456,7 @@ void main() {
     await texture.open();
 
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(vello: direct, onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(vello: direct, onRetainedAcks: ackLog.add)..viewport = _size;
     addTearDown(presenter.dispose);
 
     final srcId = BigInt.from(10);
@@ -471,7 +471,7 @@ void main() {
       contentGeneration: BigInt.from(1),
     );
     presenter.update(infiniteFrame([srcTile]));
-    expect(presenter.debugPicturesRecorded, 1);
+    expect(presenter.debugMeshUpdates, 1);
     expect(presenter.debugClonedReused, 0);
 
     final fCloned = infiniteFrame([
@@ -486,7 +486,7 @@ void main() {
       ),
     ]);
     presenter.update(fCloned);
-    expect(presenter.debugPicturesRecorded, 1);
+    expect(presenter.debugMeshUpdates, 1);
     expect(presenter.debugClonedReused, 1);
     expect(ackLog.last.length, 2);
 

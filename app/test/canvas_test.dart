@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/preview_ink.dart';
 import 'package:canvelis/canvas/render/vello_screen_ink.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart';
@@ -98,8 +99,51 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
+  test('chunked ink keeps a hole across the seam, clipped edges and later fills in order', () async {
+    final mesh = Mesh(
+      vertices: Float32List(0),
+      indices: Uint32List(0),
+      outlinePoints: Float32List.fromList([
+        -10, 1, 1120, 1, 1120, 50, -10, 50,
+        1018, 10, 1018, 20, 1030, 20, 1030, 10,
+        2, 55, 12, 55, 12, 62, 2, 62,
+        1038, 22, 1048, 22, 1048, 42, 1038, 42,
+      ]),
+      outlineCounts: Uint32List.fromList([4, 4, 4, 4]),
+    );
+    StyleRun style(int start, int count, int color) => StyleRun(
+      color: color, isHighlighter: false, indexStart: 0, indexCount: 0,
+      outlineStart: start, outlineCount: count, outlinePointStart: start * 8, bounds: Float32List(4),
+    );
+    final data = await pixels((canvas) {
+      canvas.translate(-1000, 0);
+      paintVelloInk(canvas, mesh, viewport: const ui.Size(1064, 64), styles: [
+        style(0, 3, 0xffff0000), style(3, 1, 0xff0000ff),
+      ]);
+    });
+    for (final x in [23, 24]) {
+      expect(alpha(data, x, 15), 0);
+      expect(rgb(data, x, 30), 0xff0000);
+    }
+    expect(rgb(data, 42, 30), 0x0000ff);
+    expect(rgb(data, 63, 30), 0xff0000);
+  });
+
+  test('a preview cap crosses into the next chunk when its centre stays in the first', () async {
+    final data = await pixels((canvas) {
+      canvas.translate(-1000, 0);
+      paintPreviewInk(canvas, const ui.Size(2048, 64), [
+        (points: Float32List.fromList([1023 / 2048, 0.5]), width: 10, color: 0xff112233, highlighter: false, group: 0),
+        (points: Float32List.fromList([1040 / 2048, 0.5]), width: 4, color: 0xffff0000, highlighter: false, group: 0),
+      ], ratio: 1, overlap: HighlighterOverlap.blend, darkPaper: (_, _) => false);
+    });
+    expect(rgb(data, 25, 32), 0x112233);
+    expect(rgb(data, 40, 32), 0xff0000);
+    expect(alpha(data, 45, 32), 0);
+  });
+
   test('changed visible stroke set replaces tile, unchanged tile replays transformed', () async {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     final both = tileFrame(triangles([
       0, 0, 40, 0, 0, 40,
@@ -153,7 +197,7 @@ void main() {
   });
 
   test('active mesh uses its own transform on every frame', () async {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     final frame = FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [],
@@ -235,7 +279,7 @@ void main() {
   });
 
   test('live ink uses the active style', () async {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     final mesh = triangles([0, 0, 64, 0, 0, 64, 0, 0, 64, 0, 64, 64]);
     final frame = FrameOut(floatingEmbeds: const [],
@@ -257,7 +301,7 @@ void main() {
   });
 
   test('painting without selection chrome keeps selected ink and drops the lasso', () async {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     final ink = triangles([-24, -6, -18, -6, -24, 6, -18, -6, -18, 6, -24, 6]);
     final frame = FrameOut(floatingEmbeds: const [],
@@ -299,7 +343,7 @@ void main() {
   });
 
   test('a selection that cannot turn has no rotate handle', () async {
-    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    final pictures = FlutterPresenter()..viewport = const ui.Size(64, 64);
     addTearDown(pictures.dispose);
     Future<int> marksAbove({required bool turns}) async {
       final data = await pixels((canvas) {
@@ -318,7 +362,7 @@ void main() {
   });
 
   test('overlapping lasso fill uses even-odd rule so overlapping loops cancel their tint', () async {
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     final frame = FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [],
@@ -391,7 +435,7 @@ void main() {
   );
 
   test('a selection box or lasso of any size is drawn at once', () async {
-    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    final pictures = FlutterPresenter()..viewport = const ui.Size(64, 64);
     addTearDown(pictures.dispose);
     for (final far in [2e7, 1e17, 1e38]) {
       for (final (name, paint) in <(String, void Function(ui.Canvas))>[
@@ -423,7 +467,7 @@ void main() {
   });
 
   test('dashes in the window stay in place however far the box reaches', () async {
-    final pictures = TilePictures()..viewport = const ui.Size(64, 64);
+    final pictures = FlutterPresenter()..viewport = const ui.Size(64, 64);
     addTearDown(pictures.dispose);
     Future<Uint8List> shown(ui.Rect box, double angle) async =>
         (await pixels((canvas) => pictures.paintSelectionBox(canvas, box, angle, turns: false))).buffer.asUint8List();
@@ -474,7 +518,7 @@ void main() {
     drawRealStroke(pts);
 
     final f1 = frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
-    final pictures = TilePictures()..viewport = const ui.Size(128, 128);
+    final pictures = FlutterPresenter()..viewport = const ui.Size(128, 128);
     addTearDown(pictures.dispose);
     pictures.update(f1);
     final data1x = await raster(128, 128, (canvas) => pictures.paint(canvas, f1));
@@ -563,7 +607,7 @@ void main() {
           run(0xfff5c518, 6, 6, highlighter: true),
         ],
       );
-    final presenter = TilePictures()..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter()..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(frame);
       final data = await pixels(
@@ -600,7 +644,7 @@ void main() {
       drawRealStroke(pts);
 
       final f = frame(width: 128, height: 128, frameIntervalUs: BigInt.from(16667));
-      final pictures = TilePictures()
+      final pictures = FlutterPresenter()
         ..viewport = const ui.Size(128, 128)
         ..overlap = overlap
         ..update(f);
@@ -619,7 +663,7 @@ void main() {
     }
   });
 
-  test('benchmark: TilePictures update and paint across 200 strokes (10000 points)', () async {
+  test('benchmark: FlutterPresenter update and paint across 200 strokes (10000 points)', () async {
     newCanvas();
     frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
     setTool(tool: Tool.draw);
@@ -640,7 +684,7 @@ void main() {
     final f = frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
     frameWatch.stop();
 
-    final pictures = TilePictures()..viewport = const ui.Size(1000, 800);
+    final pictures = FlutterPresenter()..viewport = const ui.Size(1000, 800);
     addTearDown(pictures.dispose);
 
     final updateWatch = Stopwatch()..start();
@@ -689,7 +733,7 @@ void main() {
     test(
       'cold CPU raster keeps changed and retained tile placement and removes stale ink',
       () async {
-      final presenter = TilePictures()..viewport = const ui.Size(64, 64);
+      final presenter = FlutterPresenter()..viewport = const ui.Size(64, 64);
       addTearDown(presenter.dispose);
       final first = scene([
         VisibleTile(
@@ -747,7 +791,7 @@ void main() {
     test(
       'screen output clips to its viewport while retaining Vello ink pixels',
       () async {
-      final presenter = TilePictures()..viewport = const ui.Size(32, 32);
+      final presenter = FlutterPresenter()..viewport = const ui.Size(32, 32);
       addTearDown(presenter.dispose);
       final frame = scene([
         VisibleTile(

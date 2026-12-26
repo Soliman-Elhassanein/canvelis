@@ -116,7 +116,7 @@ void main() {
       ..viewport = _size;
     await texture.open();
     final direct = DirectVelloTiles(Frames())..texture = texture;
-    final presenter = TilePictures(vello: direct, onRetainedAcks: (_) {})..viewport = _size;
+    final presenter = FlutterPresenter(vello: direct, onRetainedAcks: (_) {})..viewport = _size;
     addTearDown(presenter.dispose);
     presenter.update(first);
     final tiles = _CountedTiles(clean.tiles.single);
@@ -178,7 +178,7 @@ void main() {
   });
 
   test('lifted drop with changedMesh always re-records mixed triangle runs without stale pixels', () async {
-    final presenter = TilePictures()..viewport = _size;
+    final presenter = FlutterPresenter()..viewport = _size;
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(7);
     final initial = infiniteFrame([
@@ -214,7 +214,7 @@ void main() {
   });
 
   test('lifted drop without contentGeneration does not restore lifted picture (F5)', () async {
-    final presenter = TilePictures()..viewport = _size;
+    final presenter = FlutterPresenter()..viewport = _size;
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(11);
     final initial = infiniteFrame([
@@ -239,7 +239,7 @@ void main() {
 
   test('opt-in retained handoff restores matching generation and rejects stale generation, overlap, paper, trim and dispose', () async {
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(onRetainedAcks: ackLog.add)..viewport = _size;
     final tileId = BigInt.from(13);
     final gen1 = BigInt.from(42);
     final initial = infiniteFrame([
@@ -254,7 +254,7 @@ void main() {
       ),
     ]);
     presenter.update(initial);
-    expect(presenter.debugPicturesRecorded, 1);
+    expect(presenter.debugMeshUpdates, 1);
     expect(presenter.debugLiftedReused, 0);
     expect(ackLog.last, [RetainedTileAck(id: tileId, generation: gen1)]);
 
@@ -263,7 +263,7 @@ void main() {
       VisibleTile(base: BigInt.one, id: tileId, transform: unmoved, bounds: _zeroBounds, contentGeneration: gen1),
     ]);
     presenter.update(retainedDrop);
-    expect(presenter.debugPicturesRecorded, 1);
+    expect(presenter.debugMeshUpdates, 1);
     expect(presenter.debugLiftedReused, 1);
     expect(await pixelAt(presenter, retainedDrop, 60, 60), 0xffc62828);
 
@@ -291,19 +291,19 @@ void main() {
     expect(presenter.debugLiftedReused, 1);
 
     presenter.update(initial);
-    expect(presenter.debugRetainedCount, 1);
+    expect(presenter.debugGenerationCount, 1);
     presenter.update(infiniteFrame(const []));
-    expect(presenter.debugRetainedCount, 0);
+    expect(presenter.debugGenerationCount, 0);
     expect(ackLog.last, isEmpty);
 
     presenter.update(initial);
     presenter.dispose();
-    expect(presenter.debugRetainedCount, 0);
+    expect(presenter.debugGenerationCount, 0);
     expect(ackLog.last, isEmpty);
   });
 
   test('legacy presenter without onRetainedAcks never restores lifted picture even with contentGeneration', () async {
-    final presenter = TilePictures()..viewport = _size;
+    final presenter = FlutterPresenter()..viewport = _size;
     addTearDown(presenter.dispose);
     final tileId = BigInt.from(17);
     final gen = BigInt.from(77);
@@ -331,7 +331,7 @@ void main() {
   test('VelloTiles protects >64 lifted tiles, keeps lifted geometry after relief and un-acks on overlap change', () async {
     final vello = VelloTiles(Frames(), preferGpu: false);
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(vello: vello, onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(vello: vello, onRetainedAcks: ackLog.add)..viewport = _size;
     addTearDown(presenter.dispose);
 
     final tiles = [
@@ -396,7 +396,7 @@ void main() {
     await texture.open();
 
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(vello: direct, onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(vello: direct, onRetainedAcks: ackLog.add)..viewport = _size;
     addTearDown(presenter.dispose);
 
     final tileId = BigInt.from(21);
@@ -430,7 +430,7 @@ void main() {
 
   test('pure translation drop reuses floating image as top layer with zero toImageSync and exact pixels', () async {
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(onRetainedAcks: ackLog.add)..viewport = _size;
     addTearDown(presenter.dispose);
 
     final bgId = BigInt.from(30);

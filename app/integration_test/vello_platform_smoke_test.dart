@@ -25,7 +25,7 @@ void main() {
     final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
     expect(target, findsOneWidget);
     final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-    final pictures = painter.presenter as TilePictures;
+    final pictures = painter.presenter as FlutterPresenter;
     final direct = pictures.vello! as DirectVelloTiles;
 
     for (var n = 0; n < 16; n++) {
