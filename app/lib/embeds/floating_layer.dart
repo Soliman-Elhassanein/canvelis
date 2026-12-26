@@ -301,13 +301,14 @@ class FloatingLayerState extends State<FloatingLayer> {
       }
       _lastWordPress = (id: embed.id, event: event);
     }
-    _drag = _Drag(embed, event.pointer, event.localPosition, fit, pull);
+    _drag = _Drag(embed, event.pointer, event.position, fit, pull);
   }
 
   void _move(PointerMoveEvent event) {
     final drag = _drag;
     if (drag == null || drag.pointer != event.pointer) return;
-    final d = event.localPosition - drag.start;
+    final box = context.findRenderObject()! as RenderBox;
+    final d = box.globalToLocal(event.position) - box.globalToLocal(drag.start);
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
     _lastWordPress = null;
     drag.moved = true;
@@ -395,7 +396,16 @@ class FloatingLayerState extends State<FloatingLayer> {
     );
   }
 
+  EmbedTitle _windowTitle(FloatingEmbedOut embed) {
+    final title = widget.titleOf(embed.id, embed.name);
+    return EmbedTitle(key: title.key, name: title.name, onRename: title.onRename,
+        onPress: (event) => _down(embed, event, _Pull.title));
+  }
+
   Widget _window(FloatingEmbedOut embed, FloatingFit fit) => Listener(
+    onPointerMove: _move,
+    onPointerUp: _up,
+    onPointerCancel: _cancel,
     onPointerDown: (_) => widget.onFocus(embed.id),
     child: Semantics(
       container: true,
@@ -404,8 +414,8 @@ class FloatingLayerState extends State<FloatingLayer> {
       child: KeyedSubtree(
         key: ValueKey('floating-picture-${embed.id}'),
         child: scaledWindow(context, shown: fit.rect.size, width: fit.width, pixelRatio: widget.pixelRatio, pdf: embed.pdf, child: embed.pdf
-            ? widget.pdfWindow(embed.id, widget.titleOf(embed.id, embed.name))
-            : widget.webWindow(embed.id, widget.titleOf(embed.id, embed.name), fit.zoom)),
+            ? widget.pdfWindow(embed.id, _windowTitle(embed))
+            : widget.webWindow(embed.id, _windowTitle(embed), fit.zoom)),
       ),
     ),
   );

@@ -86,16 +86,18 @@ class PdfPopup extends StatelessWidget {
         beside: (overlay) => MatrixUtils.transformRect(context.findRenderObject()!.getTransformTo(overlay), text),
         button: (toggle, {required open}) => Row(mainAxisSize: MainAxisSize.min, children: [
           PdfHeaderButton.picture(
-            chosen(Stack(children: [
+            Transform.translate(offset: Offset(highlights.isEmpty ? 0 : 6, 0), child: chosen(Stack(children: [
               const Icon(Icons.border_color),
               Positioned(left: 2, right: 2, bottom: 0, height: 4, child: ColoredBox(color: Color(current))),
-            ]), PdfTextMarkKind.highlight),
+            ]), PdfTextMarkKind.highlight)),
             'Highlight',
             mark(PdfTextMarkKind.highlight),
-            width: 36,
             selected: kind == PdfTextMarkKind.highlight,
           ),
-          if (highlights.isNotEmpty) PdfHeaderButton(Icons.arrow_drop_down, 'Highlight color', toggle, width: 24, selected: open),
+          if (highlights.isNotEmpty) PdfHeaderButton.picture(
+            Transform.translate(offset: const Offset(-12, 0), child: const Icon(Icons.arrow_drop_down)),
+            'Highlight color', toggle, selected: open,
+          ),
         ]),
         choices: (close) => [
           for (final (name, color) in highlights)

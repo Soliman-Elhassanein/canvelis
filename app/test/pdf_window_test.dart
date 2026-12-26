@@ -365,6 +365,8 @@ void main() {
       for (final button in find.descendant(of: popup, matching: find.byType(IconButton)).evaluate()) button.size!,
     ];
     final selected = sizes();
+    final arrow = find.descendant(of: popup, matching: find.byIcon(Icons.arrow_drop_down));
+    expect(tester.getCenter(arrow).dx - tester.getCenter(find.byIcon(Icons.border_color)).dx, lessThanOrEqualTo(30));
     await tester.tap(find.byTooltip('Highlight'));
     await wait(tester, 5);
     final mark = readingOf(tester).pdf.marks[2]!.single as PdfTextMark;
@@ -651,6 +653,65 @@ void main() {
       await wait(tester);
       expect(core.pdfEmbed(id: id)!.page, page, reason: typed);
     }
+    await close(tester);
+  });
+
+  testWidgets('tablet finger moves the window by its title', (tester) async {
+    final id = add();
+    await open(tester);
+    final before = tester.getRect(window(id));
+    await tester.drag(find.byKey(ValueKey('embed-title-$id')), const Offset(40, 30));
+    await wait(tester, 3);
+    expect(tester.getRect(window(id)), before.shift(const Offset(40, 30)));
+    await close(tester);
+  });
+
+  testWidgets('tablet Select scrolls from a blank margin with a pen', (tester) async {
+    final id = add(link: 'reading.pdf');
+    await open(tester);
+    final page = tester.getRect(find.byType(PdfPagesView));
+    await tester.dragFrom(page.centerLeft + const Offset(12, 0), const Offset(0, -120), kind: PointerDeviceKind.stylus);
+    await wait(tester);
+    expect(core.pdfEmbed(id: id)!.down, greaterThan(0));
+    await close(tester);
+  });
+
+  for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+    testWidgets('tablet Select starting on text selects with $kind', (tester) async {
+      add(link: 'reading.pdf');
+      final size = kind == PointerDeviceKind.touch ? const Size(375, 740) : const Size(820, 1180);
+      await open(tester, size: size);
+      final reading = readingOf(tester);
+      final line = (await tester.runAsync(() => reading.pdf.text(2)))!.box(170);
+      final at = onScreen(tester, 0, (line.left + line.right) / 2, (line.top + line.bottom) / 2);
+      await tester.dragFrom(at, const Offset(110, 0), kind: kind);
+      await wait(tester);
+      expect(reading.picker.text, isNotEmpty);
+      final popup = tester.getRect(find.byKey(const ValueKey('pdf-popup')));
+      expect(popup.intersect(Offset.zero & size), popup);
+      expect(tester.getSize(find.byTooltip('Highlight color')).width, greaterThanOrEqualTo(44));
+      await close(tester);
+    });
+  }
+
+  testWidgets('tablet canvas pen erases on hold then writes again', (tester) async {
+    add(link: 'reading.pdf');
+    await open(tester, pdfTool: PdfTool.canvas);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    final at = tester.getCenter(find.byType(PdfPagesView));
+    Future<void> draw() async {
+      await tester.dragFrom(at, const Offset(80, 40), kind: PointerDeviceKind.stylus);
+      await wait(tester);
+      expect(readingOf(tester).pdf.marks[2], hasLength(1));
+    }
+    await draw();
+    final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+    await tester.pump(const Duration(milliseconds: 510));
+    await pen.moveBy(const Offset(40, 20));
+    await pen.up();
+    await wait(tester);
+    expect(readingOf(tester).pdf.marks[2] ?? [], isEmpty);
+    await draw();
     await close(tester);
   });
 

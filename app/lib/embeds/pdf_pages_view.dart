@@ -11,13 +11,14 @@ import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
 import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import '../theme/brand.dart';
+import '../screens/hold_to_straighten.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import 'pdf_mark_painter.dart';
 import 'pdf_marking.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
-enum PdfPress { ignore, scroll, select, draw, erase }
+enum PdfPress { ignore, scroll, select, draw, holdToErase, erase }
 
 class PdfPagesView extends StatefulWidget {
   const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
@@ -66,7 +67,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
     if (press == PdfPress.ignore) return;
-    final marks = press == PdfPress.draw || press == PdfPress.erase;
+    if (_checking case final first?) {
+      _checking = null;
+      if (_pendingEnd == null) _startScroll(first);
+    }
+    final marks = press == PdfPress.draw || press == PdfPress.holdToErase || press == PdfPress.erase;
     _fling.stop();
     _reading.focus.requestFocus();
     _mayFollowLink = _held.isEmpty && event.buttons & kMiddleMouseButton == 0;
@@ -77,6 +82,12 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       return;
     }
     if (press == PdfPress.select && _held.isEmpty) {
+      final place = _reading.placeOn(_pressed);
+      if (event.kind != PointerDeviceKind.mouse) {
+        if (place == null) return _startScroll(event, pickWord: false);
+        unawaited(_selectOrScroll(event, _reading.picker.hasTextAt(place)));
+        return;
+      }
       _picking = event.pointer;
       return;
     }
@@ -90,11 +101,44 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
         _erase(event.localPosition);
       } else if (!_reading.marking.startStroke(event.localPosition, widget.pen())) {
         _marking = null;
+      } else if (press == PdfPress.holdToErase) {
+        _hold = Timer(_holdTime, () {
+          _reading.marking.dropStroke();
+          _erasing = true;
+          _erase(_pointer);
+        });
       }
       return;
     }
+    _startScroll(event);
+  }
+
+  PointerDownEvent? _checking;
+  PointerMoveEvent? _pendingMove;
+  PointerEvent? _pendingEnd;
+
+  Future<void> _selectOrScroll(PointerDownEvent event, Future<bool> hit) async {
+    _checking = event;
+    _pendingMove = null;
+    _pendingEnd = null;
+    final text = await hit;
+    if (!mounted || _checking != event) return;
+    _checking = null;
+    if (text) {
+      _picking = event.pointer;
+      if (event.kind == PointerDeviceKind.touch) {
+        _hold = Timer(_holdTime, () => _reading.pick(_pressed, words: true));
+      }
+    } else {
+      _startScroll(event, pickWord: false);
+    }
+    if (_pendingMove case final move?) _move(move);
+    if (_pendingEnd case final end?) _up(end);
+  }
+
+  void _startScroll(PointerDownEvent event, {bool pickWord = true}) {
     _held[event.pointer] = event.localPosition;
-    if (event.kind == PointerDeviceKind.touch && _held.length == 1) _hold = Timer(_holdTime, () => _pickWord(event.pointer));
+    if (pickWord && event.kind == PointerDeviceKind.touch && _held.length == 1) _hold = Timer(_holdTime, () => _pickWord(event.pointer));
     _speed = _held.length == 1 ? (VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.localPosition)) : null;
   }
 
@@ -134,21 +178,29 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       }
       return;
     }
-    if (event.pointer == _picking) return _reading.dragPick(_pressed, event.localPosition);
+    if (event.pointer == _checking?.pointer) {
+      _pendingMove = event;
+      return;
+    }
+    if (event.pointer == _picking) {
+      if ((event.localPosition - _pressed).distance >= 3) _hold?.cancel();
+      return _reading.dragPick(_pressed, event.localPosition);
+    }
     if (event.pointer == _marking) {
       if (_erasing) {
         _erase(event.localPosition);
       } else {
+        if ((event.localPosition - _pressed).distance > HoldToStraighten.slopPx) _hold?.cancel();
         _reading.marking.moveStroke(event.localPosition);
       }
       return;
     }
+    final from = _held[event.pointer];
+    if (from == null) return;
     if ((event.localPosition - _pressed).distance > _slop) {
       _mayFollowLink = false;
       _hold?.cancel();
     }
-    final from = _held[event.pointer];
-    if (from == null) return;
     final to = event.localPosition;
     _held[event.pointer] = to;
     final other = _held.entries.where((held) => held.key != event.pointer).firstOrNull?.value;
@@ -185,15 +237,26 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (event.pointer == _checking?.pointer) {
+      if (_pendingMove == null || event is PointerCancelEvent) {
+        _checking = null;
+        if (event is PointerUpEvent) _click(event, twice: true);
+        return;
+      }
+      _pendingEnd = event;
+      return;
+    }
+    if (event.pointer == _picking || event.pointer == _marking) _hold?.cancel();
     if (event.pointer == _reading.marking.notePointer) return _reading.marking.endNote(cancel: event is PointerCancelEvent);
     if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
+    if (!_held.containsKey(event.pointer)) return;
     _hold?.cancel();
-    if (event is PointerUpEvent && _held.length == 1 && _held.containsKey(event.pointer) &&
+    if (event is PointerUpEvent && _held.length == 1 &&
         (event.localPosition - _pressed).distance <= _slop) {
       _click(event, twice: event.kind == PointerDeviceKind.touch);
     }
-    if (_held.remove(event.pointer) == null) return;
+    _held.remove(event.pointer);
     final speed = _speed?.getVelocity().pixelsPerSecond;
     _speed = null;
     if (_held.isNotEmpty || event is PointerCancelEvent || event.kind != PointerDeviceKind.touch) return;
