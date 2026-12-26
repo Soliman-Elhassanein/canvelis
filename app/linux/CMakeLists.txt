@@ -51,6 +51,7 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
   include(web/engine.cmake)
 endif()
 
+set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)
 include(flutter/generated_plugins.cmake)
 
 

@@ -1,0 +1,70 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:canvelis/ai/keys.dart';
+import 'package:canvelis/ai/service.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  const secret = 'fake-test-secret';
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('secure storage separates services and supports removal', () async {
+    final values = <String, String>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final name = call.arguments['key'] as String;
+      switch (call.method) {
+        case 'read':
+          return values[name];
+        case 'write':
+          values[name] = call.arguments['value'] as String;
+        case 'delete':
+          values.remove(name);
+        default:
+          fail(call.method);
+      }
+      return null;
+    });
+    final keys = AiKeys();
+    expect(await keys.save(AiService.claude, secret), true);
+    expect((await keys.read(AiService.claude)).key, secret);
+    expect((await keys.read(AiService.openAI)).key, isNull);
+    await keys.save(AiService.claude, null);
+    expect(values, isEmpty);
+  });
+
+  test('missing keyring keeps the key only in memory and redacts diagnostics', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => throw PlatformException(code: 'Libsecret error', message: secret),
+    );
+    final logs = <String>[];
+    final writes = <String>[];
+    await runZoned(
+      () => IOOverrides.runZoned(
+        () async {
+          final keys = AiKeys();
+          expect((await keys.read(AiService.claude)).memoryOnly, true);
+          expect(await keys.save(AiService.claude, secret), false);
+          final saved = await AiKeys().read(AiService.claude);
+          expect(saved.key, secret);
+          expect(saved.memoryOnly, true);
+          expect(saved.toString(), isNot(contains(secret)));
+          await keys.save(AiService.claude, null);
+          expect((await keys.read(AiService.claude)).key, isNull);
+        },
+        createFile: (path) {
+          writes.add(path);
+          throw StateError("Unexpected file access");
+        },
+      ),
+      zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) => logs.add(line)),
+    );
+    expect(writes, isEmpty);
+    expect(logs.join(), isNot(contains(secret)));
+  }, skip: !Platform.isLinux);
+}
