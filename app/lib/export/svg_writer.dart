@@ -5,11 +5,12 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas/render/flutter_presenter.dart' show highlighterInk;
+import '../canvas/render/highlighter.dart' show darkPaperHighlighterAlpha, highlighterInk;
 import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import '../src/rust/export.dart';
+import 'export_canvas.dart';
 import 'text_export.dart';
 
 Uint8List writeSvg(
@@ -348,7 +349,7 @@ class _SvgWriter {
     if (!run.highlighter) {
       styleAttrs = _fillAttrs(run.color);
     } else if (darkPaper) {
-      final alpha = (overlap == HighlighterOverlap.blend ? 96 : 112) / 255;
+      final alpha = darkPaperHighlighterAlpha(overlap) / 255;
       styleAttrs = ' fill="${_hex(run.color)}" fill-opacity="${_n(alpha)}"';
     } else {
       final mode = overlap == HighlighterOverlap.blend ? 'darken' : 'multiply';
@@ -392,93 +393,38 @@ String _strokeAttrs(int argb, double width, {ui.StrokeCap cap = ui.StrokeCap.but
   return ' fill="none" stroke="${_hex(argb)}" stroke-width="${_n(width)}"$opacity$capAttr';
 }
 
-String _n(double value) {
-  if (!value.isFinite) return '0';
-  final thousandths = (value * 1000).round();
-  if (thousandths == 0) return '0';
-  final sign = thousandths < 0 ? '-' : '';
-  final magnitude = thousandths.abs();
-  final whole = magnitude ~/ 1000;
-  final fraction = magnitude % 1000;
-  if (fraction == 0) return '$sign$whole';
-  var digits = fraction.toString().padLeft(3, '0');
-  while (digits.endsWith('0')) {
-    digits = digits.substring(0, digits.length - 1);
-  }
-  return '$sign$whole.$digits';
-}
+const _n = exportNumber;
 
-class _SvgCanvas implements ui.Canvas {
-  _SvgCanvas(this._body, this._addClip, ui.Rect clip) : _clip = clip;
+class _SvgCanvas extends ExportCanvas {
+  _SvgCanvas(this._body, this._addClip, super.initialClip);
 
   final StringBuffer _body;
   final String Function(ui.Rect rect) _addClip;
-  ui.Rect _clip;
-  double _k = 1;
-  double _dx = 0;
-  double _dy = 0;
-  int _openClips = 0;
-  final _stack = <(double, double, double, ui.Rect, int)>[];
-
-  ui.Offset _map(ui.Offset p) => ui.Offset(p.dx * _k + _dx, p.dy * _k + _dy);
-
-  ui.Rect _mapRect(ui.Rect r) => ui.Rect.fromPoints(_map(r.topLeft), _map(r.bottomRight));
 
   void finish() {
-    while (_openClips > 0) {
+    while (openClips > 0) {
       _body.writeln('</g>');
-      _openClips--;
+      openClips--;
     }
-  }
-
-  @override
-  void save() {
-    _stack.add((_k, _dx, _dy, _clip, _openClips));
-    _openClips = 0;
   }
 
   @override
   void restore() {
     finish();
-    if (_stack.isEmpty) return;
-    final (k, dx, dy, clip, openClips) = _stack.removeLast();
-    _k = k;
-    _dx = dx;
-    _dy = dy;
-    _clip = clip;
-    _openClips = openClips;
+    super.restore();
   }
 
   @override
-  void translate(double dx, double dy) {
-    _dx += dx * _k;
-    _dy += dy * _k;
-  }
-
-  @override
-  void scale(double sx, [double? sy]) {
-    assert(sy == null || sy == sx, 'paper is only scaled evenly');
-    _k *= sx;
-  }
-
-  @override
-  void clipRect(ui.Rect rect, {ui.ClipOp clipOp = ui.ClipOp.intersect, bool doAntiAlias = true}) {
-    _clip = _clip.intersect(_mapRect(rect));
-    if (_clip.isEmpty) _clip = ui.Rect.zero;
-    final id = _addClip(_clip);
+  void writeClip(ui.Rect rect) {
+    final id = _addClip(rect);
     _body.writeln('<g clip-path="url(#$id)">');
-    _openClips++;
   }
 
   @override
-  void drawRect(ui.Rect rect, ui.Paint paint) {
-    final stroke = paint.style == ui.PaintingStyle.stroke;
-    final r = _mapRect(rect);
-    final shown = stroke ? r : r.intersect(_clip);
-    if (!shown.overlaps(_clip.inflate(1)) || shown.width < 0 || shown.height < 0) return;
+  void writeRect(ui.Rect shown, ui.Paint paint, bool stroke) {
     final argb = paint.color.toARGB32();
     final attrs = stroke
-        ? _strokeAttrs(argb, math.max(paint.strokeWidth, 0) * _k)
+        ? _strokeAttrs(argb, math.max(paint.strokeWidth, 0) * scaleFactor)
         : _fillAttrs(argb);
     _body.writeln(
       '<rect x="${_n(shown.left)}" y="${_n(shown.top)}" '
@@ -488,8 +434,8 @@ class _SvgCanvas implements ui.Canvas {
 
   @override
   void drawLine(ui.Offset p1, ui.Offset p2, ui.Paint paint) {
-    final width = math.max(paint.strokeWidth, 0) * _k;
-    final cut = _cutLine(_map(p1), _map(p2), _clip.inflate(width));
+    final width = math.max(paint.strokeWidth, 0) * scaleFactor;
+    final cut = cutLine(p1, p2, width);
     if (cut == null) return;
     final attrs = _strokeAttrs(paint.color.toARGB32(), width, cap: paint.strokeCap);
     _body.writeln(
@@ -500,9 +446,8 @@ class _SvgCanvas implements ui.Canvas {
 
   @override
   void drawPoints(ui.PointMode pointMode, List<ui.Offset> points, ui.Paint paint) {
-    final width = math.max(paint.strokeWidth, 0) * _k;
-    final reach = _clip.inflate(width);
-    final shown = [for (final p in points.map(_map)) if (reach.contains(p)) p];
+    final width = math.max(paint.strokeWidth, 0) * scaleFactor;
+    final shown = visiblePoints(points, width);
     if (shown.isEmpty) return;
     final d = StringBuffer();
     for (final p in shown) {
@@ -521,29 +466,4 @@ class _SvgCanvas implements ui.Canvas {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('Paper painting into an SVG does not support ${invocation.memberName}');
-}
-
-(ui.Offset, ui.Offset)? _cutLine(ui.Offset a, ui.Offset b, ui.Rect box) {
-  var t0 = 0.0, t1 = 1.0;
-  final d = b - a;
-  for (final (p, q) in [
-    (-d.dx, a.dx - box.left),
-    (d.dx, box.right - a.dx),
-    (-d.dy, a.dy - box.top),
-    (d.dy, box.bottom - a.dy),
-  ]) {
-    if (p == 0) {
-      if (q < 0) return null;
-      continue;
-    }
-    final t = q / p;
-    if (p < 0) {
-      if (t > t1) return null;
-      if (t > t0) t0 = t;
-    } else {
-      if (t < t0) return null;
-      if (t < t1) t1 = t;
-    }
-  }
-  return (a + d * t0, a + d * t1);
 }
