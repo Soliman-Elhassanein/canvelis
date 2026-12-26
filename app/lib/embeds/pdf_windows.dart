@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
@@ -491,7 +491,7 @@ class PdfWindows {
     final reading = _windows[id] ??= _start(id);
     reading.showColumn(rect, visible, ratio);
     if (reading.scroll == null) {
-      canvas.drawRect(visible, Paint()..color = const Color(0xffffffff));
+      canvas.drawRect(visible, Paint()..color = Colors.white);
       return;
     }
     canvas
