@@ -956,10 +956,18 @@ class CanvasEmbeds {
         })
           embed,
     ];
-    for (final embed in _pinned.where((e) => e.fullLength)) {
+    for (final embed in _pinned) {
+      if (embed.text) {
+        final line = _host.pictures?.texts.of(embed)?.blocks.firstOrNull;
+        if (line != null) embed.barHeightLimit = 2 * line.painter.preferredLineHeight * embed.pageZoom;
+      }
+      if (!embed.fullLength) continue;
       final rect = embed.pictureRect;
       final visible = rect.intersect(Offset.zero & layout.viewport);
-      if (!visible.isEmpty) _windows.readingOf(embed.id)?.showColumn(rect, visible, _host.feed.pixelRatio);
+      final reading = _windows.readingOf(embed.id);
+      if (!visible.isEmpty) reading?.showColumn(rect, visible, _host.feed.pixelRatio);
+      final pages = reading?.scroll?.layout;
+      if (pages != null && pages.pages.isNotEmpty) embed.barHeightLimit = pages.pageHeight(0) * rect.width / 8;
     }
     _trackWindows(_host.feed.visibleFrame ?? frame);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);

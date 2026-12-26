@@ -23,6 +23,8 @@ class PdfLayout {
   final List<double> _starts;
   final List<double> _heights;
 
+  late final double shortestPageHeight = _heights.reduce(math.min);
+
   double get height => _starts.last + gap;
 
   int indexAt(double y) {

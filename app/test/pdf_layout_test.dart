@@ -12,6 +12,10 @@ void main() {
   PdfScroll at(PdfPlace place, {double width = 540, double height = 500}) =>
       PdfScroll(layout, place, width: width, height: height);
 
+  test('the shortest page in a mixed column excludes the gaps', () {
+    expect(layout.shortestPageHeight * 540, closeTo(387, .001));
+  });
+
   test('a column locates first, middle and last pages at canvas scales', () {
     final book = PdfLayout(List.generate(500, (i) => i), List.filled(500, (width: 516, height: 730)));
     final scroll = PdfScroll(book, (page: 0, across: 0, down: 0, zoom: 1), width: 540, height: 500);

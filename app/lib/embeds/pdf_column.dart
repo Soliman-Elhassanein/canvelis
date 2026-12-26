@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../canvas/app/pdf_layout.dart';
 import '../canvas/render/pinned_card.dart';
 import '../src/rust/api.dart' show EmbedFrame;
 import '../theme/brand.dart';
@@ -32,12 +33,15 @@ class PdfColumn extends StatelessWidget {
       final rect = embed.pictureRect;
       final top = embed.bar(viewport);
       final side = top != null && top.center.dy < 0;
-      final over = rect.left < 48;
-      final x = over ? math.max(0.0, rect.left - 41) : rect.left - 48;
-      const sideHeight = 4 * 48.0 + 2;
-      final y = math.min(((64 + viewport.height - 74 - sideHeight) / 2).roundToDouble(), rect.bottom - sideHeight);
-      final bar = side ? Rect.fromLTWH(x, y, 48, sideHeight) : top;
       final layout = reading.scroll?.layout;
+      const sideSize = Size(48, 4 * 48 + 2);
+      final pageHeight = layout == null || layout.pages.isEmpty ? rect.width : layout.shortestPageHeight * rect.width;
+      final scale = math.min(1.0, math.min(pageHeight / (3 * sideSize.height), rect.width * PdfLayout.pageWidth / (8 * sideSize.width)));
+      final size = sideSize * scale;
+      final over = rect.left < size.width;
+      final x = over ? math.max(0.0, rect.left - 41 * scale) : rect.left - size.width;
+      final y = math.min(((64 + viewport.height - 74 - size.height) / 2).roundToDouble(), rect.bottom - size.height);
+      final bar = side ? Offset(x, y) & size : top;
       final t = BrandTokens.of(context);
       final first = layout == null || layout.pages.isEmpty
           ? null
@@ -49,7 +53,9 @@ class PdfColumn extends StatelessWidget {
             Positioned.fromRect(
               key: ValueKey('pdf-${side ? 'side' : 'top'}-${embed.id}'),
               rect: bar,
-              child: side ? _side(t, over) : decorate(bar, _top(t, rect.width)),
+              child: side
+                  ? FittedBox(child: SizedBox.fromSize(size: sideSize, child: _side(t, over)))
+                  : decorate(bar, scaledEmbedBar(bar, _top(t, bar.width * embedBarHeight / bar.height))),
             ),
           if (first != null && inWindow(EmbedCornerMark.areaOf(EmbedCorner.lowerRight, first), viewport)) corner(first),
           if (bar != null && reading.panelOpen && layout != null && inWindow(bar, viewport))

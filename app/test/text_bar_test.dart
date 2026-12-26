@@ -53,6 +53,20 @@ void main() {
     }
   }
 
+  testWidgets('a one-line title stays full size then follows the shown line height', (tester) async {
+    await openCanvas(tester);
+    final id = addText('Notes for today', at: const Offset(320, 300));
+    var zoom = 1.0;
+    for (final next in [1.0, .91, .90, .25, .1]) {
+      core.zoomAt(x: 320, y: 300, factor: next / zoom);
+      zoom = next;
+      coreChanged(tester);
+      await frames(tester);
+      final title = tester.getRect(find.byKey(ValueKey('pinned-bar-$id')));
+      expect(title.height, closeTo((2 * 27 * next).clamp(0.0, 49.0), .01));
+    }
+  });
+
   testWidgets('editing a short box keeps its title still and leaves the space beside it free', (tester) async {
     await openCanvas(tester);
     await key(tester, LogicalKeyboardKey.keyT);

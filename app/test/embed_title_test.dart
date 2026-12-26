@@ -177,16 +177,16 @@ void main() {
     await addImage(tester, zoom: 1);
     final world = _pinned().pictureRect;
     final center = desktop.center(Offset.zero);
-    for (final (factor, shown) in [(6.0, true), (0.5, true), (0.2, false), (1 / 0.6, false)]) {
+    for (final (factor, height) in [(6.0, 49.0), (0.5, 36.0), (0.2, null), (1 / 0.6, null)]) {
       core.zoomAt(x: center.dx, y: center.dy, factor: factor);
       await _redraw(tester);
       final picture = _pinned().pictureRect;
-      expect(find.byType(EmbedTitle), shown ? findsOneWidget : findsNothing, reason: '${picture.width} wide');
-      if (!shown) continue;
+      expect(find.byType(EmbedTitle), height != null ? findsOneWidget : findsNothing, reason: '${picture.width} wide');
+      if (height == null) continue;
       final strip = tester.getRect(find.byType(EmbedBar));
       expect(strip.bottomLeft, offsetMoreOrLessEquals(picture.topLeft, epsilon: 0.01));
       expect(strip.width, moreOrLessEquals(picture.width, epsilon: 0.01));
-      expect(strip.height, moreOrLessEquals(embedBarHeight, epsilon: 0.01));
+      expect(strip.height, moreOrLessEquals(height, epsilon: 0.01));
     }
     expect(_pinned().pictureRect.width, moreOrLessEquals(world.width, epsilon: 0.01));
     expect(_pinned().pictureRect.topLeft, offsetMoreOrLessEquals(world.topLeft, epsilon: 0.01));

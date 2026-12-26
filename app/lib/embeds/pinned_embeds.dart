@@ -232,7 +232,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
         onPointerDown: (_) {
           if (embed.id != _inUse.id) _inUse.release();
         },
-        child: Material(child: _barOf(embed)),
+        child: scaledEmbedBar(bar, Material(child: _barOf(embed))),
       ),
     )),
   );
