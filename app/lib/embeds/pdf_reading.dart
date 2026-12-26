@@ -298,7 +298,6 @@ class PdfReading extends ChangeNotifier {
   Rect? get columnView => column && !_size.isEmpty ? (_column!.topLeft + _inset) & _size : null;
 
   void Function(Rect page, Rect? line)? jumpColumn;
-  VoidCallback? onColumnRest;
 
   void _jump(int index, {PdfPart? line, double down = 0}) {
     final rect = _column!;
@@ -315,7 +314,7 @@ class PdfReading extends ChangeNotifier {
     _size = Size.zero;
     stopPicking();
     _settle?.cancel();
-    _settle = onColumnRest == null ? null : Timer(settleTime, () => onColumnRest?.call());
+    _settle = null;
     pdf.rasters?.release(this);
   }
 
@@ -414,11 +413,7 @@ class PdfReading extends ChangeNotifier {
       _want();
       notifyListeners();
     }
-    if (column) {
-      onColumnRest?.call();
-      return;
-    }
-    if (!_unsaved) return;
+    if (column || !_unsaved) return;
     _unsaved = false;
     onSettled(place);
   }

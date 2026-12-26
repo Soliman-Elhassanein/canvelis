@@ -255,10 +255,15 @@ void main() {
     expect(stops, greaterThan(2));
   });
 
-  testWidgets('speech returns to the page after the canvas moves away', (tester) async {
+  testWidgets('speech leaves the reader where they moved even when the spoken page changes', (tester) async {
     const channel = MethodChannel('canvelis/speech');
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'speak' ? true : null);
+    var utterance = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'speak') return null;
+      utterance = (call.arguments as Map)['id'] as int;
+      return true;
+    });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final id = column();
     await select(tester);
@@ -267,9 +272,19 @@ void main() {
     await wait(tester, 4);
     await tester.tap(find.byTooltip('Read from here'));
     await wait(tester, 4);
-    await wheel(tester, const Offset(420, 360), 900);
+    await wheel(tester, const Offset(420, 360), 2300);
     await wait(tester, 5);
-    expect(r.page, 0);
+    expect(r.page, 3);
+    final top = r.scroll!.spot(3).top;
+    final speaker = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs.speaker!;
+    for (var part = 0; part < 40 && speaker.page == 0; part++) {
+      await messenger.handlePlatformMessage(channel.name,
+          channel.codec.encodeMethodCall(MethodCall('ended', [utterance, true])), (_) {});
+      await tester.pump();
+    }
+    await wait(tester, 8);
+    expect(speaker.page, 1);
+    expect(r.scroll!.spot(3).top, top);
     await close(tester);
   });
 
