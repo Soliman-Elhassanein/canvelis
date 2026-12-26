@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
@@ -63,7 +63,7 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
       if (canvas is VelloCanvas) {
         canvas
           ..fillPolygon(shape.take(pdfNoteSheetPoints), color)
-          ..fillPolygon(shape.skip(pdfNoteSheetPoints), const Color(0xffffffff));
+          ..fillPolygon(shape.skip(pdfNoteSheetPoints), Colors.white);
         return;
       }
       canvas

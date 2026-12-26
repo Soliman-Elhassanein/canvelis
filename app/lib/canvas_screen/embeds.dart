@@ -7,9 +7,10 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
+import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
-import '../canvas/render/embed_images.dart' show FloatingPicture, ListedPicture, PinnedPicture;
+import '../canvas/render/embed_images.dart' show EmbedKindName, FloatingPicture, ListedPicture, PinnedPicture;
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
@@ -40,11 +41,12 @@ import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
+import '../embeds/text_background.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
 import '../keyboard_shortcuts.dart';
-import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint;
+import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint, layerPlace;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, InkMark, LayerStep;
@@ -73,6 +75,7 @@ class CanvasEmbeds {
     this._host, {
     required this.activateSelect,
     required this.preparePaste,
+    required this.undo,
     required this.clearPopovers,
     required this.openList,
     required this.closeInspector,
@@ -82,6 +85,9 @@ class CanvasEmbeds {
     required this.holdOnCanvas,
     required this.canvasIdHex,
     required this.editText,
+    required this.pasteText,
+    required this.dropText,
+    required this.joinText,
   }) {
     _windows.search = _openSearch;
     _windows.jumpColumn = _jumpColumn;
@@ -90,6 +96,7 @@ class CanvasEmbeds {
   final CanvasHost _host;
   final VoidCallback activateSelect;
   final VoidCallback preparePaste;
+  final VoidCallback undo;
   final VoidCallback clearPopovers;
   final VoidCallback openList;
   final VoidCallback closeInspector;
@@ -98,7 +105,10 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
-  final void Function(int id) editText;
+  final void Function(int id, {Offset? at, Offset? local, Color? paper}) editText;
+  final void Function(Offset, String) pasteText;
+  final void Function(Offset, String) dropText;
+  final void Function(int id, String text) joinText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -112,6 +122,7 @@ class CanvasEmbeds {
       _host.controller.selectImages(ids);
       _host.spaceChanged();
     },
+    pasteText: pasteText,
     pastedHere: (
       prepare: preparePaste,
       done: () {
@@ -142,19 +153,32 @@ class CanvasEmbeds {
 
   bool get external => _intake.external;
 
+  bool acceptsDrops = false;
+
   Future<void> findSystemClipboard() async {
     final available = await EmbedClipboard.systemAvailable();
     if (!_host.mounted() || !available) return;
     _intake.external = true;
     _host.frames.changed(FrameReason.tools);
+    try {
+      const engine = MethodChannel('dev.irondash.engine_context');
+      acceptsDrops = await engine.invokeMethod<int>('getEngineHandle') != null;
+      if (_host.mounted() && acceptsDrops) _host.frames.changed(FrameReason.tools);
+    } on MissingPluginException {
+      return;
+    }
   }
-
-  bool get mayPaste => external || _host.controller.canPaste;
 
   Future<bool> canPaste() async {
     final internal = _host.controller.canPaste;
     return internal || (external && await EmbedClipboard.system.canPaste(internal: internal));
   }
+
+  bool mayPaste(PointerDownEvent event) =>
+      (external || _host.controller.canPaste) &&
+      (event.kind != PointerDeviceKind.touch || accepts(event)) &&
+      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+          embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
       _intake.paste(at != null && actions.area.contains(at)
@@ -344,9 +368,12 @@ class CanvasEmbeds {
   }
 
   void followHistory() {
+    _openedAt.clear();
     _windows.followHistory();
     _websites.followHistory();
   }
+
+  PdfWindows get pdfWindows => _windows;
 
   Future<void> savePdfs() => _windows.save();
 
@@ -562,12 +589,15 @@ class CanvasEmbeds {
     return _websites.renewPictures();
   }
 
-  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+  bool _cornerPressed(EmbedFrame embed, PointerDownEvent event) => embed.text &&
+      pressTaken(event, (_host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(event.position), alone: true);
+
+  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone}) {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
     if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed != null && embed.pdf) _windows.lastTouched = embed.id;
     final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
         (event.position - last.position).distance < embedDoublePressSlop;
@@ -577,7 +607,7 @@ class CanvasEmbeds {
     }
     if (embed == null) return false;
     if (embed.text) {
-      editText(embed.id);
+      editText(embed.id, at: at);
       return true;
     }
     if (!embed.pdf || embed.fullLength) return false;
@@ -598,6 +628,69 @@ class CanvasEmbeds {
     _host.controller.selectImages([id]);
     _host.frames.changed(FrameReason.selection);
   });
+
+  final _opening = <int>{};
+  final _openedAt = <int, ({double top, double width, double shift, PdfPlace place})>{};
+
+  Future<void> _toggleLength(EmbedFrame embed) async {
+    final id = embed.id;
+    if (!_opening.add(id)) return;
+    final layout = await _windows.layoutFor(id).whenComplete(() => _opening.remove(id));
+    if (!_host.mounted()) return;
+    final current = _pinned.where((e) => e.id == id && e.fullLength == embed.fullLength).firstOrNull;
+    final pdf = _host.engine.pdfEmbed(id);
+    if (current == null || pdf == null) return;
+    final rect = current.pictureRect;
+    final reading = _windows.readingOf(id);
+    reading?.marking.keepNote();
+    reading?.settleNow();
+    final controller = _host.controller;
+    double shift;
+    if (!embed.fullLength) {
+      if (layout == null || layout.pages.isEmpty) return;
+      final place = reading?.place ?? (page: pdf.page, down: pdf.down, across: pdf.across, zoom: pdf.zoom);
+      final scroll = PdfScroll(layout, place, width: rect.width, height: rect.height);
+      final anchor = rect.height * 0.4;
+      final index = layout.indexOf(scroll.place.page)!;
+      final start = layout.slotTop(index) + scroll.place.down * layout.slotHeight(index);
+      shift = anchor - (start * rect.width + anchor / scroll.zoom);
+      if (!_host.engine.setPdfLength(id, layout.height * current.pageWidth)) return;
+      _openedAt[id] = (top: rect.top, width: rect.width, shift: shift, place: place);
+      if (_host.engine.pdfGrewOverContent(id)) {
+        _host.toasts.show('What is above the PDF shows on the pages. What is below is covered. Nothing was moved.',
+            actionLabel: 'Undo', onAction: () {
+          if (_host.engine.pdfGrewOverContent(id)) undo();
+        });
+      }
+    } else {
+      final warned = _host.engine.pdfGrewOverContent(id);
+      if (!_host.engine.setPdfLength(id, null)) return;
+      final window = _host.engine.pdfEmbed(id)!;
+      final opened = _openedAt.remove(id);
+      if (opened != null && rect.width == opened.width && (rect.top - opened.top - opened.shift).abs() < 0.001) {
+        controller.setPdfView(id, opened.place);
+        shift = -opened.shift;
+      } else {
+        final top = rect.top < 0 ? 74 + embedBarHeight * current.pageZoom : rect.top;
+        shift = top - rect.top;
+        if (layout != null && layout.pages.isNotEmpty) {
+          final height = rect.width * window.height / window.width;
+          final scroll = PdfScroll(layout, (page: layout.pages.first, down: 0, across: 0, zoom: 1),
+              width: rect.width, height: height)..scrollBy(0, shift);
+          final page = reading?.page;
+          controller.setPdfView(id, page == null || page == scroll.place.page
+              ? scroll.place
+              : (page: page, down: 0, across: 0, zoom: 1));
+        }
+      }
+      if (warned) _host.toasts.hide();
+    }
+    if (_searchId == id) closeSearch();
+    _windows.lengthChanged(id);
+    if (shift != 0) controller.pan(0, shift);
+    controller.edited();
+    _host.frames.changed(FrameReason.image);
+  }
 
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
     if (embed.text) {
@@ -668,7 +761,11 @@ class CanvasEmbeds {
       accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      onLength: _host.space.pages ? null : _toggleLength,
+      onCorner: _cornerPressed,
       titleOf: _title,
+      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
+      barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
       onTouchpad: onTouchpad,
@@ -696,7 +793,10 @@ class CanvasEmbeds {
       actions.onKeyboardTarget((id) => actions.layerKey.currentState?.step(id, move: move, resize: resize));
 
   void reorder(ImageLayerStep step) {
-    if ((actions.keyboardTarget ?? actions.selected) case final id?) actions.reorder(id, step);
+    final id = actions.keyboardTarget ?? actions.selected;
+    if (id == null && (_inUse.id != null || actions.focused != null || _host.controller.selectionCount == 0)) return;
+    final image = id == null ? null : actions.item(id);
+    if (actions.layerSteps(image, actions.layerRoom(id)).contains(step)) actions.reorder(id, step);
   }
 
   bool dismissMenus() {
@@ -733,8 +833,12 @@ class CanvasEmbeds {
     });
   }
 
-  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_inUse.id != null ||
-      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
+  bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
+      frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
+
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
+      frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
+      frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
@@ -744,11 +848,12 @@ class CanvasEmbeds {
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.state == FloatingState.minimized || embed.kind != EmbedKind.image) embed.picture,
+        if (embed.kind.windowed || embed.state == FloatingState.minimized && embed.kind == EmbedKind.image) embed.picture,
       if (listOpen)
-        for (final item in _host.engine.listEmbeds()) item.picture,
+        for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
+    _openedAt.removeWhere((id, _) => floating.contains(id));
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
@@ -767,7 +872,7 @@ class CanvasEmbeds {
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
-          selected: selected);
+          selected: selected, hasEmbed: frame.selection?.hasEmbed ?? false);
   }
 
   Widget panel() => EmbedsList(
@@ -780,15 +885,31 @@ class CanvasEmbeds {
     onDelete: actions.delete,
   );
 
+  Widget textDrop(int id, Size size) => acceptsDrops
+      ? CanvasDropRegion(images: false, onText: (_, text) => joinText(id, text), area: Offset.zero & size,
+          paletteBounds: () => null, onDrop: _intake.drop)
+      : const SizedBox.shrink();
+
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
-    child: CanvasImageDropRegion(
+    child: CanvasDropRegion(
+      images: _intake.acceptsImages,
+      onText: dropText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,
       onDrop: _intake.drop,
     ),
   );
 
-  Widget floatingLayer({required Rect? Function() paletteBounds}) => Positioned.fill(
+  Widget _background(int id, double width, int? current) => TextBackground(
+    width: width,
+    current: current,
+    highlights: _host.settings.highlighterPresets.colors,
+    choose: (color) {
+      if (_host.controller.setTextBackground(id, color)) _host.frames.changed(FrameReason.text);
+    },
+  );
+
+  Widget floatingLayer({required Rect? Function() paletteBounds, required Color paper, required int? typing}) => Positioned.fill(
     key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
@@ -802,6 +923,12 @@ class CanvasEmbeds {
       accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
+      textOf: _host.engine.textEmbed,
+      textButton: _background,
+      textDrop: textDrop,
+      editText: (id, local) => editText(id, paper: paper, local: local),
+      paper: paper,
+      typing: typing,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: (id) {
@@ -836,25 +963,25 @@ class CanvasEmbeds {
   Widget? layerMenu() {
     final item = actions.layerMenuItem;
     final menu = actions.layerMenu;
-    if (menu == null || item == null) return null;
+    if (menu == null) return null;
+    final name = actions.layerName(item);
+    final place = layerPlace(item, menu.room);
     return LayerMenuSlot(
       anchor: menu.anchor,
       focus: actions.layerMenuFocus,
       onDismiss: actions.dismissLayerMenu,
       child: LayerMenu(
         key: const ValueKey('layer-menu'),
-        name: item.name,
-        index: item.layerIndex,
-        count: item.layerCount,
-        room: menu.room,
-        note: actions.layerNote(item, menu.room, pages: _host.space.pages),
+        heading: place == null ? name : '$name · $place',
+        enabled: {for (final step in actions.layerSteps(item, menu.room)) step.bridge},
+        note: actions.layerNote(item, menu.room),
         keys: {
           LayerStep.top: _host.keyText(AppShortcuts.layerTop),
           LayerStep.up: _host.keyText(AppShortcuts.layerUp),
           LayerStep.down: _host.keyText(AppShortcuts.layerDown),
           LayerStep.bottom: _host.keyText(AppShortcuts.layerBottom),
         },
-        onStep: (step) => actions.reorder(item.id, step.app),
+        onStep: (step) => actions.reorder(menu.id, step.app),
       ),
     );
   }

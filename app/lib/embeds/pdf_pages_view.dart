@@ -335,7 +335,7 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
 void paintPdfPaper(Canvas canvas, Rect rect) {
   if (canvas is VelloCanvas) {
     canvas.drawCardShadow(RRect.fromRectAndRadius(rect, Radius.zero),
-        const BoxShadow(offset: Offset(0, 1), color: Color(0x33000000), blurRadius: 1.73));
+        BoxShadow(offset: const Offset(0, 1), color: Colors.black.withValues(alpha: 0.2), blurRadius: 1.73));
   } else {
     canvas.drawRect(rect.shift(const Offset(0, 1)), Paint()
       ..color = Colors.black.withValues(alpha: 0.2)

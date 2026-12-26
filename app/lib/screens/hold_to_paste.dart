@@ -30,9 +30,9 @@ class HoldToPaste {
     _timer = hold;
   }
 
-  void track(PointerEvent event) {
+  void track(PointerEvent event, {double slop = slopPx}) {
     final at = _at;
-    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance >= slopPx)) cancel();
+    if (at != null && (event is! PointerMoveEvent || (event.localPosition - at).distance >= slop)) cancel();
   }
 
   void cancel() {

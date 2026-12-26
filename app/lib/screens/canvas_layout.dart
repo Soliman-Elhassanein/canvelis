@@ -136,14 +136,10 @@ class CanvasChromeLayout {
   }
 
   ({Offset at, bool twoRows}) selectionBar(Rect box, {required bool image, required bool oneImage, bool floats = true}) {
-    var minX = clearLeft + 8;
-    var right = viewport.width - clearRight - 8;
-    var twoRows = false;
-    if (image) {
-      minX = math.max(minX, gaugeOnLeft ? gaugeReach + 8 : 0.0);
-      right = math.min(right, gaugeOnLeft ? right : viewport.width - gaugeReach - 8);
-      twoRows = right - minX < SelectionActionBar.sizeFor(image: oneImage, floats: floats).width;
-    }
+    final left = math.max(clearLeft, gaugeOnLeft ? gaugeReach : 0.0);
+    var minX = left + 8;
+    final right = viewport.width - math.max(clearRight, gaugeOnLeft ? 0.0 : gaugeReach) - 8;
+    final twoRows = right - minX < SelectionActionBar.sizeFor(image: oneImage, floats: floats).width;
     final bar = SelectionActionBar.sizeFor(image: oneImage, floats: floats, twoRows: twoRows);
     var maxX = right - bar.width;
     if (maxX < minX) (minX, maxX) = (leftSafe + 8, viewport.width - rightSafe - 8 - bar.width);

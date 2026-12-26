@@ -72,6 +72,9 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(InkLayer.channel, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(InkLayer.channel, null));
+    messenger.setMockMethodCallHandler(SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.hasStrings' ? {'value': false} : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
     records = RunRecords(recordFrameMemory: false);
     core.loadScene(seed: BigInt.zero, strokes: strokes);
     await tester.pumpWidget(app());
@@ -281,6 +284,7 @@ void main() {
       imageCount: () => 0,
       hideProgress: () {},
       added: (_) {},
+      pasteText: (_, _) {},
       pastedHere: (prepare: () {}, done: () {}),
       busyChanged: () => busy.add(intake.busy),
     );

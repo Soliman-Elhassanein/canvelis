@@ -108,18 +108,18 @@ class MarkdownTyping extends TextEditingController {
   }
 }
 
+String plainLines(String text) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
 class _LineEnds extends TextInputFormatter {
   const _LineEnds();
-
-  static String _plain(String text) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     final TextEditingValue(:text, :selection) = newValue;
     if (!text.contains('\r')) return newValue;
-    int at(int offset) => offset < 0 ? offset : _plain(text.substring(0, offset)).length;
+    int at(int offset) => offset < 0 ? offset : plainLines(text.substring(0, offset)).length;
     return TextEditingValue(
-      text: _plain(text),
+      text: plainLines(text),
       selection: selection.copyWith(baseOffset: at(selection.baseOffset), extentOffset: at(selection.extentOffset)),
     );
   }
@@ -163,18 +163,16 @@ class _Room extends TextInputFormatter {
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (newValue.text.length <= mostTypedLetters) return newValue;
     onFull();
-    if (oldValue.text.length >= mostTypedLetters) return oldValue;
-    final whole = newValue.text.codeUnitAt(mostTypedLetters - 1) & 0xFC00 != 0xD800;
-    final text = newValue.text.substring(0, whole ? mostTypedLetters : mostTypedLetters - 1);
-    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    return oldValue;
   }
 }
 
 class TypedText {
-  TypedText({this.id, String text = '', required this.color, required this.size, required this.wrap, required this.width})
-    : typing = MarkdownTyping(text, color: Color(color), size: size);
+  TypedText({this.id, this.background, String text = '', required this.color, required this.size, required this.wrap, required this.width})
+    : typing = MarkdownTyping(text, color: readableTextColor(Color(color), background), size: size);
 
   final int? id;
+  final Color? background;
   final int color;
   final double size;
   double wrap;
@@ -219,7 +217,7 @@ class TextTypingField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final caret = math.min(2 / scale, textBoxPadding.right - _caretGap);
-    final style = textBoxStyle(Color(typed.color), typed.size);
+    final style = textBoxStyle(typed.typing.color, typed.size);
     return Positioned(
       left: at.dx,
       top: at.dy,
@@ -228,6 +226,7 @@ class TextTypingField extends StatelessWidget {
         alignment: Alignment.topLeft,
         child: DecoratedBox(
           decoration: BoxDecoration(
+            color: typed.background,
             border: Border.all(color: selectionColor, width: 1.5 / scale, strokeAlign: BorderSide.strokeAlignOutside),
             borderRadius: BorderRadius.circular(3 / scale),
           ),

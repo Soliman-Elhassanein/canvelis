@@ -1,3 +1,5 @@
+import 'package:canvelis/screens/canvas_controls.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
@@ -7,12 +9,87 @@ import 'package:flutter_test/flutter_test.dart';
 import 'embed_access_test.dart' show announcements, command, press;
 import 'embed_floating_layer_test.dart' as fixture;
 import 'support/pump.dart';
+import 'support/text_boxes.dart' show loadTextFonts;
 
 Finder row(String step) => find.byKey(ValueKey('layer-$step'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+  setUpAll(loadTextFonts);
+
+  testWidgets('the phone ink bar clears the gauge and commands use the same room', (tester) => fixture.onLinux(() async {
+    await fixture.openCanvas(tester, size: const Size(375, 812));
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pump();
+    core.setTool(tool: core.Tool.draw);
+    for (final x in [165.0, 205.0]) {
+      core.pointerDown(id: BigInt.one, x: x, y: 390, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.one, x: 375 - x, y: 430, tUs: BigInt.from(10000));
+      core.pointerUp(id: BigInt.one, tUs: BigInt.from(20000));
+    }
+    core.setTool(tool: core.Tool.select);
+    coreChanged(tester);
+    await tester.pump();
+    await tester.tapAt(const Offset(185, 410));
+    await tester.pump();
+    final bar = tester.getRect(find.byType(SelectionActionBar));
+    expect(bar.overlaps(tester.getRect(find.byType(DepthGauge))), isFalse);
+    await press(tester, LogicalKeyboardKey.keyK, LogicalKeyboardKey.controlLeft);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Move');
+    await tester.pump();
+    expect(find.text('Move up'), findsNothing);
+    expect(find.text('Move to top'), findsNothing);
+    expect(find.text('Move to bottom'), findsOneWidget);
+    await tester.tap(find.text('Move down'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(core.selectionLayerRoom().above, isTrue);
+  }));
+
+  for (final size in [const Size(375, 812), const Size(820, 1180), const Size(1280, 800)]) {
+    testWidgets('ink and mixed bars fit near the edges with large text at $size', (tester) => fixture.onLinux(() async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await fixture.openCanvas(tester, size: size);
+      await tester.tap(find.byTooltip('Select'));
+      await tester.pump();
+      final viewport = Offset.zero & size;
+      for (final mixed in [false, true]) {
+        for (final at in [const Offset(105, 160), Offset(size.width - 80, size.height - 155)]) {
+          core.loadScene(seed: BigInt.zero, strokes: 0);
+          if (mixed) await fixture.addImage(tester, zoom: 1, at: at);
+          void line(core.Tool tool, Offset a, Offset b) {
+            core.setTool(tool: tool);
+            core.pointerDown(id: BigInt.one, x: a.dx, y: a.dy, tUs: BigInt.zero);
+            core.pointerMove(id: BigInt.one, x: b.dx, y: b.dy, tUs: BigInt.from(10000));
+            core.pointerUp(id: BigInt.one, tUs: BigInt.from(20000));
+          }
+          line(core.Tool.draw, at.translate(0, -120), at.translate(0, 120));
+          line(core.Tool.draw, at.translate(-35, 0), at.translate(35, 0));
+          core.setSelectMode(mode: core.SelectMode.rectangle);
+          line(core.Tool.select, at.translate(-50, -40), at.translate(50, 40));
+          coreChanged(tester);
+          await tester.pump();
+          expect(core.selectionCount(), mixed ? 2 : 1);
+          final bar = tester.getRect(find.byType(SelectionActionBar));
+          expect(viewport.intersect(bar), bar);
+          await tester.tap(find.byTooltip('Layer: move up or down'));
+          await tester.pump();
+          final menu = tester.getRect(find.byType(LayerMenu));
+          expect(viewport.intersect(menu), menu);
+          expect(find.textContaining(mixed ? '2 items' : '1 stroke'), findsOneWidget);
+          if (mixed) {
+            await tester.tap(row('down'));
+            await tester.pump();
+            expect(core.selectionCount(), 2);
+            expect(find.text('2 items · at the bottom'), findsOneWidget);
+          }
+          await press(tester, LogicalKeyboardKey.escape);
+        }
+      }
+    }));
+  }
 
   for (final size in [const Size(375, 812), const Size(820, 1180), fixture.desktop]) {
     testWidgets(
@@ -48,11 +125,11 @@ void main() {
           bool enabled(String step) => tester.widget<InkWell>(row(step)).onTap != null;
           expect(find.text('$name · $place'), findsOneWidget);
           expect((enabled('top'), enabled('bottom')), (above, below));
-          expect((enabled('up'), enabled('down')), (false, false));
+          expect((enabled('up'), enabled('down')), (above, below));
         }
 
         await open();
-        expect(find.text('Add or clone another image on this canvas to change the order.'), findsOneWidget);
+        expect(find.text('Nothing touches this, so there is no order to change.'), findsOneWidget);
         await draw(1);
         check(true, false, 'at the bottom');
         await tester.tap(row('top'));

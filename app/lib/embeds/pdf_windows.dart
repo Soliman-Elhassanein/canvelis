@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
@@ -96,6 +96,7 @@ class PdfWindows {
     final embed = engine.pdfEmbed(id)!;
     late final PdfReading reading;
     var picked = false;
+    var panel = false;
     return reading = PdfReading(
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
@@ -107,6 +108,11 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..jumpColumn = jumpColumn
+    ..chrome.addListener(() {
+      if (panel == reading.panelOpen) return;
+      panel = reading.panelOpen;
+      if (reading.column) frames.changed(FrameReason.tools);
+    })
     ..addListener(() {
       if (reading.column) images.pdfPageChanged();
       final now = _hasPick(reading);
@@ -135,6 +141,30 @@ class PdfWindows {
   PdfPagesArea _pagesOf(int id, PdfReading reading) =>
       PdfPagesArea(key: ObjectKey(reading), reading: reading, press: (event) => press(id, event), cursor: cursor(id),
           pen: () => pen(id), speaker: speaker, onFind: _findOf(id));
+
+  PdfReading columnReading(int id) => _windows[id] ??= _start(id);
+
+  Future<PdfLayout?> layoutFor(int id) async {
+    final known = readingOf(id)?.scroll?.layout;
+    if (known != null) return known;
+    final embed = engine.pdfEmbed(id);
+    if (embed == null) return null;
+    final pdf = _shelf.take(_pathOf(embed));
+    try {
+      await pdf.ready;
+      final contents = pdf.contents;
+      return contents == null ? null : pdfLayoutOf(_partsOf(embed), contents.sizes);
+    } finally {
+      _shelf.giveBack(pdf);
+    }
+  }
+
+  void lengthChanged(int id) {
+    _rest(id);
+    images.forgetPdf(id);
+    _pictured.remove(id);
+    lastTouched = id;
+  }
 
   Widget bar(int id, EmbedTitle title, PinnedUse pinned) => pinned.on
       ? PdfBar(reading: _windows[id] ??= _start(id), title: title, tool: _toolOf(id), pinned: pinned)
@@ -476,7 +506,7 @@ class PdfWindows {
     final reading = _windows[id] ??= _start(id);
     reading.showColumn(rect, visible, ratio);
     if (reading.scroll == null) {
-      canvas.drawRect(visible, Paint()..color = const Color(0xffffffff));
+      canvas.drawRect(visible, Paint()..color = Colors.white);
       return;
     }
     canvas
@@ -524,6 +554,45 @@ class PdfWindows {
     }
   }
 
+  Stream<(Rect, ui.Image)> exportPictures(int id, Rect rect, Rect frame, double density, bool column) async* {
+    final embed = engine.pdfEmbed(id);
+    if (embed == null) return;
+    final marks = engine.pdfMarks(id);
+    final pdf = _shelf.take(_pathOf(embed));
+    double scale(Rect area) => math.min(density, 4096 / area.longestSide);
+    try {
+      await pdf.ready;
+      final contents = pdf.contents;
+      if (contents == null) return;
+      final layout = pdfLayoutOf(_partsOf(embed), contents.sizes);
+      if (!column) {
+        final scroll = PdfScroll(layout, readingOf(id)?.place ?? _placeOf(embed), width: rect.width, height: rect.height);
+        yield (rect, await _draw(pdf, layout, scroll.visible, rect.size, scale(rect), marks));
+        return;
+      }
+      final visible = rect.intersect(frame);
+      if (visible.isEmpty || layout.pages.isEmpty) return;
+      final first = layout.indexAt((visible.top - rect.top) / rect.width);
+      for (var i = first; i < layout.pages.length; i++) {
+        final top = rect.top + layout.slotTop(i) * rect.width;
+        if (top >= visible.bottom) break;
+        final bottom = i + 1 == layout.pages.length ? rect.bottom : rect.top + layout.slotTop(i + 1) * rect.width;
+        final area = Rect.fromLTRB(visible.left, math.max(top, visible.top), visible.right, math.min(bottom, visible.bottom));
+        if (area.isEmpty) continue;
+        final spot = (
+          index: i,
+          left: rect.left + PdfLayout.gap * rect.width - area.left,
+          top: rect.top + layout.pageTop(i) * rect.width - area.top,
+          width: PdfLayout.pageWidth * rect.width,
+          height: layout.pageHeight(i) * rect.width,
+        );
+        yield (area, await _draw(pdf, layout, [spot], area.size, scale(area), marks));
+      }
+    } finally {
+      _shelf.giveBack(pdf);
+    }
+  }
+
   Future<ui.Image?> _picture(int id, int side) async {
     final embed = engine.pdfEmbed(id);
     if (embed == null) return null;
@@ -538,21 +607,22 @@ class PdfWindows {
       final place = reading == null || reading.column ? _placeOf(embed) : reading.place;
       final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), place, width: embed.width, height: embed.height);
       _pictured[id] = scroll.currentPage;
-      return await _draw(pdf, scroll, side / math.max(embed.width, embed.height), marks);
+      return await _draw(pdf, scroll.layout, scroll.visible, Size(embed.width, embed.height),
+          side / math.max(embed.width, embed.height), marks);
     } finally {
       _shelf.giveBack(pdf);
     }
   }
 
-  Future<ui.Image> _draw(OpenPdf pdf, PdfScroll scroll, double scale, List<PdfChange> marks) async {
+  Future<ui.Image> _draw(OpenPdf pdf, PdfLayout layout, List<PdfSpot> spots, Size size, double scale, List<PdfChange> marks) async {
     final recorder = ui.PictureRecorder();
-    final area = Rect.fromLTWH(0, 0, scroll.width * scale, scroll.height * scale);
+    final area = Rect.fromLTWH(0, 0, size.width * scale, size.height * scale);
     final width = math.max(1, area.width.round());
     final height = math.max(1, area.height.round());
     final canvas = Canvas(recorder)..drawRect(area, Paint()..color = BrandTokens.light.desk);
     final drawn = <ui.Image>[];
-    for (final spot in scroll.visible) {
-      final page = scroll.layout.pages[spot.index];
+    for (final spot in spots) {
+      final page = layout.pages[spot.index];
       final pageWidth = math.max(1, (spot.width * scale).round());
       final at = Offset((spot.left * scale).roundToDouble(), (spot.top * scale).roundToDouble());
       final sheet = at & Size(pageWidth.toDouble(), pdf.rasters!.heightOf(page, pageWidth).toDouble());

@@ -229,6 +229,7 @@ pub struct EmbedFrame {
     pub damaged: bool,
     pub selected: bool,
     pub ink_from: Option<u32>,
+    pub bar_ink_from: Option<u32>,
     pub see_through: bool,
 }
 
@@ -509,6 +510,11 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn pdf_grew_over_content(id: u32) -> bool {
+    session().pdf_grew_over_content(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_pdf_length(id: u32, height: Option<f64>) -> bool {
     session().set_pdf_length(id, height)
 }
@@ -651,8 +657,12 @@ pub struct _TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_text_background(id: u32, background: Option<u32>) -> bool { session().set_text_background(id, background) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn text_embed(id: u32) -> Option<TextEmbed> { session().text_embed(id).cloned() }
@@ -769,6 +779,12 @@ pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn reorder_embed(id: u32, step: LayerStep) -> bool { session().reorder_embed(id, step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn reorder_selection(step: LayerStep) -> bool { session().reorder_selection(step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn selection_layer_room() -> LayerRoom { session().selection_layer_room() }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn layer_room(id: u32) -> LayerRoom { session().layer_room(id) }
@@ -5121,6 +5137,9 @@ mod pages_paper_tests {
         let mut core = a4_pages_core(false);
         core.frame(W, H, 0);
         let pinned = add_centered(&mut core, &[clean_item(), clean_item(), clean_item()]).added;
+        for &id in &pinned {
+            assert!(core.resize_pinned_embed(id, [450.0, 350.0, 80.0, 60.0], None, true));
+        }
         let floats = add_centered(&mut core, &[clean_item(), clean_item(), clean_item(), clean_item()]).added;
         for &id in &floats { assert!(core.float_embed(id)); }
         core.document.floating_embeds[1].place = EmbedPlace::Floating { rect: [0.0, 0.0, 9.0, 9.0], window: 340.0, state: FloatingState::Minimized };

@@ -172,6 +172,7 @@ impl Session {
             });
             center = center.shifted(delta);
         }
+        let Some(order) = self.scene_by_id(pid).unwrap().order_on_top() else { return AddOutcome::empty(AddStatus::Failed); };
         let mut x = -half[0];
         let mut changes = vec![];
         for (item, w, h) in accepted {
@@ -183,10 +184,9 @@ impl Session {
             x += w * scale;
             let place = EmbedPlace::Pinned { origin, size, window: image_page_width(w * scale) };
             let scene = self.scene_by_id_mut(pid).unwrap();
-            let order = scene.order_for_new_embed(&place);
             let embed = Embed {
                 id, name: embed_name("Image", &item.name, id), content: EmbedContent::Image { asset_id },
-                place, order, damaged: false,
+                place, order: order.clone(), damaged: false,
             };
             let index = scene.place_embed(embed.clone());
             changes.push(EmbedChange::Added(Some(pid), index, embed));

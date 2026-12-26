@@ -4,7 +4,8 @@ import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_panel.dart';
-import 'package:canvelis/settings.dart' show PdfTool;
+import 'package:canvelis/screens/depth_gauge.dart';
+import 'package:canvelis/settings.dart' show CanvasSetupDefaults, PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -52,6 +53,223 @@ double _difference(Uint8List a, Uint8List b) {
 
 void main() {
   setUpPdfWindows();
+
+  testWidgets('phone contents clears the gauge even beside a narrow column', (tester) async {
+    const size = Size(375, 812);
+    core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+    final id = add();
+    expect(core.pinEmbed(id: id, shown: [24, 130, 280, 430]), isTrue);
+    await open(tester, size: size);
+    await tester.tap(find.byTooltip('Hand'));
+    await wait(tester, 3);
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester);
+    await wheel(tester, const Offset(190, 390), 400);
+    expect(find.byType(DepthGauge), findsOneWidget);
+    await tester.tap(find.byTooltip('Contents and marks'));
+    await wait(tester, 3);
+    expect(find.byType(PdfPanel), findsOneWidget);
+    expect(find.byType(DepthGauge), findsNothing);
+    await tester.tap(find.byTooltip('Hide contents and marks'));
+    await wait(tester, 3);
+    expect(find.byType(DepthGauge), findsOneWidget);
+    await close(tester);
+  });
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('PDF length switch, exclusive bars and one undo at $width', (tester) async {
+      final size = Size(width, 800);
+      final w = width < 600 ? width - 16 : 540.0;
+      core.EmbedFrame card() => core.frame(width: width, height: 800, frameIntervalUs: BigInt.zero).pinned.single;
+      core.frame(width: width, height: 800, frameIntervalUs: BigInt.zero);
+      final rect = [(width - w) / 2, 130.0, w, 500.0];
+      final id = core.addPdf(name: 'Outline', original: false, link: 'outline.pdf', pages: [(0, 12)], rect: rect)!;
+      expect(core.pinEmbed(id: id, shown: rect), isTrue);
+      await open(tester, size: size);
+      await tester.tap(find.byTooltip('Hand'));
+      await wait(tester, 3);
+      final before = card().rect;
+      final grow = find.byTooltip('Show full length');
+      final back = find.byTooltip('Back to window');
+      final top = find.byKey(ValueKey('pdf-top-$id'));
+      final side = find.byKey(ValueKey('pdf-side-$id'));
+      expect(grow, findsOneWidget);
+      await tester.tap(grow);
+      await wait(tester);
+      expect(card().fullLength, isTrue);
+      expect(card().rect.take(3), before.take(3));
+      expect(top, findsOneWidget);
+      expect(side, findsNothing);
+      expect(find.text('Use'), findsNothing);
+      expect(find.byKey(const ValueKey('pdf-tool')), findsNothing);
+      expect(tester.getSize(back), const Size(48, 48));
+      await tester.tap(back);
+      await wait(tester);
+      expect(card().rect, before);
+      await tester.tap(grow);
+      await wait(tester);
+      final pan = await tester.startGesture(const Offset(100, 400), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      for (final dy in [100.0, 50.0, 200.0, -80.0]) {
+        await pan.moveBy(Offset(0, -dy));
+        await wait(tester, 3);
+        expect(top.evaluate().length + side.evaluate().length, 1);
+        expect(back, findsOneWidget);
+      }
+      await pan.up();
+      await wait(tester, 3);
+      expect(side, findsOneWidget);
+      await tester.tap(find.byTooltip('Contents and marks'));
+      await wait(tester, 3);
+      expect(find.byType(PdfPanel), findsOneWidget);
+      expect(tester.getRect(find.byType(PdfPanel)).overlaps(tester.getRect(side)), isFalse);
+      core.undo();
+      expect(card().fullLength, isFalse);
+      await close(tester);
+    });
+  }
+
+  testWidgets('full length PDF drops controls at the four width thresholds', (tester) async {
+    final id = add(pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfLength(id: id, height: 9000), isTrue);
+    await open(tester);
+    for (final w in [340.0, 339.0, 220.0, 219.0, 98.0, 97.0, 56.0, 55.0]) {
+      expect(core.resizePinnedEmbed(id: id, rect: [300, 180, w, w * 9000 / 540], commit: true), isTrue);
+      final pan = await tester.startGesture(const Offset(900, 400), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await pan.moveBy(const Offset(10, 0));
+      await pan.up();
+      await wait(tester, 3);
+      final top = find.byKey(ValueKey('pdf-top-$id'));
+      expect(tester.getSize(top).width, w);
+      expect(find.byTooltip('Contents and marks'), w >= 340 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Go to page'), w >= 340 ? findsOneWidget : findsNothing);
+      expect(find.byKey(ValueKey('embed-title-$id')), w >= 220 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Search'), w >= 98 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Back to window'), w >= 56 ? findsOneWidget : findsNothing);
+    }
+    await close(tester);
+  });
+
+  testWidgets('a PDF opened partway down keeps the line through a length change', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfView(id: id, page: 3, down: 0.25, across: 0, zoom: 1), isTrue);
+    await open(tester);
+    final before = _card(id).pictureRect;
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester);
+    final after = _card(id).pictureRect;
+    expect(after.top, closeTo(before.top - 3.25 * (12 + 516 * 600 / 440), 0.01));
+    expect(find.byKey(ValueKey('pdf-side-$id')), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to window'));
+    await wait(tester);
+    expect(_card(id).pictureRect, before);
+    final saved = core.pdfEmbed(id: id)!;
+    expect((saved.page, saved.down), (3, 0.25));
+    await close(tester);
+  });
+
+  testWidgets('the full length title moves the book and the first corner scales every sheet', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [310, 90, 360, 440], width: 360), isTrue);
+    expect(core.setPdfLength(id: id, height: 5733), isTrue);
+    await open(tester);
+    final before = _card(id).pictureRect;
+    final title = find.byKey(ValueKey('embed-title-$id'));
+    await tester.drag(title, const Offset(80, 25), kind: PointerDeviceKind.mouse);
+    await wait(tester, 6);
+    final moved = _card(id).pictureRect;
+    expect(moved.left, closeTo(before.left + 80, 1));
+    expect(moved.top, closeTo(before.top + 25, 1));
+    expect(moved.size, before.size);
+    final corner = find.byKey(ValueKey('pinned-resize-$id'));
+    expect(tester.getBottomRight(corner).dy, closeTo(moved.top + (12 + 516 * 600 / 440) * 360 / 540, 1));
+    await tester.drag(corner, const Offset(60, 80), kind: PointerDeviceKind.mouse);
+    await wait(tester, 6);
+    final resized = _card(id).pictureRect;
+    expect(resized.width, greaterThan(moved.width));
+    expect(resized.topLeft, moved.topLeft);
+    expect(resized.height / resized.width, closeTo(moved.height / moved.width, 1e-9));
+    await close(tester);
+  });
+
+  testWidgets('the switch works in Use and warns before undoing growth over another note', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.startText(x: 410, y: 1200), isTrue);
+    expect(core.addText(text: 'Margin', color: 0xff000000, size: 20, wrap: 0, width: 100, height: 40), isNotNull);
+    await open(tester);
+    await _use(tester);
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester, 6);
+    expect(_ring, findsNothing);
+    expect(find.textContaining('Nothing was moved.'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await wait(tester, 6);
+    expect(_card(id).fullLength, isFalse);
+    expect(find.text('Use'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a zoomed window restores its reading place before and after moving along the column', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfView(id: id, page: 3, down: 0.25, across: 0.25, zoom: 2), isTrue);
+    await open(tester);
+    final before = _card(id).pictureRect;
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester, 5);
+    expect(_card(id).pictureRect.top, closeTo(before.top - 3.25 * (12 + 516 * 600 / 440) + before.height * 0.2, 0.01));
+    await tester.tap(find.byTooltip('Back to window'));
+    await wait(tester, 5);
+    final saved = core.pdfEmbed(id: id)!;
+    expect((saved.page, saved.down, saved.across, saved.zoom), (3, 0.25, 0.25, 2));
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester, 5);
+    final pan = await tester.startGesture(const Offset(900, 400), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+    await pan.moveBy(const Offset(0, -1440));
+    await pan.up();
+    await wait(tester, 5);
+    await tester.tap(find.byTooltip('Back to window'));
+    await wait(tester, 5);
+    expect(core.pdfEmbed(id: id)!.page, 5);
+    expect(_card(id).pictureRect.size, before.size);
+    await close(tester);
+  });
+
+  testWidgets('page canvases and floating PDFs have no length switch', (tester) async {
+    core.newConfiguredCanvas(config: const CanvasSetupDefaults(spaceKind: core.SpaceKind.pages).toNewCanvasConfig());
+    core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero);
+    final id = add();
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    add();
+    await open(tester);
+    expect(find.text('Use'), findsOneWidget);
+    expect(find.byTooltip('Show full length'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('the side field, search and return buttons keep the column out of Use', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(0, 12)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfLength(id: id, height: 8600), isTrue);
+    core.pan(dx: 0, dy: -1420);
+    await open(tester);
+    await tester.tap(find.byTooltip('Go to page'));
+    await wait(tester, 3);
+    expect(find.byKey(const ValueKey('pdf-page-field')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 3);
+    await tester.tap(find.byTooltip('Search'));
+    await wait(tester, 5);
+    expect(find.byKey(const ValueKey('pdf-search-field')), findsOneWidget);
+    expect(_ring, findsNothing);
+    await tester.tap(find.byTooltip('Back to window'));
+    await wait(tester, 6);
+    expect(find.text('Use'), findsOneWidget);
+    expect(_card(id).fullLength, isFalse);
+    await close(tester);
+  });
 
   test('a full length PDF keeps fractional coordinates and reopens with its original window', () async {
     final id = add(pages: [(0, 20000)]);

@@ -10,6 +10,7 @@ import '../input.dart';
 import '../records.dart' show nowUs;
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
+import '../screens/hold_to_straighten.dart';
 import '../src/rust/api.dart' show Tool;
 import 'canvas_host.dart';
 
@@ -28,7 +29,7 @@ class CanvasPointerInput {
   final CanvasHost _host;
   final void Function(Tool? tool) activate;
   final Rect? Function() selectionBox;
-  final bool Function() mayPaste;
+  final bool Function(PointerDownEvent) mayPaste;
   final Future<bool> Function() canPaste;
   final Future<void> Function(Offset at) paste;
   final bool Function(PointerDownEvent event) pressTaken;
@@ -37,7 +38,7 @@ class CanvasPointerInput {
   late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
     canPaste: canPaste,
-    stillWanted: () => _host.mounted() && _selecting && ModalRoute.of(_host.context())?.isCurrent != false,
+    stillWanted: () => _host.mounted() && ModalRoute.of(_host.context())?.isCurrent != false,
     open: (at) async {
       _cancelInput();
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
@@ -106,6 +107,7 @@ class CanvasPointerInput {
   }
 
   void _down(PointerDownEvent event) {
+    cancelHold();
     if (pages.owns(event)) return;
     if (pages.takeTouchFor(event) case final first?) _down(first);
     if (pressTaken(event)) return;
@@ -118,14 +120,16 @@ class CanvasPointerInput {
         ..quickSelect = event.pointer
         ..quickSelectTool = previousTool;
     }
+    final alone = !held;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, nowUs());
-    if (press != CanvasPress.quickSelect) _startLongPress(event);
+    if (alone && press != CanvasPress.quickSelect) _startLongPress(event);
   }
 
   void hold(PointerEvent event, {required VoidCallback select}) {
     switch (event) {
       case PointerDownEvent():
+        cancelHold();
         if (held) return;
         final before = _hand ? Tool.select : _tool;
         if (!_selecting) activate(Tool.select);
@@ -145,7 +149,7 @@ class CanvasPointerInput {
     if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
     _enqueue(event, InputKind.move, nowUs());
-    _hold.track(event);
+    _hold.track(event, slop: !_hand && _tool == Tool.draw ? HoldToStraighten.slopPx : HoldToPaste.slopPx);
   }
 
   void _release(PointerEvent event) {
@@ -159,16 +163,12 @@ class CanvasPointerInput {
   }
 
   void _startLongPress(PointerDownEvent event) {
-    _hold.cancel();
+    final touch = event.kind == PointerDeviceKind.touch;
+    if (!touch && !_selecting) return;
     final at = event.localPosition;
     final box = selectionBox();
     final onSelection = box != null && [box, moveHandle(box), rotateHandle(box)].any((area) => area.contains(at));
-    if (!_selecting || onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste()) return;
-    if (event.kind == PointerDeviceKind.touch && _host.input.gestureFor(InputSample(
-      id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
-      x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
-      return;
-    }
+    if (onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste(event)) return;
     _hold.start(at);
   }
 

@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'embed_access_test.dart' show announcements;
 import 'support/pump.dart';
 
 String _activatorId(SingleActivator key) =>
@@ -130,6 +131,47 @@ void main() {
       }
     }
   });
+
+  testWidgets('the four layer keys move ink and stay silent without room', (tester) => onLinux(() async {
+    final spoken = announcements(tester);
+    await openCanvas(tester);
+    Future<void> step(bool up, {bool end = false}) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (end) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(up ? LogicalKeyboardKey.bracketRight : LogicalKeyboardKey.bracketLeft);
+      if (end) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    await step(false);
+    expect(spoken, isEmpty);
+    await draw(tester, const [Offset(720, 330), Offset(720, 570)]);
+    await draw(tester, const [Offset(650, 450), Offset(790, 450)]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pump();
+    await tester.tapAt(const Offset(680, 450));
+    await tester.pump();
+    expect(core.selectionCount(), 1);
+    spoken.clear();
+    await step(true);
+    await step(true, end: true);
+    expect(spoken, isEmpty);
+    await step(false);
+    expect(core.selectionLayerRoom().below, isFalse);
+    await step(false);
+    await step(false, end: true);
+    await step(true);
+    await step(false, end: true);
+    await step(true, end: true);
+    expect(core.selectionLayerRoom().above, isFalse);
+    expect(spoken, [
+      '1 stroke moved down: at the bottom.',
+      '1 stroke moved up: on top.',
+      '1 stroke moved to bottom: at the bottom.',
+      '1 stroke moved to top: on top.',
+    ]);
+  }));
 
   testWidgets('bracket and Shift-bracket resize a pinned image, and arrows nudge it', (tester) => onLinux(() async {
     await openCanvas(tester);

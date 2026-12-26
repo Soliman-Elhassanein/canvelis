@@ -57,7 +57,7 @@ class TextBoxes implements PictureFile {
     if (content == null) return null;
     _kept.remove(frame.id)?.layout.dispose();
     if (_kept.length >= _most) _kept.remove(_kept.keys.first)!.layout.dispose();
-    final layout = TextBoxLayout(content.text, color: Color(content.color), size: content.size, width: frame.pageWidth);
+    final layout = TextBoxLayout.fromEmbed(content, frame.pageWidth);
     _kept[frame.id] = (stamp: frame.textStamp, width: frame.pageWidth, layout: layout);
     return layout;
   }

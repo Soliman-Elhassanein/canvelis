@@ -104,6 +104,7 @@ fn preview_embeds(
     const MAX_BYTES: usize = 32 * 1024 * 1024;
     let mut visible: Vec<_> = pinned_rects(embeds, camera, [w, h])
         .filter_map(|(embed, [x, y, width, height])| {
+            let height = embed.content.pdf_window(width).map_or(height, |size| size[1]);
             let (right, bottom) = (x + width, y + height);
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
             (x < w && y < h && right > 0.0 && bottom > 0.0

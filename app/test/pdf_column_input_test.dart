@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/embeds/pdf_reading.dart';
+import 'package:canvelis/embeds/pdf_search_bar.dart';
+import 'package:canvelis/embeds/pdf_speaker.dart';
 import 'package:canvelis/embeds/pinned_embeds.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -36,6 +38,124 @@ Future<void> select(WidgetTester tester) async {
 
 void main() {
   setUpPdfWindows();
+
+  for (final start in [0, 10]) {
+    testWidgets('500 pages from bar on page ${start + 1} navigate and return to the reading place', (tester) async {
+      File('${folder.path}/PDFs/book.pdf').writeAsBytesSync(heavyPdfBytes(500, chapter: 249));
+      final id = add(link: 'book.pdf', pages: [(0, 500)]);
+      expect(core.pinEmbed(id: id, shown: [300, 100, 540, 500]), isTrue);
+      core.keepPdfMarksInCanvas(id: id, stay: true);
+      core.changePdfMarks(id: id, remove: [], add: [
+        core.PdfMarkData(page: start, kind: core.PdfMarkKind.note, places: Float32List.fromList([.12, .4]),
+            color: 0xffffdd00, width: 0, text: 'Keep'),
+        core.PdfMarkData(page: start, kind: core.PdfMarkKind.highlight, places: Float32List.fromList([.1, .2, .6, .25]),
+            color: 0xffffdd00, width: 0, text: 'words'),
+      ]);
+      await open(tester);
+      await tester.tap(find.byTooltip('Hand'));
+      await wait(tester, 3);
+      await tester.tap(find.byTooltip('Show full length'));
+      await wait(tester);
+      final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+      final r = reading(tester, id);
+      if (start > 0) await wheel(tester, const Offset(500, 450), start * stride);
+      final side = find.byKey(ValueKey('pdf-side-$id'));
+      final bar = start == 0 ? find.byKey(ValueKey('pdf-top-$id')) : side;
+      final first = r.scroll!.spot(start).top;
+      final y = start == 0 ? null : tester.getTopLeft(side).dy;
+
+      Future<void> back() async {
+        await wait(tester, 6);
+        expect(r.page, 249);
+        expect(pdfs.inUse(id), isFalse);
+        if (y != null) expect(tester.getTopLeft(side).dy, y);
+        expect(core.viewBack(), isTrue);
+        pdfs.frames.changed(FrameReason.view);
+        await wait(tester, 8);
+        expect(r.scroll!.spot(start).top, closeTo(first, .01));
+        expect(bar, findsOneWidget);
+      }
+
+      await tester.tap(find.byTooltip('Go to page'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '250');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await back();
+      await tester.tap(find.byTooltip('Contents and marks'));
+      await wait(tester, 3);
+      await tester.tap(find.text('Chapter'));
+      await back();
+      final hit = r.visibleLinks.firstWhere((hit) => (Offset.zero & r.columnView!.size).contains(hit.rect.center));
+      await click(tester, r.columnView!.topLeft + hit.rect.center);
+      await back();
+      final left = r.columnView!.left;
+      await tester.dragFrom(const Offset(490, 410), const Offset(40, 0), kind: PointerDeviceKind.mouse);
+      await wait(tester, 5);
+      expect(r.columnView!.left, greaterThan(left));
+      await tester.tap(find.byTooltip('Select'));
+      await wait(tester, 3);
+      final spot = r.scroll!.spot(start);
+      Offset at(double x, double y) => r.columnView!.topLeft + Offset(spot.left + spot.width * x, spot.top + spot.height * y);
+      await tester.dragFrom(at(.12, .4) + const Offset(4, 4), Offset(spot.width * .1, 0), kind: PointerDeviceKind.mouse);
+      await wait(tester, 5);
+      expect(core.pdfMarks(id: id).singleWhere((m) => m.kind == core.PdfMarkKind.note).places.first, closeTo(.22, .001));
+      await click(tester, at(.2, .22));
+      await tester.tap(find.byTooltip('Underline'));
+      await wait(tester, 4);
+      expect(core.pdfMarks(id: id).any((m) => m.kind == core.PdfMarkKind.underline), isTrue);
+      await tester.tap(find.byTooltip('Search'));
+      await wait(tester, 4);
+      await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'Page ');
+      await pumpWork(tester, () => (r.finder?.matches.length ?? 0) > start + 1);
+      await wait(tester, 3);
+      expect(r.page, start);
+      await tester.tap(find.byTooltip('Next match'));
+      await wait(tester, 6);
+      expect(r.page, start + 1);
+      if (y != null) expect(tester.getTopLeft(side).dy, y);
+      expect(pdfs.inUse(id), isFalse);
+      await tester.tap(find.byTooltip('Close search'));
+      await wait(tester, 3);
+      await tester.tap(find.byTooltip('Back to window'));
+      await wait(tester, 8);
+      expect(core.pdfEmbed(id: id)!.page, start + 1);
+      await close(tester);
+    });
+  }
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('player, search and side bar stay apart at $width', (tester) async {
+      const channel = MethodChannel('canvelis/speech');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => true);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final size = Size(width, 800);
+      final w = width < 600 ? width - 16 : 540.0;
+      core.frame(width: width, height: 800, frameIntervalUs: BigInt.zero);
+      File('${folder.path}/PDFs/book.pdf').writeAsBytesSync(heavyPdfBytes(500));
+      final id = add(link: 'book.pdf', pages: [(0, 500)]);
+      expect(core.pinEmbed(id: id, shown: [(width - w) / 2, 100, w, 500], width: 540), isTrue);
+      expect(core.setPdfLength(id: id, height: 12 + stride * 500), isTrue);
+      core.pan(dx: 0, dy: -stride * 249 * w / 540);
+      await open(tester, size: size);
+      await tester.tap(find.byTooltip('Select'));
+      await wait(tester, 3);
+      final r = reading(tester, id);
+      final spot = r.scroll!.spot(249);
+      final at = r.columnView!.topLeft + Offset(spot.left + spot.width * .2, spot.top + spot.height * .23);
+      await tester.dragFrom(at, Offset(spot.width * .5, 40), kind: PointerDeviceKind.mouse);
+      await wait(tester, 5);
+      await tester.tap(find.byTooltip('Read from here'));
+      await wait(tester, 4);
+      await tester.tap(find.byTooltip('Search'));
+      await wait(tester, 4);
+      final side = tester.getRect(find.byKey(ValueKey('pdf-side-$id')));
+      final player = tester.getRect(find.byType(PdfPlayer));
+      final search = tester.getRect(find.byType(PdfSearchBar));
+      expect(player.overlaps(side) || search.overlaps(side) || player.overlaps(search), isFalse);
+      await close(tester);
+    });
+  }
 
   testWidgets('wheel reads the column, Ctrl zooms at the pointer and the window stays put', (tester) async {
     final id = column();

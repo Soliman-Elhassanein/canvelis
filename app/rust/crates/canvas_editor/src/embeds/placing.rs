@@ -1,7 +1,6 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
 use canvas_model::embed::{valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
-use canvas_model::order::{self, OrderKey};
 
 use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
 use crate::history::{EmbedChange, UndoAction};
@@ -99,12 +98,18 @@ impl Session {
         }
     }
 
-    pub(crate) fn move_embed(
+    fn move_embed(
         &mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace, picture: Option<u32>,
-    ) {
+    ) -> bool {
+        let top = if let Some(pid) = to.filter(|_| self.document.floating_embeds[index].content.text().is_some()) {
+            let Some(key) = self.scene_by_id(pid).and_then(|scene| scene.order_on_top()) else { return false; };
+            Some(key)
+        } else { None };
         let mut embed = self.embed_list_mut(from).remove(index);
         let before = std::mem::replace(&mut embed.place, place.clone());
-        let order = embed.order.clone();
+        let before_order = embed.order.clone();
+        if let Some(key) = top { embed.order = key; }
+        let after_order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
         if let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut embed.content, &before) {
             if let Some(window_size) = std::sync::Arc::make_mut(pdf).window_size.take() {
@@ -122,10 +127,11 @@ impl Session {
         };
         self.deselect_embed(id);
         changes.push(EmbedChange::Placed {
-            id, before, after: place, before_order: order.clone(), after_order: order,
+            id, before, after: place, before_order, after_order,
             before_scene: from, after_scene: to, before_index: index, after_index,
         });
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });
+        true
     }
 
     pub fn float_embed(&mut self, id: u32) -> bool {
@@ -147,8 +153,7 @@ impl Session {
         if !valid_size([rect[2], rect[3]]) { return false; }
         let place = EmbedPlace::Floating { rect, window, state: FloatingState::Open };
         if !self.embed_list_mut(found.0)[found.1].content.fits(&place) { return false; }
-        self.move_embed(id, found, None, place, None);
-        true
+        self.move_embed(id, found, None, place, None)
     }
 
     pub fn pin_embed(&mut self, id: u32, shown: [f64; 4], width: Option<f64>) -> bool { self.pin(id, shown, width, None) }
@@ -183,8 +188,7 @@ impl Session {
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let place = EmbedPlace::Pinned { origin, size: [w / cam.zoom, h / cam.zoom], window };
         if !self.document.floating_embeds[found.1].content.fits(&place) { return false; }
-        self.move_embed(id, found, Some(pid), place, picture);
-        true
+        self.move_embed(id, found, Some(pid), place, picture)
     }
 
     pub(crate) fn move_pinned(
@@ -296,40 +300,7 @@ impl Session {
         if !self.embeds_idle() { return false; }
         let Some((scene, index)) = self.find_embed(id) else { return false; };
         let (to, before_order, after_order) = match scene {
-            Some(pid) => {
-                let Some(scene_ref) = self.scene_by_id(pid) else { return false; };
-                let before_order = scene_ref.embeds[index].order.clone();
-                let (to, after_order) = match step {
-                    LayerStep::Up => {
-                        let to = index + 1;
-                        let Some(next) = scene_ref.embeds.get(to) else { return false; };
-                        (to, next.order.clone())
-                    }
-                    LayerStep::Down => {
-                        let Some(to) = index.checked_sub(1) else { return false; };
-                        (to, scene_ref.embeds[to].order.clone())
-                    }
-                    LayerStep::Top => {
-                        if index + 1 == scene_ref.embeds.len() && !scene_ref.has_ink_at_or_above(&before_order) {
-                            return false;
-                        }
-                        let last = &scene_ref.embeds.last().unwrap().order;
-                        let after_order = if scene_ref.has_ink_at_or_above(last) {
-                            let Some(next) = order::after(&scene_ref.highest_key()) else { return false; };
-                            next
-                        } else {
-                            last.clone()
-                        };
-                        (scene_ref.embeds.len() - 1, after_order)
-                    }
-                    LayerStep::Bottom => {
-                        let after_order = scene_ref.lowest_key().min(OrderKey::default());
-                        if index == 0 && before_order == after_order { return false; }
-                        (0, after_order)
-                    }
-                };
-                (to, before_order, after_order)
-            }
+            Some(pid) => return self.step_layers(pid, &[], &[id], step),
             None => {
                 let list = &self.document.floating_embeds;
                 let group: Vec<usize> = (0..list.len())
@@ -364,9 +335,11 @@ impl Session {
         }
         let infinite_zoom = self.document.infinite_zoom;
         let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
-        let EmbedPlace::Pinned { origin, size, .. } = &self.embed_list_mut(Some(page_id))[index].place else {
+        let embed = &self.embed_list_mut(Some(page_id))[index];
+        let EmbedPlace::Pinned { origin, size, .. } = &embed.place else {
             return false;
         };
+        let size = embed.content.pdf_window(size[0]).unwrap_or(*size);
         let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
         if !infinite_zoom {
             let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);

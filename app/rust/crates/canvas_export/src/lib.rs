@@ -131,6 +131,7 @@ pub struct ExportPage {
 pub struct ExportEmbed {
     pub asset_id: u32,
     pub pdf: Option<u32>,
+    pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
     pub page_width: f64,
     pub left: f64,
@@ -169,6 +170,7 @@ struct Source<'a> {
 }
 
 struct Plan<'a> {
+    whole: bool,
     size: [f64; 2],
     at: [f64; 2],
     desk: Option<u32>,
@@ -263,6 +265,7 @@ fn layout<'a>(
             };
             let camera = in_units(&camera_px, u);
             one(Plan {
+                whole: !matches!(range, ExportRange::Screen),
                 size: size_px.map(|v| v * u),
                 at: [0.0, 0.0],
                 desk: None,
@@ -290,6 +293,7 @@ fn layout<'a>(
                     let size = [(rect[2] - rect[0]) * u, (rect[3] - rect[1]) * u];
                     let center = CanvasPos::default().shifted([(rect[2] - rect[0]) / 2.0, (rect[3] - rect[1]) / 2.0]);
                     plans.push(Plan {
+                        whole: false,
                         size,
                         at: [(width - size[0]) / 2.0, y],
                         desk: None,
@@ -360,6 +364,7 @@ fn layout<'a>(
                 sources.push(Source { scene: &page.scene, camera: page_camera, sheet });
             }
             one(Plan {
+                whole: !matches!(range, ExportRange::Screen),
                 size,
                 at: [0.0, 0.0],
                 desk: Some(EXPORT_DESK_COLOR),
@@ -401,7 +406,7 @@ fn tile_strokes<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>, tile: &'a TileDa
 
 fn each_stroke<'a>(plan: &'a Plan<'a>, mut visit: impl FnMut(Placed<'_>)) {
     for source in &plan.sources {
-        for tile in source.scene.tiles() {
+        for tile in source.scene.drawing_tiles() {
             tile_strokes(plan, source, tile, &mut visit);
         }
     }
@@ -411,6 +416,8 @@ fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterato
     let frame = [0.0, 0.0, plan.size[0], plan.size[1]];
     let clip = source.sheet.map(|i| sheet_rect(&plan.sheets[i]));
     pinned_rects(&source.scene.embeds, &source.camera, plan.size).filter_map(move |(embed, [x, y, w, h])| {
+        let pdf_window_height = embed.content.pdf_window(w).map(|size| size[1]);
+        let h = if plan.whole { pdf_window_height.unwrap_or(h) } else { h };
         let rect = [x, y, x + w, y + h];
         if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
             return None;
@@ -420,6 +427,7 @@ fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterato
         Some((embed, ExportEmbed {
             asset_id: embed.content.asset_id().unwrap_or(!embed.id),
             pdf,
+            pdf_window_height,
             text: embed.content.text().cloned(),
             page_width: window,
             left: rect[0],
@@ -548,10 +556,8 @@ pub fn geometry(
         let mut group = None;
         let mut run_floor = 0;
         for source in &plan.sources {
-            let mut tiles: Vec<_> = source.scene.tiles().iter().collect();
-            tiles.sort_by(|a, b| a.order.cmp(&b.order));
             let mut waiting = source_embeds(plan, source).peekable();
-            for tile in tiles {
+            for tile in source.scene.drawing_tiles() {
                 while let Some((_, mut embed, _)) = waiting.next_if(|(raw, ..)| raw.order <= tile.order) {
                     embed.ink_from = strokes.len() as u32;
                     run_floor = strokes.len();

@@ -10,6 +10,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../embeds/floating_layer.dart';
 import '../embeds/text_typing.dart';
 import '../src/rust/api.dart' show PageFrameOut, Tool;
 import '../theme/brand.dart' show darkTextColor, lightTextColor;
@@ -33,6 +34,8 @@ class CanvasTexts {
   (TextEditingValue, Size)? _followed;
   Rect _area = Rect.zero;
 
+  int? get floatingId => _floating ? _typed?.id : null;
+  bool _floating = false;
   bool get typing => _typed != null;
   bool get chosen => !_host.controller.handSelected && _host.controller.tool.bridge == Tool.text;
   bool get canUndo => _typed!.undo.value.canUndo;
@@ -60,16 +63,79 @@ class CanvasTexts {
     if (on == null && !_place(at)) return;
     _press = (pointer: sample.pointer, at: at, on: on);
     if (on != null) return;
+    _open(_newBox(at, ''));
+  }
+
+  void _full() => _host.toasts.show('This text box is full. Go on in a new one.');
+
+  void drop(Offset at, String value) {
+    final id = _textAt(at);
+    id == null ? paste(at, value) : join(id, value);
+  }
+
+  void join(int id, String value) {
+    if (id == _typed?.id) return paste(Offset.zero, value);
+    finish();
+    final text = plainLines(value);
+    if (typing || text.trim().isEmpty) return;
+    final typed = _boxOf(id, more: text);
+    if (typed == null) return;
+    final full = typed.typing.text.length > mostTypedLetters;
+    final stored = full ? null : _store(typed);
+    typed.dispose();
+    if (full) return _full();
+    if (stored == null) {
+      _host.toasts.show("Canvelis couldn't change this text box.");
+      return;
+    }
+    if (_host.feed.lastFrame!.pinned.any((embed) => embed.id == id)) {
+      activateSelect();
+      _host.controller.selectImages([id]);
+    }
+    _host.frames.changed(FrameReason.text);
+  }
+
+  void paste(Offset at, String value) {
+    final text = plainLines(value);
+    if (text.length > mostTypedLetters) return _full();
+    if (_typed case final typed?) {
+      final field = typed.focus.context?.findAncestorStateOfType<EditableTextState>();
+      final old = typed.typing.value;
+      if (field == null || !old.selection.isValid) return;
+      field.userUpdateTextEditingValue(
+        old.replaced(old.selection, text).copyWith(
+          selection: TextSelection.collapsed(offset: old.selection.start + text.length),
+          composing: TextRange.empty,
+        ),
+        SelectionChangedCause.keyboard,
+      );
+      return;
+    }
+    if (text.trim().isEmpty || !_place(at)) return;
+    final typed = _newBox(at, text);
+    final added = _store(typed);
+    typed.dispose();
+    if (added == null) {
+      _host.toasts.show("Canvelis couldn't add this text box.");
+      return;
+    }
+    activateSelect();
+    _host.controller.selectImages([added.id!]);
+    _host.frames.changed(FrameReason.text);
+  }
+
+  TypedText _newBox(Offset at, String text) {
     final frame = _host.feed.lastFrame!;
     final page = frame.pages.where((page) => _pageRect(page).contains(at)).firstOrNull;
     final paper = page?.paper.paperColor ?? frame.infinitePaper?.paperColor ?? 0xFFFFFFFF;
     final edge = math.min(_area.right, page == null ? double.infinity : _pageRect(page).right);
-    _open(TypedText(
+    return TypedText(
+      text: text,
       color: (isDarkPaper(paper) ? lightTextColor : darkTextColor).toARGB32(),
       size: textBoxSize,
       wrap: math.max(_leastRoom, edge - at.dx - _edgeGap),
       width: 0,
-    ));
+    );
   }
 
   bool _place(Offset at) => _host.controller.startText(at.dx, at.dy - _pressLift) || _host.controller.startText(at.dx, at.dy);
@@ -89,7 +155,7 @@ class CanvasTexts {
     _press = null;
     if (press == null) return;
     if (press.on case final on?) {
-      edit(on);
+      edit(on, at: press.at);
     } else {
       _typed?.focus.requestFocus();
     }
@@ -101,13 +167,33 @@ class CanvasTexts {
     finish();
   }
 
-  void edit(int id) {
-    finish();
+  TypedText? _boxOf(int id, {String? more, Color? paper}) {
     final content = _host.engine.textEmbed(id);
-    final width = _host.feed.lastFrame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
-    if (typing || content == null || width == null) return;
+    final frame = _host.feed.lastFrame;
+    final width = frame?.floatingEmbeds.where((embed) => embed.id == id).firstOrNull?.pageWidth ??
+        frame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    if (content == null || width == null) return null;
+    return TypedText(id: id, text: more == null ? content.text : '${content.text}\n$more',
+        color: content.color, size: content.size, wrap: content.wrap, width: width,
+        background: content.background == null ? paper : Color(content.background!));
+  }
+
+  void edit(int id, {Offset? at, Offset? local, Color? paper}) {
+    finish();
+    final typed = typing ? null : _boxOf(id, paper: paper);
+    if (typed == null) return;
+    final frame = _host.feed.lastFrame!;
+    _floating = frame.floatingEmbeds.any((embed) => embed.id == id);
+    final shown = frame.pinned.where((embed) => embed.id == id).firstOrNull;
+    final point = at == null || shown == null ? local : (at - shown.pictureRect.topLeft) / shown.pageZoom;
+    if (point != null) {
+      final layout = TextBoxLayout.fromEmbed(_host.engine.textEmbed(id)!, typed.width);
+      final place = layout.sourceAt(point);
+      layout.dispose();
+      if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
+    }
     _host.controller.clearSelection();
-    _open(TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width));
+    _open(typed);
     _host.pictures?.texts.typed = id;
     _typed!.focus.requestFocus();
   }
@@ -162,6 +248,7 @@ class CanvasTexts {
     }
     final focused = typed.focus.hasFocus;
     _typed = null;
+    _floating = false;
     _host.pictures?.texts.typed = null;
     if (focused) _host.focus.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) => typed.dispose());
@@ -169,8 +256,13 @@ class CanvasTexts {
   }
 
   void _done() {
+    final floated = _floating;
     final id = finish();
     if (typing) return;
+    if (floated) {
+      _host.frames.changed(FrameReason.text);
+      return;
+    }
     activateSelect();
     if (id != null) _host.controller.selectImages([id]);
     _host.frames.changed(FrameReason.text);
@@ -200,7 +292,7 @@ class CanvasTexts {
   Widget? field(Size viewport, Rect area) {
     _area = area;
     final typed = _typed;
-    if (typed == null) return null;
+    if (typed == null || _floating) return null;
     final place = _host.engine.textPlace(typed.id);
     if (place == null) return null;
     _follow(viewport);
@@ -212,17 +304,21 @@ class CanvasTexts {
       onPointerPanZoomUpdate: onTouchpad,
       onPointerPanZoomEnd: onTouchpad,
       child: Stack(children: [
-        TextTypingField(
-          key: ObjectKey(typed),
-          typed: typed,
-          at: Offset(x, y),
-          scale: scale,
-          onDone: _done,
-          onFull: () => _host.toasts.show('This text box is full. Go on in a new one.'),
-        ),
+        _field(typed, Offset(x, y), scale),
       ]),
     ));
   }
+
+  Widget floatingField(FloatingFit fit) => _field(_typed!, fit.rect.topLeft, fit.zoom);
+
+  Widget _field(TypedText typed, Offset at, double scale) => TextTypingField(
+    key: ObjectKey(typed),
+    typed: typed,
+    at: at,
+    scale: scale,
+    onDone: _done,
+    onFull: _full,
+  );
 
   void dispose() => _typed?.dispose();
 }

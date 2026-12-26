@@ -142,6 +142,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
+    undo: _undo,
     activateSelect: () => _drawing.activate(Tool.select),
     preparePaste: _drawing.prepareSelect,
     clearPopovers: _drawing.clearPopovers,
@@ -155,7 +156,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.hold(event, select: select);
     },
     canvasIdHex: () => widget.canvasIdHex,
-    editText: (id) => _texts.edit(id),
+    editText: _texts.edit,
+    pasteText: (at, text) => _texts.paste(at, text),
+    dropText: (at, text) => _texts.drop(at, text),
+    joinText: (id, text) => _texts.join(id, text),
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
@@ -180,7 +184,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     activate: _drawing.activate,
     selectionBox: () => _selection.box,
-    mayPaste: () => _embeds.mayPaste,
+    mayPaste: _embeds.mayPaste,
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
     pressTaken: _pressTaken,
@@ -446,7 +450,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         prefs: _prefs,
         title: widget.title,
         canvasPath: widget.canvasPath,
-        drawPdf: _host.images.drawPdf,
+        drawPdf: _embeds.pdfWindows.exportPictures,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
         onPrefsChanged: () => _frames.changed(FrameReason.tools));
@@ -462,7 +466,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       items: canvasCommands(
         bookmarks: _rust.bookmarks(),
         pages: pages,
-        images: _embeds.actions.commands(pages: pages),
+        images: _embeds.actions.commands(),
         on: CanvasCommandActions(
           jumpBookmark: _bookmarks.jump,
           paper: _pages.setPattern,
@@ -508,7 +512,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
     if (_embeds.accepts(event) && _texts.pressTaken(event)) return true;
-    if (_embeds.pressTaken(event, alone: !_pointers.held)) return true;
+    if (_embeds.pressTaken(event, event.localPosition, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
       _ => false,
@@ -517,6 +521,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _closeInspector();
     return true;
   }
+
+  Future<void> _paste() => _embeds.paste(_pointers.hover);
 
   Map<ShortcutActivator, VoidCallback> get _shortcuts => canvasShortcuts(
     _settings.shortcutOverrides,
@@ -543,7 +549,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       duplicate: () {
         if (!_embeds.clone()) _selection.duplicate();
       },
-      paste: () => _embeds.paste(_pointers.hover),
+      paste: _paste,
       layer: _embeds.reorder,
       nudge: (step) {
         if (!_embeds.step(move: step)) _selection.nudge(step);
@@ -665,7 +671,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
     final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final screen = CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
+    final screen = Actions(
+      actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
+      child: CallbackShortcuts(bindings: _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
@@ -701,13 +709,16 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _texts.typing && keyboardShown ? null : _minimap.take(viewport);
+        final map = _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
         _embeds.follow(frame, layout, selected: _selection.onePicture,
             listOpen: _inspector == InspectorSection.embeds);
         final popoverOpen = _drawing.popoverOpen;
+        final dropRegion = _embeds.acceptsDrops
+            ? _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds)
+            : null;
         final cursor = _drawing.cursor(
           context,
           overlayOpen: _inspector != null,
@@ -737,8 +748,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
-          if (_embeds.external)
-            _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
+          if (!_texts.typing) ?dropRegion,
           ?_embeds.inkOverlay(viewport),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
@@ -747,7 +757,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           ?_texts.field(viewport, layout.floatingArea),
-          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
+          if (_texts.typing) ?dropRegion,
+          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds, paper: Color(_paperColor(frame)), typing: _texts.floatingId),
+          if (_texts.floatingId case final id?)
+            if (_embeds.actions.shownFit(id) case final fit?) ...[
+              _texts.floatingField(fit),
+              Positioned.fromRect(rect: fit.rect, child: _embeds.textDrop(id, fit.rect.size)),
+            ],
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(
             layout,
@@ -821,7 +837,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
         ]);
       }),
-    )));
+    ))));
 
     if (widget.onBack == null) return screen;
     return PopScope(

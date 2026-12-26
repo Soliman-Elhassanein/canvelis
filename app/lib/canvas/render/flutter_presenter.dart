@@ -760,7 +760,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     });
     final selection = frame.selection;
     if (selection != null) {
-      _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
+      if (selectionChrome) _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
       if (selection.pivot case [final px, final py] when selection.moved.length == 2) {
         sceneCanvas.save();
         sceneCanvas.translate(px + selection.moved[0], py + selection.moved[1]);
@@ -984,7 +984,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       if (frame.selection case final selection?) {
         if (selectionChrome && selection.outline.length >= 4) {
-          _paintSelectionOutline(output, selection.outline);
+          paintSelectionOutline(output, selection.outline);
         }
         if (floating && !(direct && directFloating)) {
           _paintSyncFloating(output, frame, selection, ink, rough: rough);
@@ -1173,7 +1173,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (_hasFloatingInk(frame)) tiles.paintFloating();
     }
     if (frame.selection?.outline case final outline? when selectionChrome && outline.length >= 4) {
-      void paint(ui.Canvas canvas) => _paintSelectionOutline(canvas, outline);
+      void paint(ui.Canvas canvas) => paintSelectionOutline(canvas, outline);
       tiles?.leftToTexture == true ? _above.add(paint) : paint(ink);
     }
     _recordInkPath(
@@ -1559,7 +1559,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final height = (bounds.bottom * ratio).ceil() - y;
       final rect = ui.Rect.fromLTWH(x / ratio, y / ratio, width / ratio, height / ratio);
       final recorder = ui.PictureRecorder();
-      _paintSelectionOutline(
+      paintSelectionOutline(
         ui.Canvas(recorder)
           ..scale(ratio)
           ..translate(-rect.left, -rect.top),
@@ -1690,6 +1690,45 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       for (final embed in page.pinnedEmbeds)
         if (embed.inkFrom != null && !_within(embed.card(viewport).outerRect, _rectOf(page))) embed,
   ];
+
+  CustomPainter? barInk(EmbedFrame embed, ui.Rect bar) {
+    final frame = screenFrame;
+    if (frame == null || !bar.overlaps(ui.Offset.zero & viewport)) return null;
+    final page = frame.pages.where((page) => page.pinnedEmbeds.contains(embed)).firstOrNull;
+    final tiles = page?.tiles ?? frame.tiles;
+    final from = embed.barInkFrom ?? embed.inkFrom ?? 0;
+    final rect = page == null ? null : _rectOf(page);
+    final live = _liveOf(frame);
+    final wet = live != null && live.page == rect && _placedBox((live.transform, live.ink)).overlaps(bar);
+    if (!wet && from >= tiles.length) return null;
+    final paper = page?.paper ?? frame.infinitePaper;
+    final dark = paper != null && isDarkPaper(paper.paperColor);
+    RaisedTileInk? inkOf(BigInt id) {
+      final ink = id == VelloTiles.liveId ? live?.ink : _pictures[id];
+      return ink == null ? null : (token: ink, box: ink.box, inkFor: ink.inkFor);
+    }
+
+    List<core.VisibleTile>? crossing;
+    void include(core.VisibleTile tile) {
+      if (RaisedCards.tileTouchesBoxes(tile, bar, [bar], dark, overlap, inkOf)) (crossing ??= []).add(tile);
+    }
+    for (var i = from; i < tiles.length; i++) {
+      final tile = tiles[i];
+      final bounds = tile.bounds;
+      if (bounds.length == 4 && (bounds[2] < bar.left || bounds[0] > bar.right || bounds[3] < bar.top || bounds[1] > bar.bottom)) continue;
+      include(tile);
+    }
+    if (wet) include(core.VisibleTile(id: VelloTiles.liveId, transform: live.transform, bounds: _noBounds));
+    final shown = crossing;
+    if (shown == null) return null;
+    return _BarInk(bar, (canvas) {
+      void draw(ui.Canvas canvas, bool faint) {
+        RaisedCards.paintLaterInk(canvas, shown, itemBounds: bar, cardBoxes: [bar], recordedArea: bar,
+            darkPaper: dark, overlap: overlap, inkOf: inkOf);
+      }
+      _keepToPage(canvas, frame, rect, draw, past: rect != null && !_within(bar, rect));
+    });
+  }
 
   RaisedTileInk? _raisedInkOf(BigInt id) {
     final retained = _pictureShows.containsKey(id) ? _pictureShows[id] : _pictures[id];
@@ -1978,7 +2017,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     return path..close();
   }
 
-  void _paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
+  void paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
     canvas.drawPath(_selectionOutline(outline), ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
     _dashed(
       canvas,
@@ -2132,6 +2171,26 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }
+}
+
+class _BarInk extends CustomPainter {
+  _BarInk(this.bar, this.draw);
+
+  final ui.Rect bar;
+  final void Function(ui.Canvas) draw;
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size) {
+    canvas
+      ..save()
+      ..clipRect(ui.Offset.zero & size, doAntiAlias: false)
+      ..translate(-bar.left, -bar.top);
+    draw(canvas);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BarInk oldDelegate) => true;
 }
 
 class RecordingPainter extends CustomPainter {
