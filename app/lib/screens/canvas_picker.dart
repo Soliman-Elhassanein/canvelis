@@ -6,13 +6,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../input.dart';
 import '../theme/brand.dart';
 
 class CanvasPicker extends StatefulWidget {
-  const CanvasPicker({super.key, required this.boundary, required this.prepared, required this.finish, required this.failed});
+  const CanvasPicker({super.key, required this.boundary, required this.prepared, required this.navigate,
+      required this.canvasChanged, required this.fitAll, required this.finish, required this.failed});
 
+  final ValueChanged<InputSample> navigate;
+  final VoidCallback fitAll;
   final GlobalKey boundary;
   final bool prepared;
+  final bool canvasChanged;
   final ValueChanged<int?> finish;
   final VoidCallback failed;
 
@@ -28,8 +33,13 @@ class _CanvasPickerState extends State<CanvasPicker> {
   late double _ratio;
   int? _owner;
   Offset? _point;
+  Offset? _pendingPick;
   bool _done = false;
   Timer? _deadline;
+  final _touches = <int, Offset>{};
+  double _scale = 1;
+  bool _refreshing = false;
+  int _revision = 0;
 
   @override
   void initState() {
@@ -41,36 +51,42 @@ class _CanvasPickerState extends State<CanvasPicker> {
   @override
   void didUpdateWidget(CanvasPicker oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.prepared) _prepare();
+    if (!oldWidget.prepared || widget.canvasChanged) _prepare();
   }
 
   void _prepare() {
     if (widget.prepared) {
+      _refreshing = true;
+      final revision = ++_revision;
+      _deadline?.cancel();
       _deadline = Timer(const Duration(milliseconds: 1500), _fail);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _capture());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _capture(revision));
     }
   }
 
-  Future<void> _capture() async {
-    if (!mounted || _done) return;
+  Future<void> _capture(int revision) async {
+    if (!mounted || _done || revision != _revision) return;
     ui.Image? image;
     try {
       final boundary = widget.boundary.currentContext?.findRenderObject();
       if (boundary is! RenderRepaintBoundary) return _fail();
       _ratio = MediaQuery.devicePixelRatioOf(context);
       image = await boundary.toImage(pixelRatio: _ratio);
-      if (!mounted || _done) return;
+      if (!mounted || _done || revision != _revision) return;
       final bytes = await image.toByteData();
-      if (!mounted || _done) return;
+      if (!mounted || _done || revision != _revision) return;
       if (bytes == null) return _fail();
       _deadline?.cancel();
       setState(() {
+        _image?.dispose();
+        _refreshing = false;
         _image = image;
         _pixels = bytes;
       });
       image = null;
+      if (_pendingPick case final at?) _finish(_sample(at));
     } catch (_) {
-      if (mounted) _fail();
+      if (mounted && revision == _revision) _fail();
     } finally {
       image?.dispose();
     }
@@ -116,8 +132,87 @@ class _CanvasPickerState extends State<CanvasPicker> {
   }
 
   void _preview(PointerEvent event) {
-    if (!mounted || _done || _owner != null && event.pointer != _owner) return;
+    if (!mounted || _done || _pendingPick != null || _owner != null && event.pointer != _owner) return;
     setState(() => _point = event.localPosition);
+  }
+
+  void _navigate(InputSample sample) {
+    if (!mounted || _done) return;
+    widget.navigate(sample);
+    if (sample.kind != InputKind.touchpadEnd) _refresh();
+  }
+
+  void _refresh() {
+    setState(() => _refreshing = true);
+    _prepare();
+  }
+
+  void _down(PointerDownEvent event) {
+    if (!mounted || _done || _pendingPick != null || event.buttons != kPrimaryButton) return;
+    if (event.kind == PointerDeviceKind.touch) {
+      _touches[event.pointer] = event.localPosition;
+      if (_touches.length > 1) {
+        if (_touches.containsKey(_owner)) {
+          _owner = null;
+          setState(() => _point = null);
+        }
+        return;
+      }
+    }
+    if (_owner != null) return;
+    _owner = event.pointer;
+    _preview(event);
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer == _owner) _preview(event);
+    if (!_touches.containsKey(event.pointer)) return;
+    final before = _touches.values.take(2).toList();
+    _touches[event.pointer] = event.localPosition;
+    if (before.length < 2) return;
+    final after = _touches.values.take(2).toList();
+    final center = (after.first + after.last) / 2;
+    final delta = center - (before.first + before.last) / 2;
+    final old = (before.first - before.last).distance;
+    final distance = (after.first - after.last).distance;
+    _transform(center, delta, old > 0 && distance > 0 ? distance / old : 1);
+  }
+
+  void _transform(Offset at, Offset delta, double scale) => _navigate(InputSample(
+    id: 0, kind: InputKind.touchpad, x: at.dx, y: at.dy, panX: delta.dx, panY: delta.dy, scale: scale,
+  ));
+
+  void _release(PointerEvent event) {
+    if (!mounted || _done) return;
+    if (_touches.remove(event.pointer) != null && _touches.length == 1) {
+      _navigate(const InputSample(id: 0, kind: InputKind.touchpadEnd));
+    }
+    if (event.pointer != _owner) return;
+    _owner = null;
+    if (event is PointerCancelEvent) return _finish(null);
+    final at = event.localPosition;
+    if (!_overCanvas(at)) return _finish(null);
+    if (_refreshing || _image == null) {
+      _pendingPick = at;
+    } else {
+      _finish(_sample(at));
+    }
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (_done || event is KeyUpEvent) return KeyEventResult.handled;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.escape:
+        _finish(null);
+      case LogicalKeyboardKey.digit0 when HardwareKeyboard.instance.isControlPressed:
+        widget.fitAll();
+        _refresh();
+      case LogicalKeyboardKey.equal || LogicalKeyboardKey.add || LogicalKeyboardKey.numpadAdd:
+        _transform(_point ?? context.size!.center(Offset.zero), Offset.zero, 1.5);
+      case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
+        _transform(_point ?? context.size!.center(Offset.zero), Offset.zero, 1 / 1.5);
+    }
+    return KeyEventResult.handled;
   }
 
   @override
@@ -130,10 +225,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
       onFocusChange: (focused) {
         if (!focused && mounted) _finish(null);
       },
-      onKeyEvent: (_, event) {
-        if (event.logicalKey == LogicalKeyboardKey.escape) _finish(null);
-        return KeyEventResult.handled;
-      },
+      onKeyEvent: _key,
       child: LayoutBuilder(builder: (context, constraints) => Stack(fit: StackFit.expand, children: [
         MouseRegion(
           cursor: SystemMouseCursors.precise,
@@ -141,24 +233,24 @@ class _CanvasPickerState extends State<CanvasPicker> {
           child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerHover: _preview,
-            onPointerDown: (event) {
-              if (_owner != null || event.buttons != kPrimaryButton) return;
-              _owner = event.pointer;
-              _preview(event);
+            onPointerDown: _down,
+            onPointerMove: _move,
+            onPointerUp: _release,
+            onPointerCancel: _release,
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                final at = event.localPosition;
+                _navigate(InputSample(id: 0, kind: InputKind.wheel, x: at.dx, y: at.dy, scrollDy: event.scrollDelta.dy));
+              }
             },
-            onPointerMove: (event) {
-              if (event.pointer == _owner) _preview(event);
+            onPointerPanZoomStart: (_) => _scale = 1,
+            onPointerPanZoomUpdate: (event) {
+              final scale = event.scale > 0 ? event.scale : _scale;
+              _transform(event.localPosition, event.localPanDelta, scale / _scale);
+              _scale = scale;
             },
-            onPointerUp: (event) {
-              if (event.pointer != _owner) return;
-              _owner = null;
-              if (_image == null) return;
-              _finish(_sample(event.localPosition));
-            },
-            onPointerCancel: (event) {
-              if (event.pointer == _owner) _finish(null);
-            },
-            child: _image == null ? null : RawImage(
+            onPointerPanZoomEnd: (_) => _navigate(const InputSample(id: 0, kind: InputKind.touchpadEnd)),
+            child: _image == null || _refreshing ? null : RawImage(
               image: _image,
               scale: _ratio,
               alignment: Alignment.topLeft,

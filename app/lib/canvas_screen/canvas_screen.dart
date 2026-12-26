@@ -967,6 +967,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             )),
           ))),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
+              canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
+              navigate: (sample) {
+                _host.input.consume(sample);
+                _controller.edited();
+              },
+              fitAll: _navigation.fitAll,
               finish: _finishPick, failed: _pickFailed),
         ]);
       }),

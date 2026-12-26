@@ -48,6 +48,8 @@ class _PickPresenter extends TilePictures {
 
   final bool damaged;
   bool ready = false;
+  Color? pageColor;
+  late VoidCallback pageChanged;
 
   @override
   bool settled(core.FrameOut frame) => ready;
@@ -62,6 +64,7 @@ class _PickPresenter extends TilePictures {
           kind: core.EmbedKind.image, pageWidth: 340, damaged: true, state: core.FloatingState.open)],
     ) : frame;
     super.paintScreen(canvas, shown, pixelRatio: pixelRatio, deviceAligned: deviceAligned, selectionChrome: selectionChrome);
+    if (pageColor case final color?) canvas.drawColor(color, BlendMode.src);
   }
 }
 
@@ -88,7 +91,10 @@ void main() {
       startPage: (address) => _Page(address, capture!),
       inkLayer: false,
       settings: start,
-      presenter: presenter == null ? null : (_) => presenter,
+      presenter: presenter == null ? null : (images) {
+        presenter.pageChanged = images.pdfPageChanged;
+        return presenter;
+      },
       onUpdateSettings: (next) async => saved = next,
     )));
     await tester.pump();
@@ -121,14 +127,139 @@ void main() {
     expect(hex, findsNothing);
   }
 
-  Future<int> releaseSample(WidgetTester tester) async {
-    await tester.pump();
+  Future<void> picture(WidgetTester tester) async {
     final image = find.descendant(of: find.byType(CanvasPicker), matching: find.byType(RawImage));
     for (var i = 0; i < 50 && image.evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await tester.pump();
     }
     expect(image, findsOneWidget);
+  }
+
+  for (final held in [false, true]) {
+    testWidgets('wheel zooms while picking with mouse held: $held', (tester) async {
+      await open(tester, held ? phone : const Size(820, 1024), settings);
+      await pick(tester);
+      await picture(tester);
+      const point = Offset(150, 240);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: point);
+      await mouse.moveTo(point);
+      if (held) await mouse.down(point);
+      final before = core.zoomReadout();
+      if (held) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendEventToBinding(const PointerScrollEvent(position: point, scrollDelta: Offset(0, -120)));
+      if (held) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(core.zoomReadout(), isNot(before));
+      await picture(tester);
+      expect(find.textContaining('#'), findsOneWidget);
+      if (held) await mouse.up();
+      await mouse.removePointer();
+    });
+  }
+
+  testWidgets('an updated PDF frame refreshes the lens and pick but idle frames keep the picture', (tester) async {
+    final presenter = _PickPresenter(damaged: false);
+    await open(tester, desktop, settings, presenter: presenter);
+    await pick(tester);
+    await picture(tester);
+    const point = Offset(500, 400);
+    final mouse = await tester.startGesture(point, kind: PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(const PointerScrollEvent(position: point, scrollDelta: Offset(0, -120)));
+    await tester.pump();
+    await picture(tester);
+    final raw = find.descendant(of: find.byType(CanvasPicker), matching: find.byType(RawImage));
+    final previous = tester.widget<RawImage>(raw).image;
+    await tester.pump(const Duration(milliseconds: 50));
+    await picture(tester);
+    expect(tester.widget<RawImage>(raw).image, same(previous));
+    presenter.pageColor = const Color(0xffabc123);
+    presenter.pageChanged();
+    await tester.pump();
+    await picture(tester);
+    expect(find.text('#ABC123'), findsOneWidget);
+    await mouse.up();
+    await tester.pump();
+    await tester.pump();
+    expect(draft(tester), '#ABC123');
+  });
+
+  for (final immediate in [true, false]) {
+    testWidgets('zoom picks the new colour under a stationary pen, immediate release: $immediate', (tester) async {
+      await open(tester, desktop, settings);
+      core.setPenStyle(color: 0xffab1234, widthPx: 24);
+      core.pointerDown(id: BigInt.one, x: 400, y: 300, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.one, x: 400, y: 500, tUs: BigInt.from(20000));
+      core.pointerUp(id: BigInt.one, tUs: BigInt.from(30000));
+      await pick(tester);
+      await picture(tester);
+      final pen = await tester.startGesture(const Offset(500, 400), kind: PointerDeviceKind.stylus);
+      await tester.pump();
+      expect(find.text('#AB1234'), findsNothing);
+      await tester.sendEventToBinding(const PointerScrollEvent(position: Offset(300, 400), scrollDelta: Offset(0, -138.63)));
+      if (!immediate) {
+        await tester.pump();
+        await picture(tester);
+        expect(find.text('#AB1234'), findsOneWidget);
+      }
+      await pen.up();
+      if (immediate) {
+        await tester.tapAt(const Offset(100, 100));
+        for (var i = 0; i < 50 && hex.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await tester.pump();
+        }
+      }
+      await tester.pump();
+      await tester.pump();
+      expect(draft(tester), '#AB1234');
+    });
+  }
+
+  testWidgets('two fingers move the view without picking', (tester) async {
+    await open(tester, desktop, settings);
+    await pick(tester);
+    await picture(tester);
+    final before = core.zoomReadout();
+    final first = await tester.startGesture(const Offset(300, 400));
+    final second = await tester.startGesture(const Offset(500, 400));
+    await second.moveTo(const Offset(700, 400));
+    await tester.pump();
+    await picture(tester);
+    await second.up();
+    await first.up();
+    await tester.pump();
+    expect(find.byType(CanvasPicker), findsOneWidget);
+    expect(core.zoomReadout(), isNot(before));
+  });
+
+  testWidgets('keyboard and trackpad zoom while picking', (tester) async {
+    await open(tester, desktop, settings);
+    await pick(tester);
+    await picture(tester);
+    final before = core.zoomReadout();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(core.zoomReadout(), isNot(before));
+    await picture(tester);
+    final zoom = core.zoomReadout();
+    final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await pad.panZoomStart(const Offset(300, 400));
+    await pad.panZoomUpdate(const Offset(300, 400), pan: const Offset(50, 10), scale: 2);
+    await pad.panZoomEnd();
+    await tester.pump();
+    expect(core.zoomReadout(), isNot(zoom));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(CanvasPicker), findsNothing);
+  });
+
+  Future<int> releaseSample(WidgetTester tester) async {
+    await tester.pump();
+    await picture(tester);
     final gesture = await tester.startGesture(desktop.center(Offset.zero));
     await tester.pump();
     final preview = tester.widget<Text>(find.textContaining('#')).data!;

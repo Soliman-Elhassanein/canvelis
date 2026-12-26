@@ -17,7 +17,8 @@ void main() {
       RepaintBoundary(key: key, child: const ColoredBox(color: Color(0xFF113355), child: Stack(children: [
         Positioned(left: 50.5, top: 30, width: 0.5, height: 100, child: ColoredBox(color: Color(0xFFABCDEF))),
       ]))),
-      CanvasPicker(boundary: missingBoundary ? GlobalKey() : key, prepared: true, finish: picks.add, failed: () {
+      CanvasPicker(boundary: missingBoundary ? GlobalKey() : key, prepared: true,
+          canvasChanged: false, navigate: (_) {}, fitAll: () {}, finish: picks.add, failed: () {
         failed = true;
         picks.add(null);
       }),
@@ -34,7 +35,9 @@ void main() {
       final first = await tester.startGesture(const Offset(50.49, 75), kind: kind);
       await tester.pump();
       expect(find.text('#113355'), findsOneWidget);
-      await tester.tapAt(const Offset(100, 80));
+      final other = await tester.startGesture(const Offset(100, 80),
+          kind: kind == PointerDeviceKind.touch ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+      await other.up();
       expect(picks, isEmpty);
       await first.moveTo(const Offset(50.99, 75));
       await tester.pump();
@@ -43,6 +46,17 @@ void main() {
       expect(picks, [0xFFABCDEF]);
     });
   }
+
+  testWidgets('two stationary fingers cannot pick on either release', (tester) async {
+    await start(tester);
+    final first = await tester.startGesture(const Offset(50.49, 75));
+    final second = await tester.startGesture(const Offset(100, 80));
+    await first.up();
+    await second.up();
+    expect(picks, isEmpty);
+    await tester.tapAt(const Offset(50.99, 75));
+    expect(picks, [0xFFABCDEF]);
+  });
 
   testWidgets('hover previews and releasing over the bar cancels', (tester) async {
     await start(tester);
