@@ -404,7 +404,7 @@ void main() {
     await open(tester);
     final under = await image(tester, const Rect.fromLTWH(500, 300, 300, 200));
     await image(tester, const Rect.fromLTWH(520, 405, 260, 60));
-    final ink = await image(tester, const Rect.fromLTWH(560, 520, 400, 60));
+    final ink = await image(tester, const Rect.fromLTWH(560, 520, 400, 200));
     stroke(const [Offset(600, 530), Offset(700, 640), Offset(800, 530)]);
     await pick(tester, [under]);
 
