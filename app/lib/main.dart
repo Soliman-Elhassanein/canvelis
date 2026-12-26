@@ -99,12 +99,19 @@ Future<FileStore> openCanvasAtPath(
   late final FileStore session;
   session = FileStore(
     journalDirectory: journalDirectory,
+    onCopied: () => _runCanvasApp(
+      autosave: session.autosave,
+      toasts: toasts,
+      title: CanvasFolder.titleFromPath(session.path!),
+      canvasIdHex: canvasIdToHex(session.canvasId!),
+      canvasPath: session.path,
+    ),
     onSaveOutcome: (status) {
       if (status == core.SaveStatus.saved) toasts.clearSaveFailure();
       onSaveOutcome?.call(status);
     },
     onSaveFailure: (error, stack) {
-      _showSaveFailure(toasts, error, stack, session.flush);
+      _showSaveFailure(toasts, error, stack, session);
     },
   );
   final result = await session.openPath(path);
@@ -130,10 +137,18 @@ void _showSaveFailure(
   CanvasToasts toasts,
   Object error,
   StackTrace stack,
-  Future<void> Function() retry,
+  FileStore session,
 ) {
   logFailure('Saving the canvas failed', error, stack);
-  toasts.saveFailed(() => unawaited(retry()));
+  final status = error is CanvasSaveException ? error.status : null;
+  final copyMessage = switch (status) {
+    _ when session.copyRequested => "Couldn't save the copy. Your ink is still here.",
+    core.SaveStatus.replaced || core.SaveStatus.modified || core.SaveStatus.conflict =>
+      'This canvas changed elsewhere.',
+    core.SaveStatus.gone when File(session.path!).parent.existsSync() => 'This canvas was moved or deleted.',
+    _ => null,
+  };
+  toasts.saveFailed(copyMessage == null ? session.flush : session.saveCopy, copyMessage: copyMessage);
 }
 
 void _runCanvasApp({
@@ -399,12 +414,21 @@ class _CanvelisAppState extends State<CanvelisApp> {
     late final FileStore session;
     session = FileStore(
       journalDirectory: widget.journalDirectory,
+      onCopied: () {
+        if (!mounted || session != _activeSession) return;
+        final path = session.path!;
+        setState(() {
+          _activeTitle = CanvasFolder.titleFromPath(path);
+          _activeCanvasIdHex = canvasIdToHex(session.canvasId!);
+        });
+        _rememberRecent(path, _activeCanvasIdHex);
+      },
       onSaveOutcome: (status) {
         if (session == _activeSession && status == core.SaveStatus.saved) _toasts.clearSaveFailure();
       },
       onSaveFailure: (error, stack) {
         if (session == _activeSession) {
-          _showSaveFailure(_toasts, error, stack, session.flush);
+          _showSaveFailure(_toasts, error, stack, session);
         } else {
           logFailure('Saving the canvas failed', error, stack);
         }

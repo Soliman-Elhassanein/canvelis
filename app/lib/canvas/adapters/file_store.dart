@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
+
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/canvas_file.dart';
 import '../../src/rust/preview.dart' show PreviewOut;
@@ -23,10 +25,12 @@ class CanvasSaveException implements Exception {
 }
 
 class FileStore implements CanvasStore {
-  FileStore({String? journalDirectory, this.onSaveOutcome, this.onSaveFailure})
+  FileStore({String? journalDirectory, this.onSaveOutcome, this.onSaveFailure, this.onCopied})
     : _journalDirectory = journalDirectory ?? _defaultJournalDirectory();
 
   final String? _journalDirectory;
+  final void Function()? onCopied;
+  bool _copyRequested = false;
   final void Function(core.SaveStatus status)? onSaveOutcome;
   final void Function(Object error, StackTrace stack)? onSaveFailure;
 
@@ -41,6 +45,7 @@ class FileStore implements CanvasStore {
   Autosave? get autosave => _autosave;
   String? get path => _path;
   Uint8List? get canvasId => _canvasId;
+  bool get copyRequested => _copyRequested;
   bool get hasUnsavedChanges => _autosave?.dirty ?? false;
 
   static String? _defaultJournalDirectory() {
@@ -175,9 +180,52 @@ class FileStore implements CanvasStore {
     return out;
   }
 
+  Future<void> saveCopy() async {
+    if (!hasUnsavedChanges || _lastOutcome == core.SaveStatus.saved) return;
+    _copyRequested = true;
+    await flush();
+  }
+
+  Future<core.SaveFileOut> _createCopy(Uint8List id) async {
+    final base = p.withoutExtension(_path!);
+    final bytes = await core.saveDocument(canvasId: id);
+    for (var number = 1; ; number++) {
+      final suffix = number == 1 ? '' : ' $number';
+      final result = await core.canvasFileCreate(
+        path: '$base (copy)$suffix.cnvl',
+        bytes: bytes,
+        journalDir: _journalDirectory!,
+      );
+      if (result.status == core.CreateStatus.exists) continue;
+      if (result.status != core.CreateStatus.ok) {
+        throw CanvasSaveException(core.SaveStatus.failed, result.message);
+      }
+      return core.SaveFileOut(status: core.SaveStatus.saved, handle: result.handle);
+    }
+  }
+
   @override
   Future<void> save() async {
-    final id = _canvasId ??= LocalStore.newCanvasId();
+    final copying = _copyRequested;
+    final id = copying ? LocalStore.newCanvasId() : (_canvasId ??= LocalStore.newCanvasId());
+    final saved = copying ? await _createCopy(id) : await _write(id);
+    if (saved.status != core.SaveStatus.saved) {
+      _recordFailure(saved.status, saved.message);
+    }
+    if (platform.isLinuxCanvasFileSupported) {
+      _handle = saved.handle!;
+      _path = saved.handle!.path;
+    }
+    _canvasId = id;
+    _copyRequested = false;
+    _pendingCreatePath = null;
+    _createParentDirectory = false;
+    _lastOutcome = saved.status;
+    if (copying) onCopied?.call();
+    onSaveOutcome?.call(saved.status);
+  }
+
+  Future<core.SaveFileOut> _write(Uint8List id) async {
     final core.SaveTarget target;
     if (!platform.isLinuxCanvasFileSupported) {
       final path = _path;
@@ -205,18 +253,7 @@ class FileStore implements CanvasStore {
       }
     }
 
-    final saved = await core.saveCanvas(target: target, canvasId: id);
-    if (saved.status != core.SaveStatus.saved) {
-      _recordFailure(saved.status, saved.message);
-    }
-    if (platform.isLinuxCanvasFileSupported) {
-      _handle = saved.handle!;
-      _path = saved.handle!.path;
-    }
-    _pendingCreatePath = null;
-    _createParentDirectory = false;
-    _lastOutcome = saved.status;
-    onSaveOutcome?.call(saved.status);
+    return core.saveCanvas(target: target, canvasId: id);
   }
 
   Never _recordFailure(core.SaveStatus status, String? message) {

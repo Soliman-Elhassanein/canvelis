@@ -160,6 +160,118 @@ void main() {
     return path;
   }
 
+  for (final status in [core.SaveStatus.modified, core.SaveStatus.gone]) {
+    testWidgets('Save a copy when the open file is ${status.name} and its folder remains', (tester) async {
+      final file = File('${folder.path}/work.cnvl');
+      final outcomes = <core.SaveStatus>[];
+      late FileStore session;
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await tester.runAsync(() async {
+          await makeCanvasFile(file.path, 200);
+          session = await openCanvasAtPath(file.path, journalDirectory: journal.path, onSaveOutcome: outcomes.add);
+        });
+        await tester.pump();
+        _drawStroke(2, 300);
+        final ink = _snapshot();
+        session.autosave!.edited();
+        if (status == core.SaveStatus.modified) {
+          file.writeAsStringSync('changed in place');
+        } else {
+          file.deleteSync();
+        }
+        await tester.runAsync(session.flush);
+        await tester.pump();
+        expect(outcomes.last, status);
+        expect(find.text('Save a copy'), findsOneWidget);
+        await tester.runAsync(() async {
+          tester.widget<CanvasToast>(find.byType(CanvasToast)).onAction!();
+          await session.flush();
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(session.path, '${folder.path}/work (copy).cnvl');
+        expect(session.hasUnsavedChanges, isFalse);
+        if (status == core.SaveStatus.modified) {
+          expect(file.readAsStringSync(), 'changed in place');
+        } else {
+          expect(file.existsSync(), isFalse);
+        }
+        await tester.runAsync(() => core.openDocument(bytes: File(session.path!).readAsBytesSync()));
+        expect(_snapshot(), ink);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  testWidgets('Save a copy preserves ink after replacement, write failure and name collision', (tester) async {
+    final path = '${folder.path}/work.cnvl';
+    final taken = File('${folder.path}/work (copy).cnvl')..writeAsStringSync('taken');
+    final copy = '${folder.path}/work (copy) 2.cnvl';
+    late FileStore session;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.runAsync(() async {
+        await makeCanvasFile(path, 200);
+        session = await openCanvasAtPath(path, journalDirectory: journal.path);
+      });
+      await tester.pump();
+      final id = session.canvasId;
+      _drawStroke(2, 300);
+      final ink = _snapshot();
+      session.autosave!.edited();
+      File(path).renameSync('${elsewhere.path}/old.cnvl');
+      File(path).writeAsStringSync('replacement');
+      await tester.runAsync(session.flush);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final action = find.text('Save a copy');
+      expect(action, findsOneWidget);
+      for (final mode in ['500', '700']) {
+        await tester.runAsync(() async {
+          await _chmod(folder.path, mode);
+          tester.widget<CanvasToast>(find.byType(CanvasToast)).onAction!();
+          await session.flush();
+        });
+        await tester.pump();
+        expect(File(path).readAsStringSync(), 'replacement');
+        expect(taken.readAsStringSync(), 'taken');
+        if (mode == '500') {
+          expect(session.path, path);
+          expect(session.canvasId, id);
+          expect(session.hasUnsavedChanges, isTrue);
+          expect(_snapshot(), ink);
+          expect(action, findsOneWidget);
+        }
+      }
+      await tester.pump();
+      expect(session.path, copy);
+      expect(session.canvasId, isNot(id));
+      expect(session.hasUnsavedChanges, isFalse);
+      expect(action, findsNothing);
+      expect(tester.widget<CanvasScreen>(find.byType(CanvasScreen)).canvasPath, copy);
+      await tester.runAsync(() async {
+        expect(await core.openDocument(bytes: File(copy).readAsBytesSync()), session.canvasId);
+      });
+      expect(_snapshot(), ink);
+      _drawStroke(3, 350);
+      final continued = _snapshot();
+      session.autosave!.edited();
+      await tester.runAsync(() async {
+        await session.flush();
+        expect(await core.openDocument(bytes: File(copy).readAsBytesSync()), session.canvasId);
+      });
+      expect(session.hasUnsavedChanges, isFalse);
+      expect(_snapshot(), continued);
+      expect(File(path).readAsStringSync(), 'replacement');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   test('Gone, Replaced, Modified and ReadOnly fail closed and retry saves once restored', () async {
     final targetPath = '${folder.path}/work.cnvl';
     await makeCanvasFile(targetPath, 200);
@@ -310,7 +422,7 @@ void main() {
     expect(_snapshot(), edited);
   });
 
-  testWidgets('failed journal save keeps the warning and retry action', (tester) async {
+  testWidgets('missing folder keeps the warning and retry action', (tester) async {
     final path = '${folder.path}/work.cnvl';
     late FileStore session;
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -320,7 +432,7 @@ void main() {
         session = await openCanvasAtPath(path, journalDirectory: journal.path);
       });
       await tester.pump();
-      File(path).renameSync('${elsewhere.path}/moved.cnvl');
+      folder.renameSync('${elsewhere.path}/moved');
       session.autosave!.edited();
       await tester.runAsync(session.flush);
       await tester.pump();
@@ -335,7 +447,7 @@ void main() {
       expect(tester.getTopLeft(warning).dy, lessThan(150));
       await tester.pump(const Duration(seconds: 15));
       expect(warning, findsOneWidget);
-      File('${elsewhere.path}/moved.cnvl').renameSync(path);
+      Directory('${elsewhere.path}/moved').renameSync(folder.path);
       await tester.runAsync(session.flush);
       await tester.pump();
       await tester.pump();
