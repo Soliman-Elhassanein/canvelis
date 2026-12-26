@@ -2,12 +2,13 @@ use super::selection_tests::{gesture, lasso, H, W};
 use super::*;
 use canvas_editor::embeds::images::IntakeItem;
 use canvas_editor::{pages_margin_fraction, Selecting};
-use canvas_model::asset::MAX_TOTAL_ASSET_BYTES;
+use canvas_model::asset::{ImageMime, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::Space;
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
 use canvas_model::paper::MAX_PAGES;
 use crate::frames::Canvas;
+use sha2::{Digest, Sha256};
 
 fn tiny_png() -> Vec<u8> {
     vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]

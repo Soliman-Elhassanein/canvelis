@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use canvas_model::shape::Mesh;
 pub use canvas_model::scene::MinimapStroke;
 
@@ -67,17 +66,6 @@ impl From<canvas_render::PlannedTile<canvas_mesh::MeshTile>> for VisibleTile {
             added_after: tile.added_after.map(|strokes| strokes as u32),
         }
     }
-}
-
-pub(crate) fn drawn(tiles: &[VisibleTile], cache: &mut HashMap<u64, Mesh>) -> Vec<[[f64; 2]; 3]> {
-    for tile in tiles {
-        if let Some(mesh) = &tile.changed_mesh { cache.insert(tile.id, mesh.clone()); }
-    }
-    tiles.iter().flat_map(|tile| {
-        let t = tile.transform;
-        let t = canvas_render::Transform { scale: t.scale, translate_x: t.translate_x, translate_y: t.translate_y };
-        canvas_mesh::triangles(&cache[&tile.id], t).collect::<Vec<_>>()
-    }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]

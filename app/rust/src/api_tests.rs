@@ -2,10 +2,26 @@ use super::*;
 use std::collections::HashMap;
 use canvas_editor::embeds::images::IntakeItem;
 use canvas_editor::{Clip, ClipContent, Selecting, ERASER_RADIUS_PX, ROTATE_HANDLE_PX};
+use canvas_model::asset::ImageMime;
 use canvas_model::coords::Camera;
 use canvas_model::embed::{EmbedPlace, MAX_EMBEDS};
+use canvas_model::exact::covered;
+use canvas_model::scene::Scene;
 use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle, PEN_WIDTH_PX};
 use crate::frames::Canvas;
+use crate::stroke::Mesh;
+use sha2::{Digest, Sha256};
+
+fn drawn(tiles: &[VisibleTile], cache: &mut HashMap<u64, Mesh>) -> Vec<[[f64; 2]; 3]> {
+    for tile in tiles {
+        if let Some(mesh) = &tile.changed_mesh { cache.insert(tile.id, mesh.clone()); }
+    }
+    tiles.iter().flat_map(|tile| {
+        let t = tile.transform;
+        let t = canvas_render::Transform { scale: t.scale, translate_x: t.translate_x, translate_y: t.translate_y };
+        canvas_mesh::triangles(&cache[&tile.id], t).collect::<Vec<_>>()
+    }).collect()
+}
 
 fn selection_canvas(with_ink: bool) -> Canvas {
     let mut core = Canvas::default();
@@ -401,38 +417,84 @@ fn loading_a_scene_restores_its_visible_tiles_after_zoom_and_pan() {
 }
 
 #[test]
-fn deep_zoom_checks_report_all_nine_errors_within_half_a_pixel() {
-    let results = deep_zoom_checks();
-    assert_eq!(results.len(), 9);
-    for depth in ["1", "1e50", "1e100"] {
-        for name in ["draw", "pan", "level_cross"] {
-            let checks: Vec<_> = results.iter().filter(|r| r.depth == depth && r.name == name).collect();
-            assert_eq!(checks.len(), 1, "{name} at {depth}");
-            let error = checks[0].error_px;
-            assert!(error.is_finite() && (0.0..=0.5).contains(&error), "{name} at {depth}: {error} px");
-        }
+fn drawing_panning_and_level_changes_stay_within_half_a_pixel_at_any_depth() {
+    fn distance(actual: [f64; 2], expected: [f64; 2]) -> f64 {
+        let error = (actual[0] - expected[0]).hypot(actual[1] - expected[1]);
+        if error.is_finite() { error } else { f64::INFINITY }
     }
-}
 
-#[test]
-fn deep_zoom_checks_leave_the_live_core_untouched() {
-    let live = session();
-    let live_frames = frames();
-    let camera = live.view.camera.clone();
-    let viewport = live.view.viewport;
-    let prediction = live.tools.prediction;
-    let active = live.interaction.pen.stroke().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec()));
-    let vertices = live_frames.active_mesh.vertices.clone();
-    let indices = live_frames.active_mesh.indices.clone();
-    assert_eq!(deep_zoom_checks().len(), 9);
-    assert_eq!(live.view.camera.pos, camera.pos);
-    assert_eq!(live.view.camera.view_level, camera.view_level);
-    assert_eq!(live.view.camera.zoom, camera.zoom);
-    assert_eq!(live.view.viewport, viewport);
-    assert_eq!(live.tools.prediction, prediction);
-    assert_eq!(live.interaction.pen.stroke().map(|(id, stroke)| (*id, stroke.anchor.clone(), stroke.points().to_vec())), active);
-    assert_eq!(live_frames.active_mesh.vertices, vertices);
-    assert_eq!(live_frames.active_mesh.indices, indices);
+    fn draw(core: &mut Canvas, id: u64, points: [[f64; 2]; 2]) {
+        core.pointer_down(id, points[0][0], points[0][1], None, 0);
+        core.pointer_move(id, points[1][0], points[1][1], None, 10_000);
+        core.pointer_up(id, 20_000);
+    }
+
+    fn stroke_error(triangles: &[[[f64; 2]; 3]], expected: [[f64; 2]; 2]) -> f64 {
+        let length = distance(expected[1], expected[0]);
+        let dir = [(expected[1][0] - expected[0][0]) / length, (expected[1][1] - expected[0][1]) / length];
+        let normal = [-dir[1], dir[0]];
+        let extent = |from: [f64; 2], axis: [f64; 2]| {
+            let hits: Vec<f64> = (-500..=500).map(|i| i as f64 * 0.01)
+                .filter(|t| covered(triangles, [from[0] + axis[0] * t, from[1] + axis[1] * t])).collect();
+            (hits.first().copied(), hits.last().copied())
+        };
+        let mut error: f64 = 0.0;
+        for (i, point) in expected.into_iter().enumerate() {
+            let (Some(low), Some(high)) = extent(point, normal) else { return f64::INFINITY; };
+            let half = (high - low) / 2.0;
+            let outward = if i == 0 { [-dir[0], -dir[1]] } else { dir };
+            let (_, Some(cap)) = extent(point, outward) else { return f64::INFINITY; };
+            error = error.max(((low + high) / 2.0).hypot(cap - half));
+        }
+        error
+    }
+
+    let check_error = |name: &str, depth: &str, error: f64| {
+        assert!((0.0..=0.5).contains(&error), "{name} at {depth}: {error} px");
+    };
+    for (depth, factor) in [("1", 1.0), ("1e50", 1e50), ("1e100", 1e100)] {
+        let mut check = Canvas::default();
+        check.frame(1000.0, 800.0, 16_667);
+        check.pan(-231.25, 77.5);
+        check.zoom_at(500.0, 400.0, factor);
+        let points = [[271.25, 583.75], [291.25, 573.75]];
+        draw(&mut check, 1, points);
+        let mut cache = HashMap::new();
+        let frame = check.frame(1000.0, 800.0, 16_667);
+        check_error("draw", depth, stroke_error(&drawn(&frame.tiles, &mut cache), points));
+        check.pan(73.5, -91.25);
+        let frame = check.frame(1000.0, 800.0, 16_667);
+        check_error("pan", depth,
+            stroke_error(&drawn(&frame.tiles, &mut cache), points.map(|p| [p[0] + 73.5, p[1] - 91.25])));
+
+        let boundary_factor = 65000.0 / check.view.camera.zoom;
+        check.zoom_at(500.0, 400.0, boundary_factor);
+        *check.infinite_scene_mut() = Scene::default();
+        let center = [620.0, 310.0];
+        let anchor = check.view.camera.screen_to_canvas(center[0], center[1], 1000.0, 800.0);
+        let coarse = [[580.0, 340.0], [600.0, 340.0]];
+        draw(&mut check, 2, coarse);
+        let mut cache = HashMap::new();
+        let frame = check.frame(1000.0, 800.0, 16_667);
+        let mut error = stroke_error(&drawn(&frame.tiles, &mut cache), coarse);
+        check.zoom_at(center[0], center[1], 1.02);
+        error = error.max(distance(check.view.camera.canvas_to_screen(&anchor, 1000.0, 800.0), center));
+        let fine = [[650.0, 350.0], [670.0, 350.0]];
+        draw(&mut check, 3, fine);
+        let frame = check.frame(1000.0, 800.0, 16_667);
+        let triangles = drawn(&frame.tiles, &mut cache);
+        error = error.max(stroke_error(&triangles,
+            coarse.map(|p| [center[0] + (p[0] - center[0]) * 1.02, center[1] + (p[1] - center[1]) * 1.02])));
+        error = error.max(stroke_error(&triangles, fine));
+        check.zoom_at(center[0], center[1], 1.0 / 1.02);
+        error = error.max(distance(check.view.camera.canvas_to_screen(&anchor, 1000.0, 800.0), center));
+        let frame = check.frame(1000.0, 800.0, 16_667);
+        let triangles = drawn(&frame.tiles, &mut cache);
+        error = error.max(stroke_error(&triangles, coarse));
+        error = error.max(stroke_error(&triangles,
+            fine.map(|p| [center[0] + (p[0] - center[0]) / 1.02, center[1] + (p[1] - center[1]) / 1.02])));
+        check_error("level_cross", depth, error);
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use super::*;
 use super::selection_tests::{gesture, H, W};
+use crate::frames::Canvas;
 
 fn line_points(a: [f64; 2], b: [f64; 2], steps: usize) -> Vec<[f64; 2]> {
     (0..steps)

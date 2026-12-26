@@ -241,9 +241,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChangedInk dco_decode_changed_ink(dynamic raw);
 
   @protected
-  CheckResult dco_decode_check_result(dynamic raw);
-
-  @protected
   Corner dco_decode_corner(dynamic raw);
 
   @protected
@@ -362,9 +359,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookmarkOut> dco_decode_list_bookmark_out(dynamic raw);
-
-  @protected
-  List<CheckResult> dco_decode_list_check_result(dynamic raw);
 
   @protected
   List<EmbedFrame> dco_decode_list_embed_frame(dynamic raw);
@@ -1037,9 +1031,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChangedInk sse_decode_changed_ink(SseDeserializer deserializer);
 
   @protected
-  CheckResult sse_decode_check_result(SseDeserializer deserializer);
-
-  @protected
   Corner sse_decode_corner(SseDeserializer deserializer);
 
   @protected
@@ -1164,9 +1155,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookmarkOut> sse_decode_list_bookmark_out(SseDeserializer deserializer);
-
-  @protected
-  List<CheckResult> sse_decode_list_check_result(SseDeserializer deserializer);
 
   @protected
   List<EmbedFrame> sse_decode_list_embed_frame(SseDeserializer deserializer);
@@ -1978,9 +1966,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_changed_ink(ChangedInk self, SseSerializer serializer);
 
   @protected
-  void sse_encode_check_result(CheckResult self, SseSerializer serializer);
-
-  @protected
   void sse_encode_corner(Corner self, SseSerializer serializer);
 
   @protected
@@ -2116,12 +2101,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bookmark_out(
     List<BookmarkOut> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_check_result(
-    List<CheckResult> self,
     SseSerializer serializer,
   );
 

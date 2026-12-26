@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Arc;
 use canvas_model::document::DocumentSnapshot;
 use crate::frames::Canvas;
-use canvas_model::scene::TileRevision;
+use canvas_model::scene::{Scene, TileRevision};
 use std::collections::BTreeSet;
 
 const ID: [u8; 16] = [3; 16];
@@ -116,8 +116,8 @@ fn a_save_in_progress_writes_its_snapshot_while_edits_continue() {
 fn snapshots_saves_and_exports_share_image_bytes() {
     let mut core = Canvas::default();
     core.frame(W, H, 0);
-    let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png").to_vec();
-    let item = fixture_image(png, 64, 48, false).unwrap().0;
+    let png = include_bytes!("../../test/fixtures/embeds/clean/opaque.png");
+    let item = images::intake::parse(png, None, String::new(), None).unwrap().item.unwrap().into();
     let ticket = core.begin_add_images(AddAt::Center);
     assert_eq!(core.add_images(&ticket, &[item]).added.len(), 1);
     let live = core.document.assets[0].bytes.clone();
