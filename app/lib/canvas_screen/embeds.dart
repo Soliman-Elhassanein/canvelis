@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Material;
@@ -52,6 +53,7 @@ import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint, layerPlace;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
+import '../screens/depth_gauge.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, InkMark, LayerStep;
 import 'canvas_host.dart';
 
@@ -96,6 +98,7 @@ class CanvasEmbeds {
   }) {
     _windows.search = _openSearch;
     _windows.jumpColumn = _jumpColumn;
+    _windows.eraseShields = _eraseShields;
   }
 
   final CanvasHost _host;
@@ -251,7 +254,7 @@ class CanvasEmbeds {
       _cards.updateAll((_, card) => (card.topLeft * moved.scale + Offset(moved.x, moved.y)) & (card.size * moved.scale));
     }
     for (final embed in _pinned.where((e) => e.pdf)) {
-      _cards[embed.id] = embed.fullLength ? embed.pictureRect : embed.card(_host.feed.viewport!).outerRect;
+      _cards[embed.id] = embed.pictureRect;
     }
     for (final embed in frame.floatingEmbeds) {
       _cards.remove(embed.id);
@@ -298,10 +301,12 @@ class CanvasEmbeds {
     final size = _host.feed.viewport;
     if (size == null || size.width <= 16 || page.isEmpty) return;
     final phone = size.width < 600;
-    final top = phone ? 122.0 : 66.0;
+    final top = _layout.titleBottom + 8;
+    final searching = line != null && _searchId != null;
+    final covered = searching && _searchRect(page).overlaps(line);
     final scale = page.width / 516;
     final factor = scale < .62 ? (phone ? size.width / 540 : ((size.width - 160) / 540).clamp(0.0, 1.5)) / scale : 1.0;
-    if (line != null && factor == 1 && line.left >= 8 && line.right <= size.width - 8 &&
+    if (!covered && line != null && factor == 1 && line.left >= 8 && line.right <= size.width - 8 &&
         line.top >= top && line.bottom <= size.height - 100) {
       return;
     }
@@ -312,7 +317,8 @@ class CanvasEmbeds {
       final half = (line.width * factor / 2).clamp(0.0, size.width / 2 - 8);
       x = x.clamp(8 + half, size.width - 8 - half);
     }
-    final y = top + (line == null ? 8 : (size.height - top - 70) / 3);
+    var y = top + (line == null ? 8 : (size.height - top - 70) / 3);
+    if (searching && (line.top - page.top) * factor < 64) y = top + 56;
     _host.navigate(() {
       _host.controller.beginMinimap(size.aspectRatio);
       if (factor != 1) _host.controller.zoomAt(anchor.dx, anchor.dy, factor);
@@ -324,12 +330,22 @@ class CanvasEmbeds {
   }
 
   void _showWindow(int id, Rect match) {
-    final card = _cards[id];
+    final picture = _windowArea(id);
     final size = _host.feed.viewport;
-    if (card == null || size == null) return;
-    final phone = size.width < 600;
-    final area = Rect.fromLTRB(8, phone ? 122 : 66, size.width - (phone ? 8 : 64), size.height - 78);
-    final hit = (card.bottomLeft + Offset(match.left, match.top) * card.width) & (match.size * card.width);
+    if (picture == null || size == null) return;
+    final area = Rect.fromLTRB(8, _layout.titleBottom + 8, size.width - (size.width < 600 ? 8 : 64), size.height - 78);
+    final card = picture.expandToInclude(picture.translate(0, -embedBarHeight));
+    var hit = (picture.bottomLeft + match.topLeft * picture.width) & (match.size * picture.width);
+    final reading = _windows.readingOf(id)!;
+    final scroll = reading.scroll!;
+    final bar = _searchRect(picture);
+    if (bar.overlaps(hit)) {
+      final scale = picture.width / scroll.width;
+      final before = scroll.spot(0).top;
+      reading.scrollBy(0, (hit.top - bar.bottom - 8) / scale);
+      hit = hit.translate(0, (scroll.spot(0).top - before) * scale);
+    }
+    if (!_cards.containsKey(id)) return;
     if (hit.left >= 8 && hit.right <= size.width - 8 && hit.top >= area.top && hit.bottom <= area.bottom) return;
     double shift(double start, double end, double low, double high, double first, double last) {
       if (end - start > high - low) return first < low ? low - first + 30 : last > high ? high - last - 30 : 0;
@@ -357,16 +373,67 @@ class CanvasEmbeds {
     return true;
   }
 
-  Widget? searchBar(CanvasChromeLayout layout) {
+  late CanvasChromeLayout _layout;
+
+  Rect? _windowArea(int id) {
+    final fit = actions.shownFit(id);
+    if (fit == null) return _cards[id];
+    return Rect.fromLTRB(fit.rect.left, fit.rect.top + embedBarHeight * fit.zoom, fit.rect.right, fit.rect.bottom);
+  }
+
+  Rect _searchRect(Rect page, {Rect? avoid}) {
+    final layout = _layout;
+    final size = layout.viewport;
+    final top = layout.titleBottom + 8;
+    final bottom = math.max(top, size.height - layout.bottomSafe - 48);
+    Rect place(double y) {
+      y = y.clamp(top, bottom);
+      var right = size.width - layout.rightSafe;
+      if (layout.gaugeVisible && !layout.gaugeOnLeft && y + 48 > layout.gaugeTop && y < layout.gaugeTop + layout.gaugeHeight) {
+        if (right - layout.leftSafe >= 284 + DepthGauge.width + 8) {
+          right -= DepthGauge.width + 8;
+        } else {
+          y = top;
+        }
+      }
+      final width = math.min(right - layout.leftSafe, (page.width - 16).clamp(284.0, 330.0).toDouble());
+      final x = (page.right - 8 - width).clamp(layout.leftSafe, math.max(layout.leftSafe, right - width));
+      return Rect.fromLTWH(x.toDouble(), y, width, 48);
+    }
+    final rect = place(page.top + 8);
+    if (avoid == null || !rect.overlaps(avoid)) return rect;
+    return place(avoid.bottom + 8 <= bottom ? avoid.bottom + 8 : avoid.top - 56);
+  }
+
+  Widget? searchBar() {
     final id = _searchId;
-    final finder = id == null ? null : _windows.readingOf(id)?.finder;
-    if (finder == null) return null;
-    final phone = layout.viewport.width < 600;
-    return Positioned(
-      top: layout.topSafe + (phone ? 56 : 0),
-      right: layout.rightSafe + (phone ? 0 : 60),
-      width: (layout.viewport.width - layout.leftSafe - layout.rightSafe).clamp(0.0, 330.0),
-      height: 48,
+    if (id == null) return null;
+    final reading = _windows.readingOf(id);
+    final finder = reading?.finder;
+    final scroll = reading?.scroll;
+    final area = _windowArea(id);
+    if (reading == null || finder == null || scroll == null || area == null) return null;
+    return ListenableBuilder(
+      listenable: reading,
+      builder: (_, child) {
+        final scale = reading.column ? 1.0 : area.width / scroll.width;
+        final origin = reading.columnView?.topLeft ?? area.topLeft;
+        Rect sheet(int index) {
+          final at = scroll.spot(index);
+          return (origin + Offset(at.left, at.top) * scale) & Size(at.width * scale, at.height * scale);
+        }
+        final page = reading.column ? sheet(scroll.currentIndex) : area;
+        Rect? hit;
+        if (finder.current case final index?) {
+          final match = finder.matches[index];
+          final paper = sheet(scroll.layout.indexOf(match.page)!);
+          for (final line in match.lines) {
+            final rect = pdfPartRect(line, paper);
+            hit = hit?.expandToInclude(rect) ?? rect;
+          }
+        }
+        return Positioned.fromRect(rect: _searchRect(page, avoid: hit), child: child!);
+      },
       child: TapRegion(groupId: pinnedEmbedGroup, child: PdfSearchBar(
         key: ObjectKey(finder), finder: finder, focus: _searchFocus, onClose: closeSearch,
       )),
@@ -574,12 +641,31 @@ class CanvasEmbeds {
     ]);
   }
 
+  List<RRect> _above(int index, Size viewport) => [
+    for (final e in _pinned.skip(index + 1)) e.card(viewport),
+  ];
+
+  List<RRect> _eraseShields(int id, PdfReading reading) {
+    final index = _pinned.indexWhere((e) => e.id == id);
+    if (index < 0 || index == _pinned.length - 1) return const [];
+    final view = reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext);
+    if (view == null || view.isEmpty) return const [];
+    final scale = reading.width / view.width;
+    return [
+      for (final card in _above(index, _host.feed.viewport!))
+        if (card.outerRect.overlaps(view)) RRect.fromRectAndRadius(
+          Rect.fromPoints((card.outerRect.topLeft - view.topLeft) * scale, (card.outerRect.bottomRight - view.topLeft) * scale),
+          card.tlRadius * scale,
+        ),
+    ];
+  }
+
   Widget? inkOverlay(Size viewport) {
     final ink = _ink;
     if (ink == null || ink.erasing || ink.reading.columnView == null) return null;
     final index = _pinned.indexWhere((e) => e.id == ink.id);
     if (index < 0) return null;
-    return ink.overlay(_pinned[index].card(viewport), [for (final e in _pinned.skip(index + 1)) e.card(viewport)]);
+    return ink.overlay(_pinned[index].card(viewport), _above(index, viewport));
   }
 
   Widget? inkHint(CanvasChromeLayout layout) {
@@ -696,7 +782,7 @@ class CanvasEmbeds {
         controller.setPdfView(id, opened.place);
         shift = -opened.shift;
       } else {
-        final top = rect.top < 0 ? 74 + embedBarHeight * current.pageZoom : rect.top;
+        final top = rect.top < 0 ? 74 + embedBarHeight : rect.top;
         shift = top - rect.top;
         if (layout != null && layout.pages.isNotEmpty) {
           final height = rect.width * window.height / window.width;
@@ -789,7 +875,7 @@ class CanvasEmbeds {
       onLength: _host.space.pages ? null : _toggleLength,
       onCorner: _cornerPressed,
       titleOf: _title,
-      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
+      textButton: (embed) => _background(embed.id, embed.pictureRect.width, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
@@ -888,6 +974,7 @@ class CanvasEmbeds {
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
+    _layout = layout;
     _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {

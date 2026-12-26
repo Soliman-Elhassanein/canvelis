@@ -1,8 +1,8 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
+use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
 
-use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
+use crate::embeds::{page_width, pinned_part, pins_as_picture, restore_window, swap_picture, window_around, window_size};
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::{move_slot, page_rects_for, Session};
 
@@ -48,17 +48,7 @@ impl Session {
         match change {
             EmbedChange::Outside(step) => self.history.outside_steps.push((*step, forward)),
             EmbedChange::PdfLength { id, window_size, full_height, expand } => {
-                let Some((scene, index)) = self.find_embed(*id) else { return; };
-                let e = &mut self.embed_list_mut(scene)[index];
-                let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut e.content, &mut e.place) else { return; };
-                let pdf = std::sync::Arc::make_mut(pdf);
-                if forward == *expand {
-                    pdf.window_size = Some(*window_size);
-                    size[1] = *full_height;
-                } else {
-                    *size = pdf.window_at(size[0]).unwrap();
-                    pdf.window_size = None;
-                }
+                self.apply_length_change(*id, *window_size, *full_height, forward == *expand);
             }
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
             EmbedChange::Renamed { id, before, after } => {
@@ -111,11 +101,7 @@ impl Session {
         if let Some(key) = top { embed.order = key; }
         let after_order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
-        if let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut embed.content, &before) {
-            if let Some(window_size) = std::sync::Arc::make_mut(pdf).window_size.take() {
-                changes.push(EmbedChange::PdfLength { id, window_size, full_height: size[1], expand: false });
-            }
-        }
+        changes.extend(restore_window(&mut embed, &before));
         let after_index = match to {
             Some(pid) => self.scene_by_id_mut(pid).unwrap().place_embed(embed),
             None => {
@@ -142,9 +128,7 @@ impl Session {
         let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
         let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, mut r)| {
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = e.place;
-            if let EmbedContent::Pdf(pdf) = &e.content {
-                if let Some([_, height]) = pdf.window_at(r[2]) { r[3] = height; }
-            }
+            r[3] = window_size(e, [r[2], r[3]])[1];
             let window = page_width(window, r[2]);
             (window_around(r, e.content.has_window().then_some(window)), window)
         }) else {
@@ -339,7 +323,7 @@ impl Session {
         let EmbedPlace::Pinned { origin, size, .. } = &embed.place else {
             return false;
         };
-        let size = embed.content.pdf_window(size[0]).unwrap_or(*size);
+        let size = window_size(embed, *size);
         let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
         if !infinite_zoom {
             let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);

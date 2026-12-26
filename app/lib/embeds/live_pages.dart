@@ -24,12 +24,13 @@ class LivePages extends StatelessWidget {
 
   Widget _page(BuildContext context, EmbedFrame embed, {Offset? parked}) {
     final rect = pinnedOnPixels(embed.pictureRect, pixelRatio);
-    final radius = Radius.circular(embed.card(viewport).tlRadiusX);
+    final used = embed.pdf && inUse.pdfs.inUse(embed.id);
+    final radius = Radius.circular(embed.card(viewport, inUse: used).tlRadiusX);
     return Positioned.fromRect(
       key: ValueKey('page-${embed.id}'),
       rect: parked == null ? rect : parked & rect.size,
       child: ClipRRect(
-        borderRadius: BorderRadius.vertical(top: embed.bar(viewport) == null ? radius : Radius.zero, bottom: radius),
+        borderRadius: BorderRadius.vertical(top: embed.bar(viewport, inUse: used) == null ? radius : Radius.zero, bottom: radius),
         child: MetaData(behavior: HitTestBehavior.opaque, child: scaledWindow(
           context,
           shown: rect.size,
@@ -37,7 +38,7 @@ class LivePages extends StatelessWidget {
           pixelRatio: pixelRatio,
           pdf: embed.pdf,
           child: switch (embed.kind) {
-            EmbedKind.pdf => inUse.pdfs.page(embed.id),
+            EmbedKind.pdf => inUse.pdfs.page(embed.id, zoom: embed.pageZoom),
             EmbedKind.visual => VisualBox(windows: inUse.visuals!, id: embed.id, zoom: embed.pageZoom),
             _ => _website(embed),
           },

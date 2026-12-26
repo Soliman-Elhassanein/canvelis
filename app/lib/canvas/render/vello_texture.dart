@@ -2266,6 +2266,13 @@ class DirectVelloTiles extends VelloTiles {
   int get gpuTiles => fallback?.gpuTiles ?? 0;
 
   @override
+  int get debugPending {
+    final direct = texture;
+    final opening = direct != null && (direct._main.opening || direct._recovery != null);
+    return super.debugPending + (opening ? 1 : 0);
+  }
+
+  @override
   int get debugDraws => fallback?.debugDraws ?? 0;
 
   @override

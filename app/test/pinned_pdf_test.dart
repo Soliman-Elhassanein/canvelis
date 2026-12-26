@@ -140,7 +140,11 @@ void main() {
       await pan.up();
       await wait(tester, 3);
       final top = find.byKey(ValueKey('pdf-top-$id'));
-      expect(tester.getSize(top).width, w);
+      if (w < 56) {
+        expect(top, findsNothing);
+      } else {
+        expect(tester.getSize(top), Size(w, embedBarHeight));
+      }
       expect(find.byTooltip('Contents and marks'), w >= 340 ? findsOneWidget : findsNothing);
       expect(find.byTooltip('Go to page'), w >= 340 ? findsOneWidget : findsNothing);
       expect(find.byKey(ValueKey('embed-title-$id')), w >= 220 ? findsOneWidget : findsNothing);

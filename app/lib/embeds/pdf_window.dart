@@ -43,16 +43,18 @@ class PdfBar extends StatelessWidget {
       builder: (context, _) {
         final narrow = constraints.maxWidth < _narrow;
         final ready = reading.pdf.contents != null;
+        final width = pinned == null ? double.infinity : constraints.maxWidth;
         return EmbedBar(
           title: title,
-          leading: PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
+          named: width >= 144,
+          leading: width < 344 ? null : PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
               ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
           pinned: pinned,
           children: [
-            PdfPageButton(reading: reading, short: narrow),
-            PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-            PdfToolButton(choice: tool),
-            if (pinned?.grow case final grow?) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
+            if (width >= 424) PdfPageButton(reading: reading, short: narrow),
+            if (width >= 240) PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+            if (width >= 296) PdfToolButton(choice: tool),
+            if (pinned?.grow case final grow? when width >= 192) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
           ],
         );
       },
@@ -62,7 +64,7 @@ class PdfBar extends StatelessWidget {
 
 class PdfPagesArea extends StatelessWidget {
   const PdfPagesArea({super.key, required this.reading, required this.press, required this.cursor, required this.pen, required this.onFind,
-      required this.speaker});
+      required this.speaker, this.panelZoom = 1});
 
   final PdfReading reading;
   final PdfPress Function(PointerDownEvent event) press;
@@ -70,6 +72,7 @@ class PdfPagesArea extends StatelessWidget {
   final PdfPen Function() pen;
   final VoidCallback onFind;
   final PdfSpeaker? speaker;
+  final double panelZoom;
 
   static const _step = 60.0;
   static const _panelWidth = 250.0;
@@ -101,11 +104,11 @@ class PdfPagesArea extends StatelessWidget {
     return Material(
       color: t.desk,
       child: LayoutBuilder(builder: (context, constraints) {
-        final narrow = constraints.maxWidth < _narrow;
+        final narrow = constraints.maxWidth * panelZoom < _narrow;
         return ListenableBuilder(
           listenable: Listenable.merge([reading.pdf, reading.chrome, speaker]),
           builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: _body(t, narrow)),
+            Expanded(child: _body(t, narrow, constraints.biggest * panelZoom)),
             if (speaker case final speaker? when speaker.speaksIn(reading)) PdfPlayer(speaker: speaker),
           ]),
         );
@@ -113,7 +116,7 @@ class PdfPagesArea extends StatelessWidget {
     );
   }
 
-  Widget _body(BrandTokens t, bool narrow) {
+  Widget _body(BrandTokens t, bool narrow, Size shown) {
     if (reading.pdf.trouble != null) return PdfTroubleView(pdf: reading.pdf, onFind: onFind);
     final pages = CallbackShortcuts(
       bindings: _keys,
@@ -129,16 +132,16 @@ class PdfPagesArea extends StatelessWidget {
         child: Semantics(label: 'PDF pages', child: PdfPagesView(key: reading.viewKey, reading: reading, press: press, cursor: cursor, pen: pen)),
       ),
     );
-    final open = reading.panelOpen && reading.scroll != null;
+    final open = reading.panelOpen && reading.scroll != null && shown.width >= 200 && shown.height >= 96;
     return Stack(children: [
-      PositionedDirectional(start: open && !narrow ? _panelWidth : 0, top: 0, end: 0, bottom: 0, child: pages),
+      PositionedDirectional(start: open && !narrow ? _panelWidth / panelZoom : 0, top: 0, end: 0, bottom: 0, child: pages),
       if (open)
         PositionedDirectional(
           start: 0,
           top: 0,
           end: narrow ? 0 : null,
           bottom: 0,
-          width: narrow ? null : _panelWidth,
+          width: narrow ? null : _panelWidth / panelZoom,
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: t.surface,
@@ -146,9 +149,14 @@ class PdfPagesArea extends StatelessWidget {
             ),
             child: Material(
               type: MaterialType.transparency,
-              child: PdfPanel(reading: reading, onPicked: () {
-                if (narrow) reading.panelOpen = false;
-              }),
+              child: LayoutBuilder(builder: (_, box) => FittedBox(
+                child: SizedBox.fromSize(
+                  size: box.biggest * panelZoom,
+                  child: PdfPanel(reading: reading, onPicked: () {
+                    if (narrow) reading.panelOpen = false;
+                  }),
+                ),
+              )),
             ),
           ),
         ),
@@ -177,17 +185,18 @@ class PdfRestingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => EmbedBar(
     title: title,
-    leading: PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
+    named: constraints.maxWidth >= 144,
+    leading: constraints.maxWidth < 288 ? null : PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
     pinned: pinned,
     children: [
-      TextButton(
+      if (constraints.maxWidth >= 368) TextButton(
         onPressed: pinned.start,
         style: _pageStyle(BrandTokens.of(context)),
         child: Text(_pageLabel(page, short: constraints.maxWidth < _narrow),
             style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
       ),
-      PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
-      if (pinned.grow case final grow?) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
+      if (constraints.maxWidth >= 240) PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
+      if (pinned.grow case final grow? when constraints.maxWidth >= 192) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
     ],
   ));
 }

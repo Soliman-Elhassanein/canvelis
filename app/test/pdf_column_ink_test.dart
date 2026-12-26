@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/app/pdf_marks.dart' show PdfInkMark;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -12,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/heavy_scene.dart';
 import 'support/pdf_windows.dart';
+import 'support/pump.dart' show coreChanged;
 import 'support/text_boxes.dart' show addText, press;
 
 const stride = 516 * 842 / 595 + 12;
@@ -62,6 +65,19 @@ Future<Uint8List> pixels(WidgetTester tester) async => (await tester.runAsync(()
   return Uint8List.fromList([for (var y = 285; y < 320; y++)
     ...data.sublist((1200 * y + 360) * 4, (1200 * y + 650) * 4)]);
 }))!;
+
+Future<int> addPhoto(WidgetTester tester) async {
+  final bytes = File('test/fixtures/embeds/clean/opaque.png').readAsBytesSync();
+  final ticket = core.beginAddImages(at: (580, 400));
+  final intake = await tester.runAsync(() => core.intakeBytes(bytes: bytes, budgetLeft: core.addBudget(ticket: ticket)));
+  return core.addImages(ticket: ticket, items: [intake!.item!]).added.single;
+}
+
+Future<void> moveCard(WidgetTester tester, int image, double x) async {
+  expect(core.resizePinnedEmbed(id: image, rect: [x, 320, 160, 160], commit: true), isTrue);
+  coreChanged(tester);
+  await wait(tester, 5);
+}
 
 void main() {
   setUpPdfWindows();
@@ -189,6 +205,113 @@ void main() {
     await history(tester, redo: true);
     expect(strokes(), 1);
     expect(core.pdfMarks(id: id), hasLength(2));
+    await close(tester);
+  });
+
+  for (final (column, stay) in [(true, true), (true, false), (false, true), (false, false)]) {
+    testWidgets('higher cards shield PDF ink during a sweep, column $column stay $stay', (tester) async {
+      final id = add(link: 'reading.pdf', pages: [(0, 4)]);
+      expect(core.pinEmbed(id: id, shown: [300, 80, 540, 500], width: column ? 540 : 450), isTrue);
+      if (column) expect(core.setPdfLength(id: id, height: 12 + stride * 4), isTrue);
+      core.keepPdfMarksInCanvas(id: id, stay: stay);
+      await open(tester, settings: DeviceSettings(canvasFolder: folder.path, penWidth: 8,
+          defaultPdfTool: PdfTool.canvas, penPopupShown: true, seenHints: const {'pinchExit'}));
+      if (!column) {
+        await tester.tap(find.text('Use'));
+        await wait(tester, 4);
+      }
+      await stroke(tester, const Offset(506, 290), const Offset(506, 310));
+      await stroke(tester, const Offset(580, 380), const Offset(580, 420));
+      await stroke(tester, const Offset(440, 400), const Offset(560, 400));
+      await stroke(tester, const Offset(690, 280), const Offset(690, 320));
+
+      Future<List<double>> inkStarts() async {
+        if (stay) return [for (final mark in core.pdfMarks(id: id)) mark.places.first];
+        await wait(tester, 100);
+        return [for (final mark in await marksIn(tester, 0)) (mark as PdfInkMark).strokes.first.first.x];
+      }
+
+      final all = (await inkStarts())..sort();
+      expect(all, hasLength(4));
+      final image = await addPhoto(tester);
+      Future<void> sweep() async {
+        final pointer = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+        await pointer.moveTo(const Offset(740, 300));
+        await pointer.moveTo(const Offset(740, 400));
+        await pointer.moveTo(const Offset(390, 400));
+        await pointer.up();
+        await wait(tester, 4);
+      }
+
+      await moveCard(tester, image, 500);
+      await tester.tap(find.byTooltip('Eraser'));
+      await tester.pump();
+      await sweep();
+      expect(await inkStarts(), unorderedEquals([all[1], all[2]]));
+      await history(tester);
+      expect(await inkStarts(), unorderedEquals(all));
+      await moveCard(tester, image, 900);
+      await sweep();
+      expect(await inkStarts(), isEmpty);
+      await history(tester);
+      expect(await inkStarts(), unorderedEquals(all));
+      await close(tester);
+    });
+  }
+
+  testWidgets('only the width of the ink within reach decides whether it peeks past the edge', (tester) async {
+    final id = pin();
+    await showBook(tester);
+    await stroke(tester, const Offset(506, 340), const Offset(506, 360));
+    await stroke(tester, const Offset(503, 390), const Offset(503, 410));
+    await stroke(tester, const Offset(440, 450), const Offset(560, 450));
+    final before = core.pdfMarks(id: id);
+    await moveCard(tester, await addPhoto(tester), 500);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    final pointer = await tester.startGesture(const Offset(511, 220), kind: PointerDeviceKind.mouse);
+    await pointer.moveTo(const Offset(511, 410));
+    await pointer.moveTo(const Offset(545, 470));
+    await pointer.up();
+    await tester.pump();
+    final after = core.pdfMarks(id: id);
+    expect(after.map((mark) => mark.places.first), [before.first.places.first, before.last.places.first]);
+    await close(tester);
+  });
+
+  testWidgets('a gap between cards exposes ink but ink flush with the card edge stays covered', (tester) async {
+    final id = pin();
+    await showBook(tester);
+    await stroke(tester, const Offset(656, 330), const Offset(656, 350));
+    await stroke(tester, const Offset(600, 400), const Offset(730, 400));
+    final flush = core.pdfMarks(id: id).first;
+    await moveCard(tester, await addPhoto(tester), 500);
+    await moveCard(tester, await addPhoto(tester), 664);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    await stroke(tester, const Offset(662, 220), const Offset(662, 470));
+    expect(core.pdfMarks(id: id).single.places, flush.places);
+    await close(tester);
+  });
+
+  testWidgets('a higher card shields a note but leaves the open end of a highlight erasable', (tester) async {
+    final id = pin();
+    expect(core.changePdfMarks(id: id, remove: [], add: [
+      core.PdfMarkData(page: 0, kind: core.PdfMarkKind.note, places: Float32List.fromList([.5, .21]),
+          color: pen, width: 0, text: 'Note'),
+      core.PdfMarkData(page: 0, kind: core.PdfMarkKind.highlight, places: Float32List.fromList([.2, .2, .5, .25]),
+          color: pen, width: 0, text: 'Words'),
+    ]), isTrue);
+    await showBook(tester);
+    final image = await addPhoto(tester);
+    await moveCard(tester, image, 500);
+    await tester.tap(find.byTooltip('Eraser'));
+    await tester.pump();
+    await stroke(tester, start, const Offset(710, 300));
+    expect(core.pdfMarks(id: id).single.kind, core.PdfMarkKind.note);
+    await moveCard(tester, image, 900);
+    await stroke(tester, start, const Offset(710, 300));
+    expect(core.pdfMarks(id: id), isEmpty);
     await close(tester);
   });
 

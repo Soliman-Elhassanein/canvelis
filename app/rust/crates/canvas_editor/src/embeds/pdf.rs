@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use canvas_model::embed::{EmbedContent, EmbedKind, EmbedPlace};
+use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace};
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfView, MAX_PDF_MARKS};
 
 use crate::embeds::{embed_lists, pinned_part};
@@ -13,7 +13,31 @@ pub struct MarkChange {
     added: Vec<PdfMark>,
 }
 
+pub(super) fn window_size(embed: &Embed, size: [f64; 2]) -> [f64; 2] {
+    embed.content.pdf_window(size[0]).unwrap_or(size)
+}
+
+pub(super) fn restore_window(embed: &mut Embed, before: &EmbedPlace) -> Option<EmbedChange> {
+    let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut embed.content, before) else { return None; };
+    let window_size = Arc::make_mut(pdf).window_size.take()?;
+    Some(EmbedChange::PdfLength { id: embed.id, window_size, full_height: size[1], expand: false })
+}
+
 impl Session {
+    pub(super) fn apply_length_change(&mut self, id: u32, window_size: [f64; 2], full_height: f64, expand: bool) {
+        let Some((scene, index)) = self.find_embed(id) else { return; };
+        let e = &mut self.embed_list_mut(scene)[index];
+        let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut e.content, &mut e.place) else { return; };
+        let pdf = Arc::make_mut(pdf);
+        if expand {
+            pdf.window_size = Some(window_size);
+            size[1] = full_height;
+        } else {
+            *size = pdf.window_at(size[0]).unwrap();
+            pdf.window_size = None;
+        }
+    }
+
     fn pdf_mut(&mut self, id: u32) -> Option<&mut Arc<PdfEmbed>> {
         let (scene, index) = self.find_embed(id)?;
         match &mut self.embed_list_mut(scene)[index].content {
@@ -30,7 +54,7 @@ impl Session {
     }
 
     pub fn finish_pdf_erase(&mut self, id: u32, remove: &[u32], outside: bool) -> Option<u64> {
-        let strokes = self.interaction.eraser.take_changes();
+        let strokes = self.take_erase_changes();
         let mut embeds = Vec::new();
         if !remove.is_empty() {
             embeds.extend(self.edit_marks(id, remove, vec![]));
@@ -315,7 +339,7 @@ mod tests {
         s.redo();
         s.select_embeds(&[id]);
         s.clone_selection();
-        let copy = s.interaction.select.embeds()[0];
+        let copy = s.layer_selection().embeds()[0];
         assert_ne!(copy, id);
         assert!(s.resize_pinned_embed(copy, [100.0, 110.0, 270.0, 185500.0], None, true));
         assert!(s.set_pdf_length(copy, None));
@@ -338,7 +362,7 @@ mod tests {
         s.select_embeds(&[id]);
         assert!(s.copy_selection());
         s.paste(300.0, 400.0);
-        let copy = s.interaction.select.embeds()[0];
+        let copy = s.layer_selection().embeds()[0];
         assert_ne!(copy, id);
         assert_eq!(s.pdf_embed(copy).unwrap().1, [540.0, 371000.0]);
         assert!(s.reorder_embed(copy, crate::embeds::LayerStep::Bottom));

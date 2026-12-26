@@ -15,8 +15,9 @@ import 'pdf_window.dart';
 
 class PdfColumn extends StatelessWidget {
   const PdfColumn({super.key, required this.embed, required this.viewport, required this.reading, required this.title,
-      required this.collapse, required this.corner});
+      required this.collapse, required this.corner, required this.decorate});
 
+  final Widget Function(Rect bar, Widget child) decorate;
   final EmbedFrame embed;
   final Size viewport;
   final PdfReading reading;
@@ -29,9 +30,8 @@ class PdfColumn extends StatelessWidget {
     listenable: Listenable.merge([reading.chrome, reading.pdf, reading]),
     builder: (context, _) {
       final rect = embed.pictureRect;
-      final height = math.max(embedBarHeight, embedBarHeight * embed.pageZoom);
-      final top = Rect.fromLTWH(rect.left, rect.top - height, rect.width, height);
-      final side = top.center.dy < 0;
+      final top = embed.bar(viewport);
+      final side = top != null && top.center.dy < 0;
       final over = rect.left < 48;
       final x = over ? math.max(0.0, rect.left - 41) : rect.left - 48;
       const sideHeight = 4 * 48.0 + 2;
@@ -39,23 +39,20 @@ class PdfColumn extends StatelessWidget {
       final bar = side ? Rect.fromLTWH(x, y, 48, sideHeight) : top;
       final layout = reading.scroll?.layout;
       final t = BrandTokens.of(context);
-      final show = rect.width >= 56;
       final first = layout == null || layout.pages.isEmpty
           ? null
           : Rect.fromLTWH(rect.left, rect.top, rect.width, layout.slotHeight(0) * rect.width);
       return TapRegion(
         groupId: pinnedEmbedGroup,
         child: Stack(children: [
-          if ((!side || show) && inWindow(bar, viewport))
+          if (bar != null && inWindow(bar, viewport))
             Positioned.fromRect(
               key: ValueKey('pdf-${side ? 'side' : 'top'}-${embed.id}'),
               rect: bar,
-              child: side ? _side(t, over) : embed.pageZoom > 1 && embed.pageWidth >= 340
-                  ? scaledEmbedBar(bar, _top(t, rect.width))
-                  : _top(t, rect.width),
+              child: side ? _side(t, over) : decorate(bar, _top(t, rect.width)),
             ),
           if (first != null && inWindow(EmbedCornerMark.areaOf(EmbedCorner.lowerRight, first), viewport)) corner(first),
-          if (show && reading.panelOpen && layout != null && inWindow(bar, viewport))
+          if (bar != null && reading.panelOpen && layout != null && inWindow(bar, viewport))
             _panel(t, bar, side),
         ]),
       );

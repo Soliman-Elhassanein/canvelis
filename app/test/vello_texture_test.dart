@@ -3072,6 +3072,21 @@ void main() {
     await refused.dispose();
   });
 
+  testWidgets('a canvas stays busy until a texture retry answers', (tester) async {
+    final texture = await opened(withCore: _Core(fails: true));
+    final tiles = DirectVelloTiles(Frames())..texture = texture;
+    expect(tiles.debugPending, 1);
+    core
+      ..fails = false
+      ..holdOpens = true;
+    await tester.pump(texture.recoveryDelay);
+    expect(tiles.debugPending, 1);
+    core.pendingOpens.single.complete();
+    await tester.pump();
+    expect(tiles.debugPending, 0);
+    tiles.dispose();
+  });
+
   testWidgets('recovery waits while a stroke is drawn and backs off between attempts', (tester) async {
     final texture = await opened();
     final hook = DirectVelloTiles(Frames(), fallback: _Fallback())..texture = texture;

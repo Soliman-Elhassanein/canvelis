@@ -760,7 +760,9 @@ void main() {
     await wait(tester);
     final pinned = core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).pinnedEmbeds.single;
     expect(pinned.pageZoom, closeTo(.6, 1e-3));
-    expect(pinned.card(desktop).outerRect, rectMoreOrLessEquals(before, epsilon: .01));
+    final page = Rect.fromLTRB(before.left, before.top + embedBarHeight * .6, before.right, before.bottom);
+    expect(pinned.pictureRect, rectMoreOrLessEquals(page, epsilon: .01));
+    expect(pinned.bar(desktop), rectMoreOrLessEquals(Rect.fromLTWH(page.left, page.top - embedBarHeight, page.width, embedBarHeight), epsilon: .01));
     expect(core.floatEmbed(id: id), isTrue);
     await wait(tester);
     expect(tester.getRect(window(id)), rectMoreOrLessEquals(before, epsilon: .01));
@@ -891,7 +893,8 @@ void main() {
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     final bar = find.byType(PdfSearchBar);
     final start = tester.getRect(bar);
-    expect(start.top, lessThan(30));
+    final pages = tester.getRect(find.byType(PdfPagesView));
+    expect(start.topRight, within(distance: 1, from: pages.topRight + const Offset(-8, 8)));
     await tester.enterText(field, 'evict');
     await wait(tester, 40);
     for (var i = 0; i < 20; i++) {

@@ -16,6 +16,7 @@ use crate::session::Session;
 pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
 pub use pdf::MarkChange;
+use pdf::{restore_window, window_size};
 pub use placing::{LayerRoom, LayerStep};
 pub(crate) use web::{pins_as_picture, swap_picture};
 

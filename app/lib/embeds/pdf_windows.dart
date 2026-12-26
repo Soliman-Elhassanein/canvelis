@@ -54,6 +54,7 @@ class PdfWindows {
 
   late final ValueChanged<int> search;
   void Function(Rect page, Rect? line)? jumpColumn;
+  List<RRect> Function(int id, PdfReading reading)? eraseShields;
   int? lastTouched;
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
@@ -108,6 +109,7 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..jumpColumn = jumpColumn
+    ..marking.eraseShields = (() => eraseShields?.call(id, reading) ?? const [])
     ..chrome.addListener(() {
       if (panel == reading.panelOpen) return;
       panel = reading.panelOpen;
@@ -124,8 +126,8 @@ class PdfWindows {
 
   VoidCallback _findOf(int id) => () => find(id, _pathOf(engine.pdfEmbed(id)!));
 
-  Widget page(int id) => inUse(id)
-      ? _pagesOf(id, _windows[id] ??= _start(id))
+  Widget page(int id, {double zoom = 1}) => inUse(id)
+      ? _pagesOf(id, _windows[id] ??= _start(id), zoom: zoom)
       : Listener(
           behavior: HitTestBehavior.opaque,
           onPointerSignal: (event) {
@@ -138,8 +140,8 @@ class PdfWindows {
               : null,
         );
 
-  PdfPagesArea _pagesOf(int id, PdfReading reading) =>
-      PdfPagesArea(key: ObjectKey(reading), reading: reading, press: (event) => press(id, event), cursor: cursor(id),
+  PdfPagesArea _pagesOf(int id, PdfReading reading, {double zoom = 1}) =>
+      PdfPagesArea(key: ObjectKey(reading), panelZoom: zoom, reading: reading, press: (event) => press(id, event), cursor: cursor(id),
           pen: () => pen(id), speaker: speaker, onFind: _findOf(id));
 
   PdfReading columnReading(int id) => _windows[id] ??= _start(id);
