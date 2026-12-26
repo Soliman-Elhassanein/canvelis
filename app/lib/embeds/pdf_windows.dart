@@ -95,6 +95,7 @@ class PdfWindows {
     final embed = engine.pdfEmbed(id)!;
     late final PdfReading reading;
     var picked = false;
+    var panel = false;
     return reading = PdfReading(
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
@@ -106,6 +107,11 @@ class PdfWindows {
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..jumpColumn = jumpColumn
+    ..chrome.addListener(() {
+      if (panel == reading.panelOpen) return;
+      panel = reading.panelOpen;
+      if (reading.column) frames.changed(FrameReason.tools);
+    })
     ..addListener(() {
       if (reading.column) images.pdfPageChanged();
       final now = _hasPick(reading);

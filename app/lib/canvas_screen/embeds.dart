@@ -710,6 +710,7 @@ class CanvasEmbeds {
       frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
 
   bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
+      frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>

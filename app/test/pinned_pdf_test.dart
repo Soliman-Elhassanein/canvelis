@@ -4,6 +4,7 @@ import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_panel.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart' show CanvasSetupDefaults, PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -52,6 +53,28 @@ double _difference(Uint8List a, Uint8List b) {
 
 void main() {
   setUpPdfWindows();
+
+  testWidgets('phone contents clears the gauge even beside a narrow column', (tester) async {
+    const size = Size(375, 812);
+    core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+    final id = add();
+    expect(core.pinEmbed(id: id, shown: [24, 130, 280, 430]), isTrue);
+    await open(tester, size: size);
+    await tester.tap(find.byTooltip('Hand'));
+    await wait(tester, 3);
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester);
+    await wheel(tester, const Offset(190, 390), 400);
+    expect(find.byType(DepthGauge), findsOneWidget);
+    await tester.tap(find.byTooltip('Contents and marks'));
+    await wait(tester, 3);
+    expect(find.byType(PdfPanel), findsOneWidget);
+    expect(find.byType(DepthGauge), findsNothing);
+    await tester.tap(find.byTooltip('Hide contents and marks'));
+    await wait(tester, 3);
+    expect(find.byType(DepthGauge), findsOneWidget);
+    await close(tester);
+  });
 
   for (final width in [375.0, 820.0, 1280.0]) {
     testWidgets('PDF length switch, exclusive bars and one undo at $width', (tester) async {
