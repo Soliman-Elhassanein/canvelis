@@ -19,6 +19,11 @@ void main() {
     records.frame(common: common, vsyncUs: vsync, cutoffUs: cutoffUs,
       inputs: inputs, inputUs: 3, coreUs: 5, drawUs: 7, memoryBytes: 1024, pictureBytes: 512);
 
+  test('a release build keeps no records unless a run passes its own', () {
+    expect(RunRecords.unlessRelease(release: true), isNull);
+    expect(RunRecords.unlessRelease(release: false), isNotNull);
+  });
+
   test('bounded sessions keep chronological rows and exact recent frame links', () {
     final records = RunRecords(maxLines: 8);
     for (var id = 0; id < 10000; id++) {

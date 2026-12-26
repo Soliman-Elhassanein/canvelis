@@ -35,7 +35,7 @@ class CanvasFeed {
   final FrameOwner frames;
   final CanvasController controller;
   final CanvasInput input;
-  final RunRecords records;
+  final RunRecords? records;
   final PictureMemory memory;
   final InkLayer ink;
   final FramePresenter presenter;
@@ -89,7 +89,7 @@ class CanvasFeed {
     final device = inputDeviceOf(event.kind);
     final id = _nextId++;
     final middleButton = device == InputDevice.mouse && event.buttons & kMiddleMouseButton != 0;
-    records.input(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
+    records?.input(common: records!.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
       id: id, inputType: switch (device) {
         InputDevice.touch => 'finger', InputDevice.pen => 'pen',
         InputDevice.mouse => 'mouse',
@@ -160,7 +160,7 @@ class CanvasFeed {
   }
 
   FrameInput takeInput(Size size, {required double refreshRate, required double pixelRatio}) {
-    final cutoffUs = records.nowUs();
+    final cutoffUs = nowUs();
     final vsyncUs = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
     final samples = _queue.takeCutoff();
     if (samples.isNotEmpty) controller.edited();
@@ -305,6 +305,8 @@ class CanvasFeed {
         samples.any((s) => s.device == InputDevice.touch && gestures[s.id] == 'zoom')) {
       firstStrokePointer = null;
     }
+    final records = this.records;
+    if (records == null) return;
     final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
     records.frame(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
       vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures,
