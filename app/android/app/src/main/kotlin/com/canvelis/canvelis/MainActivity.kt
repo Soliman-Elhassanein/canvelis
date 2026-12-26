@@ -453,6 +453,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        findFlutterView(window.decorView)?.requestFocus()
         surface = SurfaceView(this).apply {
             setZOrderOnTop(true)
             holder.setFormat(PixelFormat.TRANSLUCENT)
