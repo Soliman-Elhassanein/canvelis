@@ -36,7 +36,16 @@ void main() {
     return bytes;
   }
 
-  ui.Rect keptOf(ui.Offset moved) => (moved & window).intersect(ui.Offset.zero & window);
+  ui.Rect keptOf(ui.Offset moved, double ratio) {
+    final (x, y) = (moved.dx * ratio, moved.dy * ratio);
+    final (width, height) = (window.width * ratio, window.height * ratio);
+    return ui.Rect.fromLTRB(
+      x > 0 ? (x + 1).ceilToDouble() / ratio : 0,
+      y > 0 ? (y + 1).ceilToDouble() / ratio : 0,
+      x < 0 ? (x + width - 1).floorToDouble() / ratio : window.width,
+      y < 0 ? (y + height - 1).floorToDouble() / ratio : window.height,
+    );
+  }
 
   test('kept slices show what drawing every edge anew shows, for any pan', () async {
     for (final ratio in [1.0, 2.0]) {
@@ -48,7 +57,7 @@ void main() {
         final heading = frame ~/ 20;
         at += ui.Offset(((heading % 3) - 1) * random.nextInt(4) / ratio, ((heading ~/ 3 % 3) - 1) * random.nextInt(4) / ratio);
         if (frame % 9 == 8 || (at - picture).dx.abs() > 50 || (at - picture).dy.abs() > 40) picture = at;
-        final kept = keptOf(picture == at ? ui.Offset.zero : at - picture);
+        final kept = keptOf(at - picture, ratio);
         final now = at;
         final drawn = await pixels(ratio, (canvas) => edges.paint(
           canvas,
@@ -69,6 +78,27 @@ void main() {
         expect(drawn, wanted, reason: 'frame $frame at $now, ratio $ratio');
       }
       expect(asked, lessThan(whole / 2), reason: 'only new slices are drawn');
+    }
+  });
+
+  test('a slow pan draws one band at each side it uncovers', () {
+    final edges = EdgeSlices();
+    for (var frame = 1; frame <= 40; frame++) {
+      final moved = ui.Offset(frame * 0.53, frame * 0.37);
+      final parts = <ui.Rect>[];
+      edges.paint(
+        ui.Canvas(ui.PictureRecorder()),
+        mark: InkMark(id: BigInt.one, scale: 1, x: moved.dx, y: moved.dy),
+        kept: keptOf(moved, 2),
+        viewport: window,
+        ratio: 2,
+        look: 'same',
+        draw: (canvas, part, nudge) {
+          parts.add(part);
+          return true;
+        },
+      );
+      expect(parts.length, lessThanOrEqualTo(2), reason: 'frame $frame: $parts');
     }
   });
 

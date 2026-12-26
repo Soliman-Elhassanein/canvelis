@@ -1336,6 +1336,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final dark = _darkPages(frame);
     if (dark.entries.any((page) => _edgesDark[page.key] == !page.value)) _edges.clear();
     _edgesDark = dark;
+    List<_Sheet>? sheets;
     final rendered = _edges.paint(
       canvas,
       mark: frame.mark,
@@ -1343,7 +1344,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       viewport: viewport,
       ratio: ratio,
       look: (viewport, ratio, overlap),
-      draw: (canvas, part, nudge) => _paintSheets(canvas, frame, part, _nudged(_sheetsOf(frame), nudge), ratio),
+      draw: (canvas, part, nudge) => _paintSheets(canvas, frame, part, sheets ??= _nudged(_sheetsOf(frame), nudge), ratio),
     );
     if (_missesInk(frame)) _edges.clear();
     return rendered || patch != null;

@@ -56,7 +56,7 @@ class EdgeSlices {
       bare = [for (final part in bare) ..._outside(part, slice.rect)];
     }
     final nudge = at / ratio - ui.Offset(moved.x, moved.y);
-    for (final rect in bare) {
+    for (final rect in _joined(bare)) {
       final recorder = ui.PictureRecorder();
       final rendered = draw(ui.Canvas(recorder), _scaled(rect.shift(at), 1 / ratio), nudge);
       _slices.add((picture: recorder.endRecording(), rect: rect, at: at, rendered: rendered));
@@ -82,6 +82,25 @@ class EdgeSlices {
 
   static ui.Rect _whole(ui.Rect rect, double ratio) => ui.Rect.fromLTRB((rect.left * ratio).roundToDouble(),
       (rect.top * ratio).roundToDouble(), (rect.right * ratio).roundToDouble(), (rect.bottom * ratio).roundToDouble());
+
+  static List<ui.Rect> _joined(List<ui.Rect> parts) {
+    final joined = <ui.Rect>[];
+    for (var part in parts) {
+      for (var i = 0; i < joined.length; i++) {
+        final other = joined[i];
+        final stacked = part.left == other.left && part.right == other.right &&
+            (part.top == other.bottom || part.bottom == other.top);
+        final beside = part.top == other.top && part.bottom == other.bottom &&
+            (part.left == other.right || part.right == other.left);
+        if (!stacked && !beside) continue;
+        part = part.expandToInclude(other);
+        joined.removeAt(i);
+        i = -1;
+      }
+      joined.add(part);
+    }
+    return joined;
+  }
 
   static List<ui.Rect> _outside(ui.Rect part, ui.Rect cover) {
     final hole = cover.intersect(part);
