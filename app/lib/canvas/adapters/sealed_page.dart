@@ -20,6 +20,9 @@ class SealedPage extends HelperPage {
   Timer? _poll;
   Timer? _deadline;
   String? error;
+  void Function(double top, double end)? measured;
+
+  void scrollTo(double top) => tell('ping', {'top': top});
 
   @override
   Future<bool> paste() async => true;
@@ -28,6 +31,10 @@ class SealedPage extends HelperPage {
   void onVisualEvent(WebEvent event) {
     switch (event) {
       case {'event': 'alive'}:
+        if (event case {'top': final num top, 'end': final num end} when top.isFinite && end.isFinite) {
+          final limit = end.clamp(0, 33554432).toDouble();
+          measured?.call(top.clamp(0, limit).toDouble(), limit);
+        }
         if (loading) follow(loading: false);
         _watch();
       case {'event': 'error', 'text': final String message}:

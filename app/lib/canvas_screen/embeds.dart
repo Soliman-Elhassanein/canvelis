@@ -89,6 +89,7 @@ class CanvasEmbeds {
     required this.closeInspector,
     required this.startPage,
     required this.startVisual,
+    required this.canvasInput,
     required this.openAiSettings,
     required this.canvasHeld,
     required this.onHandle,
@@ -114,6 +115,7 @@ class CanvasEmbeds {
   final WebPage Function(String address) startPage;
   final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
+  final void Function(PointerEvent) canvasInput;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
@@ -420,7 +422,7 @@ class CanvasEmbeds {
     return place(avoid.bottom + 8 <= bottom ? avoid.bottom + 8 : avoid.top - 56);
   }
 
-  (int, Size, double)? _lastPrompt;
+  (int, Rect, double, double)? _lastPrompt;
 
   Widget? pinnedPrompt() {
     final draft = _visuals.prompt;
@@ -431,12 +433,12 @@ class CanvasEmbeds {
     }
     final box = pinnedOnPixels(embed.pictureRect, _host.feed.pixelRatio);
     final area = _layout.floatingArea;
-    final room = math.min(area.height, VisualPrompt.room(draft));
-    final placement = (draft.target, area.size, room);
+    final room = math.min(area.height, draft.height ?? 0.0);
+    final placement = (draft.target, area, room, box.bottom);
     if (_lastPrompt != placement) {
       _lastPrompt = placement;
-      final dy = math.min(0.0, area.bottom - room - box.bottom);
-      if (dy < 0) {
+      final dy = box.bottom.clamp(area.top, math.max(area.top, area.bottom - room)) - box.bottom;
+      if (dy.abs() > 0.5) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_host.mounted() && _visuals.prompt == draft && _lastPrompt == placement) {
             _host.controller.pan(0, dy);
@@ -445,7 +447,7 @@ class CanvasEmbeds {
         });
       }
     }
-    return VisualPrompt.below(_visuals, draft, box, room);
+    return VisualPrompt.below(_visuals, draft, box, area);
   }
 
   Widget? searchBar() {
@@ -594,6 +596,8 @@ class CanvasEmbeds {
 
   late final _visuals = VisualWindows(
     start: startVisual,
+    hand: () => _host.controller.handSelected,
+    canvasInput: canvasInput,
     openAiSettings: openAiSettings,
     focusCanvas: _host.focus.requestFocus,
     engine: _host.engine,

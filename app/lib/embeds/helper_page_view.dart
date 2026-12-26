@@ -12,12 +12,13 @@ import 'embed_clipboard.dart';
 
 class HelperPageView extends StatefulWidget {
   const HelperPageView({super.key, required this.page, required this.focus, required this.accepts,
-      required this.zoom, this.onEscape});
+      required this.zoom, this.onEscape, this.scrollable = true});
 
   final HelperPage page;
   final FocusNode focus;
   final bool Function(PointerDownEvent event) accepts;
   final double zoom;
+  final bool scrollable;
   final VoidCallback? onEscape;
 
   @override
@@ -190,9 +191,9 @@ class _HelperPageViewState extends State<HelperPageView> {
           onPointerUp: (event) => _lift(event, 'up'),
           onPointerCancel: (event) => _lift(event, 'cancel'),
           onPointerHover: (event) => _page.tell('move', _at(event.localPosition, 0)),
-          onPointerSignal: _signal,
+          onPointerSignal: widget.scrollable ? _signal : null,
           onPointerPanZoomStart: (_) {},
-          onPointerPanZoomUpdate: (event) => _scroll(event, event.localPanDelta),
+          onPointerPanZoomUpdate: widget.scrollable ? (event) => _scroll(event, event.localPanDelta) : null,
           child: ValueListenableBuilder(
             valueListenable: _page.cursor,
             builder: (context, cursor, child) => MouseRegion(cursor: cursor, child: child),

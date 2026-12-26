@@ -184,6 +184,20 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     closeInspector: _closeInspector,
     startPage: widget.startPage,
     startVisual: widget.startVisual,
+    canvasInput: (event) {
+      final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+      final local = event.transformed(Matrix4.inverted(canvas.getTransformTo(null)));
+      if (local is PointerSignalEvent) {
+        _pointers.signal(local);
+      } else if (local is PointerMoveEvent) {
+        if (!_host.input.lockPan) {
+          _controller.pan(local.localDelta.dx, local.localDelta.dy);
+          _frames.changed(FrameReason.view);
+        }
+      } else {
+        _pointers.touchpad(local);
+      }
+    },
     openAiSettings: _openAiSettings,
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
