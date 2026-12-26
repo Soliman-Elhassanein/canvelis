@@ -7,7 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 
 const includesBlocking = !bool.fromEnvironment('GOOGLE_PLAY');
-bool get supportsBlocking => includesBlocking && !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+bool get supportsBlocking => includesBlocking && !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.android);
 
 final webBlocking = WebBlocking();
 

@@ -17,7 +17,6 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -222,7 +221,6 @@ void main() {
     }
 
     testWidgets('the shield gives the address its room back when all switches are off', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       try {
@@ -235,8 +233,8 @@ void main() {
           expect(find.byTooltip('Website blocking'), findsNothing);
           webBlocking.toggle(1);
           await tester.pump();
-          expect(find.byTooltip('Website blocking'), findsOneWidget);
-          if (width == 410) expect(tester.getSize(address).width, lessThan(room));
+          expect(find.byTooltip('Website blocking'), includesBlocking ? findsOneWidget : findsNothing);
+          if (includesBlocking && width == 410) expect(tester.getSize(address).width, lessThan(room));
           webBlocking.toggle(1);
           await tester.pump();
           expect(find.byTooltip('Website blocking'), findsNothing);
@@ -244,12 +242,10 @@ void main() {
         }
       } finally {
         if (webBlocking.enabled) webBlocking.toggle(1);
-        debugDefaultTargetPlatformOverride = null;
       }
-    });
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}));
 
     testWidgets('the shield follows the current host after a redirect', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       webBlocking.toggle(1);
       try {
         await show(tester);
@@ -268,9 +264,8 @@ void main() {
       } finally {
         if (webBlocking.allows('a.example')) webBlocking.toggleHost('a.example');
         webBlocking.toggle(1);
-        debugDefaultTargetPlatformOverride = null;
       }
-    });
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}), skip: !includesBlocking);
 
     testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
       await show(tester);
