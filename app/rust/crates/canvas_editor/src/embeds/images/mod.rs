@@ -181,13 +181,15 @@ impl Session {
             let size = [w * scale / ticket.zoom, h * scale / ticket.zoom];
             let origin = center.shifted([x / ticket.zoom, -size[1] / 2.0]);
             x += w * scale;
+            let place = EmbedPlace::Pinned { origin, size, window: image_page_width(w * scale) };
+            let scene = self.scene_by_id_mut(pid).unwrap();
+            let order = scene.order_for_new_embed(&place);
             let embed = Embed {
                 id, name: embed_name("Image", &item.name, id), content: EmbedContent::Image { asset_id },
-                place: EmbedPlace::Pinned { origin, size, window: image_page_width(w * scale) }, damaged: false,
+                place, order, damaged: false,
             };
-            let list = &mut self.scene_by_id_mut(pid).unwrap().embeds;
-            changes.push(EmbedChange::Added(Some(pid), list.len(), embed.clone()));
-            list.push(embed);
+            let index = scene.place_embed(embed.clone());
+            changes.push(EmbedChange::Added(Some(pid), index, embed));
             outcome.added.push(id);
         }
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });

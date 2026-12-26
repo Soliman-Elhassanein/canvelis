@@ -1424,9 +1424,10 @@ void main() {
             call.target == target && transport.presented.any((frame) => frame.generation == call.generation));
         if (texture.layer != null) {
           canvas.save();
-          if (texture.layer case IgnorePointer(child: ClipPath(:final clipper, :final clipBehavior))) {
-            expect(clipBehavior, Clip.hardEdge);
-            canvas.clipPath(clipper!.getClip(size), doAntiAlias: false);
+          var layer = (texture.layer! as IgnorePointer).child;
+          while (layer is ClipPath) {
+            canvas.clipPath(layer.clipper!.getClip(size), doAntiAlias: layer.clipBehavior != Clip.hardEdge);
+            layer = layer.child;
           }
           if (texture.kept case final kept?) canvas.clipRect(kept);
           if (texture.moved case final moved?) canvas.transform(moved.storage);
@@ -1603,6 +1604,30 @@ void main() {
       await settled(frame);
       await looksPainted(frame(), 'a live website', live: {1}, within: 8);
     });
+
+    for (final pages in [false, true]) {
+      test('a raised live page on ${pages ? 'a page' : 'an endless canvas'} hides older ink and photos and shows later ink', () async {
+        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float32List.fromList(at), kind: EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false, inkFrom: from);
+        FrameOut frame({bool send = false}) {
+          final tiles = [box(1, 16, 20, 70, 26, send: send), box(2, 30, 34, 80, 40, color: red, send: send)];
+          final cards = [raised(2, [20, 16, 24, 30], 1), raised(1, [36, 14, 28, 32], 1)];
+          return pages
+              ? paged([page(1, [10, 5, 90, 55], tiles, images: cards)], view: 1)
+              : infinite(tiles, images: cards, mark: mark(1, 0, 0));
+        }
+
+        presenter.livePages = {1};
+        await settled(frame);
+        final shown = await screen(presenter, frame(), live: {1});
+        int at(int x, int y) => shown.getUint32((y * 120 + x) * 4) >>> 8;
+        expect(at(50, 23), 0x8040a0, reason: 'older ink stays under the live page');
+        expect(at(40, 30), 0x8040a0, reason: 'so does the lower photo');
+        expect(at(50, 37), red & 0xffffff, reason: 'later ink lies on the live page');
+        expect(at(68, 23), isNot(0x8040a0));
+        await looksPainted(frame(), 'a raised live page', live: {1}, within: 8);
+      });
+    }
 
     for (final card in [false, true]) {
       test('while writing over an edge${card ? ' and a card' : ''}, each stroke shows once and keeps to its page', () async {

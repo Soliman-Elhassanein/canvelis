@@ -15,6 +15,7 @@ class PreviewEmbed {
   final int? image;
   final TextEmbed? text;
   final double pageWidth;
+  final int inkFrom;
 
   const PreviewEmbed({
     required this.left,
@@ -24,6 +25,7 @@ class PreviewEmbed {
     this.image,
     this.text,
     required this.pageWidth,
+    required this.inkFrom,
   });
 
   @override
@@ -34,7 +36,8 @@ class PreviewEmbed {
       bottom.hashCode ^
       image.hashCode ^
       text.hashCode ^
-      pageWidth.hashCode;
+      pageWidth.hashCode ^
+      inkFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -47,7 +50,8 @@ class PreviewEmbed {
           bottom == other.bottom &&
           image == other.image &&
           text == other.text &&
-          pageWidth == other.pageWidth;
+          pageWidth == other.pageWidth &&
+          inkFrom == other.inkFrom;
 }
 
 class PreviewOut {

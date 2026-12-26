@@ -106,12 +106,7 @@ class _SvgWriter {
     for (var i = 0; i < page.sheets.length; i++) {
       _writeSheet(page, i, pageRect);
     }
-    _writeEmbeds(page, null, pageRect);
-    for (final run in page.strokes) {
-      if (run.sheet == null) {
-        _writeStroke(page, run, darkPaper: _darkPaper(page, null));
-      }
-    }
+    _writeLayer(page, null, pageRect);
     body.writeln('</g>');
   }
 
@@ -121,18 +116,16 @@ class _SvgWriter {
   }
 
   void _writeOverflow(ExportPage page) {
-    final runs = page.strokes.where((run) => run.overflow && run.sheet != null).toList();
-    final embeds = page.embeds.where((embed) => embed.overflow);
-    if (runs.isEmpty && embeds.isEmpty) return;
-    body.writeln('<g opacity="0.32">');
     final visible = ui.Rect.fromLTWH(0, 0, page.width, page.height);
-    for (final embed in embeds) {
-      _writeEmbed(embed, visible);
+    for (var i = 0; i < page.sheets.length; i++) {
+      if (!page.strokes.any((run) => run.overflow && run.sheet == i) &&
+          !page.embeds.any((embed) => embed.overflow && embed.sheet == i)) {
+        continue;
+      }
+      body.writeln('<g opacity="0.32">');
+      _writeLayer(page, i, visible, overflow: true);
+      body.writeln('</g>');
     }
-    for (final run in runs) {
-      _writeStroke(page, run, darkPaper: _darkPaper(page, run.sheet));
-    }
-    body.writeln('</g>');
   }
 
   void _writeSheet(ExportPage page, int index, ui.Rect pageRect) {
@@ -166,12 +159,7 @@ class _SvgWriter {
       ..finish();
 
     _writeImage(sheet.paper, rect, visible);
-    _writeEmbeds(page, index, visible);
-    for (final run in page.strokes) {
-      if (run.sheet == index) {
-        _writeStroke(page, run, darkPaper: dark);
-      }
-    }
+    _writeLayer(page, index, visible);
     body.writeln('</g>');
 
     if (sheet.edge) {
@@ -209,11 +197,23 @@ class _SvgWriter {
     _drawImage(image, whole, clipped);
   }
 
-  void _writeEmbeds(ExportPage page, int? sheet, ui.Rect visible) {
+  void _writeLayer(ExportPage page, int? sheet, ui.Rect visible, {bool overflow = false}) {
+    var next = 0;
+    void strokesUntil(int stop) {
+      while (next < stop && next < page.strokes.length) {
+        final run = page.strokes[next++];
+        if (run.sheet == sheet && (!overflow || run.overflow)) {
+          _writeStroke(page, run, darkPaper: _darkPaper(page, run.sheet));
+        }
+      }
+    }
+
     for (final embed in page.embeds) {
-      if (embed.sheet != sheet) continue;
+      if (embed.sheet != sheet || (overflow && !embed.overflow)) continue;
+      strokesUntil(embed.inkFrom);
       _writeEmbed(embed, visible);
     }
+    strokesUntil(page.strokes.length);
   }
 
   void _writeEmbed(ExportEmbed embed, ui.Rect visible) {

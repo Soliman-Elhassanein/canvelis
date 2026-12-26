@@ -442,6 +442,7 @@ class VelloTexture implements PictureHolder {
   final _added = <_Piece>[];
   final _changes = <({int turn, InkMark mark, ChangedInk area})>[];
   ui.Rect? _patch;
+  List<ui.RRect> openings = const [];
   ui.Rect? get patch => _patch;
   _Key? _lastMotionWanted;
   Matrix4? _mainTransform;
@@ -1342,10 +1343,15 @@ class VelloTexture implements PictureHolder {
     final texture = Texture(textureId: _main.textures[shown.slot], filterQuality: _mainFilter);
     final transform = _mainTransform, key = shown.key;
     final resized = _main.wanted?.sameSize(key) == false;
-    Widget clipped(Widget child) => IgnorePointer(child: switch (_patch) {
-      final patch? => ClipPath(clipper: _PatchClipper(patch), clipBehavior: Clip.hardEdge, child: child),
-      null => child,
-    });
+    Widget clipped(Widget child) {
+      if (_patch case final patch?) {
+        child = ClipPath(clipper: _OpeningClipper(ui.RRect.fromRectAndRadius(patch, ui.Radius.zero)), clipBehavior: Clip.hardEdge, child: child);
+      }
+      for (final opening in openings) {
+        child = ClipPath(clipper: _OpeningClipper(opening), child: child);
+      }
+      return IgnorePointer(child: child);
+    }
     if (transform == null && !resized) return clipped(texture);
     final width = key.width / key.ratio, height = key.height / key.ratio;
     return clipped(
@@ -1859,19 +1865,19 @@ class VelloTexture implements PictureHolder {
   }
 }
 
-class _PatchClipper extends CustomClipper<ui.Path> {
-  const _PatchClipper(this.patch);
+class _OpeningClipper extends CustomClipper<ui.Path> {
+  const _OpeningClipper(this.opening);
 
-  final ui.Rect patch;
+  final ui.RRect opening;
 
   @override
   ui.Path getClip(ui.Size size) => ui.Path()
     ..fillType = ui.PathFillType.evenOdd
     ..addRect(ui.Offset.zero & size)
-    ..addRect(patch);
+    ..addRRect(opening);
 
   @override
-  bool shouldReclip(_PatchClipper old) => old.patch != patch;
+  bool shouldReclip(_OpeningClipper old) => old.opening != opening;
 }
 
 class _KeptClipper extends CustomClipper<ui.Rect> {

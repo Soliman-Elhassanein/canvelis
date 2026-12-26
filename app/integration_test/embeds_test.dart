@@ -378,7 +378,7 @@ void main() {
     addTearDown(pictures.dispose);
     final left = page.rectScreen.first;
     final crossing = core.EmbedFrame(id: 1, assetId: 1, name: '', kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false,
-        rect: Float32List.fromList([left - 30, 200, 60, 220]));
+        seeThrough: false, rect: Float32List.fromList([left - 30, 200, 60, 220]));
     final sample = core.FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [], tiles: const [], activeMesh: frame.activeMesh,
       spaceKind: core.SpaceKind.pages, activePageIndex: 0, pageCount: 1,

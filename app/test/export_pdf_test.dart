@@ -259,9 +259,9 @@ void main() {
       sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
       embeds: const [
         ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20, sheet: 0,
-          overflow: true, damaged: false),
+          overflow: true, damaged: false, inkFrom: 0),
         ExportEmbed(assetId: 2, left: 10, top: 20, right: 30, bottom: 35, pageWidth: 20, sheet: 0,
-          overflow: false, damaged: false),
+          overflow: false, damaged: false, inkFrom: 0),
       ],
       mesh: _square(13, 21, 10),
       strokes: [_run(0xFF000000, 0, 6, sheet: 0)],
@@ -306,5 +306,57 @@ void main() {
     for (final page in pdf.pages) {
       expect(pdf.content(page), matches(RegExp(r' cm /Im\d Do Q')));
     }
+  });
+
+  test('raised embed sits between ink runs on infinite, sheet, and faint overflow streams', () {
+    final images = {1: PdfImage.rgba(Uint8List.fromList([0, 0, 255, 255]), 1, 1)};
+    final mesh = Mesh(
+      vertices: Float32List.fromList([
+        10, 10, 50, 10, 50, 20, 10, 20,
+        10, 40, 50, 40, 50, 50, 10, 50,
+      ]),
+      indices: Uint32List.fromList([0, 1, 2, 0, 3, 2, 4, 5, 6, 4, 7, 6]),
+      outlinePoints: Float32List(0),
+      outlineCounts: Uint32List(0),
+    );
+
+    final inf = _Pdf(writePdf(_geometry([
+      _page(
+        width: 200,
+        height: 200,
+        embeds: const [ExportEmbed(assetId: 1, left: 20, top: 10, right: 80, bottom: 70, pageWidth: 60,
+          overflow: false, damaged: false, inkFrom: 1)],
+        mesh: mesh,
+        strokes: [_run(0xFFFF0000, 0, 6), _run(0xFFFF0000, 6, 6)],
+      ),
+    ]), overlap: HighlighterOverlap.blend, images: images));
+    final infStream = inf.content(inf.pages.single);
+    final infFirst = infStream.indexOf('10 10 m');
+    final infCard = infStream.indexOf('/Im1 Do');
+    final infSecond = infStream.indexOf('10 40 m');
+    expect(infFirst, greaterThan(0));
+    expect(infCard, greaterThan(infFirst));
+    expect(infSecond, greaterThan(infCard));
+
+    final paged = _Pdf(writePdf(_geometry([
+      _page(
+        width: 200,
+        height: 200,
+        desk: 0xFFFFFFFF,
+        sheets: [_sheet(20, 20, 100, 180, _paper(PaperPattern.blank), edge: true)],
+        embeds: const [ExportEmbed(assetId: 1, left: 60, top: 10, right: 140, bottom: 70, pageWidth: 80,
+          sheet: 0, overflow: true, damaged: false, inkFrom: 1)],
+        mesh: mesh,
+        strokes: [_run(0xFFFF0000, 0, 6, sheet: 0, overflow: true), _run(0xFFFF0000, 6, 6, sheet: 0, overflow: true)],
+      ),
+    ]), overlap: HighlighterOverlap.blend, images: images));
+    final form = paged.formContent(paged.pages.single)!;
+    expect(form.indexOf('10 10 m'), greaterThanOrEqualTo(0));
+    expect(form.indexOf('/Im1 Do'), greaterThan(form.indexOf('10 10 m')));
+    expect(form.indexOf('10 40 m'), greaterThan(form.indexOf('/Im1 Do')));
+    final content = paged.content(paged.pages.single);
+    expect(content.indexOf('10 10 m'), greaterThan(0));
+    expect(content.indexOf('/Im1 Do'), greaterThan(content.indexOf('10 10 m')));
+    expect(content.indexOf('10 40 m'), greaterThan(content.indexOf('/Im1 Do')));
   });
 }

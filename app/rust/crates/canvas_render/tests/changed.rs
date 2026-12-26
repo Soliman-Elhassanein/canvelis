@@ -7,6 +7,7 @@ use canvas_editor::{SceneEvent, Session, Tool};
 use canvas_model::coords::{cell_scale, Camera};
 use canvas_model::document::DocumentSnapshot;
 use canvas_model::interaction::InteractionSnapshot;
+use canvas_model::order::OrderKey;
 use canvas_model::paper::{page_camera_for, page_rects, SpaceKind};
 use canvas_model::scene::{Change, Scene};
 use canvas_model::shape::Mesh;
@@ -262,6 +263,35 @@ fn a_new_tile_and_ink_out_of_view_give_their_places() {
     canvas.undo();
     let area = canvas.frame().expect("an area");
     assert!(!area.only_added && area.bounds[0] > 5_550.0 && area.bounds[2] < 5_650.0, "{area:?}");
+}
+
+fn raise_tile(canvas: &mut Canvas) {
+    let snapshot = canvas.session.live_snapshot();
+    let tile = &snapshot.scene.tiles()[0];
+    let raised = OrderKey::from_bytes(&[0x81]).unwrap();
+    *canvas.session.infinite_scene_mut() = Scene::from_tiles(
+        [(tile.origin.clone(), raised, tile.strokes.clone())], Vec::new(),
+    );
+    canvas.session.publish();
+}
+
+#[test]
+fn tile_order_changes_the_fingerprint() {
+    let mut canvas = Canvas::endless();
+    canvas.line([520.0, 500.0], Tool::Draw);
+    let before = canvas.session.live_snapshot().scene.tiles()[0].fingerprint(1);
+    raise_tile(&mut canvas);
+    assert_ne!(before, canvas.session.live_snapshot().scene.tiles()[0].fingerprint(1));
+}
+
+#[test]
+fn tile_order_changes_the_whole_tile() {
+    let mut canvas = Canvas::endless();
+    canvas.line([520.0, 500.0], Tool::Draw);
+    canvas.line([680.0, 500.0], Tool::Draw);
+    canvas.frame();
+    raise_tile(&mut canvas);
+    assert_near(canvas.frame(), [520.0, 500.0, 720.0, 520.0], false);
 }
 
 #[test]

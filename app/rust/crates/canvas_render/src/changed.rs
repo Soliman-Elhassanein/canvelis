@@ -73,6 +73,7 @@ impl DrawnTile {
     fn new(tile: &TileData, hidden: &[bool]) -> Self {
         let mut alone = TileData {
             origin: tile.origin.clone(),
+            order: tile.order.clone(),
             strokes: Vec::with_capacity(1),
             non_empty_strokes: 0,
             bounds: tile.bounds,

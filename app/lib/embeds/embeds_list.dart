@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../screens/canvas_controls.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
@@ -146,7 +145,7 @@ class EmbedsList extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '$mode · $place${item.layerCount > 1 ? ' · ${layerPlace(item.layerIndex, item.layerCount)}' : ''}',
+                                  '$mode · $place${item.layerCount > 1 ? ' · ${item.layerIndex + 1} of ${item.layerCount}' : ''}',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: t.graphite,

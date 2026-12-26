@@ -11,7 +11,7 @@ import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show layerPlace;
 import '../screens/command_bar.dart';
-import '../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut, FloatingState, LayerRoom;
 import 'embed_clipboard.dart';
 import 'floating_layer.dart';
 
@@ -19,6 +19,7 @@ class CanvasImageActions extends ChangeNotifier {
   CanvasImageActions({
     required this.controller,
     required this.list,
+    required this.layerRoom,
     required this.announce,
     required this.toast,
     required this.navigate,
@@ -35,6 +36,7 @@ class CanvasImageActions extends ChangeNotifier {
   final CanvasController controller;
 
   final List<EmbedListItem> Function() list;
+  final LayerRoom Function(int id) layerRoom;
   final void Function(String text) announce;
   final void Function(String message, {String? actionLabel, VoidCallback? onAction}) toast;
 
@@ -58,7 +60,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   int? actionsFor;
   int? focused;
-  ({int id, Rect anchor})? layerMenu;
+  ({int id, Rect anchor, LayerRoom room})? layerMenu;
 
   EmbedFrame? _selected;
   Rect area = Rect.zero;
@@ -335,6 +337,9 @@ class CanvasImageActions extends ChangeNotifier {
 
   void reorder(int id, ImageLayerStep step) {
     if (!controller.reorderImage(id, step)) return;
+    final room = layerRoom(id);
+    final menu = layerMenu;
+    if (menu != null && menu.id == id) layerMenu = (id: id, anchor: menu.anchor, room: room);
     _changed();
     final image = item(id);
     if (image == null) return;
@@ -344,12 +349,12 @@ class CanvasImageActions extends ChangeNotifier {
       ImageLayerStep.top => 'moved to top',
       ImageLayerStep.bottom => 'moved to bottom',
     };
-    announce('${image.name} $moved: ${layerPlace(image.layerIndex, image.layerCount)}.');
+    announce('${image.name} $moved: ${layerPlace(image.layerIndex, image.layerCount, room)}.');
   }
 
-  String? layerNote(EmbedListItem image, {required bool pages}) {
+  String? layerNote(EmbedListItem image, LayerRoom room, {required bool pages}) {
     if (!image.floating) {
-      if (image.layerCount > 1) return null;
+      if (image.layerCount > 1 || room.above || room.below) return null;
       return 'Add or clone another ${image.kind.noun} on this ${pages ? 'page' : 'canvas'} to change the order.';
     }
     final kind = image.kind.noun;
@@ -364,7 +369,7 @@ class CanvasImageActions extends ChangeNotifier {
       return;
     }
     _layerMenuAnchor = FocusManager.instance.primaryFocus;
-    layerMenu = (id: id, anchor: anchor);
+    layerMenu = (id: id, anchor: anchor, room: layerRoom(id));
     _changed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_disposed && layerMenu?.id == id) layerMenuFocus.requestFocus();
@@ -390,6 +395,7 @@ class CanvasImageActions extends ChangeNotifier {
     final floatingImage = focus == null ? null : item(focus);
     final target = layerTarget;
     final image = target == null ? null : item(target);
+    final room = image == null ? null : layerRoom(image.id);
     final shown = floatingImage == null || floatingImage.state != FloatingState.open
         ? null
         : _shown(floatingImage.id);
@@ -400,12 +406,12 @@ class CanvasImageActions extends ChangeNotifier {
       if (floatingImage != null && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
           keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),
-      if (image != null && layerNote(image, pages: pages) == null)
+      if (image != null && room != null && layerNote(image, room, pages: pages) == null)
         for (final (step, label, shortcut, enabled) in [
-          (ImageLayerStep.top, 'Move to top', AppShortcuts.layerTop, image.layerIndex > 0),
+          (ImageLayerStep.top, 'Move to top', AppShortcuts.layerTop, room.above),
           (ImageLayerStep.up, 'Move up', AppShortcuts.layerUp, image.layerIndex > 0),
           (ImageLayerStep.down, 'Move down', AppShortcuts.layerDown, image.layerIndex < image.layerCount - 1),
-          (ImageLayerStep.bottom, 'Move to bottom', AppShortcuts.layerBottom, image.layerIndex < image.layerCount - 1),
+          (ImageLayerStep.bottom, 'Move to bottom', AppShortcuts.layerBottom, room.below),
         ])
           if (enabled)
             CommandItem(kind: CommandKind.command, label: label, detail: '${image.name} · ${keyText(shortcut)}',

@@ -292,6 +292,8 @@ class RustEngine implements CanvasEngine {
   List<core.BookmarkOut> bookmarks() => core.bookmarks();
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
+  core.LayerRoom layerRoom(int id) => core.layerRoom(id: id);
+
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);
   (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
