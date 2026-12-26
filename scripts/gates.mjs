@@ -22,10 +22,10 @@ const testFiles = appTests(process.env.TEST_PART).map((file) => ` "test/${file}"
 
 const STEPS = [
   { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs" "packaging/**/*.test.mjs"' },
-  { name: 'rust core', cmd: 'cargo test --workspace --manifest-path app/rust/Cargo.toml' },
+  { name: 'rust core', cmd: 'cargo test --workspace --manifest-path app/rust/Cargo.toml', queue: 'gpu' },
   { name: 'rust lint', cmd: 'cargo clippy --workspace --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
   { name: 'flutter analyze', cmd: 'cd app && flutter analyze' },
-  { name: 'flutter test', cmd: `cargo build --release --lib --manifest-path app/rust/Cargo.toml && cd app && flutter test${testFiles}` },
+  { name: 'flutter test', cmd: `cargo build --release --lib --manifest-path app/rust/Cargo.toml && cd app && flutter test${testFiles}`, queue: 'gpu' },
 ];
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -48,7 +48,7 @@ export function runSteps(steps) {
   const parallel = !env.GITHUB_ACTIONS && steps.length > 1;
   const queues = new Map();
   return Promise.all(steps.map((step) => {
-    const queue = parallel ? step.name.split(' ')[0] : 'all';
+    const queue = parallel ? (step.queue ?? step.name) : 'all';
     const previous = queues.get(queue) ?? Promise.resolve();
     const next = previous.then(() => runStep(step, parallel));
     queues.set(queue, next);
